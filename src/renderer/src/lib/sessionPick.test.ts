@@ -1,8 +1,11 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
+import { NONE_FOUND } from '../../../core/agents/detect'
+import { declaredAgentsOf, setDeclaredAgents } from '../../../core/agents/declared'
 import {
+  PICK_KIND_LABEL,
   sessionPickGroups, pickValue, pickOfValue, pickAfterKindSwitch, defaultAgentPick, pickUsageSummary, loadAgentPickData, untrustedIds,
   hasAgentToUse, hasPickableAgent, pickableAtOnce, pickableIds, type PickGroup
 } from './sessionPick'
@@ -13,22 +16,29 @@ const AGY = { id: 'ext_0000000a', name: 'Antigravity', command: 'C:\\agy\\agy.ex
 const AGY2 = { id: 'ext_0000000b', name: 'Antigravity (work)', command: 'agy', args: ['acp'] }
 const OC = { id: 'ext_0000000c', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' as const }
 const COPILOT = { id: 'ext_0000000d', name: 'Copilot', command: 'copilot', args: ['--acp'], preset: 'copilot' as const }
+const GEMINI = { id: 'ext_00000010', name: 'Gemini', command: 'gemini', args: ['--acp'], preset: 'gemini' as const }
 const HIDDEN = { ...OC, id: 'ext_0000000e', hidden: true }
-const DET = { presets: { antigravity: { found: true, path: 'x' }, opencode: { found: false, path: null } }, commandExists: {}, searchedAt: null }
+const DET = { presets: { ...NONE_FOUND, antigravity: { found: true, path: 'x' } }, commandExists: {}, searchedAt: null }
 
 const base = {
-  accounts: [CLAUDE, CODEX], regs: [AGY, AGY2, OC, COPILOT, HIDDEN], commandExists: {}, usage: {},
+  accounts: [CLAUDE, CODEX], regs: [AGY, AGY2, OC, COPILOT, GEMINI, HIDDEN], commandExists: {}, usage: {},
   now: Date.parse('2026-12-11T03:05:00Z'), terminalAgents: true, chatAccounts: true, chatAgents: true
 }
 const ids = (gs: PickGroup[]) => gs.map((g) => [g.kind, g.items.map((i) => i.pick.id)])
 
 describe('sessionPick', () => {
-  it('terminal lists Claude, Codex, Antigravity(Gemini) and OpenCode in that order', () => {
-    expect(ids(sessionPickGroups({ ...base, sessionKind: 'terminal' }))).toEqual([['claude', ['a1']], ['codex', ['a2']], ['antigravity', ['ext_0000000a', 'ext_0000000b']], ['opencode', ['ext_0000000c']]])
+  it('lists Grok Build, Kimi Code, Qwen Code and Pi after Copilot, each a group with its name', () => {
+    const more = (['pi', 'qwen', 'kimi', 'grok'] as const).map((preset, i) => ({ id: `ext_0000002${i}`, name: preset, command: preset, args: [], preset }))
+    for (const sessionKind of ['terminal', 'chat'] as const)
+      expect(sessionPickGroups({ ...base, regs: [OC, COPILOT, ...more], sessionKind }).slice(2).map((g) => g.kind)).toEqual(['copilot', 'grok', 'kimi', 'qwen', 'pi', 'opencode'])
+    expect([PICK_KIND_LABEL.grok, PICK_KIND_LABEL.kimi, PICK_KIND_LABEL.qwen, PICK_KIND_LABEL.pi]).toEqual(['Grok Build', 'Kimi Code', 'Qwen Code', 'Pi'])
+  })
+  it('terminal lists Claude, Codex, Antigravity(Gemini), Copilot and OpenCode in that order', () => {
+    expect(ids(sessionPickGroups({ ...base, sessionKind: 'terminal' }))).toEqual([['claude', ['a1']], ['codex', ['a2']], ['antigravity', ['ext_0000000a', 'ext_0000000b']], ['copilot', ['ext_0000000d']], ['opencode', ['ext_0000000c']]])
     expect(sessionPickGroups({ ...base, sessionKind: 'terminal' })[2].items.map((i) => i.name)).toEqual(['Antigravity', 'Antigravity (work)'])
   })
   it('chat lists every registration, the others under custom; a custom agent is chat only; hidden is never listed', () => {
-    expect(ids(sessionPickGroups({ ...base, sessionKind: 'chat' }))).toEqual([['claude', ['a1']], ['codex', ['a2']], ['antigravity', ['ext_0000000a', 'ext_0000000b']], ['opencode', ['ext_0000000c']], ['custom', ['ext_0000000d']]])
+    expect(ids(sessionPickGroups({ ...base, sessionKind: 'chat' }))).toEqual([['claude', ['a1']], ['codex', ['a2']], ['antigravity', ['ext_0000000a', 'ext_0000000b']], ['copilot', ['ext_0000000d']], ['opencode', ['ext_0000000c']], ['custom', ['ext_00000010']]])
   })
   it('a registration whose command is missing is listed disabled with the missing marker', () => {
     const item = sessionPickGroups({ ...base, sessionKind: 'terminal', commandExists: { ext_0000000a: false } })[2].items[0]
@@ -40,7 +50,7 @@ describe('sessionPick', () => {
     expect(ids(sessionPickGroups({ ...off, sessionKind: 'chat' }))).toEqual([['claude', ['a1']], ['codex', ['a2']]])
   })
   it('chat without the proc family lists agents only', () => {
-    expect(ids(sessionPickGroups({ ...base, sessionKind: 'chat', chatAccounts: false })).map(([k]) => k)).toEqual(['antigravity', 'opencode', 'custom'])
+    expect(ids(sessionPickGroups({ ...base, sessionKind: 'chat', chatAccounts: false })).map(([k]) => k)).toEqual(['antigravity', 'copilot', 'opencode', 'custom'])
   })
   it('an Antigravity item carries its usage view; another agent none', () => {
     const usage = { ext_0000000a: { buckets: { 'gemini-weekly': { remainingFraction: 0.86, resetTime: '2026-12-17T01:34:40Z' } }, checkedAt: '2026-12-11T03:00:00.000Z' } }
@@ -55,7 +65,7 @@ describe('sessionPick', () => {
   })
   it('switching to terminal with a custom agent picked falls back to the first account', () => {
     const term = sessionPickGroups({ ...base, sessionKind: 'terminal' })
-    expect(pickAfterKindSwitch({ kind: 'agent', id: 'ext_0000000d' }, term)).toEqual({ kind: 'account', id: 'a1' })
+    expect(pickAfterKindSwitch({ kind: 'agent', id: 'ext_00000010' }, term)).toEqual({ kind: 'account', id: 'a1' })
     expect(pickAfterKindSwitch({ kind: 'agent', id: 'ext_0000000a' }, term)).toEqual({ kind: 'agent', id: 'ext_0000000a' })
     const noAccounts = sessionPickGroups({ ...base, sessionKind: 'chat', chatAccounts: false })
     expect(pickAfterKindSwitch({ kind: 'account', id: 'a1' }, noAccounts)).toEqual({ kind: 'agent', id: 'ext_0000000a' })
@@ -145,12 +155,12 @@ describe('hasPickableAgent', () => {
   })
   // Final fix F15 (design 4.4: the gate and the picker decide by the same function): the picker's `missing` is pickableIds's
   it('the picker marks missing exactly what pickableIds leaves out, through that one function', () => {
-    const regs = [AGY, AGY2, OC, COPILOT, HIDDEN]
+    const regs = [AGY, AGY2, COPILOT, OC, GEMINI, HIDDEN]
     const commandExists = { [AGY.id]: false, [OC.id]: true, [HIDDEN.id]: true }
     const pickable = pickableIds(regs, commandExists)
     const groups = sessionPickGroups({ sessionKind: 'chat', accounts: [], regs, commandExists, usage: {}, now: 0, terminalAgents: true, chatAccounts: true, chatAgents: true })
     const items = groups.flatMap((g) => g.items)
-    expect(items.map((i) => i.pick.id)).toEqual([AGY.id, AGY2.id, OC.id, COPILOT.id])
+    expect(items.map((i) => i.pick.id)).toEqual([AGY.id, AGY2.id, COPILOT.id, OC.id, GEMINI.id])
     for (const i of items) expect(i.missing, i.pick.id).toBe(!pickable.has(i.pick.id))
     const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'sessionPick.ts'), 'utf8')
     const body = src.slice(src.indexOf('export function sessionPickGroups('), src.indexOf('export const pickValue'))
@@ -159,14 +169,15 @@ describe('hasPickableAgent', () => {
   })
 })
 
-// Antigravity is an account a person adds (agyAccounts.ts), so a search that found it registers nothing: the gate lets a
-// person whose only agent it is in, to add it, as it does a person with Claude installed and no account yet.
-const NO_PRESETS = { antigravity: { found: false, path: null }, opencode: { found: false, path: null } }
+// Antigravity and Copilot are accounts a person adds (agentAccounts.ts), so a search that found one registers nothing: the
+// gate lets a person whose only agent it is in, to add it, as it does a person with Claude installed and no account yet.
 describe('hasAgentToUse', () => {
-  it('is a registration to pick, or Antigravity found on this PC', () => {
-    expect(hasAgentToUse([AGY], { ...DET, commandExists: {}, presets: NO_PRESETS })).toBe(true)
-    expect(hasAgentToUse([], { ...DET, presets: { ...NO_PRESETS, antigravity: { found: true, path: '/agy' } } })).toBe(true)
-    expect(hasAgentToUse([HIDDEN], { ...DET, commandExists: {}, presets: NO_PRESETS })).toBe(false)
+  it('is a registration to pick, or an agent with accounts found on this PC', () => {
+    expect(hasAgentToUse([AGY], { ...DET, commandExists: {}, presets: NONE_FOUND })).toBe(true)
+    expect(hasAgentToUse([], { ...DET, presets: { ...NONE_FOUND, antigravity: { found: true, path: '/agy' } } })).toBe(true)
+    expect(hasAgentToUse([], { ...DET, presets: { ...NONE_FOUND, copilot: { found: true, path: '/copilot' } } })).toBe(true)
+    expect(hasAgentToUse([], { ...DET, presets: { ...NONE_FOUND, pi: { found: true, path: '/pi' } } })).toBe(true)
+    expect(hasAgentToUse([HIDDEN], { ...DET, commandExists: {}, presets: NONE_FOUND })).toBe(false)
   })
 })
 
@@ -197,5 +208,44 @@ describe('pickableAtOnce', () => {
     expect(await pickableAtOnce(mk(async () => { throw new Error('no handler') }).api)).toBe(false)
     const noSettings = { agentAccounts: { peek: async () => ({ ...DET, commandExists: { [AGY.id]: true } }) }, settings: { getReviewerSettings: async () => { throw new Error('x') } } }
     expect(await pickableAtOnce(noSettings as never)).toBe(false)
+  })
+})
+
+// Provider plugin SDK §11 and the approved mockup: a plugin's agent in New Session, under its own name, in the list of
+// the side it has; one that cannot start now is not offered
+describe('a plugin\u2019s agents in New Session', () => {
+const ACCOUNT_DECL = { homeEnv: 'MOCK_HOME', pcDir: '.mock', secretFiles: [], secretDirs: [], clearEnv: [], signIn: { in: 'terminal', args: ['login'] } }
+  const declaredPlugins = (): void =>
+    setDeclaredAgents(declaredAgentsOf({ plugins: [
+      { id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', permissions: ['agents.register'], contributes: { agents: [
+        { id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive'], acp: { args: ['acp'] }, terminal: { args: [], prompt: { args: ['{prompt}'] }, status: 'none' }, account: ACCOUNT_DECL },
+        { id: 'echo', name: 'Echo Adapter', publisher: 'Acme', script: 'dist/echo.mjs', roles: ['interactive'], acp: { args: [] } }
+      ] } },
+      { id: '@acme/off', displayName: 'Off', enabled: false, status: 'ready', dir: '/p/o', permissions: ['agents.register'], contributes: { agents: [{ id: 'off', name: 'Off Agent', publisher: 'Acme', command: 'off-agent', roles: ['interactive'], acp: { args: ['acp'] } }] } }
+    ] }))
+  const MOCK_REG = { id: 'ext_0000000f', name: '회사 Mock', command: '', args: [], plugin: '@acme/mock-agents:mock', env: [{ name: 'MOCK_HOME', secret: false as const, value: 'C:/u/.astera-agent-accounts/@acme+mock-agents+mock/a1' }] }
+  const ECHO_REG = { id: 'ext_00000011', name: 'Echo Adapter', command: '', args: [], plugin: '@acme/mock-agents:echo' }
+  const OFF_REG = { id: 'ext_00000012', name: 'Off Agent', command: '', args: [], plugin: '@acme/off:off' }
+  const GONE_REG = { id: 'ext_00000013', name: 'Gone', command: '', args: [], plugin: '@acme/gone:sample' }
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+
+  it('lists each under its agent\u2019s name, by the side it has, before the agents added by hand; never one asleep or gone', () => {
+    declaredPlugins()
+    const regs = [GEMINI, MOCK_REG, ECHO_REG, OFF_REG, GONE_REG]
+    const chat = sessionPickGroups({ ...base, regs, sessionKind: 'chat' })
+    expect(chat.slice(2).map((g) => [g.kind, g.agentId, g.name, g.items.map((i) => i.pick.id)])).toEqual([
+      ['plugin', '@acme/mock-agents:mock', 'Mock Agent', ['ext_0000000f']],
+      ['plugin', '@acme/mock-agents:echo', 'Echo Adapter', ['ext_00000011']],
+      ['custom', undefined, undefined, ['ext_00000010']]
+    ])
+    // Echo has no terminal side
+    const terminal = sessionPickGroups({ ...base, regs, sessionKind: 'terminal' })
+    expect(terminal.slice(2).map((g) => g.agentId)).toEqual(['@acme/mock-agents:mock'])
+  })
+
+  it('says a registration with no folder of its own runs on this PC\u2019s sign-in, and carries the agent for its badge', () => {
+    declaredPlugins()
+    const items = sessionPickGroups({ ...base, regs: [MOCK_REG, ECHO_REG], sessionKind: 'chat' }).slice(2).map((g) => g.items[0])
+    expect(items.map((i) => [i.agentId, i.pcLogin])).toEqual([['@acme/mock-agents:mock', undefined], ['@acme/mock-agents:echo', true]])
   })
 })

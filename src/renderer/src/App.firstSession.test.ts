@@ -35,12 +35,23 @@ describe('first-session guide in App', () => {
     expect(body).toContain('if (alive && agents !== null) setGuideAgents(agents)')
   })
 
-  it('draws the guide above the start button only while the flag is false, the layout is empty and the list has arrived', () => {
-    const g = app.indexOf('firstSessionMade === false && guideAgents !== null')
+  // Final review of the tidy: the guide drawn only once its agents arrived pushed the centred start button down and widened
+  // it seconds after start. Its frame is drawn as soon as the flag reads false; only the agent lines arrive later
+  it('draws the guide above the start button while the flag is false and the layout is empty, before its agents arrive', () => {
+    const g = app.indexOf('{firstSessionMade === false && (')
+    expect(app).toMatch(/\{firstSessionMade === false && \(\s*<FirstSessionGuide\s*agents=\{guideAgents \?\? \[\]\}/)
+    expect(app).not.toContain('guideAgents !== null')
     const b = app.indexOf("t('session.placeholder.start')")
     expect(g).toBeGreaterThan(-1)
     expect(b).toBeGreaterThan(g)
-    expect(app.slice(g - 200, g)).toContain('!layout')
+    expect(app.slice(g - 300, g)).toContain('!layout')
     expect(app).toMatch(/\.getFirstSessionMade\(\)\s*\.then\(setFirstSessionMade\)/)
+  })
+
+  // Every empty screen is marked, with or without the guide, so styles.css stands it in the middle (not at the bottom edge)
+  it('marks every empty screen, with or without the guide', () => {
+    const g = app.indexOf('{firstSessionMade === false && (')
+    const wrapper = app.slice(app.lastIndexOf('<div', g), g)
+    expect(wrapper.trim()).toBe('<div className="session-empty">')
   })
 })

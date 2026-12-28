@@ -56,7 +56,7 @@ export interface ReviewRevision {
  *  forced completion of the last revision, and the time budget's clock (C4: the first validating of the new revision
  *  stamps it again). The completion policy's fingerprint stays (policySnapshot, policyChanged): the policy is the Task's,
  *  not the round's. */
-const ROUND_FIELDS = [
+export const ROUND_FIELDS = [
   'checks',
   'checkHistory',
   'reviewIssues',
@@ -83,7 +83,7 @@ function carriedToGitHub(s: OrchState, run: JobRun): boolean {
 }
 
 /** Who places the next attempt of Task `task` in Run `run` (fix round 1, Important 1, and the controller's ruling on
- *  its concern). Astera places a Task it was handed (`hostPlaced`) and every Task of a Run it drives (`autoDispatch`,
+ *  its concern). Astera places a Task it was handed (`hostPlaced`), one that runs on another computer, and every Task of a Run it drives (`autoDispatch`,
  *  schedule.ts slotsToFill): `'astera'`. Any other Task is the Run's driver's: the coordinator Astera starts for a Job
  *  with a coordinator account (its slot, or a start of it in flight), or the session that drives the Run from outside
  *  (run-create's, `check --run`'s). `'driver'` while one of them runs, `'nobody'` once the Run had one and none runs
@@ -92,7 +92,7 @@ function carriedToGitHub(s: OrchState, run: JobRun): boolean {
  *  attempt was. `alive` is the Host's session registry; without it every recorded driver is taken to run. */
 export function placementOf(s: OrchState, task: Task, run: JobRun, now: string, alive?: (sessionId: string) => boolean): 'astera' | 'driver' | 'hand' | 'nobody' {
   const job = jobOf(s, run)
-  if (task.hostPlaced === true || placedByApp(job, run)) return 'astera'
+  if (task.hostPlaced === true || task.placement !== undefined || placedByApp(job, run)) return 'astera'
   if (appCoordinatorOf(job) === undefined && run.coordinatorSessionId === undefined && run.externalCoordinatorSessionId === undefined)
     return coordinatorStarting(run, Date.parse(now)) ? 'driver' : 'hand'
   if (alive === undefined || coordinatorStarting(run, Date.parse(now))) return 'driver'

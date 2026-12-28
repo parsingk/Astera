@@ -19,9 +19,12 @@ const ALL_TYPES: RunConfigType[] = [
 export function RunTypePicker({
   detected,
   onPick,
-  onClose
+  onClose,
+  without
 }: {
   detected: RunConfigType[]
+  /** Kinds not offered here: a server project's Docker kinds (server runs design §5.4). */
+  without?: readonly RunConfigType[]
   onPick: (type: RunConfigType) => void
   onClose: () => void
 }): React.JSX.Element {
@@ -58,8 +61,9 @@ export function RunTypePicker({
   const matches = (ty: RunConfigType): boolean => q === '' || label(ty).toLowerCase().includes(q) || ty.includes(q)
 
   const detectedSet = new Set(detected)
-  const detectedList = ALL_TYPES.filter((ty) => detectedSet.has(ty) && matches(ty))
-  const otherList = ALL_TYPES.filter((ty) => !detectedSet.has(ty) && matches(ty))
+  const offered = without === undefined ? ALL_TYPES : ALL_TYPES.filter((ty) => !without.includes(ty))
+  const detectedList = offered.filter((ty) => detectedSet.has(ty) && matches(ty))
+  const otherList = offered.filter((ty) => !detectedSet.has(ty) && matches(ty))
 
   return (
     <div className="rtp-menu" ref={rootRef} role="menu">

@@ -22,6 +22,17 @@ describe('openHostLog', () => {
     expect(text).toMatch(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z started\n$/)
   })
 
+  // Remote logs and diagnosis design §5.2: host.log, mcp-http.log and the language server logs all come through here
+  it('takes a credential out of a line on its way to the file', () => {
+    const p = path.join(dir, 'host.log')
+    const log = openHostLog({ path: p })
+    log.write('upstream said "token":"abcdef" and xoxb-123456789012-1234567890123-AbCdEfGhIjKl')
+    log.close()
+    const text = readFileSync(p, 'utf8')
+    expect(text).not.toMatch(/abcdef|xoxb-/)
+    expect(text).toContain('upstream said "token":"[redacted]" and [redacted]')
+  })
+
   it('appends across opens rather than starting over', () => {
     const p = path.join(dir, 'host.log')
     const a = openHostLog({ path: p })

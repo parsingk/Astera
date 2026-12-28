@@ -57,6 +57,16 @@ describe('followLine', () => {
     expect(line({ kind: 'github-source-changed', summary: '' })).toBe('source issue changed')
   })
 
+  it('a task on another computer says the computer, and what became of its connection', () => {
+    const at = { taskId: 'task_1', computer: 'build-box' }
+    expect(line({ kind: 'dispatch-started', ...at, commits: 3 })).toBe('worker started: task_1 on build-box, 3 commits sent')
+    expect(line({ kind: 'dispatch-started', ...at, retry: true })).toBe('worker started: task_1 on build-box (retry)')
+    expect(line({ kind: 'remote-lost', ...at })).toBe('connection lost: build-box: task_1')
+    expect(line({ kind: 'remote-back', ...at })).toBe('connected again: build-box: task_1')
+    expect(line({ kind: 'remote-fetched', ...at, commits: 1 })).toBe('1 commit fetched from build-box: task_1')
+    expect(line({ kind: 'remote-moved', taskId: 'task_1', moved: { from: 'build-box' } })).toBe('moved from build-box to this computer: task_1')
+  })
+
   it('a message is its subject, with the task after it', () => {
     expect(line({ messageType: 'status', summary: 'validation failed', taskId: 'task_1' })).toBe('validation failed (task_1)')
     expect(line({ messageType: 'status', summary: 'coordinator note' })).toBe('coordinator note')

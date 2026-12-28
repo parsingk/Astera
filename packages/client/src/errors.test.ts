@@ -9,6 +9,11 @@ describe('the error contract', () => {
     expect(exitCodeFor('HOST_NOT_RUNNING')).toBe(3)
     expect(exitCodeFor('VERSION_MISMATCH')).toBe(9)
     expect(exitCodeFor('RUNTIME_OFFLINE')).toBe(3)
+    // Remote status design §7.8: disconnected on purpose is a state of this computer, not a Runtime that cannot be
+    // reached, so it does not exit as an offline one does (a script that waits on 3 would wait for ever)
+    expect(REMOTE_ERROR_CODES).toContain('RUNTIME_DISCONNECTED')
+    expect(exitCodeFor('RUNTIME_DISCONNECTED')).toBe(6)
+    expect(remoteCodeOf({ code: 'RUNTIME_DISCONNECTED' })).toBe('RUNTIME_DISCONNECTED')
     expect(exitCodeFor('REMOTE_REPLY_TOO_LARGE')).toBe(1)
   })
 

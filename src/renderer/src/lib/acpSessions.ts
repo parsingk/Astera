@@ -8,7 +8,8 @@ import { isAcpSessionId } from '../../../core/acpSessions/ids'
 import { CHECKPOINT_FROM, NATIVE_RESUME_FROM, type AcpLifecycle } from '../../../core/acpSessions/lifecycle'
 import { LANGS, t, type Message, type MessageKey } from '../../../core/i18n'
 import type { ChatAnswer } from '../../../core/chat/types'
-import { callErrorText, createFactsReader, readFacts, remoteCall, type RemoteFacts } from './remoteSessions'
+import { callErrorText, createFactsReader, forgettingFacts, readFacts, remoteCall, type RemoteFacts } from './remoteSessions'
+import { isHostOff } from './serverLinks'
 import { modelOf, modelProfileRefusalMessage, sameModel, type TabModel } from './modelProfilesText'
 import { acpStartRefusalMessage, agentGateRefusalMessage } from './spawnErrors'
 import type { AcpConfigOptionFact } from './acpModelControl'
@@ -37,6 +38,8 @@ export interface AcpFacts {
   configOptions?: AcpConfigOptionFact[]
   /** What the agent's prompt takes besides text; null before it answered at initialize. */
   prompt?: { image: boolean; embeddedContext: boolean } | null
+  /** The last start or turn failed for a sign-in the agent asked for, until a turn starts again. */
+  signInNeeded?: true
 }
 
 /** `sessions-facts` of an ACP session: a chat's facts, with `acp` beside them. */
@@ -66,7 +69,10 @@ const readLocalFacts = createFactsReader(localCommand)
  *  (the folder the session was started in, or the one its row was listed through), never taken from the Host's row;
  *  main sends the command on to the Host. */
 export function localAcpCall(route: string): AcpCall {
-  return (cmd, args) => (cmd === 'sessions-facts' && typeof args.id === 'string' ? readLocalFacts(route, args.id) : localCommand(route, cmd, args))
+  return (cmd, args) =>
+    cmd === 'sessions-facts' && typeof args.id === 'string'
+      ? readLocalFacts(route, args.id)
+      : forgettingFacts(readLocalFacts, route, cmd, args, localCommand(route, cmd, args))
 }
 
 /** An ACP session on a paired Runtime: its Host's commands, as every remote session's (`remoteCall`). */
@@ -296,6 +302,8 @@ export function acpRefusalMessage(r: { status: number; body: unknown }, o: { age
     // An image sent to an agent that takes none
     case 'ATTACHMENT_UNSUPPORTED':
       return { key: 'acp.session.attachmentUnsupported', params: { agent } }
+    case 'COMMAND_WITHHELD':
+      return { key: 'acp.session.commandWithheld', params: { agent } }
     case 'UNSUPPORTED_CAPABILITY':
       return { key: 'acp.session.cannotResume', params: { agent } }
     // A Resume of a conversation another session holds (round 3 fix round, H1), said as an agent terminal's start is
@@ -320,6 +328,9 @@ export function acpFactsProblem(r: { status: number; body: unknown }, remote: bo
   if (code === 'HOST_NOT_RUNNING') return { key: 'acp.session.hostDown' }
   if (code === 'FOLDER_UNKNOWN') return { key: 'acp.session.folderUnknown' }
   if (r.status === 404) return { key: 'acp.session.notFound' }
+  // A server whose Astera is off does not come back by itself (R3 re-check)
+  if (remote && isHostOff(typeof code === 'string' ? code : undefined, isRecord(r.body) && typeof r.body.reason === 'string' ? r.body.reason : undefined))
+    return { key: 'remote.session.hostOff' }
   return { key: remote ? 'remote.session.reconnecting' : 'acp.session.unreadable' }
 }
 

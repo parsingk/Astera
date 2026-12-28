@@ -1,8 +1,9 @@
+import { withoutForeign } from '../core/log/foreign'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { readFileSync } from 'node:fs'
 import { describe, it, expect, vi } from 'vitest'
-import { LAST_SCREEN_WITHIN_MS, PtyRegistry, SCROLLBACK_CHARS, DEAD_ENTRIES_KEPT, ENDED_SESSIONS_KEPT, ENDED_SESSION_CODES_KEPT, EXITED_RETAIN_MS, EXITED_RINGS_MAX, EXITED_RING_BYTES_MAX, EXITED_TERMINAL_BYTES, SUBMISSIONS_KEPT, type PtyReplay, type RegistryPty } from './registry'
+import { LAST_SCREEN_CHARS, LAST_SCREEN_WITHIN_MS, PtyRegistry, SCROLLBACK_CHARS, DEAD_ENTRIES_KEPT, ENDED_SESSIONS_KEPT, ENDED_SESSION_CODES_KEPT, EXITED_RETAIN_MS, EXITED_RINGS_MAX, EXITED_RING_BYTES_MAX, EXITED_TERMINAL_BYTES, SUBMISSIONS_KEPT, type PtyReplay, type RegistryPty } from './registry'
 import type { PtyMeta } from '../core/host/protocol'
 import { RING_EVENT_COST } from './ptyRing'
 
@@ -52,6 +53,26 @@ describe('PtyRegistry', () => {
     const h = registry()
     expect(h.r.open({ id: 'p1', file: 'cmd.exe', args: [], opts, meta: meta() })).toEqual({ ok: true, pid: 4242 })
     expect(h.r.liveCount()).toBe(1)
+  })
+
+  // Real check: two server shells kept `astera host stop` on the server refusing with "2 sessions are still running" while
+  // `sessions list` there showed none. A server shell ends with its Host (server terminal design 1.3); it does not hold it
+  it('counts what holds the Host: every live pty but a server shell', () => {
+    const h = registry()
+    h.r.open({ id: 'p1', file: 'cmd.exe', args: [], opts, meta: meta() })
+    h.r.open({ id: 'shell-1', file: 'bash', args: ['-l'], opts, meta: { kind: 'shell', id: 'sh_1', restore: { owner: 'c1', projectId: 'p1', title: 'repo' } } })
+    expect(h.r.liveCount()).toBe(2)
+    expect(h.r.holdingCount()).toBe(1)
+  })
+
+  // Real check (server runs): a server run kept `astera host stop` refusing with "1 session is still running" while
+  // `sessions list` showed none alive. A server run ends with its Host as a server shell does (server runs design §5.1)
+  it('counts a server run no more than a server shell', () => {
+    const h = registry()
+    h.r.open({ id: 'p1', file: 'cmd.exe', args: [], opts, meta: meta() })
+    h.r.open({ id: 'run-1', file: 'sh', args: ['-c', 'vite'], opts, meta: { kind: 'server-run', id: 'r1', restore: { projectId: 'p1', by: 'c1', launchId: 'L1' } } })
+    expect(h.r.liveCount()).toBe(2)
+    expect(h.r.holdingCount()).toBe(1)
   })
 
   it('refuses a second open on the same id rather than losing the first pty', () => {
@@ -215,6 +236,19 @@ describe('PtyRegistry', () => {
     expect(r.personSubmittedBetween('p1', 0, 2000)).toBe(true)
     expect(r.personSubmittedBetween('p1', 1500, 2000)).toBe(false)
     expect(r.personSubmittedBetween('nope', 0, 2000)).toBe(false)
+  })
+
+  it('tells what a person last typed after a moment, not what the Host did', () => {
+    let clock = 1000
+    const r = new PtyRegistry({ spawn: () => fakePty(), log: () => {}, now: () => clock })
+    r.open({ id: 'p1', file: 'copilot', args: [], opts, meta: meta({ kind: 'session', id: 's1' }) })
+    expect(r.personTypedAfter('p1', 0)).toBeNull()
+    r.write('p1', '2', { person: true })
+    clock = 1500
+    r.write('p1', 'x')
+    expect(r.personTypedAfter('p1', 999)).toBe('2')
+    expect(r.personTypedAfter('p1', 1000)).toBeNull()
+    expect(r.personTypedAfter('nope', 0)).toBeNull()
   })
 
   // Fix round 2, Important a: an app's own delivery (a schedule, a roll's prompt) still holds a finished Run's sessions
@@ -588,6 +622,32 @@ describe('the last screen of a session that ended badly', () => {
     expect(logs.some((l) => l.includes('last screen'))).toBe(false)
     expect(logs.join('\n')).not.toContain('my private work')
   })
+  // Server terminal design 1.1: a shell's screen is what the person typed and saw on the server, so even one that ends
+  // badly at once logs its exit only.
+  it('a shell that ends badly at once logs its exit, never its screen', () => {
+    const p = fakePty()
+    const { r, logs } = registry({ pty: p })
+    r.open({ id: 'p1', file: 'bash', args: ['-l'], opts, meta: { kind: 'shell', id: 'sh_1', restore: { owner: 'c1', projectId: 'p1', title: 'repo' } } })
+    p.emit('secret-typed\n')
+    p.exit(1)
+    expect(logs.some((l) => l.includes('last screen'))).toBe(false)
+    expect(logs.join('\n')).not.toContain('secret-typed')
+  })
+  // SEC-8 again: a server run's screen is its program's output, read in its own console, and the Host log never holds it
+  it('a server run that ends badly at once logs its exit, never its screen', () => {
+    const p = fakePty()
+    const { r, logs } = registry({ pty: p })
+    r.open({ id: 'run-1', file: 'sh', args: ['-c', 'npm test'], opts, meta: { kind: 'server-run', id: 'r1', restore: { projectId: 'p1', by: 'c1', launchId: 'L1' } } })
+    p.emit('printed-by-the-program\n')
+    p.exit(3)
+    expect(logs.some((l) => l.includes('last screen'))).toBe(false)
+    expect(logs.join('\n')).not.toContain('printed-by-the-program')
+  })
+  // The page a person reads about logs (docs/remote-runtime.md, Security) states these two bounds in numbers
+  it('is described in the docs with the bounds this file has', () => {
+    const doc = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../docs/remote-runtime.md'), 'utf8')
+    expect(doc).toContain(`within ${LAST_SCREEN_WITHIN_MS / 1000} seconds of its start, the last ${LAST_SCREEN_CHARS} characters of its screen`)
+  })
   it('passes the screen it logs through redactSecrets', () => {
     const p = fakePty()
     const { r, logs } = registry({ pty: p })
@@ -607,6 +667,17 @@ describe('the last screen of a session that ended badly', () => {
     p.exit(1)
     const line = logs.find((l) => l.includes('last screen')) ?? ''
     expect(line).not.toContain(secret)
+  })
+  // Remote logs and diagnosis, final review C1: a diagnostic file says that it leaves a terminal's words out
+  it('marks the screen as the words of somebody else, which a diagnostic file leaves out', () => {
+    const p = fakePty()
+    const { r, logs } = registry({ pty: p })
+    r.open({ id: 'p1', file: 'cmd.exe', args: [], opts, meta: meta() })
+    p.emit('> const bonus = salary * 0.35\n')
+    p.exit(1)
+    const shown = withoutForeign(logs.map((l) => `2026-12-26T05:03:21.000Z ${l}`)).join('\n')
+    expect(shown).toContain('last screen')
+    expect(shown).not.toContain('bonus')
   })
   it('says so when the session ended badly with nothing on screen', () => {
     const p = fakePty()
@@ -1192,5 +1263,18 @@ describe('PtyRegistry size owner', () => {
     expect(h.r.localOwns('p1')).toBe(true)
     h.r.resizeFor('p1', 'controller:mac', 90, 20, { free: true })
     expect(h.r.localOwns('p1')).toBe(false)
+  })
+})
+
+describe('PtyRegistry: when an entry was opened', () => {
+  it('keeps the clock of its opening, and knows nothing of an id it does not hold', () => {
+    let clock = 1_000
+    const r = new PtyRegistry({ spawn: () => fakePty(), log: () => {}, now: () => clock })
+    r.open({ id: 'a', file: 'sh', args: [], opts })
+    clock = 5_000
+    r.open({ id: 'b', file: 'sh', args: [], opts })
+    expect(r.openedAt('a')).toBe(1_000)
+    expect(r.openedAt('b')).toBe(5_000)
+    expect(r.openedAt('nope')).toBeNull()
   })
 })

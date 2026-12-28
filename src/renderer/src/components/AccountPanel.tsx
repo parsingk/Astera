@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Account, Provider } from '../../../core/types'
 import type { Message, MessageKey } from '../../../core/i18n'
+import { ACCOUNT_PRESETS, declaredSignInCommandOf, isAccountPreset, type AccountPreset } from '../../../core/agents/agentAccount'
+import { declaredAgentOf, type DeclaredAgentList } from '../../../core/agents/declared'
+import { DECLARED_AGENT_KEY } from '../../../core/agents/declaredKey'
+import { DETECTED_NAME } from '../../../core/agents/detect'
 import { MAX_REVIEWER_NAME } from '../../../core/settings/externalReviewers'
 import { PROVIDERS, PROVIDER_META, providerOf } from '../../../core/providers/meta'
 import { toast } from '../lib/toast'
@@ -13,31 +17,73 @@ import { FolderGlyph } from './FolderGlyph'
 import { AccountRow } from './AccountRow'
 import { AgentAccountRowList } from './AgentAccountRows'
 import { backdropProps } from '../lib/backdrop'
+import { useDeclaredAgentList } from '../lib/pluginRows'
 
-/** Antigravity beside the two providers: its account is a registration, not an `Account` (agyAccount.ts). */
-type AccountKind = Provider | 'antigravity'
-const ACCOUNT_KINDS: readonly AccountKind[] = [...PROVIDERS, 'antigravity']
-const kindName = (k: AccountKind): string => (k === 'antigravity' ? 'Antigravity' : PROVIDER_META[k].displayName)
+/** The agents with accounts of their own beside the two providers: theirs is a registration, not an `Account` (agentAccount.ts).
+ *  A string beside them is a declared agent's key: a plugin that gives its agent accounts (provider plugin SDK §4). */
+type AccountKind = Provider | AccountPreset | (string & {})
+const ACCOUNT_KINDS: readonly AccountKind[] = [...PROVIDERS, ...ACCOUNT_PRESETS]
+const isDeclaredKind = (k: AccountKind): boolean => !isAccountPreset(k) && DECLARED_AGENT_KEY.test(k)
+const kindName = (k: AccountKind): string =>
+  isAccountPreset(k) ? DETECTED_NAME[k] : isDeclaredKind(k) ? (declaredAgentOf(k)?.name ?? k) : PROVIDER_META[k as Provider].displayName
 const KindBadge = ({ kind }: { kind: AccountKind }): React.JSX.Element =>
-  kind === 'antigravity' ? <AgentBadge kind="antigravity" /> : <ProviderBadge provider={kind} />
+  isAccountPreset(kind) ? <AgentBadge kind={kind} /> : isDeclaredKind(kind) ? <AgentBadge kind="plugin" agentId={kind} /> : <ProviderBadge provider={kind as Provider} />
 
-/** How a new account signs in. Per-kind prose, so adding one means writing its sentence. */
-const LOGIN_HINT: Record<AccountKind, MessageKey> = {
+/** The kinds the add dialog offers: the built-in ones, then each live declared agent whose plugin gives it accounts, in the
+ *  list's order. Exported for the tests. */
+export function accountKindsOf(list: DeclaredAgentList): AccountKind[] {
+  return [...ACCOUNT_KINDS, ...list.agents.filter((a) => a.dormant === null && a.account !== undefined).map((a) => a.key)]
+}
+
+/** How a new account signs in: the agent's `/login`, or the steps its own first screen says. Exported for the tests. */
+export const LOGIN_HINT: Record<Provider | AccountPreset, MessageKey> & Partial<Record<string, MessageKey>> = {
   claude: 'account.add.loginHintClaude',
   codex: 'account.add.loginHintCodex',
-  antigravity: 'account.add.loginHintAntigravity'
+  antigravity: 'account.add.loginHintAntigravity',
+  copilot: 'account.add.loginHintCommand',
+  grok: 'account.add.loginHintScreen',
+  kimi: 'account.add.loginHintCommand',
+  qwen: 'account.add.loginHintScreen',
+  pi: 'account.add.loginHintPi',
+  'deepseek-harness': 'account.add.loginHintDeepSeek',
+  hermes: 'account.add.loginHintHermes'
+}
+
+/** How a new account of `kind` signs in: the built-in words, or as its plugin declares: in a sign-in tab with the command
+ *  it names, or in a session in the plugin's own words (the screen's where it gives none). Exported for the tests. */
+export function loginHintOf(kind: AccountKind): Message {
+  const a = isDeclaredKind(kind) ? declaredAgentOf(kind) : undefined
+  if (a === undefined) return { key: LOGIN_HINT[kind] ?? 'account.add.loginHintScreen' }
+  const command = declaredSignInCommandOf(kind)
+  if (command !== null) return { key: 'account.add.loginHintPluginTerminal', params: { command } }
+  const signIn = a.account?.signIn
+  if (signIn?.in === 'session' && signIn.hint !== undefined) return { key: 'account.add.loginHintPlugin', params: { plugin: a.plugin.displayName, hint: signIn.hint } }
+  return { key: 'account.add.loginHintScreen' }
+}
+
+/** DeepSeek's dsh-tui the search found beside its dsh, which adding the account allows to run too (dshTui.ts). Exported for
+ *  the tests. */
+export function TerminalProgramNote({ path }: { path: string }): React.JSX.Element {
+  const { t } = useI18n()
+  return (
+    <p className="modal-hint terminal-program">
+      {t('account.add.terminalProgram', { path })}
+      <br />
+      {t('account.add.terminalProgramNote')}
+    </p>
+  )
 }
 
 interface DetectItem {
-  /** The folder shown: an account's, or the PC's own agy folder. */
+  /** The folder shown: an account's, or the one an agent's PC login is in. */
   path: string
-  /** Null: an agy that could not be asked. */
+  /** Null: it could not be told. */
   loggedIn: boolean | null
   label: string
   selected: boolean
   kind: AccountKind
-  /** What agentAccounts.add takes for an Antigravity one: its folder, null for the PC's own sign-in. */
-  agyDir?: string | null
+  /** What agentAccounts.add takes for an agent's: its folder, null for the PC's own sign-in. */
+  dir?: string | null
 }
 
 /** The kind of the account to add or import: a card for each, with its logo, a real radio inside. Exported for the tests. */
@@ -69,9 +115,10 @@ export function AccountKindPicker<K extends AccountKind>({
   )
 }
 
-/** `agents`: the Antigravity and OpenCode found on this PC, listed after the accounts as Settings > 계정 lists them. */
+/** `agents`: the registered agents found on this PC, listed after the accounts as Settings > 계정 lists them. */
 export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents: AgentAccounts }): React.JSX.Element {
   const { t, tm } = useI18n()
+  const declared = useDeclaredAgentList()
   const { loginMap, emailMap, defaultIdByProvider } = useAccountStatus(accounts)
   const usage = useAccountUsage()
   // Which row has its usage detail open. One at a time, so the answer belongs to the list
@@ -111,12 +158,12 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
   const runDetect = async (isAuto: boolean): Promise<void> => {
     if (!isAuto) setDetecting(true)
     try {
-      // By itself it never offers an Antigravity account the person took out; asked, it shows one, not picked
-      const [candidates, agy] = await Promise.all([window.api.accounts.detect(), window.api.agentAccounts.candidates(!isAuto).catch(() => [])])
-      if (isAuto && candidates.length + agy.length === 0) return // the automatic trigger only opens when there are candidates
+      // By itself it never offers an agent's account the person took out; asked, it shows one, not picked
+      const [candidates, own] = await Promise.all([window.api.accounts.detect(), window.api.agentAccounts.candidates(!isAuto).catch(() => [])])
+      if (isAuto && candidates.length + own.length === 0) return // the automatic trigger only opens when there are candidates
       setDetectItems([
         ...candidates.map((c) => ({ path: c.configDir, loggedIn: c.loggedIn, label: c.suggestedLabel, selected: true, kind: c.provider })),
-        ...agy.map((c) => ({ path: c.path, loggedIn: c.loggedIn, label: c.label, selected: !c.removed, kind: 'antigravity' as const, agyDir: c.dir }))
+        ...own.map((c) => ({ path: c.path, loggedIn: c.loggedIn, label: c.label, selected: !c.removed, kind: c.preset ?? c.plugin, dir: c.dir }))
       ])
     } catch (err) {
       console.warn('Account auto-detection failed', err)
@@ -145,20 +192,22 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
     let refused: Message | null = null
     for (const item of detectItems.filter((it) => it.selected)) {
       try {
-        if (item.kind === 'antigravity') {
-          const r = await window.api.agentAccounts.add({ label: item.label.trim(), dir: item.agyDir })
+        if (isAccountPreset(item.kind) || isDeclaredKind(item.kind)) {
+          const r = isAccountPreset(item.kind)
+            ? await window.api.agentAccounts.add({ preset: item.kind, label: item.label.trim(), dir: item.dir })
+            : await window.api.agentAccounts.add({ plugin: item.kind, label: item.label.trim(), dir: item.dir })
           if (!r.ok) {
             failCount++
             refused = r.message
           }
         } else {
-          await window.api.accounts.import({ label: item.label.trim(), configDir: item.path, provider: item.kind })
+          await window.api.accounts.import({ label: item.label.trim(), configDir: item.path, provider: item.kind as Provider })
         }
       } catch {
         failCount++
       }
     }
-    if (detectItems.some((it) => it.selected && it.kind === 'antigravity')) await agents.reload()
+    if (detectItems.some((it) => it.selected && (isAccountPreset(it.kind) || isDeclaredKind(it.kind)))) await agents.reload()
     importing.current = false
     setImportBusy(false)
     setDetectItems(null)
@@ -178,8 +227,19 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
     if (adding) return
     setAdding(true)
     try {
-      if (addProvider === 'antigravity') {
-        const r = await window.api.agentAccounts.add({ label, copySettings: addCopySettings })
+      // A plugin's agent: its own folder under the plugin's root, signed in as its plugin says; nothing to copy settings from
+      if (isDeclaredKind(addProvider)) {
+        const r = await window.api.agentAccounts.add({ plugin: addProvider, label })
+        if (!r.ok) {
+          toast.error(tm(r.message) ?? '')
+          return
+        }
+        await agents.reload()
+        setAddOpen(false)
+        return
+      }
+      if (isAccountPreset(addProvider)) {
+        const r = await window.api.agentAccounts.add({ preset: addProvider, label, copySettings: addCopySettings })
         if (!r.ok) {
           toast.error(tm(r.message) ?? '')
           return
@@ -189,7 +249,7 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
         setAddOpen(false)
         return
       }
-      const account = await window.api.accounts.create({ label, provider: addProvider })
+      const account = await window.api.accounts.create({ label, provider: addProvider as Provider })
       // Both providers import settings now. A brand-new account is never the default (it has no
       // credentials yet), so this always copies from an existing account rather than onto itself. If that
       // provider has nothing logged in there is no source, and syncSettings reports that.
@@ -233,8 +293,8 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
   }
   /** The import form's submit in flight (audit UI-10). */
   const [importFormBusy, setImportFormBusy] = useState(false)
-  /** Antigravity picked, and the search found no agy: said in the dialog, and nothing can be added. */
-  const agyMissing = addProvider === 'antigravity' && agents.det !== null && !agents.det.presets.antigravity.found
+  /** An agent picked whose program the search did not find: said in the dialog, and nothing can be added. */
+  const agentMissing = isAccountPreset(addProvider) && agents.det !== null && !agents.det.presets[addProvider].found
 
   return (
     <section className="account-panel">
@@ -305,7 +365,8 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
       </ul>
       {addOpen && (
         <div className="modal-backdrop" {...backdropProps(() => setAddOpen(false))}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
+          {/* Wider than the other dialogs, its kind cards five a row (styles.css .modal.account-add) */}
+          <div className="modal account-add" onClick={(e) => e.stopPropagation()}>
             <h2>{t('account.add.title')}</h2>
             <form
               onSubmit={(e) => {
@@ -313,33 +374,41 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
                 void submitAdd()
               }}
             >
-              <AccountKindPicker name="add-provider" kinds={ACCOUNT_KINDS} value={addProvider} onChange={setAddProvider} />
+              <AccountKindPicker name="add-provider" kinds={accountKindsOf(declared)} value={addProvider} onChange={setAddProvider} />
               <div className="field">
                 <label>{t('account.field.label')}</label>
                 <input
                   autoFocus
                   type="text"
                   value={addLabel}
-                  maxLength={addProvider === 'antigravity' ? MAX_REVIEWER_NAME : undefined}
+                  maxLength={isAccountPreset(addProvider) || isDeclaredKind(addProvider) ? MAX_REVIEWER_NAME : undefined}
                   placeholder={t('account.add.labelPlaceholder')}
                   onChange={(e) => setAddLabel(e.target.value)}
                 />
               </div>
-              {/* Shown for every kind: each imports from its own default account */}
-              <label className="toggle-row">
-                <input
-                  type="checkbox"
-                  checked={addCopySettings}
-                  onChange={(e) => setAddCopySettings(e.target.checked)}
-                />
-                <span>{t('account.add.copySettingsLabel')}</span>
-              </label>
-              {agyMissing ? <p className="warn-text">{t('account.agy.notInstalled')}</p> : <p className="modal-hint">{t(LOGIN_HINT[addProvider])}</p>}
+              {/* Shown for every built-in kind: each imports from its own default account. A plugin's agent has no settings
+                  Astera knows to copy */}
+              {!isDeclaredKind(addProvider) && (
+                <label className="toggle-row">
+                  <input
+                    type="checkbox"
+                    checked={addCopySettings}
+                    onChange={(e) => setAddCopySettings(e.target.checked)}
+                  />
+                  <span>{t('account.add.copySettingsLabel')}</span>
+                </label>
+              )}
+              {agentMissing ? <p className="warn-text">{t('account.agent.notInstalled', { agent: kindName(addProvider) })}</p> : <p className="modal-hint">{tm(loginHintOf(addProvider))}</p>}
+              {addProvider === 'deepseek-harness' && !agentMissing && agents.det?.presets['deepseek-harness'].terminal !== undefined && (
+                <TerminalProgramNote path={agents.det.presets['deepseek-harness'].terminal} />
+              )}
+              {/* What Hermes asks before, which is not what the other agents ask before (spec 2026-12-19) */}
+              {addProvider === 'hermes' && !agentMissing && <p className="modal-hint">{t('account.add.asksHermes')}</p>}
               <div className="row right">
                 <button type="button" onClick={() => setAddOpen(false)}>
                   {t('common.cancel')}
                 </button>
-                <button className="primary" type="submit" disabled={adding || agyMissing || !addLabel.trim()}>
+                <button className="primary" type="submit" disabled={adding || agentMissing || !addLabel.trim()}>
                   {adding ? t('account.add.adding') : t('account.add.button')}
                 </button>
               </div>
@@ -399,7 +468,7 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
                       <input
                         type="text"
                         value={item.label}
-                        maxLength={item.kind === 'antigravity' ? MAX_REVIEWER_NAME : undefined}
+                        maxLength={isAccountPreset(item.kind) || isDeclaredKind(item.kind) ? MAX_REVIEWER_NAME : undefined}
                         onChange={(e) => setDetectLabel(idx, e.target.value)}
                       />
                       <span className="detect-path">{item.path}</span>

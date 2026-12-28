@@ -10,6 +10,7 @@ import path from 'node:path'
 import chokidar from 'chokidar'
 import { codeForStatus, type CliError } from '../core/orchestration/cliOutput'
 import { PLUGIN_SERVED_CAPABILITIES, parseManifest, trustWords } from '../core/plugins/manifest'
+import { agentApprovalLines, type AgentDeclaration } from '../core/plugins/agentDeclarations'
 import { isSamePath } from '../core/files/tree'
 import { checkPluginFolder, type FolderCheck, type FolderProblem } from '../host/plugins/folderCheck'
 import { readPackage } from '../host/plugins/packageFile'
@@ -21,6 +22,8 @@ export interface PluginAsks {
   permissions: string[]
   capabilities: string[]
   trust: string
+  /** What its declared agents run, a line each (agentApprovalLines); absent when it declares none. */
+  agents?: string[]
 }
 
 export type DevEvent =
@@ -134,9 +137,14 @@ export function watchPluginFolder(d: {
     if (checked.problems.length > 0) return d.emit({ event: 'problems', problems: checked.problems })
     const asks = await d.asks(d.folder)
     if (asks === null) return d.emit({ event: 'failed', message: `${path.join(d.folder, 'package.json')} could not be read` })
-    if (!sameSet(asks.permissions, approved.permissions) || !sameSet(asks.capabilities, approved.capabilities) || asks.trust !== approved.trust) {
-      const wanted = { permissions: asks.permissions, capabilities: asks.capabilities, trust: asks.trust }
-      const names = (a: PluginAsks): string[] => [...a.permissions, ...a.capabilities.map((c) => `the ${c} capability`)]
+    if (
+      !sameSet(asks.permissions, approved.permissions) ||
+      !sameSet(asks.capabilities, approved.capabilities) ||
+      asks.trust !== approved.trust ||
+      !sameSet(asks.agents ?? [], approved.agents ?? [])
+    ) {
+      const wanted: PluginAsks = { permissions: asks.permissions, capabilities: asks.capabilities, trust: asks.trust, ...(asks.agents !== undefined ? { agents: asks.agents } : {}) }
+      const names = (a: PluginAsks): string[] => [...a.permissions, ...a.capabilities.map((c) => `the ${c} capability`), ...(a.agents ?? []).map((l) => `agent ${l}`)]
       const before = names(approved)
       const after = names(wanted)
       d.emit({
@@ -149,7 +157,7 @@ export function watchPluginFolder(d: {
       if (!d.ask) return d.emit({ event: 'notAsked' })
       // The question is about the folder as it is now; a change while it is open waits for the answer (this round holds
       // `running`), and a yes is installed by a fresh round that reads the folder again
-      const q = d.ask(wanted, { permissions: approved.permissions, capabilities: approved.capabilities, trust: approved.trust })
+      const q = d.ask(wanted, { permissions: approved.permissions, capabilities: approved.capabilities, trust: approved.trust, ...(approved.agents !== undefined ? { agents: approved.agents } : {}) })
       question = q
       const answer = await q.answer.finally(() => {
         question = null
@@ -220,7 +228,10 @@ async function asksOf(folder: string): Promise<PluginAsks | null> {
   const read = await readPackage(folder)
   if (!read.ok) return null
   const parsed = parseManifest(read.pkg)
-  return parsed.ok ? { permissions: [...parsed.manifest.permissions], capabilities: [...parsed.manifest.capabilities], trust: parsed.manifest.trust } : null
+  if (!parsed.ok) return null
+  const m = parsed.manifest
+  const agents = agentApprovalLines(m.contributes.agents)
+  return { permissions: [...m.permissions], capabilities: [...m.capabilities], trust: m.trust, ...(agents.length > 0 ? { agents } : {}) }
 }
 
 /** A Host answer as one sentence. */
@@ -324,7 +335,15 @@ export async function runPluginDev(d: {
   const body = (first.body ?? {}) as Record<string, unknown>
   const installedId = String(body.id ?? id ?? '')
   const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
-  let approved = { grant: strings(body.permissions), permissions: strings(body.requested), capabilities: strings(body.capabilities), trust: String(body.trust ?? '') }
+  // What its agents run, as the Host installed them: what dev holds as approved (provider plugin SDK design §6)
+  const installedAgents = agentApprovalLines((body.contributes as { agents?: AgentDeclaration[] } | undefined)?.agents)
+  let approved: PluginAsks & { grant: string[] } = {
+    grant: strings(body.permissions),
+    permissions: strings(body.requested),
+    capabilities: strings(body.capabilities),
+    trust: String(body.trust ?? ''),
+    ...(installedAgents.length > 0 ? { agents: installedAgents } : {})
+  }
   const now = d.now ?? (() => new Date())
   d.emit({ event: 'installed', version: String(body.version ?? ''), at: now().toISOString() })
   // Only a Host that marks dev installs (it answered dev) knows to hold one
@@ -348,7 +367,7 @@ export async function runPluginDev(d: {
           return { ok: false, message: `${installedId} was installed from ${sourceWords(thereBody.source)} while dev ran, and dev leaves that install alone` }
         // What was approved goes with the install: the Host refuses a copy of another trust, and a folder asking for anything
         // else is refused before it is sent (final review I5)
-        const held = { trust: approved.trust, permissions: approved.permissions, capabilities: approved.capabilities }
+        const held = { trust: approved.trust, permissions: approved.permissions, capabilities: approved.capabilities, agents: approved.agents ?? [] }
         const r = await installPlugin({ args: { path: folder, grant: grant.join(',') }, cwd: d.cwd, request: undefined, call: d.call, approved: held, dev: true })
         if ('approve' in r) return { ok: false, message: approvalMessage(r.approve) }
         if ('status' in r && r.status === 200) return { ok: true, body: (r.body ?? {}) as Record<string, unknown> }

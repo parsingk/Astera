@@ -30,6 +30,7 @@ import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
 import type { ModelBinding, ModelProfile, ModelProfileStore, ModelProfilesPort } from '../../modelProfiles/types'
 import { DIFFERENT_MODEL_ADVICE, DIFFERENT_MODEL_REFUSAL } from '../reviewer'
 import { launchRefusalNextSteps } from '../../agents/trustView'
+import { declaredAgentsOf, setDeclaredAgents } from '../../agents/declared'
 
 const NOW = '2026-09-24T00:00:00.000Z'
 const AGENT = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../acp/__fixtures__/fakeAgent.mjs')
@@ -110,6 +111,8 @@ interface RigOpts {
   env?: ExternalReviewDeps['env']
   /** More arguments for the fake agent */
   agentArgs?: string[]
+  /** The variables the agent's start needs (resolveAgentCommand) */
+  startEnv?: Record<string, string>
   /** Replaces `trees`: the folder's tracked state as the driver reads it */
   treeState?: ExternalReviewDeps['treeState']
   /** The drivers' own file writes (externalReviewIo) instead of the rig's capture */
@@ -141,6 +144,7 @@ interface RigOpts {
 }
 
 function rig(o: RigOpts = {}) {
+  const resolvedWith: unknown[] = []
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'astera-extreview-'))
   dirs.push(dir)
   const implCwd = path.join(dir, 'tree')
@@ -197,6 +201,7 @@ function rig(o: RigOpts = {}) {
   const logs: string[] = []
   const acpLines: { path: string; line: string }[] = []
   const pruned: string[] = []
+  const keptOpen: string[][] = []
   const kills: number[] = []
   const repairs: string[] = []
   const handled: { cmd: string; args: Record<string, unknown> }[] = []
@@ -274,7 +279,10 @@ function rig(o: RigOpts = {}) {
     clientVersion: '0.0.0-test',
     writeFile: async (p, text) => void fs.writeFileSync(p, text),
     appendLog: (p, line) => void acpLines.push({ path: p, line }),
-    pruneReviewLogs: (d) => void pruned.push(d),
+    pruneReviewLogs: (d, keep) => {
+      pruned.push(d)
+      keptOpen.push([...(keep ?? [])])
+    },
     ...(o.realIo ? externalReviewIo((m) => logs.push(m)) : {}),
     treeState: o.treeState ?? (async () => trees[Math.min(treeCalls++, trees.length - 1)]),
     timeoutMs: o.timeoutMs ?? 20_000,
@@ -282,11 +290,13 @@ function rig(o: RigOpts = {}) {
     launch: o.launch ?? { check: async () => ({ ok: true as const, env: {}, secretNames: [] }) },
     ...(o.versionCheck ? { versionCheck: o.versionCheck } : {}),
     ...(o.modelProfiles ? { modelProfiles: o.modelProfiles } : {}),
-    resolve: async (r, platform) => {
+    resolve: async (r, platform, opts) => {
+      resolvedWith.push(opts)
       if (r.command !== REVIEWER.command && r.command !== o.fakeCommand) return resolveAgentCommand(r, platform, { ensure: async () => {} })
       return {
         ok: true,
         file: process.execPath,
+        ...(o.startEnv ? { env: o.startEnv } : {}),
         args: [AGENT, o.mode ?? 'approve', '--message', o.message ?? APPROVED, ...(o.retryMessage ? ['--retry-message', o.retryMessage] : []), '--record', record, ...(o.agentArgs ?? [])]
       }
     }
@@ -326,10 +336,12 @@ function rig(o: RigOpts = {}) {
     startWorker,
     handled,
     spawned,
+    resolvedWith,
     kills,
     repairs,
     acpLines,
     pruned,
+    keptOpen,
     /** Where this review's transcript is kept (final fix wave C1) */
     /** The review Dispatch may be gone (a failure removes it): its id is read from the states committed on the way */
     logFile: (): string => path.join(dir, 'review-logs', `${taskId}-${history.flatMap((s) => s.dispatches).find((x) => x.review)!.id}.log`),
@@ -387,6 +399,8 @@ describe('createReviewStarter with an external reviewer', () => {
     }
     // the old transcripts are pruned when a review starts
     expect(h.pruned).toEqual([path.join(path.dirname(h.specsDir), 'review-logs')])
+    // but never the one this very review writes, whose Dispatch is open
+    expect(h.keptOpen[0]).toContain(`${h.taskId}-${d.id}.log`)
   })
 
   it('records the usage the reviewer reported on its Dispatch, with its agent id (Task 21c)', async () => {
@@ -497,6 +511,18 @@ describe('createReviewStarter with an external reviewer', () => {
     expect(prompts).toHaveLength(2)
     expect(prompts[1]).toBe(VERDICT_RETRY_PROMPT)
     expect(h.spawned).toHaveLength(1)
+  })
+
+  // Copilot, Grok Build and Qwen Code (measured 2026-12-17) end their turn at a refusal, and a reviewer's commands are all refused
+  it('a reviewer whose turn ends at a refused command is told to go on by reading, and gives its verdict', async () => {
+    const h = rig({ mode: 'stops-when-declined' })
+    await h.run()
+    expect(h.task().status).toBe('completed')
+    const prompts = h.prompts()
+    expect(prompts).toHaveLength(2)
+    expect(prompts[1]).toContain('npm test')
+    expect(prompts[1]).toContain('read-only')
+    expect(prompts[1]).not.toBe(VERDICT_RETRY_PROMPT)
   })
 
   it('two answers with no verdict make a Gate, and the process is gone', async () => {
@@ -621,6 +647,14 @@ describe('createReviewStarter with an external reviewer', () => {
     expect(h.state().dispatches.filter((d) => d.review)).toEqual([])
   })
 
+  it('an agent that approves by itself and cannot be set to ask reviews nothing', async () => {
+    const h = rig({ mode: 'auto-option', reviewer: { command: 'kimi', args: ['acp'], preset: 'kimi' }, fakeCommand: 'kimi' })
+    await h.run()
+    expect(h.task().status).toBe('blocked')
+    expect(h.prompts()).toEqual([])
+    await gone(h.pid())
+  })
+
   it('an agent that does not finish in time makes a Gate, and the process is gone', async () => {
     const h = rig({ mode: 'hang-prompt', timeoutMs: 600 })
     await h.run()
@@ -628,6 +662,24 @@ describe('createReviewStarter with an external reviewer', () => {
     expect(h.gateText()).toContain('the external reviewer Fake Agent did not finish in ')
     expect(h.gateText()).toContain(' minutes.')
     await gone(h.pid())
+  })
+
+  // Provider plugin SDK §8: Safe Mode ends the work of a plugin's agent at once, a review included, and says why
+  it('a declared reviewer whose plugin Safe Mode stops mid-turn makes a Gate saying so, and the process is gone', async () => {
+    const plugin = { id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p', permissions: ['agents.register'], contributes: { agents: [{ id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['reviewer'], acp: { args: ['acp'] } }] } }
+    setDeclaredAgents(declaredAgentsOf({ plugins: [plugin] }))
+    try {
+      const h = rig({ mode: 'hang-prompt', reviewer: { plugin: '@acme/mock-agents:mock' } })
+      const running = h.run()
+      await until(() => h.prompts().length > 0, 'the prompt to arrive')
+      setDeclaredAgents(declaredAgentsOf({ plugins: [plugin], safeMode: true }))
+      await running
+      expect(h.task().status).toBe('blocked')
+      expect(h.gateText()).toContain('the external reviewer Fake Agent was stopped: Astera is in Safe Mode, which runs no plugin')
+      await gone(h.pid())
+    } finally {
+      setDeclaredAgents({ agents: [], plugins: [], read: false })
+    }
   })
 
   it('an agent that exits mid-turn makes a Gate with its exit code and stderr tail', async () => {
@@ -827,6 +879,18 @@ describe('createReviewStarter with an external reviewer', () => {
     await h.run()
     expect(h.spawned[0].env?.MY_API_KEY).toBe('sk-test-12345678')
     expect(versionEnv?.MY_API_KEY).toBe('sk-test-12345678')
+  })
+
+  it('starts the reviewer only reading, whatever Astera\u2019s permission mode (DeepSeek Harness reads it at its start)', async () => {
+    const h = rig()
+    await h.run()
+    expect(h.resolvedWith).toEqual([{ permission: 'read-only' }])
+  })
+
+  it("gives the review the variables its start needs, over the registration's", async () => {
+    const h = rig({ startEnv: { START: 'needed' }, launch: { check: async () => ({ ok: true as const, env: { START: 'registered' }, secretNames: [] }) } })
+    await h.run()
+    expect(h.spawned[0].env?.START).toBe('needed')
   })
 
   it('work that ran in a sandbox makes a Gate before anything is spawned', async () => {

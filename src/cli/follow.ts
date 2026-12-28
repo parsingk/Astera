@@ -71,7 +71,8 @@ export type FollowEnd =
  *
  * **Each event is printed once**, keyed by `eventKey`, in the order the Host's timeline gives. When
  * there are new events the Host sends the whole timeline, so an event whose time is earlier than one
- * already printed is still printed when it appears. `seen` is how many this loop has printed.
+ * already printed is still printed when it appears. `seen` is the count the Host last answered: it can
+ * pass how many this loop has printed, by the lines a full log no longer keeps.
  *
  * **Ctrl+C ends this process only.** Nothing here writes, and the Host's poll ends at its window.
  */
@@ -94,15 +95,17 @@ export async function followRun(a: {
   const windowMs = a.windowMs ?? FOLLOW_WINDOW_MS
   const deadline = now() + a.timeoutMs
   const printed = new Set<string>()
+  let seen = 0
   for (;;) {
     const waitMs = Math.max(0, Math.min(windowMs, deadline - now()))
-    const r = await a.call({ id: a.id, seen: printed.size, waitMs }, waitMs + TIMEOUT_HEADROOM_MS)
+    const r = await a.call({ id: a.id, seen, waitMs }, waitMs + TIMEOUT_HEADROOM_MS)
     if ('unreachable' in r || 'stuck' in r) return r
     if (r.status < 200 || r.status >= 300) return { refused: r }
     const page = (r.body ?? {}) as {
       runId?: unknown
       jobId?: unknown
       progress?: unknown
+      count?: unknown
       events?: JobEvent[]
       ending?: Record<string, unknown> | null
     }
@@ -115,6 +118,7 @@ export async function followRun(a: {
       if (a.mode === 'json') a.write(okEnvelope('runs-follow', { event: publicEvent(e) }))
       else if (a.mode === 'human') a.write(followLine(e))
     }
+    seen = Math.max(printed.size, typeof page.count === 'number' ? page.count : 0)
     if (page.ending) return { ended: page.ending }
     if (now() >= deadline)
       return { ended: { state: 'timeout', runId: page.runId, jobId: page.jobId, progress: page.progress } }

@@ -10,13 +10,13 @@ import { loadUi } from './loadUi'
 
 const ui = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui')
 const read = (file: string): string => readFileSync(path.join(ui, file), 'utf8')
-const LIBS = ['lib/text.js', 'lib/profiles.js', 'lib/grid.js', 'lib/context.js', 'lib/listbox.js', 'lib/copy.js', 'lib/schemaFile.js']
-const scripts = (): string[] => ['panel.js', ...readdirSync(path.join(ui, 'lib')).map((f) => `lib/${f}`)]
+const LIBS = ['lib/text.js', 'lib/profiles.js', 'lib/grid.js', 'lib/context.js', 'lib/listbox.js', 'lib/copy.js', 'lib/schemaFile.js', 'lib/tabs.js', 'lib/structure.js']
+const scripts = (): string[] => ['panel.js', 'structure.js', ...readdirSync(path.join(ui, 'lib')).map((f) => `lib/${f}`)]
 
 describe('Database Explorer’s page', () => {
   it('loads the modules, then the panel, in order and deferred', () => {
     const tags = [...read('index.html').matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)]
-    expect(tags.map((t) => /\bsrc="([^"]+)"/.exec(t[1])?.[1])).toEqual([...LIBS, 'panel.js'])
+    expect(tags.map((t) => /\bsrc="([^"]+)"/.exec(t[1])?.[1])).toEqual([...LIBS, 'structure.js', 'panel.js'])
     for (const t of tags) {
       expect(t[1]).toMatch(/\bdefer\b/)
       expect(t[1]).not.toMatch(/\btype=/)
@@ -33,7 +33,7 @@ describe('Database Explorer’s page', () => {
 
   it('keeps to what a plugin page may do', () => {
     expect(read('index.html')).not.toMatch(/\son[a-z]+=/i)
-    for (const file of ['index.html', 'panel.css', ...scripts()]) expect(read(file).replace(/xmlns="http:\/\/www\.w3\.org\/2000\/svg"|'http:\/\/www\.w3\.org\/2000\/svg'/g, ''), file).not.toMatch(/https?:\/\//)
+    for (const file of ['index.html', 'panel.css', 'structure.css', ...scripts()]) expect(read(file).replace(/xmlns="http:\/\/www\.w3\.org\/2000\/svg"|'http:\/\/www\.w3\.org\/2000\/svg'/g, ''), file).not.toMatch(/https?:\/\//)
     for (const file of scripts()) expect(read(file), file).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function/)
   })
 
@@ -104,7 +104,7 @@ describe('Database Explorer’s page', () => {
   })
 
   it('its modules load together and each names itself', () => {
-    expect(Object.keys(loadUi(LIBS)).sort()).toEqual(['context', 'copy', 'grid', 'listbox', 'profiles', 'schemaFile', 'text'])
+    expect(Object.keys(loadUi(LIBS)).sort()).toEqual(['context', 'copy', 'grid', 'listbox', 'profiles', 'schemaFile', 'structure', 'tabs', 'text'])
   })
 
   // Schema export and import design: the title row's icons, the tree's menu, the dialog, the approval card and the end
@@ -284,11 +284,79 @@ describe('Database Explorer’s page in the app’s theme', () => {
 
   it('draws only from --astera variables', () => {
     // Take each variable out with its fallback; what is left names no colour of its own but white on a solid button
-    const css = read('panel.css').replace(/var\(--astera-[a-z-]+(?:,(?:[^()]|\([^()]*\))*)?\)/g, 'VAR')
+    const css = (read('panel.css') + read('structure.css')).replace(/var\(--astera-[a-z-]+(?:,(?:[^()]|\([^()]*\))*)?\)/g, 'VAR')
     expect(css).not.toMatch(/\b(?:Canvas|CanvasText|GrayText|ButtonFace|ButtonText|Field|FieldText|Highlight)\b/)
     expect(css).not.toMatch(/rgba?\(/)
     expect([...css.matchAll(/#[0-9a-fA-F]{3,8}\b/g)].map((m) => m[0]).filter((c) => c !== '#fff')).toEqual([])
     expect(css).not.toMatch(/var\(--(?!astera-)/)
+  })
+})
+
+// Structure editor design: a table's structure, a new table and a MySQL database's settings in tabs of their own
+describe('Database Explorer’s structure editor', () => {
+  it('draws the rows again when some come or go, and never brings up to date what is no longer in the draft', () => {
+    const js = read('structure.js')
+    expect(js).not.toMatch(/edited\(\)\s+draw\(\)/)
+    // The detail too: its fields may be of a setting the row no longer has
+    expect(js).not.toMatch(/edited\(\)\s+drawDetail\(\)/)
+    const body = js.slice(js.indexOf('function edited('), js.indexOf('function revert('))
+    expect(body).toMatch(/if \(rows\) draw\(\)\s+else \{\s+drawLow\(\)\s+sync\(\)/)
+    for (const name of ['revert', 'addRow', 'removal']) expect(js.slice(js.indexOf(`function ${name}(`)).split('\n    }\n')[0]).toContain('edited(true)')
+  })
+  it('keeps the box a click turned when that click also picks its row', () => {
+    // The box is turned before the click is heard and told of after it: writing the draft's value in between takes it back
+    const js = read('structure.js')
+    const pick = js.slice(js.indexOf('const pick = () => {'), js.indexOf("tr.addEventListener('focusin'"))
+    expect(pick).toContain('drawDetail()')
+    expect(pick).not.toMatch(/sync/)
+  })
+  it('opens from a table’s row, the box under the tree, an open database’s row and their menus', () => {
+    const js = read('panel.js')
+    expect(read('index.html')).toContain('id="schema-structure"')
+    for (const icon of ['sliders', 'undo', 'up']) expect(read('index.html'), icon).toContain(`<symbol id="i-${icon}"`)
+    for (const key of ['menuStructure', 'menuStructureView', 'menuDropTable', 'menuNewTable', 'menuSettings']) expect(js, key).toContain(`'${key}'`)
+    expect(js).toMatch(/kind: 'structure', profileId: current\.id, database: at\.database, table: at\.table/)
+    expect(js).toMatch(/kind: 'newtable', profileId: current\.id, database, id: profiles\.newId\(random\)/)
+    expect(js).toMatch(/kind: 'database', profileId: current\.id, database/)
+    // Each way to it is there only where Astera opens tabs (1.5.12)
+    expect(js).toMatch(/const canOpen = \(\) => typeof bridge\.panels\?\.open === 'function'/)
+  })
+
+  it('changes nothing on production or in the server’s own databases', () => {
+    const js = read('panel.js')
+    expect(js).toMatch(/const changeable = \(database\) => !current\.production && !structure\.isSystem\(current\.kind, database\)/)
+    expect(read('structure.js')).toMatch(/if \(profile\.production && draft\.readOnly === null\) draft\.readOnly = 'production'/)
+  })
+
+  it('sends changes, never SQL, and runs only a plan that was on its card, whose focus is on Cancel', () => {
+    const js = read('structure.js')
+    expect([...js.matchAll(/type: '([a-z.]+)'/g)].map((m) => m[1]).filter((x) => x !== 'button' && x !== 'checkbox').sort()).toEqual(['cancel', 'schema', 'schema', 'structure.act', 'structure.choices', 'structure.piece', 'structure.plan', 'structure.read', 'structure.status'])
+    expect(js.match(/type: 'structure\.act', view: o\.viewId, planId: p\.id/g)).toHaveLength(1)
+    expect(js).toContain('p.focus = () => no.focus()')
+    expect(js).not.toMatch(/ALTER TABLE|CREATE TABLE|DROP TABLE/)
+  })
+
+  it('hears how far a change got, and the sidebar reads the database again after one', () => {
+    const js = read('panel.js')
+    expect(js).toContain("m.type === 'structure.progress'")
+    expect(js).toMatch(/bus\.postMessage\(\{ type: 'schema', profileId, database \}\)/)
+    expect(js).toMatch(/data\.database !== undefined\) void refreshTables\(data\.database\)/)
+  })
+
+  it('has a word for every reason a structure is only looked at, every warning and every refusal', async () => {
+    const { text } = loadUi(['lib/text.js'])
+    const keys = Object.keys(text.STRINGS.en)
+    const lib = ['structure', 'structureChanges', 'structureMysql', 'structurePostgres'].map((f) => readFileSync(path.join(ui, '..', 'lib', `${f}.mjs`), 'utf8')).join('\n')
+    const refusals = new Set([...lib.matchAll(/new Refused\('([a-z-]+)'|refuse\('([a-z-]+)'/g)].map((m) => m[1] ?? m[2]))
+    expect(refusals.size).toBeGreaterThan(15)
+    for (const p of refusals) expect(keys, p).toContain(`problem.${p}`)
+    const warnings = new Set([...lib.matchAll(/code: '([a-z-]+)'/g)].map((m) => m[1]))
+    expect(warnings.size).toBeGreaterThan(10)
+    for (const w of warnings) expect(keys, w).toContain(`st.w.${w}`)
+    for (const r of ['production', 'system', 'partitioned', 'partition', 'inherited']) expect(keys, r).toContain(`st.ro.${r}`)
+    // What the page itself says
+    const js = read('structure.js')
+    for (const m of js.matchAll(/(?<![\w.])(?:t|button)\('([\w.-]+)'/g)) expect(keys, m[1]).toContain(`st.${m[1]}`)
   })
 })
 
@@ -354,7 +422,7 @@ describe('Database Explorer’s page for agents', () => {
 
   it('asks for the password above Save and saves it with the profile, with no button of its own', () => {
     const page = read('index.html')
-    const form = page.slice(page.indexOf('<div id="form"'), page.indexOf('<div id="activity"'))
+    const form = page.slice(page.indexOf('<div id="form"'), page.indexOf('<div id="schema"'))
     expect(form.indexOf('id="password"')).toBeGreaterThan(-1)
     expect(form.indexOf('id="password"')).toBeLessThan(form.indexOf('id="f-save"'))
     expect(page).not.toContain('save-password')
@@ -443,12 +511,12 @@ describe('Database Explorer’s page for agents', () => {
     expect(js).toContain('copy.rowsStatement(current.kind, at.database, at.table)')
     // Every table and view row carries what to read; the row's button reads it on double-click
     expect(js).toContain('rows: { database, table: name }')
-    expect(js).toContain("if (ctx?.rows) b.addEventListener('dblclick', () => showRows(ctx.rows, true))")
+    expect(js).toMatch(/if \(ctx\?\.rows\) \{\s*b\.addEventListener\('dblclick', \(\) => showRows\(ctx\.rows, true\)\)/)
     // The menu: the rows, the SELECT, then Export as before
     const menu = js.slice(js.indexOf('function openTreeMenu('), js.indexOf('function closeTreeMenu('))
     expect(menu.indexOf("t('menuRows')")).toBeGreaterThan(-1)
-    expect(menu.indexOf("t('menuRows')")).toBeLessThan(menu.indexOf("t('menuSelect')"))
-    expect(menu.indexOf("t('menuSelect')")).toBeLessThan(menu.indexOf("t('menuExport')"))
+    expect(menu.indexOf("t('menuRows')")).toBeLessThan(menu.indexOf("'menuSelect')"))
+    expect(menu.indexOf("'menuSelect')")).toBeLessThan(menu.indexOf("t('menuExport')"))
     expect(menu).toContain('showRows(ctx.rows, true)')
     expect(menu).toContain('showRows(ctx.rows, false)')
     // As a read: write mode's approval and its open-transaction refusal are both skipped, the mode unchanged
@@ -461,6 +529,49 @@ describe('Database Explorer’s page for agents', () => {
     expect(show).toContain('if (runNow) void run(undefined, true)')
     expect(show).not.toContain('setMode(')
   })
+  // Plugin results in tabs: what the sidebar's view opens, and what a tab does by itself
+  it('opens a table’s rows, a statement, an export, an import and an agent’s write in tabs from the sidebar’s view', () => {
+    const js = read('panel.js')
+    const show = js.slice(js.indexOf('function showRows('), js.indexOf('async function loadTable('))
+    expect(show).toMatch(/if \(place\.view === 'side'\) \{\s*if \(runNow\) void openTab\(\{ kind: 'table',[\s\S]*?else void openQuery\(copy\.rowsStatement\([\s\S]*?return\s*\}/)
+    expect(js.slice(js.indexOf('async function openExport('), js.indexOf('function closeExport('))).toMatch(/if \(place\.view === 'side'\) \{\s*void openTab\(\{ kind: 'export'/)
+    expect(js.slice(js.indexOf('async function openImport('), js.indexOf('async function planImport('))).toMatch(/if \(place\.view === 'side'\) \{\s*void openTab\(\{ kind: 'import'/)
+    // An agent's write is never run from the sidebar: its Commit and Roll back would have nowhere to be
+    expect(js).toMatch(/review \? openTab\(\{ kind: 'agent', profileId: r\.profileId, request: r\.id \}[^)]*\), r\.profileName\) : runRequest\(r\)/)
+    // A double-click and the row's own button do the same
+    expect(js).toMatch(/className: 'icon-btn row-open', title: t\('menuRows'\)[^\n]*onclick: \(\) => showRows\(ctx\.rows, true\)/)
+  })
+
+  it('reads a table’s first rows when its tab starts, and never runs a statement the person wrote', () => {
+    const js = read('panel.js')
+    const start = js.slice(js.indexOf('async function startTab('), js.indexOf('function openedAgain('))
+    expect(start).toContain("if (what.kind === 'table' && what.sql === undefined && what.long !== true) void run(undefined, true)")
+    expect(start.match(/\brun\(/g)).toHaveLength(1)
+    expect(js).toContain("$('sql-text').addEventListener('input', keepTab)")
+    expect(js).toContain('bridge.panels.onOpen(openedAgain)')
+    // Named again while it starts, it starts once; and one with a statement the person wrote does not start over
+    const again = js.slice(js.indexOf('function openedAgain('), js.indexOf('// ---- Statements'))
+    expect(again).toContain("if (!starting && next.what.kind === 'table' && result === null && statementJob === null && (!connected || place.what.sql === undefined)) void startTab()")
+    expect(again).toMatch(/bridge\.panels\.update\(\{ data: next\.what \}\)[^\n]*\s*if \(!starting\) void openExport\(next\.what\)/)
+    expect(start).toContain("else if (what.kind === 'export') void openExport(place.what)")
+  })
+
+  it('shows the sidebar what it must say, and hides each view’s other half', () => {
+    expect(read('panel.js')).toContain("$('side-slot').append($('alert'), $('agent-elsewhere'), $('agent-requests'), $('agent-more'), $('status'))")
+    expect(read('panel.css')).toMatch(/\.view-side \.main,\s*\.view-tab \.side,\s*\.view-tab #export-close \{\s*display: none;/)
+    expect(read('index.html')).toContain('<div id="layout" class="layout" hidden>')
+    // What agents did goes under what the person works with
+    const page = read('index.html')
+    expect(page.indexOf('id="activity"')).toBeGreaterThan(page.indexOf('id="schema"'))
+    expect(page.indexOf('id="activity"')).toBeLessThan(page.indexOf('</aside>'))
+  })
+
+  it('tells its other views when the connections change, and adds to the history kept now', () => {
+    const js = read('panel.js')
+    expect(js).toMatch(/await bridge\.storage\.set\(K\.profiles, list\)\s*bus\.postMessage\(\{ type: 'profiles' \}\)/)
+    expect(js).toMatch(/await readHistory\(\)\s*history = profiles\.historyAfterAdd\(history, sql\)/)
+  })
+
   it('unfolds the schema on Connect, and says a read beside an open transaction holds committed rows only', () => {
     const js = read('panel.js')
     const connect = connectOf(js)

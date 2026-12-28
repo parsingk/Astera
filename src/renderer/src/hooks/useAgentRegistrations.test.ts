@@ -118,6 +118,14 @@ describe('useAgentRegistrations register', () => {
     expect(draw().settings?.reviewers).toHaveLength(2)
   })
 
+  it('says what to do when the Host running is from before the agent', async () => {
+    mocks.confirmModal.mockResolvedValue(true)
+    api.saveAgentRegistrations.mockRejectedValueOnce(new Error("Error invoking remote method 'settings.saveAgentRegistrations': Error: AGENT_HOST_OLD: New one"))
+    const h = await ready({ reviewers: [A], reviewBy: null })
+    expect(await h.register(NEW)).toBe('cancelled')
+    expect(mocks.toastError.mock.calls).toEqual([['account.agent.hostOld {"agent":"New one"}']])
+  })
+
   it('the registration limit and a bad field are refused before any confirm', async () => {
     const full = Array.from({ length: MAX_EXTERNAL_REVIEWERS }, (_, i) => ({ ...A, id: `ext_${String(i).padStart(8, '0')}`, name: `N${i}`, command: `c${i}` }))
     let h = await ready({ reviewers: full, reviewBy: null })

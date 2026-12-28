@@ -1,6 +1,8 @@
 // What a failed session start says. The session folder codes come from core/sessions (the app's own
 // spawn) and from the Host (host/spawner.ts, host/sessionCreate.ts); everything else a start can fail
 // with is a worktree's, and worktreeErrors.ts already reads those.
+import { declaredSignInCommandOf, signsInInSession, terminalSignInOf } from '../../../core/agents/agentAccount'
+import { declaredAgentOf, declaredRefusal } from '../../../core/agents/declared'
 import type { Message } from '../../../core/i18n'
 import type { PluginsCallAnswer } from '../../../core/types'
 import { sandboxRefusalMessage, sandboxSetupAccountOf } from '../../../core/sandbox/unavailable'
@@ -25,6 +27,8 @@ const ENFORCE =
 // are a CLI's.
 const SANDBOX_ACP = /SANDBOX_UNAVAILABLE:\s*acp-agent\b/
 const SANDBOX_AGENT_TERMINAL = /SANDBOX_UNAVAILABLE:\s*agent-terminal\b/
+// The account's Claude Code or Codex is not on the computer the session would run on (core/sessions/requireCli.ts)
+const CLI_MISSING = /\bCLI_MISSING:/
 const CLI_NAMES = { claude: 'Claude Code', codex: 'Codex' } as const
 // A continue in another Claude or Codex account from History (release step 7, Task 5: main's continueSpawn) that started
 // nothing: nothing of the conversation could be read, the history no longer has the row, whether the row is Claude's or
@@ -84,6 +88,7 @@ export function spawnErrorMessage(raw: string): Message {
   // The sandbox's refusals (sandbox design §6, E5), read where a roll's tab line reads them too
   const sandbox = sandboxRefusalMessage(raw)
   if (sandbox) return sandbox
+  if (CLI_MISSING.test(raw)) return { key: 'session.new.blocked.cliMissing' }
   const background = IN_BACKGROUND.exec(raw)
   if (background)
     return { key: background[1] === 'busy' ? 'session.spawn.inBackgroundBusy' : 'session.spawn.inBackground' }
@@ -122,18 +127,50 @@ export function agentGateRefusalMessage(r: { status: number; body: unknown }, ag
   }
 }
 
+const REASON_MAX = 300
+/** An agent's words for a line of the app's: on one line, without the written-out line break a quoted answer may end in,
+ *  and cut. */
+const oneLine = (text: string): string => {
+  const line = text.replace(/(?:\\n)+("?)\s*$/, '$1').replace(/\s+/g, ' ').trim()
+  return line.length > REASON_MAX ? `${line.slice(0, REASON_MAX)}…` : line
+}
+
 /** What the Host's refusal of an ACP agent session's start says (S5 Task 11): `sessions-create --agent`, and a resume
  *  that starts the agent again (command.ts acpStartRefusal). Enforce, a sandboxed caller and a missing folder are their
  *  codes' words; a start that failed (424) is its code and the agent's name, a sign-in in words of its own. The body's
- *  `error` is the CLI's English sentence and is never shown. Null for any other answer: the caller words it. */
+ *  `error` is the CLI's English sentence and is not shown, except for UNKNOWN: an error the app has no code for, most
+ *  often the agent's own answer (errors.ts), whose words are all there is to say why. Null for any other answer: the caller words it. */
 export function acpStartRefusalMessage(r: { status: number; body: unknown }): Message | null {
   const b = (r.body ?? {}) as { code?: unknown; agent?: unknown; agentId?: unknown; error?: unknown }
   const code = typeof b.code === 'string' ? b.code : null
   if (code === null) return null
+  // A plugin's agent its plugin cannot run now, a chat's start or a terminal's (provider plugin SDK §7): why, in the words of
+  // its row in Settings › 에이전트 목록, or that it cannot start now where this window sees no reason (an account its plugin
+  // no longer gives accounts)
+  if (code === 'PLUGIN_AGENT_UNAVAILABLE') {
+    const why = typeof b.agentId === 'string' ? declaredRefusal(b.agentId) : null
+    return why ?? { key: 'session.spawn.pluginAgentUnavailable', params: { agent: typeof b.agent === 'string' ? b.agent : '' } }
+  }
   if (r.status === 424) {
     const agent = typeof b.agent === 'string' ? b.agent : ''
+    const reason = code === 'UNKNOWN' && typeof b.error === 'string' ? oneLine(b.error) : ''
+    if (reason !== '') return { key: 'session.spawn.agentFailedWhy', params: { agent, reason } }
+    // A Hermes profile that never asks, in a chat that asks (host/acpSessions.ts)
+    if (code === 'HERMES_ASKS_NEVER') return { key: 'session.spawn.hermesAsksNever', params: { agent } }
     if (code !== 'AUTH_REQUIRED') return { key: 'session.spawn.agentFailed', params: { agent, code } }
-    return { key: b.agentId === 'google-antigravity' ? 'session.spawn.signInSession' : 'session.spawn.signIn', params: { agent } }
+    // DeepSeek's account signs in with dsh web, Hermes's with hermes model, in the tab its row in Settings › 계정 opens
+    // (agentAccounts.signInTerminal)
+    const tab = terminalSignInOf(b.agentId)
+    if (tab !== null) return { key: tab === 'hermes' ? 'session.spawn.signInHermes' : 'session.spawn.signInDeepSeek', params: { agent } }
+    // A plugin's agent, by its name, signs in as its plugin declares: in its account's sign-in tab, in a session of the
+    // account's own, or with no accounts declared on the PC's own sign-in (provider plugin SDK D2)
+    const declared = typeof b.agentId === 'string' ? declaredAgentOf(b.agentId) : undefined
+    if (declared !== undefined) {
+      const command = declaredSignInCommandOf(declared.key)
+      if (command !== null) return { key: 'session.spawn.signInPlugin', params: { agent: declared.name, command } }
+      return { key: declared.account !== undefined ? 'session.spawn.signInSession' : 'session.spawn.signIn', params: { agent: declared.name } }
+    }
+    return { key: signsInInSession(b.agentId) ? 'session.spawn.signInSession' : 'session.spawn.signIn', params: { agent } }
   }
   // These three carry the code's own text (`ENFORCE_UNAVAILABLE: acp-agent`, `CWD_MISSING: <path> …`), not a sentence
   if ((code === 'ENFORCE_UNAVAILABLE' || code === 'SANDBOX_UNAVAILABLE' || code === 'CWD_MISSING') && typeof b.error === 'string')
@@ -174,6 +211,11 @@ export function agentTerminalCodeMessage(r: { status: number; body: unknown }, a
     // A conversation a running session continues already: 이어서 열기's start and a resume alike
     case 'CONVERSATION_OPEN':
       return { key: 'agentTerminal.conversationOpen' }
+    // DeepSeek's terminal program is not beside its dsh, or would not ask on Windows (agentTerminals/launch.ts)
+    case 'DSH_TUI_MISSING':
+      return { key: 'agentTerminal.dshTuiMissing' }
+    case 'DSH_TUI_ASKS_NEVER':
+      return { key: 'agentTerminal.dshTuiAsksNever' }
     default:
       return null
   }

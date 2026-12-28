@@ -3,10 +3,13 @@
  *  usable is for the caller to find out (main's list decides what the explorer may read). */
 import { foldPathCase } from '../../../core/files/paths'
 import { folderLinkAction } from './folderLink'
+import { parseRemoteRoot, type RemoteRoot } from './workspaceRoot'
 
 const KEY = 'cm.explorerPin'
 
-export function read(): string | null {
+/** The stored pin as it was written: a local folder's path as given, or a server project's root as JSON (remote
+ *  workspace screens design §2.2). A local path never starts with `{`, so an old stored pin still reads as local. */
+function stored(): string | null {
   try {
     const raw = localStorage.getItem(KEY)
     return raw && raw.trim() !== '' ? raw : null
@@ -15,9 +18,21 @@ export function read(): string | null {
   }
 }
 
-export function write(path: string): void {
+/** The pinned local folder; null when nothing is pinned or the pin is a server project. */
+export function read(): string | null {
+  const raw = stored()
+  return raw === null || raw.startsWith('{') ? null : raw
+}
+
+/** The pinned server project; null when nothing is pinned or the pin is a local folder. */
+export function readRemote(): RemoteRoot | null {
+  const raw = stored()
+  return raw !== null && raw.startsWith('{') ? parseRemoteRoot(raw) : null
+}
+
+export function write(pin: string | RemoteRoot): void {
   try {
-    localStorage.setItem(KEY, path)
+    localStorage.setItem(KEY, typeof pin === 'string' ? pin : JSON.stringify(pin))
   } catch {
     // The state in memory still holds the pin for this run; only a restart forgets it.
   }

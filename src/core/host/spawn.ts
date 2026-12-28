@@ -39,6 +39,12 @@ export interface HostCliPaths {
   skills: string
 }
 
+/** How the Host was launched (remote update design §5.1, §5.5), given only by `hostSpawnPlan`'s caller. The prefix keeps
+ *  both from what the Host spawns. */
+export const HOST_LAUNCH_ENV = { launchedAs: 'ASTERA_HOST_LAUNCHED_AS', served: 'ASTERA_HOST_SERVED' } as const
+/** What the Host package's shim says about how it was called; the Host gets it as `HOST_LAUNCH_ENV.launchedAs`. */
+export const LAUNCHED_AS = 'ASTERA_LAUNCHED_AS'
+
 const HOST_CLI_ENV = { exec: 'ASTERA_HOST_CLI_EXEC', entry: 'ASTERA_HOST_CLI_ENTRY', skills: 'ASTERA_HOST_SKILLS' } as const
 
 /** Everything up to and including the first path segment that is an asar archive. */
@@ -96,12 +102,16 @@ export function hostSpawnPlan(a: {
   env?: NodeJS.ProcessEnv
   /** Absent from a caller that cannot name all three, and then the Host it starts does not spawn. */
   cli?: HostCliPaths
+  /** The path the Host package's program was called by; absent for any other install. */
+  launchedAs?: string
+  /** `astera runtime serve` starts it, and starts another when it leaves. */
+  served?: true
 }): HostSpawnPlan {
   const env: NodeJS.ProcessEnv = {}
   // HOST_ONLY_ENV too: what the Host is started with is this caller's to say, never an ancestor's. A
   // parent that already carried ASTERA_HOST_CLI_* would otherwise hand them to a Host whose caller
   // could not name the paths itself, and that Host would spawn with them anyway (review M2).
-  for (const [k, v] of Object.entries(a.env ?? process.env)) if (!notInherited(k) && !HOST_ONLY_ENV.test(k)) env[k] = v
+  for (const [k, v] of Object.entries(a.env ?? process.env)) if (!notInherited(k) && !HOST_ONLY_ENV.test(k) && k !== LAUNCHED_AS) env[k] = v
   return {
     command: a.execPath,
     args: [a.entryPath],
@@ -126,6 +136,8 @@ export function hostSpawnPlan(a: {
         ASTERA_HOST_PROFILE_DIR: a.profileDir,
         ASTERA_HOST_LOG: a.logPath,
         ASTERA_HOST_VERSION: a.version,
+        ...(a.launchedAs !== undefined ? { [HOST_LAUNCH_ENV.launchedAs]: a.launchedAs } : {}),
+        ...(a.served ? { [HOST_LAUNCH_ENV.served]: '1' } : {}),
         ...(a.cli
           ? {
               [HOST_CLI_ENV.exec]: a.cli.exec,

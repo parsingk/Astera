@@ -26,8 +26,8 @@ afterEach(async () => {
 })
 
 const nobody = async (): Promise<boolean> => false
-const edit = (cmd: string, args: Record<string, unknown>, o: { sent?: boolean; sessionId?: string; hostThere?: () => Promise<boolean>; lockWaitMs?: number } = {}) =>
-  pluginEditWithoutHost({ cmd, args, profileDir: profile, sessionId: o.sessionId ?? '', sent: o.sent ?? false, hostThere: o.hostThere ?? nobody, ...(o.lockWaitMs !== undefined ? { lockWaitMs: o.lockWaitMs } : {}) })
+const edit = (cmd: string, args: Record<string, unknown>, o: { sent?: boolean; agentShell?: boolean; hostThere?: () => Promise<boolean>; lockWaitMs?: number } = {}) =>
+  pluginEditWithoutHost({ cmd, args, profileDir: profile, agentShell: o.agentShell ?? false, sent: o.sent ?? false, hostThere: o.hostThere ?? nobody, ...(o.lockWaitMs !== undefined ? { lockWaitMs: o.lockWaitMs } : {}) })
 const lockLeft = async (): Promise<boolean> => (await fs.readdir(root)).some((n) => n.startsWith('.lock'))
 
 describe('pluginEditWithoutHost', () => {
@@ -41,10 +41,10 @@ describe('pluginEditWithoutHost', () => {
     expect(existsSync(path.join(root, 'safe-mode'))).toBe(false)
   })
 
-  it('refuses an agent session', async () => {
+  it('refuses an agent session and an agent shell', async () => {
     for (const cmd of ['plugins-disable', 'plugins-remove', 'plugins-safe-mode'])
-      expect(await edit(cmd, { id: 'a', on: true }, { sessionId: 'ses_agent' })).toEqual({
-        error: { code: 'PERMISSION_DENIED', message: expect.stringContaining('not an agent session (ASTERA_SESSION is set)') }
+      expect(await edit(cmd, { id: 'a', on: true }, { agentShell: true })).toEqual({
+        error: { code: 'PERMISSION_DENIED', message: expect.stringContaining('not an agent session (an Astera agent session or agent shell)') }
       })
     expect((await readRegistry(root))[0].enabled).toBe(true)
   })

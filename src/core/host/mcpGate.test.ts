@@ -66,6 +66,11 @@ describe('mcpRefusal', () => {
   it('tasks-check-output and tasks-output are reads: get_check_output and get_task_output', () => {
     for (const cmd of ['tasks-check-output', 'tasks-output']) expect(mcpRefusal(cmd, 'read', false, false)).toBeNull()
   })
+  // Headless runtime design §7: deleting a Run is a person's, never an MCP client's
+  it('runs-delete is not an MCP command', () => {
+    expect([...MCP_READ_COMMANDS, ...MCP_CONTROL_COMMANDS]).not.toContain('runs-delete')
+    for (const access of ['read', 'control'] as const) expect(mcpRefusal('runs-delete', access, true, true)?.status).toBe(403)
+  })
   it('understanding-list and understanding-get are reads, with no second setting: list_work_records and get_work_record', () => {
     for (const cmd of ['understanding-list', 'understanding-get']) {
       expect(MCP_READ_COMMANDS).toContain(cmd)
@@ -88,6 +93,12 @@ describe('mcpRefusal', () => {
     expect(MCP_READ_COMMANDS).toContain('runs-follow')
     for (const access of ['read', 'control'] as const) expect(mcpRefusal('runs-follow', access, false, false)).toBeNull()
     expect(mcpRefusal('runs-follow', 'off', true, true)?.status).toBe(403)
+  })
+  // Remote files design, Permissions: a local MCP client gets no file command, at any setting
+  it('opens none of the files commands to MCP at any access level', () => {
+    for (const cmd of ['files-list', 'files-read', 'files-write', 'files-search', 'files-find', 'files-changes', 'files-diff', 'files-image'])
+      for (const access of ['off', 'read', 'control'] as const)
+        for (const sessions of [false, true]) expect(mcpRefusal(cmd, access, sessions, true)?.status, `${cmd} ${access}`).toBe(403)
   })
   it('refuses everything else whatever the setting', () => {
     for (const sessions of [false, true])

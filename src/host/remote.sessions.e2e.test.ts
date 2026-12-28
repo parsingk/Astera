@@ -72,8 +72,10 @@ function hostChat() {
       subscribe: () => () => {},
       kill: (id: string) => void killed.push(id),
       answerCard: async (id: string, request: string, answer: unknown) => {
-        answered.push([id, request, answer])
+        if (!open) throw new Error(`no open request: ${request}`)
         open = false
+        await new Promise((r) => setTimeout(r, 20))
+        answered.push([id, request, answer])
       },
       has: (id: string) => id === 'chat-1',
       isWriter: (id: string) => id === 'chat-1'
@@ -81,7 +83,7 @@ function hostChat() {
   }
 }
 
-async function runtime(o: { chats?: ReturnType<typeof hostChat>['chats'] } = {}) {
+async function runtime(o: { chats?: ReturnType<typeof hostChat>['chats']; log?: (m: string) => void } = {}) {
   const made = new Map<string, { sent: string[]; sizes: Array<[number, number]>; killed: boolean; emit(d: string): void }>()
   let next = ''
   const ptys = new PtyRegistry({
@@ -123,7 +125,8 @@ async function runtime(o: { chats?: ReturnType<typeof hostChat>['chats'] } = {})
     askApp: async () => null,
     statusLinePayload: async (sid) => (sid === 'claude-1' ? { transcript_path: transcript, model: { display_name: 'Opus' } } : null),
     accounts: async () => accounts,
-    chats: (o.chats ?? null) as never
+    chats: (o.chats ?? null) as never,
+    ...(o.log ? { log: o.log } : {})
   })
   const orch = createHostOrch({
     profileDir: dir,
@@ -176,11 +179,12 @@ async function runtime(o: { chats?: ReturnType<typeof hostChat>['chats'] } = {})
 async function controller(
   rt: Awaited<ReturnType<typeof runtime>>,
   permission: 'read-only' | 'full-control' = 'full-control',
-  client: ClientInfo = { surface: 'desktop' }
+  client: ClientInfo = { surface: 'desktop' },
+  name = 'laptop'
 ): Promise<RemoteLink> {
   const pairing = rt.controllers.createPairing({ permission })
   const first = await connectRuntime({ host: '127.0.0.1', port: rt.port, pin: identity.spkiSha256 })
-  const paired = await first.redeem(pairing.code, 'laptop', {})
+  const paired = await first.redeem(pairing.code, name, {})
   first.close()
   const link = openRemoteLink({ target: { runtimeId: 'rt_p9', address: '127.0.0.1', port: rt.port, fingerprint: identity.spkiSha256, token: paired.token }, client })
   cleanups.push(() => link.close())
@@ -281,6 +285,26 @@ describe('Remote Runtime Phase 9a acceptance (remote sessions over the link)', {
     expect(body<{ prompt: string }>(await link.call('sessions-facts', { id: 'chat-1' })).prompt).toBe(null)
     expect(body(await link.call('sessions-stop', { id: 'chat-1' }))).toEqual({ stopped: true })
     expect(chat.killed).toEqual(['chat-1'])
+  })
+
+  // RW-26 (docs/remote-checks.md): one approval, two people at two computers
+  it('two paired computers answer one approval at once: the agent hears one, the other is told, and the log names both', async () => {
+    const chat = hostChat()
+    const logged: string[] = []
+    const rt = await runtime({ chats: chat.chats, log: (m) => void logged.push(m) })
+    rt.openChat('proc-h', 'chat-1', 'cl')
+    const office = await controller(rt, 'full-control', { surface: 'desktop' }, 'office')
+    const home = await controller(rt, 'full-control', { surface: 'desktop' }, 'home')
+    const say = (link: RemoteLink, decision: string) => link.call('sessions-answer', { id: 'chat-1', request: 'r1', answer: { kind: 'approval', decision } })
+    const replies = (await Promise.all([say(office, 'accept'), say(home, 'decline')])) as Array<{ status: number; body: { reason?: string } }>
+    expect(replies.map((r) => r.status).sort()).toEqual([200, 409])
+    expect(replies.find((r) => r.status === 409)?.body.reason).toBe('not-open')
+    expect(chat.answered).toHaveLength(1)
+    const taken = replies[0].status === 200 ? ['office', 'accept'] : ['home', 'decline']
+    expect((chat.answered[0] as unknown[])[2]).toEqual({ kind: 'approval', decision: taken[1] })
+    expect(logged).toHaveLength(2)
+    expect(logged.find((m) => !m.includes('refused'))).toBe(`answer to "r1" of session "chat-1" by ${taken[0]}: approval ${taken[1]}`)
+    expect(logged.find((m) => m.includes('refused'))).toContain(`by ${taken[0] === 'office' ? 'home' : 'office'}:`)
   })
 
   // Remote governance design §7.3: the surface the controller's client named at sign-in reaches the Runtime's

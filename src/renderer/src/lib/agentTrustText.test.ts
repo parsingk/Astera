@@ -36,6 +36,12 @@ describe('trustPromptOf', () => {
     })
   })
 
+  // DeepSeek's dsh-tui is another program than its dsh, so the confirm names it too (the approved mockup)
+  it('names the terminal program a DeepSeek account runs, after the command line', () => {
+    const p = trustPromptOf({ id: R.id, name: 'DeepSeek 개인', command: 'dsh', args: ['--profile', 'acp'], preset: 'deepseek-harness', terminal: 'C:\\Users\\me\\AppData\\Roaming\\npm\\dsh-tui.cmd' }, t)
+    expect(p.body).toBe('DeepSeek 개인\n실행: dsh --profile acp\n터미널 프로그램: C:\\Users\\me\\AppData\\Roaming\\npm\\dsh-tui.cmd')
+  })
+
   it('has no variables line for a registration without variables, and quotes an argument with a space', () => {
     const p = trustPromptOf({ id: R.id, name: 'Mine', command: 'C:\\Program Files\\mine.exe', args: ['acp'] }, t)
     expect(p.body).toBe('Mine\n실행: "C:\\Program Files\\mine.exe" acp')

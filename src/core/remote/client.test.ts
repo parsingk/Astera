@@ -5,6 +5,7 @@ import { buildCertificate, certificatePem, spkiSha256 } from './cert'
 import { CONTROLLER_REASSEMBLY_MAX, connectRuntime, RemoteError } from './client'
 import { GATEWAY_LIMITS } from '../../cli/runtime/gateway'
 import { REMOTE_RESET_MAX } from '../../main/remote/remoteStreams'
+import { FRAME_CAP } from './frames'
 
 const identity = (() => {
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
@@ -48,6 +49,33 @@ describe('connectRuntime heartbeat (remote runtime design §3.1, N14)', () => {
 })
 
 // Phase 8 review M9: subscription frames are validated before they reach a stream, and a refused stream's handler goes.
+// Remote files design ruling: a call too long for the Gateway's line reader would drop the whole link (REMOTE_BAD_FRAME),
+// so it is refused before anything is written. The reader counts UTF-16 units, so Hangul, three bytes a character, is
+// measured the same way
+describe('connectRuntime call size', () => {
+  const frameLength = (id: string, text: string): number => JSON.stringify({ t: 'call', id, cmd: 'sessions-send', args: { text } }).length
+  const textOf = (id: string, length: number): string => '가'.repeat(length - frameLength(id, ''))
+
+  it('refuses a call longer than one frame before writing it, and sends one exactly at the cap', async () => {
+    const srv = await silentServer()
+    const link = await connectRuntime({ host: '127.0.0.1', port: srv.port, pin: identity.pin, heartbeat: { everyMs: 60_000, silenceMs: 120_000 } })
+    const over = textOf('1', FRAME_CAP + 1)
+    expect(frameLength('1', over)).toBe(FRAME_CAP + 1)
+    const err = (await link.call('sessions-send', { text: over }).catch((e: unknown) => e)) as RemoteError
+    expect(err).toBeInstanceOf(RemoteError)
+    expect(err.code).toBe('REMOTE_CALL_TOO_LARGE')
+    expect(err.unsent).toBe(true)
+    expect(err.lost).toBe(false)
+    const atCap = textOf('2', FRAME_CAP)
+    expect(Buffer.byteLength(atCap)).toBeGreaterThan(FRAME_CAP)
+    void link.call('sessions-send', { text: atCap }).catch(() => {})
+    for (let i = 0; i < 200 && !srv.got.join('').includes('"id":"2"'); i++) await new Promise((r) => setTimeout(r, 25))
+    expect(srv.got.join('')).toContain('"id":"2"')
+    expect(srv.got.join('')).not.toContain('"id":"1"')
+    link.close()
+  }, 30_000)
+})
+
 describe('connectRuntime subscriptions', () => {
   it('passes valid frames to the stream, drops malformed ones, and forgets a refused stream', async () => {
     let peer: tls.TLSSocket | null = null

@@ -455,8 +455,14 @@ const NOT_FORWARDED = [
   'enterCheckWait',
   'coordinatorIdle',
   'dispatchTask',
+  'startRemoteWork',
+  'computers',
+  'gateFigures',
+  'shortNote',
   'createSession',
+  'noteSessionStarter',
   'sessionSandboxed',
+  'blockedSessions',
   'journalTimeline',
   'github',
   'readUnderstanding',
@@ -465,6 +471,7 @@ const NOT_FORWARDED = [
   'reviewerSettings',
   'appWideYolo',
   'changes',
+  'files',
   'readExternalLog',
   'auditWrites',
   'jobSources',
@@ -474,6 +481,9 @@ const NOT_FORWARDED = [
   'agents',
   'acpSessions',
   'agentTerminals',
+  'serverShells',
+  'serverGit',
+  'lspChanged',
   'agentInput',
   'mcpAccess'
 ] as const
@@ -603,12 +613,29 @@ const EFFECTFUL: Record<Classified, boolean> = {
   // NOT_FORWARDED as well (CLI spec §18, `tasks dispatch`): built by hand below over the Host's own
   // dispatch loop, never the app's. It starts a worker, so it acts; the wrapper marks it once it has.
   dispatchTask: true,
+  // NOT_FORWARDED as well (several-remotes design §11): this Host's own driver over its own links to other computers,
+  // never the app's, which has neither. It acts, and the Dispatch it is called for has been committed by then.
+  startRemoteWork: true,
+  // NOT_FORWARDED as well (several-remotes design §9): the paired computers, read over this Host's own links. A read.
+  computers: false,
+  // NOT_FORWARDED as well (remote short resources design §5.2): this Host's own read of its own disk, memory and
+  // limits, never the app's. A read; it leaves nothing outside the call.
+  gateFigures: false,
+  // NOT_FORWARDED as well (remote short resources design §5.7): this Host's own read of its own disk and memory for
+  // the record of a work agent that ended, never the app's. A read; it leaves nothing outside the call.
+  shortNote: false,
   // NOT_FORWARDED as well (CLI spec §14, `sessions create`): the Host's own spawner or chat manager,
   // never the app. It starts a session, so it acts; the wrapper marks it unless nothing started.
   createSession: true,
+  // NOT_FORWARDED as well (remote status design §7.3.1): a note in this Host's memory of where a session it just
+  // started was asked from. It leaves nothing outside the Host, and the session's own start is what is marked.
+  noteSessionStarter: false,
   // NOT_FORWARDED as well (final fix pass, C3): a read of this Host's own registries, whose notes say which sessions run
   // in the sandbox, never the app's. It leaves nothing outside the call.
   sessionSandboxed: false,
+  // NOT_FORWARDED as well (headless runtime design §4): the Host's own marks of the sessions that wait on a person's
+  // screen, a map in its memory (blockedSessions.ts), never the app's. A read; it leaves nothing outside the call.
+  blockedSessions: false,
   // NOT_FORWARDED as well (Host journal J7, P10): the Host's own journal read for `runs-follow`, never
   // the app's. A read of a file this Host holds; it leaves nothing outside the call.
   journalTimeline: false,
@@ -635,6 +662,9 @@ const EFFECTFUL: Record<Classified, boolean> = {
   // NOT_FORWARDED as well (remote runtime design Phase 10): git reads on this Host's machine, never the app's. It
   // runs `git diff` and leaves nothing outside the call.
   changes: false,
+  // NOT_FORWARDED as well (remote files design): this Host's project files and git, never the app's. A write leaves a file
+  // behind, marked once it was written (the wrapper in hostOrchDeps); list, read, search, changes and diff leave nothing.
+  files: true,
   // NOT_FORWARDED as well (PoC-A finding 1): a read of a transcript file this Host's external drivers wrote, never the app's.
   // It leaves nothing outside the call.
   readExternalLog: false,
@@ -663,6 +693,16 @@ const EFFECTFUL: Record<Classified, boolean> = {
   // NOT_FORWARDED as well (S5b Task 7): this Host's agent terminal sessions, never the app's. A create starts an agent in a
   // pty, marked once it runs (the wrapper in hostOrchDeps); the list leaves nothing.
   agentTerminals: true,
+  // NOT_FORWARDED as well (server terminal design 1.1): this Host's server shells, never the app's. An open starts a shell,
+  // an input types into one and a close ends one, each marked once it acted (the wrapper in hostOrchDeps); the list and
+  // a resize leave nothing a retry would repeat.
+  serverShells: true,
+  // NOT_FORWARDED as well (server Git writes, design Part 2): this Host's project Git, never the app's. A write that ran
+  // is marked (the wrapper in hostOrchDeps); a refusal acted on nothing and the reads leave nothing.
+  serverGit: true,
+  // NOT_FORWARDED as well (server language servers design §5.1): this Host's language servers hear its own writes. Telling
+  // them reads open files again and leaves nothing a retry would repeat.
+  lspChanged: false,
   // NOT_FORWARDED as well (release step 5): this Host's one input path into agent sessions, never the app's. A delivery types
   // into a session, marked once it went (the wrapper in hostOrchDeps).
   agentInput: true,
@@ -690,6 +730,18 @@ type Unlisted<T, Listed extends PropertyKey> = Exclude<keyof T, Listed>
  *  never converges). */
 type NothingLeft<T extends never> = T
 type _everyDependencyIsClassified = NothingLeft<Unlisted<OrchServerDeps, Classified>>
+
+/** The files port with a write's effect marked once it wrote. */
+function filesMarked(files: NonNullable<OrchServerDeps['files']>, onEffect: () => void): NonNullable<OrchServerDeps['files']> {
+  return {
+    ...files,
+    write: async (...args) => {
+      const r = await files.write(...args)
+      if (!('refused' in r)) onEffect()
+      return r
+    }
+  }
+}
 
 export function hostOrchDeps(a: {
   getState: OrchServerDeps['getState']
@@ -772,12 +824,26 @@ export function hostOrchDeps(a: {
   /** The Host's own dispatch loop placing one ready Task (`tasks dispatch`, drivingWiring's
    *  `dispatchTask`). Absent: the command answers 409, as a caller that is not the Host. */
   dispatchTask?(taskId: string): Promise<{ status: number; body: unknown }>
+  /** This Host's driver for the Tasks other computers work (exec/remoteWork.ts). Absent: the command answers 409. */
+  startRemoteWork?: OrchServerDeps['startRemoteWork']
+  /** The paired computers, over this Host's own links (host/remoteComputers.ts). Absent: the commands that name one answer 409. */
+  computers?: OrchServerDeps['computers']
+  /** What this Host's gate for a Job's work agent decides by (admission.ts): its limits and the disk and memory it
+   *  measured, or null while the computer is not used as a remote. Absent: every start is admitted. */
+  gateFigures?: OrchServerDeps['gateFigures']
+  /** What this Host is short of right now, as one clause for the record of a work agent that just ended
+   *  (admission.ts), or null. Absent: nothing is added to a record. */
+  shortNote?: OrchServerDeps['shortNote']
   /** The Host's own session starter (`sessions create`, sessionCreate.ts). Absent: the command
    *  answers 409, as a caller that is not the Host. */
   createSession?: OrchServerDeps['createSession']
+  /** The Host's note of where a started session was asked from (remote status design §7.3.1). Absent: nothing is noted. */
+  noteSessionStarter?: OrchServerDeps['noteSessionStarter']
   /** Whether a session this Host holds runs in its CLI's sandbox (its note's `sandboxed`, final fix pass C3). Absent: no
    *  caller reads as sandboxed. */
   sessionSandboxed?: OrchServerDeps['sessionSandboxed']
+  /** The sessions whose screen waits on a person now (blockedSessions.ts). Absent: no Run reads as blocked. */
+  blockedSessions?: OrchServerDeps['blockedSessions']
   /** The Host journal's rows for one Run's timeline (J7, P10), `hostJournal.timeline`. Absent (a Host
    *  with no journal): `runs-follow` shows the state's events only. */
   journalTimeline?(runId: string, state: OrchState): JobEvent[]
@@ -801,6 +867,8 @@ export function hostOrchDeps(a: {
   appWideYolo?: OrchServerDeps['appWideYolo']
   /** A Run's changed files and diffs from this Host's git (Phase 10). Absent: the two commands answer 409. */
   changes?: OrchServerDeps['changes']
+  /** This Host's project files and git, for the `files` commands (remote files design). Absent: they answer 409. */
+  files?: OrchServerDeps['files']
   /** An external attempt's turn log, for `tasks-output` (the file `exec/externalWork.ts` writes). Absent: such an attempt reads as recorded nothing. */
   readExternalLog?: OrchServerDeps['readExternalLog']
   /** The files this Host's observe audit saw a Task write (Phase 3 Part 4). Absent: no attribution is confirmed by it. */
@@ -821,6 +889,12 @@ export function hostOrchDeps(a: {
   /** This Host's agent terminal sessions (S5b Task 7, host/agentTerminals.ts). Absent: `--agent --kind terminal` answers
    *  409, and no Antigravity or OpenCode coordinator is started. */
   agentTerminals?: OrchServerDeps['agentTerminals']
+  /** This Host's server shells (server terminal design 1.1, host/serverShells.ts). Absent: every `terminals-*` answers 501. */
+  serverShells?: OrchServerDeps['serverShells']
+  /** This Host's server Git (server Git writes, design Part 2, host/serverGit.ts). Absent: every `git-*` answers 501. */
+  serverGit?: OrchServerDeps['serverGit']
+  /** This Host's language servers hear its own writes (server language servers design §5.1). Absent: nothing is told. */
+  lspChanged?: OrchServerDeps['lspChanged']
   /** This Host's one input path into agent sessions (release step 5, host/agentInput.ts). Absent: `agent-send` answers 409. */
   agentInput?: OrchServerDeps['agentInput']
   /** This Host's ACP session manager, which opens a chat coordinator and closes it (chat coordinator, Task 8). Absent: no
@@ -1068,6 +1142,55 @@ export function hostOrchDeps(a: {
     // An OpenCode terminal's usage by model, for `sessions read` (model profiles Task 9): a read, unmarked
     ...(a.agentTerminals.modelUsageOf ? { modelUsageOf: (id: string, o?: { fresh?: boolean }) => a.agentTerminals!.modelUsageOf!(id, o) } : {})
   }
+  /** The server shells with each act marked once it acted (request receipts design §3): an open that started a shell, an
+   *  input that was typed, a close that ended one. A keyed retry of any of them replays its answer instead of acting
+   *  again; a refusal acted on nothing. */
+  const serverShells: OrchServerDeps['serverShells'] = a.serverShells && {
+    open: async (o) => {
+      const r = await a.serverShells!.open(o)
+      if (r.ok) a.onEffect?.()
+      return r
+    },
+    list: (owner) => a.serverShells!.list(owner),
+    input: (owner, id, data) => {
+      const r = a.serverShells!.input(owner, id, data)
+      if (r === 'ok') a.onEffect?.()
+      return r
+    },
+    resize: (owner, id, cols, rows) => a.serverShells!.resize(owner, id, cols, rows),
+    close: (owner, id) => {
+      const closed = a.serverShells!.close(owner, id)
+      if (closed) a.onEffect?.()
+      return closed
+    },
+    endAllOf: (owner) => a.serverShells!.endAllOf(owner)
+  }
+  /** The server Git with each write marked once git ran (request receipts design §3): a keyed retry replays its answer
+   *  instead of writing again. A refusal and no repository acted on nothing. */
+  const serverGit: OrchServerDeps['serverGit'] =
+    a.serverGit &&
+    (() => {
+      const g = a.serverGit!
+      const marked =
+        <A extends unknown[], R>(f: (...args: A) => Promise<R>) =>
+        async (...args: A): Promise<R> => {
+          const r = await f(...args)
+          if (typeof r === 'object' && r !== null && 'ok' in r) a.onEffect?.()
+          return r
+        }
+      return {
+        status: (root) => g.status(root),
+        diff: (root, rel, side, o) => g.diff(root, rel, side, o),
+        amendInfo: (root) => g.amendInfo(root),
+        stage: marked(g.stage),
+        unstage: marked(g.unstage),
+        discard: marked(g.discard),
+        commit: marked(g.commit),
+        fetch: marked(g.fetch),
+        pull: marked(g.pull),
+        push: marked(g.push)
+      }
+    })()
   /** An `acp_` id the Host's ACP sessions hold: answered by them before any chat name forwards it to an app. */
   const acpHolds = (id: string | undefined): boolean => id !== undefined && acpSessions !== undefined && acpSessions.has(id)
 
@@ -1528,7 +1651,7 @@ export function hostOrchDeps(a: {
   const startCoordinator = async (s: CoordinatorStart): Promise<{ sessionId: string; afterAttach?: () => Promise<void> }> => {
     if (s.agentId === undefined) return startAccountCoordinator(s)
     // An agent runs outside any sandbox: a start that asks for one is refused, never run without it
-    if ((s as { sandbox?: unknown }).sandbox !== undefined) throw new Error('an Antigravity or OpenCode coordinator never starts in a sandbox')
+    if ((s as { sandbox?: unknown }).sandbox !== undefined) throw new Error('an agent coordinator never starts in a sandbox')
     // A registered agent that coordinates from a chat (chat coordinator): the Host's ACP manager opens it, marked once it exists
     if (s.kind === 'chat') {
       const manager = a.acpSessionManager
@@ -1556,7 +1679,7 @@ export function hostOrchDeps(a: {
       )
     }
     if (!agentTerminals || a.specsDir === undefined)
-      throw new Error('this Astera Host cannot start an Antigravity or OpenCode coordinator: it was started without the astera command')
+      throw new Error('this Astera Host cannot start an agent coordinator: it was started without the astera command')
     return startAgentCoordinator({ specsDir: a.specsDir, terminals: agentTerminals, log: a.log }, { runId: s.runId, cwd: s.cwd, agentId: s.agentId, brief: s.brief, ...(s.limitResume !== undefined ? { limitResume: s.limitResume } : {}) })
   }
 
@@ -1576,8 +1699,14 @@ export function hostOrchDeps(a: {
     discardRunWorktree,
     stopCoordinator,
     ...(a.dispatchTask ? { dispatchTask } : {}),
+    ...(a.startRemoteWork ? { startRemoteWork: a.startRemoteWork } : {}),
+    ...(a.computers ? { computers: a.computers } : {}),
+    ...(a.gateFigures ? { gateFigures: a.gateFigures } : {}),
+    ...(a.shortNote ? { shortNote: a.shortNote } : {}),
     ...(a.createSession ? { createSession } : {}),
+    ...(a.noteSessionStarter ? { noteSessionStarter: a.noteSessionStarter } : {}),
     ...(a.sessionSandboxed ? { sessionSandboxed: a.sessionSandboxed } : {}),
+    ...(a.blockedSessions ? { blockedSessions: a.blockedSessions } : {}),
     ...(a.journalTimeline ? { journalTimeline: a.journalTimeline } : {}),
     ...(github ? { github } : {}),
     ...(a.readUnderstanding ? { readUnderstanding: a.readUnderstanding } : {}),
@@ -1586,6 +1715,9 @@ export function hostOrchDeps(a: {
     ...(a.reviewerSettings ? { reviewerSettings: a.reviewerSettings } : {}),
     ...(a.appWideYolo ? { appWideYolo: a.appWideYolo } : {}),
     ...(a.changes ? { changes: a.changes } : {}),
+    // A write marks its effect once the file is written, so a keyed retry replays it (request receipts design §3); a
+    // refused write wrote nothing, and the reads leave nothing
+    ...(a.files ? { files: filesMarked(a.files, () => a.onEffect?.()) } : {}),
     ...(a.readExternalLog ? { readExternalLog: a.readExternalLog } : {}),
     ...(a.auditWrites ? { auditWrites: a.auditWrites } : {}),
     ...(a.jobSources ? { jobSources: a.jobSources } : {}),
@@ -1595,6 +1727,9 @@ export function hostOrchDeps(a: {
     ...(a.agents ? { agents: a.agents } : {}),
     ...(acpSessions ? { acpSessions } : {}),
     ...(agentTerminals ? { agentTerminals } : {}),
+    ...(serverShells ? { serverShells } : {}),
+    ...(serverGit ? { serverGit } : {}),
+    ...(a.lspChanged ? { lspChanged: a.lspChanged } : {}),
     ...(a.agentInput
       ? {
           agentInput: {

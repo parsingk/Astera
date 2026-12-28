@@ -7,8 +7,11 @@
 // **봉투를 서버가 아니라 CLI 가 씌운다.** 서버의 `{status, body}` 는 렌더러도 그대로 받는다
 // (ipc.ts 의 orch.command) — 서버에서 씌우면 화면 쪽 호출자 전부가 한 겹을 벗겨야 한다. 계약은
 // CLI 가 내보내는 것에 대한 것이므로 그 경계에서 씌우는 것이 맞다.
+import { HOLDS_WORK, holdOf } from '../remote/limits'
 import { isLaunchRefusalCode, LAUNCH_REFUSAL_STATUS } from '../agents/launchGate'
 import { launchRefusalNextSteps } from '../agents/trustView'
+import { blockedAdvice } from './blockedScreen'
+import type { BlockedReason } from '../publicContract'
 import { verbsOf } from './cliArgs'
 import { USAGE, spelledCommand } from './cliUsage'
 import {
@@ -47,10 +50,20 @@ export interface CliError {
  *  `reason` (a refusal that says why in a word: an agent profile's `agent-profile-bypass-refused`, `in-use`,
  *  `name-taken`, …), and `agent` with its `code` (an ACP agent that did not start, S5 Task 9), and the `code` and `field`
  *  of a refused `sessions resume` (BINDING_MISMATCH, UNSUPPORTED_CAPABILITY, S5 Task 10), and the `code`, `reason` and
- *  `details` of every model profile refusal (`MODEL_PROFILE_*`, Task 5). Undefined rather than an empty
+ *  `details` of every model profile refusal (`MODEL_PROFILE_*`, Task 5), and the `code`, `sessions` and `busy` of a plugin
+ *  change its agents' use refused (`PLUGIN_AGENT_IN_USE`, provider plugin SDK §8), and a `files` command's code with a conflict's
+ *  `current` revision and an ambiguous root's `ids` (remote files design). Undefined rather than an empty
  *  object so a failure that names none prints `details: {}`
  *  exactly as it did before.
  *  Here rather than in run.ts because `astera mcp serve` builds the same details (cli/mcp/server.ts). */
+/** The codes a `files` command refuses with (remote files design, Refusals), passed on as a detail. */
+const FILE_REFUSAL_CODES: ReadonlySet<string> = new Set([
+  'PATH_REFUSED', 'OUTSIDE_ROOT', 'CREDENTIAL_FILE', 'LINK_TARGET', 'FILE_NOT_FOUND', 'FOLDER_NOT_FOUND', 'NOT_A_FILE',
+  'NOT_A_FOLDER', 'REVISION_CONFLICT', 'FILE_EXISTS', 'CONTENT_TOO_LARGE', 'FILE_TOO_LARGE', 'AMBIGUOUS_ROOT', 'ROOT_NOT_FOUND',
+  'FILE_NOT_CHANGED', 'NOT_A_REPOSITORY', 'QUERY_REFUSED', 'SEARCH_UNAVAILABLE', 'GIT_FAILED', 'FILE_ACCESS_DENIED', 'FILE_BUSY',
+  'FILE_FAILED', 'DISK_FULL'
+])
+
 export function refusalDetailsOf(body: unknown): Record<string, unknown> | undefined {
   if (body === null || typeof body !== 'object') return undefined
   const out: Record<string, unknown> = {}
@@ -81,6 +94,36 @@ export function refusalDetailsOf(body: unknown): Record<string, unknown> | undef
     out.code = code
     const details = (body as Record<string, unknown>).details
     if (details !== null && typeof details === 'object' && !Array.isArray(details)) out.details = details
+  }
+  // Provider plugin SDK §8: a plugin change its agents' use refused names the sessions --end-sessions ends and the Tasks it
+  // waits for
+  if (code === 'PLUGIN_AGENT_IN_USE') {
+    const { sessions, busy } = body as Record<string, unknown>
+    out.code = code
+    if (Array.isArray(sessions)) out.sessions = sessions
+    if (Array.isArray(busy)) out.busy = busy
+  }
+  // Several-remotes design §17: a merge that conflicts names the files, and the computer the commits came from
+  if (code === 'MERGE_FAILED') {
+    out.code = code
+    const { files, computer } = ((body as Record<string, unknown>).details ?? {}) as Record<string, unknown>
+    if (Array.isArray(files)) out.files = files
+    if (typeof computer === 'string' && computer !== '') out.computer = computer
+  }
+  // Remote short resources design §5.2: a start the Runtime holds back is a wait, not a conflict to resolve. It names
+  // its code and the figures, so a script or a coordinator tells the two apart without reading the sentence
+  if (code === HOLDS_WORK) {
+    out.code = code
+    const hold = holdOf((body as Record<string, unknown>).hold)
+    if (hold !== null) out.hold = hold
+  }
+  // Remote files design, Refusals: a files command names its own code, a revision conflict the revision the file has now,
+  // and a name more than one project has the ids to choose from
+  if (typeof code === 'string' && FILE_REFUSAL_CODES.has(code)) {
+    out.code = code
+    const { current, ids } = body as Record<string, unknown>
+    if (typeof current === 'string' && current !== '') out.current = current
+    if (Array.isArray(ids)) out.ids = ids.filter((x) => typeof x === 'string')
   }
   // The launch gate's refusals name the registration and what is missing or wrong, beside `agent` and `code`
   if (isLaunchRefusalCode(code)) {
@@ -246,6 +289,9 @@ const LISTING: Record<string, readonly string[]> = {
   // `--account` 의 계정. task-create 와 달리 `jobs list` 를 권해도 된다 — 이 명령은 플래그가 종류를
   // 정하므로 `--run` 에 넣은 계획 id 는 정의 Task 가 되지 않고 404 로 돌아온다(command.ts).
   'tasks-add': ['astera jobs list', 'astera runs list', 'astera tasks list', 'astera accounts list'],
+  // The Job, or the computer `--set` names (several-remotes design §16)
+  'jobs-computers': ['astera jobs list', 'astera computers list'],
+  'computers-list': ['astera jobs list', 'astera computers list'],
   // `--run` 의 회차, `--deps` 의 Task, `--agent`·`--reviewer` 의 계정이나 외부 에이전트: 그 둘의 id 는 `agents eligible`
   // 의 `ref` 다 (universal agents Task 10).
   // The Task `--task` names (universal agents Task 11)
@@ -253,6 +299,8 @@ const LISTING: Record<string, readonly string[]> = {
   'tasks-delegate': ['astera runs list', 'astera tasks list', 'astera agents eligible'],
   // The Task `--task` names (universal agents Task 12)
   'tasks-revise': ['astera tasks list'],
+  // The Task, or the account `--account` names on another computer (several-remotes design §16)
+  'tasks-move': ['astera tasks list'],
   // The Task `--task` names, and the reviewer `--reviewer` names, an `agents eligible` ref (universal agents Task 13)
   'tasks-review': ['astera tasks list', 'astera agents eligible'],
   // The Task `--task` names (universal agents Task 14)
@@ -369,6 +417,8 @@ const STEPS: Record<
   INVALID_ARGUMENTS: (cmd) => [usageCommandFor(cmd)],
   RUNTIME_NOT_FOUND: () => ['astera runtimes list'],
   RUNTIME_OFFLINE: () => ['astera runtimes list'],
+  // Disconnected on this computer on purpose (remote status design §7.8): the command that connects it again
+  RUNTIME_DISCONNECTED: (_cmd, details) => [typeof details.runtime === 'string' ? `astera runtimes reconnect --id ${details.runtime}` : 'astera runtimes list'],
   // Paired again from the Runtime's own screen: `astera runtime pair` there, `astera runtimes add` here.
   RUNTIME_AUTH_FAILED: () => ['astera runtimes add --pair <string>'],
   RUNTIME_IDENTITY_CHANGED: () => ['astera runtimes add --pair <string>'],
@@ -383,7 +433,8 @@ const STEPS: Record<
   // be refused the same, and the person reads it in the app or their own shell (the Mac check, check 29).
   RUNTIME_PERMISSION_DENIED: (cmd) => (cmd === 'runtimes-get' ? [] : ['astera runtime pair --full-control', 'astera runtimes add --pair <string>']),
   // §3.9: whether the first attempt ran cannot be proven; the newest Jobs on that Runtime say.
-  RUNTIME_OUTCOME_UNKNOWN: (_cmd, details) => [typeof details.runtime === 'string' ? `astera --runtime ${details.runtime} jobs list` : 'astera runtimes list'],
+  // A retry this machine's own Host could not answer (it restarted, R3 gap 3) names no runtime: its Jobs are this machine's.
+  RUNTIME_OUTCOME_UNKNOWN: (_cmd, details) => [typeof details.runtime === 'string' ? `astera --runtime ${details.runtime} jobs list` : 'astera jobs list'],
   REMOTE_TIMEOUT: (_cmd, details) => [typeof details.runtime === 'string' ? `astera --runtime ${details.runtime} jobs list` : 'astera runtimes list'],
   REMOTE_OPERATION_CONFLICT: (_cmd, details) => [typeof details.runtime === 'string' ? `astera --runtime ${details.runtime} jobs list` : 'astera runtimes list'],
   REMOTE_REPLY_TOO_LARGE: () => [],
@@ -403,7 +454,9 @@ const STEPS: Record<
   // 그 회차의 `check` 가 아직 ack 되지 않은 배치(와 그 deliveryId)를 다시 준다. `--run` 의 회차가
   // 없던 404 는 runId 를 싣지 않으므로 회차 목록(LISTING)으로 간다.
   NOT_FOUND: (cmd, details) =>
-    cmd === 'tasks-add' && typeof details.jobId === 'string'
+    cmd === 'runtime-logs'
+      ? ['astera runtime logs --list']
+      : cmd === 'tasks-add' && typeof details.jobId === 'string'
       ? ['astera run-configs list --job <jobId>']
       : cmd === 'check' && typeof details.runId === 'string'
         ? ['astera check --run <runId>']
@@ -427,6 +480,9 @@ const STEPS: Record<
     typeof details.requestId === 'string'
       ? // A Runtime's receipt is asked of that Runtime (remote runtime design §3.9).
         [typeof details.runtime === 'string' ? `astera --runtime ${details.runtime} requests show --id <requestId>` : 'astera requests show --id <requestId>']
+      : // Records a newer version wrote (remote update design §5.6): the copies say whether one can go back
+        details.code === 'RECORDS_NEWER'
+        ? ['astera runtime restore']
       : typeof details.repair === 'string' || details.cancelled === true
         ? // (or a person cancelled the install themselves, PE-E part 1: nothing to look at or run)
           []
@@ -448,6 +504,18 @@ const STEPS: Record<
             : // `plugins init` refused a folder that holds files: another name or folder fixes it, no command does
               cmd === 'plugins-init'
               ? []
+              : // `runtime shutdown` (remote status design §7.10): refused over the app open on that computer, which no
+                // command closes; else over what runs, which `runtime status` lists (the message names --force)
+                cmd === 'runtime-shutdown' || cmd === 'runtime-update'
+                ? details.appAttached === true
+                  ? []
+                  : ['astera runtime status']
+              : // `runtime restore` is refused over a Host that runs, which its message says how to stop
+                cmd === 'runtime-restore'
+                ? ['astera host status']
+              : // `runtime diagnose` replaces no file: another name
+                cmd === 'runtime-diagnose'
+                ? ['astera runtime diagnose --out <file>']
               : // A refused repair request (Phase 3 Part 1): its reason says what to do instead. A question in the
                 // way is answered; a task that moved on or lost its folder is fixed by a new Job; one at work is
                 // waited for
@@ -471,6 +539,10 @@ const STEPS: Record<
     // `sessions send --wait` that ran out of time: the turn goes on, and the screen says where it is.
     if (cmd === 'sessions-send' && typeof details.sessionId === 'string')
       return ['astera sessions read --id <sessionId>', 'astera host status']
+    // `runtime shutdown` wrote its mark and the Host did not leave: the Runtime says it is shut down, the Host whether it is there
+    if (cmd === 'runtime-shutdown') return ['astera runtime status', 'astera host status']
+    // The old Host left and the new one did not answer: whether one runs comes first
+    if (cmd === 'runtime-update') return ['astera host status', 'astera runtime status']
     if (cmd !== 'ask' || typeof details.questionId !== 'string') return ['astera host status']
     const resume =
       typeof details.timeoutMs === 'number'
@@ -495,6 +567,10 @@ const STEPS: Record<
         ]
       : details?.state === 'limited'
       ? ['astera runs wait --id <runId>', 'astera runs get --id <runId>']
+      : // A session waits on its own screen (headless runtime design §4): no question to answer, no pause to resume. The
+        // message says what to do there; then see who still waits, and wait again.
+        details?.state === 'blocked'
+      ? ['astera runs get --id <runId>', 'astera runs wait --id <runId>']
       : [
           'astera questions list --status open',
           'astera questions answer --id <questionId> --answer <text>',
@@ -601,6 +677,8 @@ export function messageFrom(body: unknown, fallback: string): string {
  * 같은 종류의 끝이다 — **사람이 손대기 전에는 움직이지 않는다.** 무엇이 막았는지는 본문의
  * `state` 가 가른다.
  */
+const BLOCKED_REASONS: ReadonlySet<BlockedReason> = new Set(['consent', 'folder-trust', 'sign-in', 'permission-question', 'approval'])
+
 export function waitEnd(body: unknown): CliError | null {
   const b = (body ?? {}) as {
     state?: unknown
@@ -609,6 +687,7 @@ export function waitEnd(body: unknown): CliError | null {
     runId?: unknown
     progress?: unknown
     resetsAt?: unknown
+    blocked?: unknown
   }
   const at = (): Record<string, unknown> => ({ runId: b.runId ?? null, progress: b.progress ?? null })
   switch (b.state) {
@@ -634,6 +713,18 @@ export function waitEnd(body: unknown): CliError | null {
         message: `its agents are waiting for a usage limit to reset at ${String(b.resetsAt)}; they resume by themselves then`,
         details: { ...at(), state: 'limited', resetsAt: b.resetsAt ?? null }
       }
+    // Headless runtime design §4: a session of the Run waits on its own screen for a person; the first mark says what to do
+    case 'blocked': {
+      const marks = Array.isArray(b.blocked) ? (b.blocked as Array<{ reason?: unknown }>) : []
+      const reason = marks[0]?.reason
+      return {
+        code: 'WAITING_FOR_INPUT',
+        message: BLOCKED_REASONS.has(reason as BlockedReason)
+          ? blockedAdvice(reason as BlockedReason)
+          : 'a session of the run waits on its own screen for a person, and nothing moves until someone answers it there',
+        details: { ...at(), state: 'blocked', blocked: b.blocked ?? [] }
+      }
+    }
     case 'timeout':
       return { code: 'TIMEOUT', message: 'it had not finished when the deadline passed', details: at() }
     default:

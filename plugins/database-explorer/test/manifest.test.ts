@@ -30,7 +30,7 @@ describe('Database Explorer’s manifest', () => {
     if (!parsed.ok) throw new Error(parsed.problems.join('; '))
     expect(parsed.manifest).toMatchObject({
       name: '@astera-app/database-explorer',
-      version: '0.1.2',
+      version: '0.2.0',
       apiVersion: '2',
       entry: 'index.mjs',
       ui: 'ui/index.html',

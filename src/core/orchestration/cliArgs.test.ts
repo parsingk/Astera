@@ -95,6 +95,12 @@ describe('parseArgs', () => {
     expect(parseArgs(['plugins', 'audit'])).toMatchObject({ cmd: 'plugins-audit', args: {} })
     expect(parseArgs(['plugins', 'audit', '--id', 'gone', '--lines', '5'])).toMatchObject({ cmd: 'plugins-audit', args: { id: 'gone', lines: '5' } })
   })
+  it('files chunk takes --offset and --length as numbers, files watch --dirs as a JSON array', () => {
+    const chunk = parseArgs(['files-chunk', '--root', 'p1', '--path', 'a.log', '--offset', '4096', '--length', '1024']) as { args: Record<string, unknown> }
+    expect(chunk.args).toMatchObject({ offset: 4096, length: 1024 })
+    const watch = parseArgs(['files-watch', '--root', 'p1', '--watch', 'w', '--dirs', '[{"path":"","stamp":null}]', '--files', '[]', '--wait', '25000']) as { args: Record<string, unknown> }
+    expect(watch.args).toMatchObject({ dirs: [{ path: '', stamp: null }], files: [], wait: 25000 })
+  })
   it('--deps는 JSON 배열로 파싱한다', () => {
     const r = parseArgs(['task-create', '--deps', '["tsk_1","tsk_2"]']) as {
       args: Record<string, unknown>
@@ -238,19 +244,19 @@ describe('공개 표면 — 두 낱말 명령', () => {
 
   it('동사가 없으면 무엇을 칠 수 있는지 말한다', () => {
     expect(parseArgs(['projects'])).toEqual({ error: 'projects needs one of: list, get, find, add' })
-    expect(parseArgs(['jobs'])).toEqual({ error: 'jobs needs one of: list, get, wait, run, create, create-from-source' })
+    expect(parseArgs(['jobs'])).toEqual({ error: 'jobs needs one of: list, get, wait, run, create, create-from-source, computers' })
   })
 
   it('모르는 동사는 거절하고 목록을 보여 준다', () => {
     expect(parseArgs(['jobs', 'fly'])).toEqual({
-      error: 'unknown jobs subcommand: fly (expected list, get, wait, run, create, create-from-source)'
+      error: 'unknown jobs subcommand: fly (expected list, get, wait, run, create, create-from-source, computers)'
     })
   })
 
   // 플래그가 동사 자리에 오면 동사를 안 준 것이다 — `--json` 을 동사로 읽으면 엉뚱한 오류가 난다
   it('플래그를 동사로 읽지 않는다', () => {
     expect(parseArgs(['tasks', '--json'])).toEqual({
-      error: 'tasks needs one of: list, add, delegate, result, revise, review, cancel, dispatch, repair, findings, dismiss, undismiss'
+      error: 'tasks needs one of: list, add, delegate, result, revise, move, review, cancel, dispatch, repair, findings, dismiss, undismiss'
     })
   })
 
@@ -288,7 +294,7 @@ describe('공개 표면 — 두 낱말 명령', () => {
       args: { agent: 'claude' }
     })
     expect(parseArgs(['accounts', 'fly'])).toEqual({
-      error: 'unknown accounts subcommand: fly (expected list)'
+      error: 'unknown accounts subcommand: fly (expected list, add, remove)'
     })
   })
 

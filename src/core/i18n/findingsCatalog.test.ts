@@ -169,8 +169,8 @@ describe('the findings catalog', () => {
     const en = CATALOGS.en.messages as Record<string, string>
     const ko = CATALOGS.ko.messages as Record<string, string>
     const copy: Record<string, [string, string]> = {
-      'findings.reason.runtimeExtension.missing': ['{extension} is not there, as of {at}.', '{at} 기준으로 그 컴퓨터에 {extension}이(가) 없습니다.'],
-      'findings.reason.outdatedRuntime': ['Astera {there} there, {here} here.', '그 컴퓨터는 Astera {there}, 이 컴퓨터는 {here}입니다.'],
+      'findings.reason.runtimeExtension.missing': ['{extension} is not there, as of {at}.', '{at} 기준으로 원격 컴퓨터에 {extension}이(가) 없습니다.'],
+      'findings.reason.outdatedRuntime': ['Astera {there} there, {here} here.', '원격 컴퓨터는 Astera {there}, 이 컴퓨터는 {here}입니다.'],
       'findings.do.fixOnRuntime': [
         'On {runtime}, install, update, turn on or add the secret in its Settings › MCP & Skills.',
         '{runtime}의 설정 › MCP & Skills에서 설치, 업데이트, 켜기 또는 비밀값 추가를 하세요.'

@@ -81,6 +81,12 @@ describe('Job actions through a door (remote runtime design Phase 7)', () => {
     await deleteRun(d, snapshot(), 'r1', ui({ checked: null }))
     expect(d.sent).toEqual([])
   })
+  it('a merge that failed is said as one, not as a worker that still runs', async () => {
+    const u = ui({ checked: ['merge'] })
+    await deleteRun(door({ status: 409, body: { error: 'no', code: 'MERGE_FAILED', details: { files: ['a.ts'], computer: 'build-box' } } }), snapshot(), 'r1', u)
+    expect(u.errors).toEqual(['jobs.run.mergeConflict {"name":"build-box"}\na.ts'])
+  })
+
   it('a 409 for a retained worker says so; another 409 says stop first; worktrees kept are said', async () => {
     const retained = ui()
     await deleteRun(door({ status: 409, body: { error: 'worker-retain holds it' } }), snapshot(), 'r1', retained)

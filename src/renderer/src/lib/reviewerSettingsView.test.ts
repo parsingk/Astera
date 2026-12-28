@@ -1,4 +1,6 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterEach } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { declaredAgentsOf, setDeclaredAgents } from '../../../core/agents/declared'
 import {
   argsOfLine,
   fieldsOfLine,
@@ -6,6 +8,8 @@ import {
   lineOfArgs,
   probeText,
   addedReviewerOf,
+  reviewerChoicesOf,
+  workerChoicesOf,
   reviewerChipName,
   showsOpencodeHint,
   externalNameOf,
@@ -30,6 +34,50 @@ const rv = (n: number, over: Partial<ExternalReviewer> = {}): ExternalReviewer =
 const empty: ReviewerSettings = { reviewers: [], reviewBy: null }
 const narrowed = (s: ReviewerSettings): ReviewerSettings =>
   reviewerSettingsOf({ externalReviewers: s.reviewers, reviewBy: s.reviewBy })
+
+// Hermes (spec 2026-12-19, the person's decision): it is no reviewer, so Settings' 검토자 select does not offer it, while
+// its row stays in the list below for work
+describe('reviewerChoicesOf', () => {
+  it('offers every registration but Hermes, in their order', () => {
+    const s = reviewerSettingsOf({
+      externalReviewers: [
+        { id: 'ext_0000000a', name: 'Hermes Agent', command: 'hermes', args: ['acp'], preset: 'hermes' },
+        { id: 'ext_0000000b', name: 'Gemini CLI', command: 'gemini', args: ['--acp'] },
+        { id: 'ext_0000000c', name: 'My Agent', command: '/opt/a', args: [] }
+      ],
+      reviewBy: null
+    })
+    expect(reviewerChoicesOf(s).map((r) => r.id)).toEqual(['ext_0000000b', 'ext_0000000c'])
+    expect(reviewerChoicesOf(null)).toEqual([])
+  })
+})
+
+// Provider plugin SDK §7: a plugin's agent reviews or works only with a chat side and the role its plugin claims, and is
+// offered only while it can start; the reviewer already chosen stays shown, so the person sees what is set
+describe('a plugin\u2019s agent in the reviewer and worker choices', () => {
+  const agent = (id: string, roles: string[], more: Record<string, unknown> = {}) => ({ id, name: id, publisher: 'Acme', command: `${id}-agent`, roles, acp: { args: ['acp'] }, ...more })
+  const reg = (n: number, plugin: string): ExternalReviewer => ({ id: `ext_0000001${n}`, name: plugin, command: '', args: [], plugin })
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+
+  it('offers one whose plugin claims the role and that can start, and the chosen reviewer whatever it is', () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [
+      { id: '@acme/a', displayName: 'A', enabled: true, status: 'ready', dir: '/p/a', permissions: ['agents.register'], contributes: { agents: [agent('both', ['interactive', 'worker', 'reviewer']), agent('chat', ['interactive']), agent('term', ['interactive', 'worker', 'reviewer'], { acp: undefined, terminal: { args: [], prompt: { args: ['{prompt}'] }, status: 'none' } })] } },
+      { id: '@acme/off', displayName: 'Off', enabled: false, status: 'ready', dir: '/p/o', permissions: ['agents.register'], contributes: { agents: [agent('off', ['interactive', 'worker', 'reviewer'])] } }
+    ] }))
+    const regs = [reg(0, '@acme/a:both'), reg(1, '@acme/a:chat'), reg(2, '@acme/a:term'), reg(3, '@acme/off:off'), reg(4, '@acme/gone:x'), rv(5)]
+    expect(reviewerChoicesOf({ reviewers: regs, reviewBy: null }).map((r) => r.id)).toEqual(['ext_00000010', 'ext_00000005'])
+    expect(reviewerChoicesOf({ reviewers: regs, reviewBy: 'ext_00000013' }).map((r) => r.id)).toEqual(['ext_00000010', 'ext_00000013', 'ext_00000005'])
+    expect(workerChoicesOf(regs).map((r) => r.id)).toEqual(['ext_00000010', 'ext_00000005'])
+    // New Task offers its external workers by this rule
+    const task = readFileSync(new URL('../components/NewTaskModal.tsx', import.meta.url), 'utf8')
+    expect(task).toContain('workerChoicesOf(s.reviewers).map((r) =>')
+    // Each with its agent's logo, a plugin's agent's its plugin's, as New Session draws them
+    expect(task).toContain("icon: <AgentBadge kind={agentBadgeKindOf(a.catalogId) ?? 'custom'} agentId={a.catalogId} />")
+    expect(readFileSync(new URL('../components/ReviewerSettings.tsx', import.meta.url), 'utf8')).toContain(
+      "...reviewerChoicesOf(settings).map((r) => ({ value: r.id, label: r.name, icon: <AgentBadge kind={agentBadgeKindOf(catalogIdOf(r)) ?? 'custom'} agentId={catalogIdOf(r)} /> }))"
+    )
+  })
+})
 
 describe('withReviewerAdded', () => {
   it('adds with a fresh id, trimmed, and the result survives the store narrowing unchanged', () => {

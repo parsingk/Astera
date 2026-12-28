@@ -5,12 +5,13 @@
 // reviewer's read-only policy, the switch to the `default` mode and the worker's permission decisions. See
 // ./permission.ts for the permission policy.
 import type { ProcLike } from '../sessions/proc'
-import { openAcpConnection, type AcpConnection, type AcpPermissionAsk, type AcpPermissionOutcome, type AcpUpdate } from './connection'
+import type { AcpDialect } from './dialect'
+import { ERROR_TEXT_MAX, openAcpConnection, type AcpConnection, type AcpPermissionAsk, type AcpPermissionOutcome, type AcpUpdate } from './connection'
 import type { HandshakeFacts } from './handshake'
 import { JsonRpcError } from './jsonRpc'
 import { decidePermission, WRITE_KINDS } from './permission'
-import { AcpFailure, TURN_TEXT_MAX } from './shared'
-import type { AcpUsage } from './usage'
+import { AcpFailure, redactAgentText, TURN_TEXT_MAX } from './shared'
+import { mergeUsage, type AcpUsage } from './usage'
 export type { AcpUsage } from './usage'
 // Moved to shared.ts (S5 Task 2), where the multi-turn connection takes them from too
 export { AcpFailure, CANCEL_WAIT_MS, killOnce, TURN_TEXT_MAX, watchExit } from './shared'
@@ -24,6 +25,10 @@ const NEW_SESSION_TIMEOUT_MS = 60_000
 export const SET_MODE_TIMEOUT_MS = 30_000
 /** The code an agent's error answer is given back with should it carry none (the connection always keeps the agent's). */
 const INTERNAL_ERROR = -32603
+/** How often one prompt is carried on after a declined request ended the agent's turn. */
+export const DECLINED_TURNS_MAX = 5
+/** A request's title, as it is told back to the agent and to a person. */
+const DECLINED_TITLE_MAX = 300
 /** The connection asks only about its own session's permission requests: the reviewer's policy is given each as one of it. */
 const THIS_SESSION = 'this session'
 
@@ -35,6 +40,8 @@ export interface AcpTurn {
   finalText: string
   /** What the agent reported about its usage in the turn; absent when it reported none. */
   usage?: AcpUsage
+  /** The request whose refusal ended the turn, before the agent was done; absent when nothing like it did. */
+  declined?: string
 }
 
 /** A permission request as a worker's caller decides it (Phase 5 A1). */
@@ -97,6 +104,13 @@ export const tokensOf = (v: unknown): AcpUsage['tokens'] => {
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
 
+/** A request's title, with the file it is about when the title does not name it: Copilot asks to `Edit file`. */
+function titleOf({ title, paths }: AcpPermissionAsk['toolCall']): string | undefined {
+  const file = paths?.[0]
+  if (title === undefined || file === undefined || title.includes(file.split(/[\\/]/).pop() ?? '')) return title
+  return `${title}: ${file}`
+}
+
 /** What this client rejects with, as it always has: the connection's 'agent-error' is turned back into the JsonRpcError
  *  the agent answered, which this client takes, as before it rode the connection, for a 'protocol' failure in the agent's
  *  words (redacted by the connection now); anything else that is no AcpFailure is a 'protocol' failure too. */
@@ -121,6 +135,13 @@ export async function openAcpSession(a: {
   /** A worker (Phase 5 A1): the caller answers each permission request with the option id it picks (null cancels), and a
    *  write is the agent doing its work, not a violation. Absent: the reviewer's policy (reads only, a write ends it). */
   worker?: { decide(req: AcpPermissionRequest): Promise<string | null> }
+  /** What to tell an agent whose turn ended because its request (`what`) was declined, so that it goes on without it. Some
+   *  agents end the whole turn there, Copilot and Qwen Code as if their work were done (`end_turn`), Grok Build as
+   *  cancelled; the others hear of the refusal and go on by themselves. Absent: the turn is handed back, `declined`. */
+  carryOn?: (what: string) => string
+  /** The agent's own ways (dialect.ts), as a chat's connection takes them: its questions in words, and no work from one that
+   *  approves by itself and cannot be set to ask. */
+  dialect?: AcpDialect
 }): Promise<AcpSession> {
   const { log } = a
 
@@ -138,6 +159,8 @@ export async function openAcpSession(a: {
   /** What the latest turn reported so far, kept after the turn ends however it ends (a timeout, a crash, a cancel), for
    *  `lastTurnUsage`: the usage of a turn that never answered is the most that turn cost. */
   let lastUsage: AcpUsage | undefined
+  /** What the turns before the one in flight reported, of the same `prompt` (a declined request ended them). */
+  let usedBefore: AcpUsage | undefined
   /** The message being collected, or null while no prompt is in flight; `size` is the characters held in `parts`. */
   let turnText: { parts: string[]; size: number; last: string[]; lastSize: number } | null = null
   /** Adds a chunk; past twice the cap the parts are joined and cut to the cap's tail, so an agent that never stops talking
@@ -159,6 +182,14 @@ export async function openAcpSession(a: {
     }
   }
   const calls = new Map<string, { kind?: string; title?: string }>()
+  /** The request declined last in this turn, and what the agent has said since: when that is nothing, its turn ended there. */
+  let declined: { what: string; said: string } | null = null
+  /** What the agent itself said went wrong, while that is the last it did in this turn (`AcpDialect.errorIn`). */
+  let ownError: string | undefined
+  const declinedNow = (): string | undefined => {
+    const said = declined?.said.trim() ?? ''
+    return declined !== null && (said === '' || said === a.dialect?.declinedNotice) ? declined.what : undefined
+  }
 
   /** The reviewer's policy ends the session: once the connection is open, it is disposed here, which kills the process
    *  tree; a write seen among the updates read with session/new's answer ends it as soon as the connection is handed over. */
@@ -188,13 +219,19 @@ export async function openAcpSession(a: {
     const kind = u.sessionUpdate
     if (kind === 'agent_message_chunk') {
       const c = obj(u.content)
-      if (turnText && c?.type === 'text' && typeof c.text === 'string') collect(turnText, c.text)
+      if (turnText && c?.type === 'text' && typeof c.text === 'string') {
+        collect(turnText, c.text)
+        ownError = a.dialect?.errorIn?.(u)
+        // A notice is short: what is longer is the agent's own words, however long
+        if (declined !== null && declined.said.length < DECLINED_TITLE_MAX) declined.said += c.text
+      }
     } else if (kind === 'tool_call' || kind === 'tool_call_update') {
       // What the agent said before a tool call is its narration: the last message starts after its last tool call
       if (turnText && turnText.lastSize > 0) {
         turnText.last = []
         turnText.lastSize = 0
       }
+      ownError = undefined
       onToolCall(u)
     }
     else if (kind === 'usage_update') {
@@ -216,7 +253,9 @@ export async function openAcpSession(a: {
 
   // Asked only about this session's requests
   async function onPermission(ask: AcpPermissionAsk): Promise<AcpPermissionOutcome> {
-    const { kind, title } = ask.toolCall
+    const { kind } = ask.toolCall
+    const title = titleOf(ask.toolCall)
+    const decline = (): void => void (declined = { what: (title || kind || 'unknown').slice(0, DECLINED_TITLE_MAX), said: '' })
     if (a.worker) {
       const req: AcpPermissionRequest = { ...(kind ? { kind } : {}), ...(title ? { title } : {}), options: ask.options }
       const sweep = sweeps
@@ -227,10 +266,12 @@ export async function openAcpSession(a: {
       // Only an option the agent offered is ever sent back
       const chosen = picked !== null && ask.options.some((o) => o.optionId === picked) ? picked : null
       log(`permission ${req.kind ?? 'unknown'} ${req.title ?? ''}: ${chosen ?? 'cancelled'}`)
+      if (!ask.options.some((o) => o.optionId === chosen && o.kind.startsWith('allow'))) decline()
       return chosen !== null ? { outcome: 'selected', optionId: chosen } : { outcome: 'cancelled' }
     }
     const decision = decidePermission(THIS_SESSION, { sessionId: THIS_SESSION, toolCall: ask.toolCall, options: ask.options })
     log(`permission ${kind ?? 'unknown'} ${title ?? ''}: ${decision.allowed ? 'allowed' : 'refused'}`)
+    if (!decision.allowed) decline()
     return decision.outcome
   }
 
@@ -240,6 +281,7 @@ export async function openAcpSession(a: {
       cwd: a.cwd,
       clientVersion: a.clientVersion,
       open: { kind: 'new' },
+      ...(a.dialect !== undefined ? { dialect: a.dialect } : {}),
       log: (line) => {
         if (!notTranscribed(line)) log(line)
       },
@@ -251,7 +293,7 @@ export async function openAcpSession(a: {
       },
       timeouts: {
         initializeMs: a.timeouts?.initializeMs ?? INITIALIZE_TIMEOUT_MS,
-        openMs: a.timeouts?.newSessionMs ?? NEW_SESSION_TIMEOUT_MS,
+        openMs: a.timeouts?.newSessionMs ?? a.dialect?.openMs ?? NEW_SESSION_TIMEOUT_MS,
         configMs: a.timeouts?.setModeMs ?? SET_MODE_TIMEOUT_MS,
         ...(a.timeouts?.cancelMs !== undefined ? { cancelMs: a.timeouts.cancelMs } : {})
       }
@@ -271,38 +313,62 @@ export async function openAcpSession(a: {
       }
     }
 
+    /** One turn of the agent's. */
+    const turnOf = async (text: string): Promise<AcpTurn> => {
+      if (terminal) throw terminal
+      // Refused before anything is reset: the turn in flight keeps collecting its own message
+      if (turnText !== null) throw new AcpFailure('protocol', 'a turn is already running')
+      const collected = { parts: [] as string[], size: 0, last: [] as string[], lastSize: 0 }
+      turnText = collected
+      turnUsage = {}
+      lastUsage = undefined
+      declined = null
+      ownError = undefined
+      const sweep = sweeps
+      try {
+        const r = await c.prompt(text)
+        const tokens = tokensOf(r.usage)
+        const reported: AcpUsage = { ...(tokens ? { tokens } : {}), ...turnUsage }
+        lastUsage = Object.keys(reported).length > 0 ? reported : undefined
+        if (ownError !== undefined) throw new AcpFailure('agent-error', redactAgentText(ownError, ERROR_TEXT_MAX))
+        // A cancel ends the turn too, and that one is not carried on
+        const what = sweeps === sweep ? declinedNow() : undefined
+        return {
+          stopReason: r.stopReason,
+          text: collected.parts.join('').slice(-TURN_TEXT_MAX),
+          finalText: collected.last.join('').slice(-TURN_TEXT_MAX),
+          ...(Object.keys(reported).length > 0 ? { usage: reported } : {}),
+          ...(what !== undefined ? { declined: what } : {})
+        }
+      } catch (e) {
+        throw terminal ?? failureOf(e)
+      } finally {
+        turnText = null
+        turnUsage = null
+      }
+    }
+
     const { agent: info } = c.handshake
     return {
       agent: { name: info.name, title: info.title, version: info.version },
       capabilities: { loadSession: c.handshake.loadSession },
       handshake: c.handshake,
       async prompt(text) {
-        if (terminal) throw terminal
-        // Refused before anything is reset: the turn in flight keeps collecting its own message
-        if (turnText !== null) throw new AcpFailure('protocol', 'a turn is already running')
-        const collected = { parts: [] as string[], size: 0, last: [] as string[], lastSize: 0 }
-        turnText = collected
-        turnUsage = {}
-        lastUsage = undefined
-        try {
-          const r = await c.prompt(text)
-          const tokens = tokensOf(r.usage)
-          const reported: AcpUsage = { ...(tokens ? { tokens } : {}), ...turnUsage }
-          lastUsage = Object.keys(reported).length > 0 ? reported : undefined
-          return {
-            stopReason: r.stopReason,
-            text: collected.parts.join('').slice(-TURN_TEXT_MAX),
-            finalText: collected.last.join('').slice(-TURN_TEXT_MAX),
-            ...(Object.keys(reported).length > 0 ? { usage: reported } : {})
-          }
-        } catch (e) {
-          throw terminal ?? failureOf(e)
-        } finally {
-          turnText = null
-          turnUsage = null
+        usedBefore = undefined
+        let turn = await turnOf(text)
+        for (let n = 0; a.carryOn !== undefined && turn.declined !== undefined && n < DECLINED_TURNS_MAX; n++) {
+          log('the turn ended on a declined request; the agent is asked to go on without it')
+          usedBefore = turn.usage
+          const next = await turnOf(a.carryOn(turn.declined))
+          const usage = mergeUsage(usedBefore, next.usage)
+          turn = { ...next, text: `${turn.text}\n${next.text}`.slice(-TURN_TEXT_MAX), ...(usage !== undefined ? { usage } : {}) }
         }
+        return turn
       },
-      lastTurnUsage: () => (lastUsage === undefined ? undefined : { ...lastUsage }),
+      lastTurnUsage: () => {
+        const usage = mergeUsage(usedBefore, lastUsage)
+        return usage === undefined ? undefined : { ...usage }
+      },
       async cancel() {
         if (terminal) return
         sweeps++

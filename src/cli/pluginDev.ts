@@ -3,7 +3,7 @@
 // them; only installing into Astera stays the person's (`plugins install`).
 //
 //   validate  the folder checked as an install would (host/plugins/folderCheck.ts); exit 1 naming each problem
-//   init      a new plugin folder from one of four templates (cli/pluginTemplates.ts)
+//   init      a new plugin folder from a template (cli/pluginTemplates.ts)
 //   pack      a deterministic package of a folder that validates, with its checksums (host/plugins/pack.ts), read back
 //             as `install --file` will read it before it is written where asked
 //   test      the plugin run against Astera's contract in the real plugin runtime and a fake Host (cli/pluginTest.ts)
@@ -89,7 +89,7 @@ async function init(a: { args: Record<string, unknown>; cwd: string; version: st
   if (typeof name !== 'string' || name === '') return invalid('plugins init needs the plugin name: astera plugins init <name> --template <kind>')
   const kind = a.args.template
   if (typeof kind !== 'string' || !(PLUGIN_TEMPLATES as readonly string[]).includes(kind))
-    return invalid('plugins init needs --template ui, host, check or source')
+    return invalid(`plugins init needs --template ${PLUGIN_TEMPLATES.slice(0, -1).join(', ')} or ${PLUGIN_TEMPLATES.at(-1)}`)
   const id = a.args.license ?? 'Apache-2.0'
   if (typeof id !== 'string' || !(PLUGIN_LICENSES as readonly string[]).includes(id))
     return invalid(`plugins init writes the license Apache-2.0 (the default) or MIT, not ${String(id)}: give --license Apache-2.0 or --license MIT`)
@@ -188,6 +188,8 @@ async function pack(a: { args: Record<string, unknown>; cwd: string; version: st
       if (named.entry !== undefined && !(await there(named.entry)))
         problems.push({ code: 'ENTRY_MISSING', message: `the entry ${named.entry} is left out of the package: rename it` })
       if (named.ui !== undefined && !(await there(named.ui))) problems.push({ code: 'UI_MISSING', message: `the ui ${named.ui} is left out of the package: rename it` })
+      for (const s of named.scripts)
+        if (!(await there(s.script))) problems.push({ code: 'SCRIPT_MISSING', message: `the script ${s.script} of agent ${s.id} is left out of the package: rename it` })
     }
     if (problems.length > 0) return refused(folder, { ...r, problems }, 'would not install from its package')
 
@@ -231,9 +233,11 @@ async function pack(a: { args: Record<string, unknown>; cwd: string; version: st
 }
 
 /** The entry and ui the checked copy's manifest names. */
-async function entryAndUi(copy: string): Promise<{ entry?: string; ui?: string }> {
+async function entryAndUi(copy: string): Promise<{ entry?: string; ui?: string; scripts: { id: string; script: string }[] }> {
   const parsed = parseManifest(JSON.parse(await fs.readFile(path.join(copy, 'package.json'), 'utf8')))
-  return parsed.ok ? { entry: parsed.manifest.entry, ui: parsed.manifest.ui } : {}
+  if (!parsed.ok) return { scripts: [] }
+  const scripts = (parsed.manifest.contributes.agents ?? []).flatMap((a) => (a.script !== undefined ? [{ id: a.id, script: a.script }] : []))
+  return { entry: parsed.manifest.entry, ui: parsed.manifest.ui, scripts }
 }
 
 async function test(a: { args: Record<string, unknown>; cwd: string; version: string; launcher?: string }): Promise<Outcome> {

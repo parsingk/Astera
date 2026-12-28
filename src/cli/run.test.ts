@@ -19,10 +19,12 @@ import {
   exitCodeForStatus,
   ensureTrailingNewline,
   applyStdin,
+  stdinTextOf,
   clientTimeoutMs,
   argsForCall,
   withDefaultProject,
   liftRequestId,
+  liftRetry,
   mintRequestId,
   requestForHost,
   lostAnswerDetails,
@@ -33,6 +35,7 @@ import {
   callHost,
   timedCall,
   connectFailureEnd,
+  hostCallFailure,
   loopbackToTry,
   SILENT_HOST_CODE,
   resolveGuidePath,
@@ -45,6 +48,7 @@ import {
   keepaliveDuring,
   writePendingReport
 } from './run'
+import { crashAnswer } from './run'
 import { siblingHostError } from './host'
 import { parseArgs } from '../core/orchestration/cliArgs'
 import { createHostOrch } from '../host/orch'
@@ -171,6 +175,18 @@ describe('ensureTrailingNewline', () => {
   })
   it('이미 있으면 그대로 둔다', () => {
     expect(ensureTrailingNewline('abc\n')).toBe('abc\n')
+  })
+})
+
+// Final review M3: a file write keeps its text byte for byte, so bytes that are not UTF-8 are refused, not replaced
+describe('stdinTextOf', () => {
+  const bad = Buffer.from([0x61, 0xff, 0x62])
+  it('refuses files write text that is not UTF-8, and keeps a BOM', () => {
+    expect(stdinTextOf({ cmd: 'files-write', keys: ['text'], bytes: bad })).toMatchObject({ error: expect.stringContaining('UTF-8') })
+    expect(stdinTextOf({ cmd: 'files-write', keys: ['text'], bytes: Buffer.from('\ufeffa\r\n', 'utf8') })).toBe('\ufeffa\r\n')
+  })
+  it('decodes every other command as before', () => {
+    expect(stdinTextOf({ cmd: 'sessions-send', keys: ['text'], bytes: bad })).toBe('a\ufffdb')
   })
 })
 
@@ -472,9 +488,9 @@ describe('requestForHost — 실은 id 와 새긴 id 는 옛 Host 앞에서 갈�
     requestForHost({ request: 'req-1', presented, features, address: '\\\\.\\pipe\\astera' })
 
   it('영수증을 아는 Host 에는 둘 다 실려 나간다', () => {
-    expect(against(['orch', 'requests'], true)).toEqual({ send: 'req-1' })
+    expect(against(['orch', 'requests'], true)).toEqual({ send: 'req-1', retry: false })
     // 키를 안 단 부름도 id 를 싣는다 — 그것이 8단계가 한 일이고, 전선에 닿는 자리가 여기다.
-    expect(against(['orch', 'requests'], false)).toEqual({ send: 'req-1' })
+    expect(against(['orch', 'requests'], false)).toEqual({ send: 'req-1', retry: false })
   })
 
   /** 조용히 흘리면 부르는 쪽은 보호받는다고 믿은 채 보호받지 못한다. 코드는 옆의
@@ -492,7 +508,7 @@ describe('requestForHost — 실은 id 와 새긴 id 는 옛 Host 앞에서 갈�
     // 그리고 버려진 id 는 봉투에 칸조차 만들지 않는다 — 아래 callHost 묶음의 "id 가 없으면 그 칸을
     // 만들지 않는다" 가 그 절반을 지킨다. 칸이 있고 값이 없는 것과 애초에 안 보낸 것을 저쪽이 가를
     // 수 있어야 한다.
-    expect(against(['orch'], false)).toEqual({ send: undefined })
+    expect(against(['orch'], false)).toEqual({ send: undefined, retry: false })
   })
 })
 
@@ -818,6 +834,23 @@ describe('loopbackToTry — only a pipe nobody could reach turns to the loopback
   })
 })
 
+// 최종 검토 Important 2 (Review Focus 3): runtime·settings·accounts 명령이 쓰는 Host 호출은 접속 실패를 connectFailureEnd 와
+// 같이 가른다. 판이 갈렸거나 답하지 않는 Host 는 돌고 있고 파일을 쥐고 있으니 "Host 없음" 이 아니다. 그렇게 읽으면
+// settings set 과 accounts add 가 앱 옆에서 파일을 쓴다.
+describe('hostCallFailure — 앱 없는 명령의 Host 호출도 접속 실패를 같이 가른다', () => {
+  const addr = '\\\\.\\pipe\\astera-host-x'
+  it('아무것도 없었을 때만 Host 가 없다고 답한다', () => {
+    expect(hostCallFailure({ error: 'unreachable', address: addr, profileDir: 'P' })).toEqual({ down: true })
+  })
+  it('판이 갈린 Host 는 VERSION_MISMATCH, 답하지 않는 Host 는 TIMEOUT 이다', () => {
+    expect(hostCallFailure({ error: 'protocol', address: addr, profileDir: 'P' })).toEqual({ error: expect.objectContaining({ code: 'VERSION_MISMATCH' }) })
+    expect(hostCallFailure({ error: 'timeout', address: addr, profileDir: 'P' })).toEqual({ error: expect.objectContaining({ code: 'TIMEOUT' }) })
+  })
+  it('남의 프로세스는 그 오류다', () => {
+    expect(hostCallFailure({ error: 'impostor', address: addr, profileDir: 'P' })).toEqual({ error: expect.objectContaining({ code: 'PERMISSION_DENIED' }) })
+  })
+})
+
 describe('connectFailureEnd — 접속 실패 셋을 가른다', () => {
   const addr = '\\\\.\\pipe\\astera-host-x'
 
@@ -1061,7 +1094,7 @@ describe('lostAnswerDetails — 잃은 답의 회복 줄', () => {
     expect(lostAnswerDetails({ argv, request: 'rq-1' })).toEqual({
       requestId: 'rq-1',
       queryCommand: 'astera requests show --id rq-1',
-      retryCommand: 'astera worker-start --task tsk_1 --agent codex --request-id rq-1'
+      retryCommand: 'astera worker-start --task tsk_1 --agent codex --request-id rq-1 --retry'
     })
   })
 
@@ -1092,7 +1125,7 @@ describe('lostAnswerDetails — 잃은 답의 회복 줄', () => {
     expect(Object.hasOwn(d, 'retryCommand'), '다시 칠 수 없는 줄을 내보냈다').toBe(false)
     expect(d.queryCommand).toBe('astera requests show --id rq-1')
     expect(d.retryNote).toContain('--body')
-    expect(d.retryNote).toContain('--request-id rq-1')
+    expect(d.retryNote).toContain('--request-id rq-1 --retry')
     expect(d.retryNote).toContain('stdin')
   })
 
@@ -1101,7 +1134,7 @@ describe('lostAnswerDetails — 잃은 답의 회복 줄', () => {
     const d = lostAnswerDetails({ argv: ['plugins', 'configure', '--id', 'x', '--set', 'token=tok-secret-1'], request: 'rq-1', secret: true })
     expect(Object.hasOwn(d, 'retryCommand')).toBe(false)
     expect(d.retryNote).toBe(
-      'this command can carry a secret on its line, so the line to retry it is not written out here. Run the same command again with --request-id rq-1.'
+      'this command can carry a secret on its line, so the line to retry it is not written out here. Run the same command again with --request-id rq-1 --retry.'
     )
     expect(JSON.stringify(d)).not.toContain('tok-secret-1')
     const fed = lostAnswerDetails({ argv: ['plugins', 'configure', '--id', 'x', '--stdin', 'token'], request: 'rq-1', fromStdin: ['stdin'], secret: true })
@@ -1143,13 +1176,13 @@ describe('lostAnswerDetails — 잃은 답의 회복 줄', () => {
   it('이미 실린 --request-id 는 값과 함께 걷어 내고 다시 붙인다', () => {
     expect(
       retryCommandLine({ argv: ['jobs', 'get', '--id', 'job_1', '--request-id', '-'], request: 'rq-9' })
-    ).toBe('astera jobs get --id job_1 --request-id rq-9')
+    ).toBe('astera jobs get --id job_1 --request-id rq-9 --retry')
   })
 
   it('--request-id=<id> written inline is taken off too', () => {
     expect(
       retryCommandLine({ argv: ['jobs', 'get', '--request-id=old', '--id', 'job_1'], request: 'rq-9' })
-    ).toBe('astera jobs get --id job_1 --request-id rq-9')
+    ).toBe('astera jobs get --id job_1 --request-id rq-9 --retry')
   })
 
   /** 빈칸이 든 값은 따옴표로 묶는다. 묶지 않으면 그 줄은 다른 명령이 된다 — `--objective 두 낱말` 은
@@ -1159,7 +1192,7 @@ describe('lostAnswerDetails — 잃은 답의 회복 줄', () => {
       argv: ['run-create', '--objective', '두 낱말과 "따옴표"'],
       request: 'rq-1'
     })
-    expect(line).toBe(`astera run-create --objective '두 낱말과 "따옴표"' --request-id rq-1`)
+    expect(line).toBe(`astera run-create --objective '두 낱말과 "따옴표"' --request-id rq-1 --retry`)
     expect(parseArgs(splitCommandLine(line).slice(1))).toMatchObject({
       args: { objective: '두 낱말과 "따옴표"', requestId: 'rq-1' }
     })
@@ -1186,7 +1219,7 @@ describe('lostAnswerDetails — 잃은 답의 회복 줄', () => {
       const line = retryCommandLine({ argv: ['ask', '--question', value], request: 'rq-1' })
       const back = posixArgv(line)
       expect(back.expansions, `${value} 가 펼쳐질 자리를 남겼다`).toEqual([])
-      expect(back.argv).toEqual(['astera', 'ask', '--question', value, '--request-id', 'rq-1'])
+      expect(back.argv).toEqual(['astera', 'ask', '--question', value, '--request-id', 'rq-1', '--retry'])
     }
   })
 
@@ -1198,7 +1231,7 @@ describe('lostAnswerDetails — 잃은 답의 회복 줄', () => {
       argv: ['projects', 'find', '--path', 'D:\\repo\\sub'],
       request: 'rq-1'
     })
-    expect(line).toBe(`astera projects find --path 'D:\\repo\\sub' --request-id rq-1`)
+    expect(line).toBe(`astera projects find --path 'D:\\repo\\sub' --request-id rq-1 --retry`)
     expect(posixArgv(line).argv[4]).toBe('D:\\repo\\sub')
   })
 
@@ -1206,7 +1239,7 @@ describe('lostAnswerDetails — 잃은 답의 회복 줄', () => {
    *  전용이 되는 유일한 자리이고, 그래서 두 문서가 어느 셸을 겨눈 줄인지 말한다. */
   it('값 안의 홑따옴표는 POSIX 관용구로 나간다', () => {
     const line = retryCommandLine({ argv: ['ask', '--question', "don't stop"], request: 'rq-1' })
-    expect(line).toBe(`astera ask --question 'don'\\''t stop' --request-id rq-1`)
+    expect(line).toBe(`astera ask --question 'don'\\''t stop' --request-id rq-1 --retry`)
     expect(posixArgv(line).argv[3]).toBe("don't stop")
   })
 
@@ -1224,7 +1257,7 @@ describe('lostAnswerDetails — 잃은 답의 회복 줄', () => {
       request: 'rq-1',
       implicit: implicitArgs(typed, sent)
     })
-    expect(line).toBe('astera run-create --objective o --cwd D:/where-it-ran --request-id rq-1')
+    expect(line).toBe('astera run-create --objective o --cwd D:/where-it-ran --request-id rq-1 --retry')
     // 그리고 그 줄을 도로 파싱하면 첫 부름이 보낸 것과 같은 인자가 나온다 — 어느 폴더에서 치든.
     const back = parseArgs(splitCommandLine(line).slice(1))
     expect((back as { args: Record<string, unknown> }).args.cwd).toBe('D:/where-it-ran')
@@ -1255,7 +1288,7 @@ describe('회복 줄은 진짜로 재생을 부른다', () => {
   })
 
   it('답을 잃은 run-create 의 retryCommand 를 도로 쳐서 같은 회차를 받는다', async () => {
-    const orch = createHostOrch({
+    const orchAt = () => createHostOrch({
       profileDir: dir,
       version: '9.9.9',
       now: () => '2026-09-23T00:00:00.000Z',
@@ -1268,6 +1301,7 @@ describe('회복 줄은 진짜로 재생을 부른다', () => {
       log: () => {},
       sessions: { listSessions: async () => [], readSession: async () => ({ cols: 80, rows: 24, screen: [], scrollback: [] }), sendSession: async () => {}, readChat: async () => [], sendChat: async () => {}, serial: (_id, run) => run() }
     })
+    const orch = orchAt()
     // 키를 안 단 부름이고, **`--cwd` 도 안 단 부름이다**(§8, 그리고 `implicitArgs`). 일부러 그렇게
     // 둔다: `argsForCall` 이 메꾼 cwd 는 Host 가 지문에 넣는 값이므로, 회복 줄이 그것을 안 싣고
     // 나가면 다른 폴더에서 다시 친 줄이 400 을 받는다 — 두 줄이 글자까지 같은데.
@@ -1288,15 +1322,22 @@ describe('회복 줄은 진짜로 재생을 부른다', () => {
     ).retryCommand
     const retyped = parseArgs(splitCommandLine(line).slice(1))
     if ('error' in retyped) throw new Error(retyped.error)
-    const lifted = liftRequestId(retyped.args)
-    if ('error' in lifted) throw new Error(lifted.error)
+    // main 이 하는 순서 그대로: --request-id 를 걷고, 그 옆의 --retry 를 걷는다(R3 gap 3)
+    const liftedId = liftRequestId(retyped.args)
+    if ('error' in liftedId) throw new Error(liftedId.error)
+    const liftedRetry = liftRetry(liftedId.args, liftedId.request !== undefined)
+    if ('error' in liftedRetry) throw new Error(liftedRetry.error)
+    expect(liftedRetry.retry, '회복 줄이 재시도라고 말하지 않았다').toBe(true)
+    const resend = (to: typeof orch) =>
+      to.call({
+        cmd: retyped.cmd,
+        args: argsForCall({ cmd: retyped.cmd, args: liftedRetry.args, cwd: path.resolve('/somewhere-else') }),
+        sessionId: 'sesA',
+        request: liftedId.request,
+        retry: true
+      })
     // 다시 친 줄은 **다른 폴더에서** 쳐진다 — 그것이 이 시험이 잡으려는 경우다.
-    const again = await orch.call({
-      cmd: retyped.cmd,
-      args: argsForCall({ cmd: retyped.cmd, args: lifted.args, cwd: path.resolve('/somewhere-else') }),
-      sessionId: 'sesA',
-      request: lifted.request
-    })
+    const again = await resend(orch)
     expect(again.replayed, '다시 친 줄이 재생이 아니라 새 명령이었다').toBe(true)
     expect((again.body as { id: string }).id).toBe((sent.body as { id: string }).id)
     const saved = JSON.parse(await fs.readFile(path.join(dir, 'orchestration.json'), 'utf8')) as {
@@ -1305,6 +1346,13 @@ describe('회복 줄은 진짜로 재생을 부른다', () => {
     }
     expect(saved.jobs, '다시 친 줄이 계획을 하나 더 만들었다').toHaveLength(1)
     expect(saved.runs).toHaveLength(1)
+    // R3 gap 3: 그 사이 Host 가 다시 섰으면 영수증이 없다. 같은 줄은 "했을 수도 있다"로 답하고 아무것도 만들지 않는다
+    const restarted = orchAt()
+    await restarted.ready()
+    const afterRestart = await resend(restarted)
+    expect(afterRestart).toMatchObject({ status: 409, body: { code: 'RUNTIME_OUTCOME_UNKNOWN' } })
+    const savedAgain = JSON.parse(await fs.readFile(path.join(dir, 'orchestration.json'), 'utf8')) as { jobs: unknown[] }
+    expect(savedAgain.jobs, '다시 선 Host 가 같은 줄로 계획을 하나 더 만들었다').toHaveLength(1)
   })
 })
 
@@ -1415,6 +1463,21 @@ describe('callHost — 명령 하나를 Host 에 묻는다', () => {
       if (saved === undefined) delete process.env.ASTERA_GATEWAY_TOKEN
       else process.env.ASTERA_GATEWAY_TOKEN = saved
     }
+  })
+
+  // Hermes's shell (spec 2026-12-19 decision 7): a call from it names no session, so it says it comes from an agent's shell,
+  // and the Host refuses it what only a person may do; a call that names a session needs no mark
+  it('says a call comes from an agent shell only when it is handed that and names no session', () => {
+    const sentWith = (o: { sessionId: string; agentShell?: boolean; token?: string }): ClientMessage => {
+      const f = fakeConn()
+      void callHost({ conn: f.conn, cmd: 'projects-add', args: {}, timeoutMs: 1000, ...o })
+      return f.sent[0]
+    }
+    expect(sentWith({ sessionId: '', agentShell: true })).toMatchObject({ agentShell: true })
+    expect('agentShell' in sentWith({ sessionId: 's', agentShell: true })).toBe(false)
+    expect('agentShell' in sentWith({ sessionId: '', agentShell: true, token: 'T'.repeat(43) })).toBe(false)
+    expect('agentShell' in sentWith({ sessionId: '' })).toBe(false)
+    expect('agentShell' in sentWith({ sessionId: '', agentShell: false })).toBe(false)
   })
 
   // 답은 자기 call 을 이름으로 부른다 — 남의 것을 자기 답으로 읽으면 안 된다.
@@ -1835,10 +1898,111 @@ describe('run.ts — host commands hear --no-keepalive (stage 4 T6)', () => {
 // Final review F6: what a paired Runtime is told about this CLI and whether `runtimes expect` edits are refused read one
 // signal, so the CLI takes callerSandboxed.ts's `inAgentSession` rather than a copy that could drift from it.
 describe('run.ts — one inAgentSession', () => {
-  it('imports inAgentSession from callerSandboxed.ts and keeps no copy of its own', () => {
+  // agentShellOf is inAgentSession and the mark of an agent's shell with no session (Hermes, spec 2026-12-19 decision 7)
+  it('imports agentShellOf from callerSandboxed.ts and keeps no copy of its own', () => {
     const src = readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'run.ts'), 'utf8')
-    expect(src).toMatch(/import \{[^}]*\binAgentSession\b[^}]*\} from '\.\/callerSandboxed'/)
-    expect(src).not.toMatch(/const inAgentSession\s*=/)
-    expect(src).toMatch(/agent: inAgentSession\(process\.env\)/)
+    expect(src).toMatch(/import \{[^}]*\bagentShellOf\b[^}]*\} from '\.\/callerSandboxed'/)
+    expect(src).not.toMatch(/const (inAgentSession|agentShellOf)\s*=/)
+    expect(src).toMatch(/agent: agentShellOf\(process\.env\)/)
+  })
+})
+
+// A throw nothing else answered (final review of the headless runtime, a minor deferred then): a script reads an answer
+// in the mode it asked for, never a Node stack, and a program reading stdout as its link gets nothing there.
+describe('crashAnswer — a throw nothing answered still ends in the mode asked for', () => {
+  const boom = new Error('boom')
+
+  it('a command answers a FAILED envelope and the FAILED code, with no stack', () => {
+    const a = crashAnswer(boom, ['jobs', 'list'])
+    const env = JSON.parse(a.stdout)
+    expect(env.ok).toBe(false)
+    expect(env.error.code).toBe('FAILED')
+    expect(env.error.message).toContain('boom')
+    expect(env.error.message).toContain('--verbose')
+    expect(a.stdout).not.toMatch(/\n\s+at /)
+    expect(a.stderr).toBeNull()
+    expect(a.code).toBe(exitCodeFor('FAILED'))
+  })
+
+  it('--human answers an error line', () => {
+    const a = crashAnswer(boom, ['jobs', 'list', '--human'])
+    expect(a.stdout.startsWith('error: ')).toBe(true)
+    expect(a.stdout).toContain('boom')
+    expect(() => JSON.parse(a.stdout)).toThrow()
+  })
+
+  it('--verbose puts the stack on stderr and leaves the hint out', () => {
+    const a = crashAnswer(boom, ['jobs', 'list', '--verbose'])
+    expect(a.stderr).toContain('boom')
+    expect(a.stderr).toMatch(/\n\s+at /)
+    expect(JSON.parse(a.stdout).error.message).not.toContain('--verbose')
+  })
+
+  it("a command whose stdout is another program's link writes stderr only", () => {
+    for (const argv of [['mcp', 'http'], ['runtime', 'gateway', '--x'], ['hf-proxy', 'generate']]) {
+      const a = crashAnswer(boom, argv)
+      expect(a.stdout, argv.join(' ')).toBe('')
+      expect(a.stderr, argv.join(' ')).toContain('boom')
+    }
+  })
+
+  it('a thrown value that is no Error, on a command line the parser refuses, still gets the envelope', () => {
+    const a = crashAnswer('weird', ['--json', '--human', 'jobs', 'list'])
+    expect(JSON.parse(a.stdout).error.message).toContain('weird')
+  })
+})
+
+// R3 gap 3 (2026-12-22 design): the printed resend line says it is a retry, so a Host that restarted and lost the receipt
+// answers "may or may not have run" instead of running it a second time
+describe('--retry: the resend line is a retry', () => {
+  it('liftRetry takes a bare --retry beside a presented --request-id, and nothing else', () => {
+    expect(liftRetry({ a: 1 }, false)).toEqual({ retry: false, args: { a: 1 } })
+    expect(liftRetry({ a: 1, retry: true }, true)).toEqual({ retry: true, args: { a: 1 } })
+    expect(liftRetry({ retry: true }, false)).toEqual({ error: '--retry needs --request-id' })
+    expect(liftRetry({ retry: 'x' }, true)).toEqual({ error: '--retry takes no value' })
+  })
+  it('requestForHost refuses a retry a Host cannot honor, and sends one it can', () => {
+    const r = requestForHost({ request: 'r1', presented: true, retry: true, features: ['orch', 'requests'], address: 'pipe' })
+    expect(r).toMatchObject({ error: { message: expect.stringContaining('astera requests show --id r1') } })
+    expect((r as { error: { message: string } }).error.message).toContain('without --request-id')
+    expect(requestForHost({ request: 'r1', presented: true, retry: true, features: ['orch', 'requests', 'request-retry'], address: 'pipe' })).toEqual({ send: 'r1', retry: true })
+    expect(requestForHost({ request: 'r1', presented: true, retry: false, features: ['orch', 'requests'], address: 'pipe' })).toEqual({ send: 'r1', retry: false })
+  })
+  it('the line carries --request-id and --retry once each, and keeps --retry-of', () => {
+    expect(retryCommandLine({ argv: ['jobs', 'create', '--title', 't'], request: 'r1' })).toBe('astera jobs create --title t --request-id r1 --retry')
+    expect(retryCommandLine({ argv: ['worker-start', '--retry-of', 'tsk_1', '--retry', '--request-id=r0'], request: 'r1' })).toBe(
+      'astera worker-start --retry-of tsk_1 --request-id r1 --retry'
+    )
+  })
+  it('callHost carries retry only when asked', async () => {
+    const sent: unknown[] = []
+    const conn = {
+      hello: { host: '1', pid: 1, startedAt: 'T', features: ['orch'] },
+      call: (m: unknown) => sent.push(m),
+      onMessage: () => () => {},
+      onClose: (cb: () => void) => (setTimeout(cb, 0), () => {}),
+      ref: () => {},
+      unref: () => {},
+      close: () => {}
+    } as unknown as Parameters<typeof callHost>[0]['conn']
+    await callHost({ conn, cmd: 'jobs-create', args: {}, sessionId: '', request: 'r1', retry: true, timeoutMs: 1000 })
+    await callHost({ conn, cmd: 'jobs-create', args: {}, sessionId: '', request: 'r1', timeoutMs: 1000 })
+    expect(sent).toEqual([expect.objectContaining({ request: 'r1', retry: true }), expect.not.objectContaining({ retry: expect.anything() })])
+  })
+})
+
+// R3 final review: what a retry that cannot be answered hands back, and which lines say they are a retry
+describe('--retry: the outcome-unknown answer and the reads', () => {
+  it("this machine's outcome-unknown keeps the request id and the command that asks about it", () => {
+    const e = hostRefusalOf({ status: 409, body: { error: 'request r1 may or may not have run', code: 'RUNTIME_OUTCOME_UNKNOWN', retry: 'outcome-unknown', requestId: 'r1' } })
+    expect(e).toMatchObject({ code: 'RUNTIME_OUTCOME_UNKNOWN', details: { requestId: 'r1', queryCommand: 'astera requests show --id r1' } })
+  })
+  it('a read resent is not a retry: it changed nothing, so it is simply asked again', () => {
+    const read = lostAnswerDetails({ argv: ['runs', 'wait', '--id', 'run_1'], cmd: 'runs-wait', request: 'rq-1' }) as { retryCommand: string }
+    expect(read.retryCommand).toBe('astera runs wait --id run_1 --request-id rq-1')
+    const change = lostAnswerDetails({ argv: ['jobs', 'create', '--title', 't'], cmd: 'jobs-create', request: 'rq-1' }) as { retryCommand: string }
+    expect(change.retryCommand).toBe('astera jobs create --title t --request-id rq-1 --retry')
+    const fed = lostAnswerDetails({ argv: ['jobs', 'get', '--id', '-'], cmd: 'jobs-get', request: 'rq-1', fromStdin: ['id'] }) as { retryNote: string }
+    expect(fed.retryNote).not.toContain('--retry')
   })
 })

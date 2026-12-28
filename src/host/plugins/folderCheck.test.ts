@@ -171,6 +171,18 @@ describe('checkPluginFolder', () => {
     expect(codes(await checkPluginFolder(f, host))).toEqual(['COPY_REFUSED'])
   })
 
+  it('says an agent script that is not a file in the plugin is missing', async () => {
+    const agents = {
+      name: 'echo',
+      version: '0.1.0',
+      engines: { astera: '>=1.5.12' },
+      astera: { apiVersion: '2', permissions: ['agents.register'], contributes: { agents: [{ id: 'echo', name: 'Echo', publisher: 'Acme', script: 'dist/echo.mjs', roles: ['interactive'], acp: { args: [] } }] } }
+    }
+    const r = await checkPluginFolder(await folder(agents, {}), host)
+    expect(r.problems).toEqual([{ code: 'SCRIPT_MISSING', message: 'the script dist/echo.mjs of agent echo is not a file in the plugin' }])
+    expect(codes(await checkPluginFolder(await folder(agents, { 'dist/echo.mjs': '' }), host))).toEqual([])
+  })
+
   it('says an entry or a ui that is not a file in the plugin is missing', async () => {
     expect(codes(await checkPluginFolder(await folder(uiPlugin(), {}), host))).toEqual(['UI_MISSING'])
     await fs.rm(path.join(dir, 'plugin'), { recursive: true })

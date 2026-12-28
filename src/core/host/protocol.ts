@@ -4,6 +4,7 @@
 // Newline-delimited JSON, one object per line. Terminal data is not here yet — slice 2 adds it, and
 // JSON string escaping is what will carry it, the same way the app already ships PTY output to the
 // renderer.
+import type { AgentHistoryKind } from '../agentHistory/types'
 import type { GatewayState } from '../remote/gatewayState'
 import type { OrchState } from '../orchestration/state'
 import type { HostDriverReport, RollStateEvent, SessionInfo, WorktreeInfo } from '../types'
@@ -17,6 +18,7 @@ import {
   HOST_FEATURE_EVENTS,
   HOST_FEATURE_ORCH,
   HOST_FEATURE_REQUESTS,
+  HOST_FEATURE_REQUEST_RETRY,
   HOST_PROTOCOL,
   type ClientHelloMessage,
   type HostHelloMessage,
@@ -28,7 +30,7 @@ import {
 // The connect and command messages, the protocol number and the orch, receipts and events features are the SDK
 // package's (packages/client/src/protocol.ts), reached through publicProtocol.ts, the door the renderer may use too;
 // the unions below name them.
-export { HOST_FEATURE_EVENTS, HOST_FEATURE_ORCH, HOST_FEATURE_REQUESTS, HOST_PROTOCOL }
+export { HOST_FEATURE_EVENTS, HOST_FEATURE_ORCH, HOST_FEATURE_REQUESTS, HOST_FEATURE_REQUEST_RETRY, HOST_PROTOCOL }
 export type { ClientHelloMessage, HostHelloMessage, OrchCallMessage, OrchResultMessage, ProtocolMismatchMessage }
 
 /** The proc-* family (line processes). Announced in `hello.features` by a Host that has it; a Host
@@ -188,8 +190,26 @@ export const HOST_FEATURE_ACP_SESSIONS = 'acp-sessions'
  *  every Host, like `acp-sessions`. The app checks for it before it adds such an account: an older Host ignores the folder
  *  and runs the session on the PC's own sign-in. */
 export const HOST_FEATURE_AGY_ACCOUNTS = 'agy-accounts'
+/** Copilot (2026-12-17): this Host opens a Copilot as a terminal session, keeps a chat's approvals off, and starts an
+ *  account's on that account's own sign-in. Announced by every Host. The app checks for it before it adds a Copilot
+ *  account: an older Host opens no terminal for one, and its chat runs a folder nobody signed in to as the GitHub CLI's user. */
+export const HOST_FEATURE_COPILOT = 'copilot'
+/** Grok Build, Kimi Code, Qwen Code and Pi (2026-12-17): this Host opens them as terminal sessions, speaks with each in a
+ *  chat as it does, and starts an account's on that account's own folder. Announced by every Host. The app checks for it
+ *  before it adds one: an older Host opens no terminal for them and has no way to speak with Pi. */
+export const HOST_FEATURE_MORE_AGENTS = 'more-agents'
+/** DeepSeek Harness (2026-12-18): this Host starts its chat in the permission mode Astera chose, opens it in dsh-tui where
+ *  the person installed that beside dsh, and starts an account's on that account's own folder. Announced by every Host.
+ *  The app checks for it before it adds a DeepSeek account: an older Host starts its chat in DeepSeek's own default and
+ *  opens no terminal for it. */
+export const HOST_FEATURE_DEEPSEEK = 'deepseek'
+/** Hermes Agent (2026-12-19): this Host opens it as a terminal session in its own TUI, hands its shell none of Astera's
+ *  session (only ASTERA_AGENT_SHELL), refuses its chat on a profile that never asks, and starts an account's on that
+ *  account's profile. Announced by every Host. The app checks for it before it adds a Hermes account: an older Host would
+ *  hand Hermes's shell Astera's session and token, and opens no terminal for it. */
+export const HOST_FEATURE_HERMES = 'hermes'
 /** An agent coordinator (release step 2): this Host's `run-create`, `jobs create` and the Job-making commands beside them
- *  take `coordinatorAgent` (a registered Antigravity or OpenCode agent coordinates the Job instead of an account) and
+ *  take `coordinatorAgent` (a registered agent coordinates the Job instead of an account) and
  *  `workerAccount` (the one Claude or Codex account its work starts on). Announced only by a Host that can start an agent
  *  coordinator (`canStartAgentCoordinator`), not by every Host. A
  *  client checks for it first: an older Host ignores both and makes a Job with no coordinator. */
@@ -353,8 +373,14 @@ export const HOST_ACT_SLACK_ANSWER = 'slackChatAnswer'
  *  them. */
 export interface PtyMeta {
   /** `agent`: an Antigravity or OpenCode terminal session the Host itself started (S5b, host/agentTerminals.ts): `id` is
-   *  its `agt_` session id and `restore` is `{ agentId, cwd, title }`. */
-  kind: 'session' | 'run' | 'terminal' | 'chat' | 'agent'
+   *  its `agt_` session id and `restore` is `{ agentId, cwd, title }`.
+   *  `shell`: a shell a paired computer opened on this machine (server terminal design 1.1, host/serverShells.ts): `id` is
+   *  its `sh_` id and `restore` is `{ owner, projectId, title }`, `owner` the pairing's clientId. No local app is told of
+   *  one or reaches it (host/ptyHost.ts).
+   *  `server-run`: a run a paired computer started on this machine (server runs design §5.2, host/runs/serverRuns.ts):
+   *  `id` is its run id and `restore` is a run's note plus `{ projectId, by, launchId? }`, `by` the starting pairing's
+   *  clientId. Hidden from a local app as a shell is; every paired person may watch it (host/gatewayLink.ts). */
+  kind: 'session' | 'run' | 'terminal' | 'chat' | 'agent' | 'shell' | 'server-run'
   /** The app's own id for this thing, not the Host's id for the pty. */
   id: string
   restore: Record<string, unknown>
@@ -395,8 +421,10 @@ export type ClientMessage =
    *  The default, `'protocol'`, is what the app already sends on finding a Host it cannot talk to
    *  (`main/host/client.ts`'s protocol-mismatch handling, and `retireOlderHosts`) — that Host's
    *  sessions are already unreachable to the app that is asking, so refusing would strand it there
-   *  forever instead of letting a Host it can talk to take the address. */
-  | { t: 'retire'; reason?: 'user' | 'protocol' }
+   *  forever instead of letting a Host it can talk to take the address. `'shutdown'` is `astera runtime
+   *  shutdown` (remote status design §7.10), which asked what runs before it sent this and was told to go
+   *  on: never refused either. */
+  | { t: 'retire'; reason?: 'user' | 'protocol' | 'shutdown' }
   /** The heartbeat. Sent only to a Host whose `hello` named HOST_FEATURE_PING, and answered with a
    *  `pong` carrying the same `seq`. What it asks is not "are you there" — the socket answers that —
    *  but "is your event loop still turning", which is the one thing a stuck pty spawn takes away. */
@@ -555,7 +583,7 @@ export type HostMessage =
       /** The agent's own conversation, once it has one, and whose history it is in (release step 6): the app's own Slack
        *  reads a terminal's last answer from it. */
       conversationId?: string
-      agentKind?: 'antigravity' | 'opencode'
+      agentKind?: AgentHistoryKind
       /** The name a person gave the session (release step 7, `agent-rename`), from its record; null for none, so a clear is
        *  told too. A rename is told as the state the session is in again, `notify` false. An older Host says nothing of it,
        *  and has none to say. */

@@ -34,7 +34,7 @@ interface LiveRun {
   killed?: true
 }
 
-type KillRunner = (cmd: { file: string; args: string[] }) => void
+export type KillRunner = (cmd: { file: string; args: string[] }) => void
 
 export interface StartOpts {
   projectPath: string
@@ -54,6 +54,8 @@ export interface StartOpts {
   /** What is started in place of `command` through the shell: a sandboxed Task's check, as the program that puts it in
    *  its workers' sandbox (Task K). `command` stays what the run shows and its note keeps. */
   launch?: { file: string; args: string[] | string }
+  /** More keys for the pty's note, beside the run's own: a server run's project id, starting pairing and launch. */
+  note?: Record<string, string>
 }
 
 /** Project run management. Keyed by runId, so a project holds any number of runs — the same shape
@@ -70,7 +72,14 @@ export class RunManager {
     /** What a run's environment starts from before the config's own env is laid over it. The app's
      *  process env by default; the Host passes its own minus HOST_ONLY_ENV (D4, R11). Read at each
      *  start, not captured at construction — start() below calls it fresh. */
-    private baseEnv: () => NodeJS.ProcessEnv = () => process.env
+    private baseEnv: () => NodeJS.ProcessEnv = () => process.env,
+    /** The pty kind its runs are noted with: the app's and the Host checks' are `run`; the server's runs for its paired
+     *  computers are `server-run` (server runs design §5.2), which no local app takes or adopts. */
+    private ptyKind: 'run' | 'server-run' = 'run',
+    /** How a stopped run's processes are ended where there is no tree-kill command (off win32): everything the pty's
+     *  process started, by its pid. Without one a stop hangs up the pty's process alone, which leaves what the command
+     *  moved to a process group of its own. A Runtime's server runs are given one (host/runs/endRun.ts). */
+    private endTree?: (pid: number) => Promise<void>
   ) {}
 
   /** Starts a run. Its seat in the project's list comes from placeNewRun: the earliest finished run of
@@ -118,9 +127,10 @@ export class RunManager {
       rows: opts.rows ?? 30,
       env,
       meta: {
-        kind: 'run',
+        kind: this.ptyKind,
         id: runId,
         restore: {
+          ...opts.note,
           projectPath: opts.projectPath,
           projectName: opts.projectName,
           configId: opts.config.id,
@@ -223,7 +233,7 @@ export class RunManager {
   adopt(a: { kind: string; id: string; pty: PtyLike; restore: Record<string, unknown> }): RunStatus | null {
     // Checked before any field, because the kinds' readable shapes overlap: a note of another kind can
     // satisfy the fields below and would come back rebuilt as the wrong thing.
-    if (a.kind !== 'run') return null
+    if (a.kind !== this.ptyKind) return null
     const r = a.restore
     const str = (k: string): string | undefined => (typeof r[k] === 'string' ? (r[k] as string) : undefined)
     const projectPath = str('projectPath')
@@ -304,7 +314,21 @@ export class RunManager {
     this.onStatus?.({ ...live.status })
     const cmd = treeKillCommand(this.platform, live.pty.pid)
     if (cmd) this.killRunner(cmd)
-    else live.pty.kill()
+    else if (this.endTree) {
+      // The tree first, while the pty's process is there to list from: once it is gone its children have another
+      // parent and nothing leads to them. The pty is hung up after, whether the tree could be ended or not, unless the
+      // run has ended meanwhile (its pty is dead then, and its pid may be another process's)
+      const hangUp = (): void => {
+        if (live.status.status === 'stopping') live.pty.kill()
+      }
+      let ending: Promise<void>
+      try {
+        ending = this.endTree(live.pty.pid)
+      } catch (err) {
+        ending = Promise.reject(err)
+      }
+      void ending.then(hangUp, hangUp)
+    } else live.pty.kill()
   }
 
   // write/resize reach the pty **only while running**. Finished runs stay in the map so get/recentOutput

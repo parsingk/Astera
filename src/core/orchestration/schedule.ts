@@ -1,4 +1,4 @@
-import { DEFAULT_CONCURRENCY, FAILURE_LIMIT, type JobRun, type Task } from './types'
+import { DEFAULT_CONCURRENCY, FAILURE_LIMIT, type JobRun, type Task, type TaskPlacement } from './types'
 import { jobOf, placedByApp, type OrchState } from './state'
 import { isLifecycleTask, latestLifecycleTaskOf } from './lifecycleTask'
 
@@ -20,6 +20,8 @@ export interface Slot {
   accountIds: string[]
   /** Phase 5 A1: an external agent works this Task; `accountIds` is then empty. */
   externalAgentId?: string
+  /** It goes to a remote (Task.placement); `accountIds` is then empty, since the account is the remote's. */
+  placement?: TaskPlacement
 }
 
 /**
@@ -70,8 +72,11 @@ function isLifecycleIntegration(s: OrchState, t: Task): boolean {
  *  손으로 고친 파일에는 그 칸이 없다. graph.ts 가 순환을 다루는 것과 같은 이유다.
  *
  *  건너뛴 Task 가 조용히 멈추지는 않는다 — 아래 tasksMissingAccounts 가 그것들을 따로 내고,
- *  배선이 그 목록에 Gate 를 연다(accountToDispatchOn 이 거절할 때와 같은 자리). */
-export function slotsToFill(s: OrchState): Slot[] {
+ *  배선이 그 목록에 Gate 를 연다(accountToDispatchOn 이 거절할 때와 같은 자리).
+ *
+ *  `silent`: Tasks whose computer does not answer now (several-remotes design §11). They are no candidates, so one waits
+ *  without taking the place another could start in. */
+export function slotsToFill(s: OrchState, silent?: ReadonlySet<string>): Slot[] {
   const slots: Slot[] = []
   for (const run of s.runs) {
     // 앱이 모는 회차가 아니어도 **lifecycle Task 의 통합 Task 는 낸다**(GitHub lifecycle §3.3) — lifecycle Task 를
@@ -90,29 +95,97 @@ export function slotsToFill(s: OrchState): Slot[] {
       (t) =>
         t.runId === run.id &&
         t.status === 'ready' &&
+        !silent?.has(t.id) &&
         // worker-start 가 어차피 회로 차단으로 거절한다. 여기서 걸러야 같은 실패가 매 저장마다
         // 로그를 채우지 않는다 — 그 로그는 진짜 문제를 덮는다
         t.consecutiveFailures < FAILURE_LIMIT &&
         // 계정이 없으면 provider 를 알 수 없다(이 함수 머리말) — 고르지 않는다. An external agent works a Task with
-        // none (Phase 5 A1)
-        ((t.accountIds?.length ?? 0) > 0 || t.externalAgentId !== undefined) &&
+        // none (Phase 5 A1), and a remote's own account works a placed one
+        ((t.accountIds?.length ?? 0) > 0 || t.externalAgentId !== undefined || t.placement !== undefined) &&
         // ready 인데 열린 Dispatch 가 있는 조합은 만들어질 수 없지만, 판정이 그 사실에 기대지
         // 않는다. 기대면 그 불변식이 깨지는 날 두 워커가 같은 Task 를 잡는다
         !open.some((d) => d.taskId === t.id) &&
         // A delegated Task (`tasks delegate`, universal agents Task 10) is Astera's to place whoever drives its Run, as
-        // the lifecycle's integration Task is: the coordinator that delegated it was told Astera places it
-        (driven || isLifecycleIntegration(s, t) || t.hostPlaced === true)
+        // the lifecycle's integration Task is: the coordinator that delegated it was told Astera places it. So is one for a
+        // remote, which no worker-start can place
+        (driven || isLifecycleIntegration(s, t) || t.hostPlaced === true || t.placement !== undefined)
     )
-    for (const t of candidates.slice(0, room)) {
+    // A Task that waits for its integration Task (integrate.ts) comes last: it is the older of the two, so in the list's own
+    // order it would take the one place the Task it waits for needs, and neither would start
+    const waits = (t: Task): boolean => s.tasks.some((x) => x.parentId === t.id && x.status !== 'completed')
+    const inTurn = [...candidates.filter((t) => !waits(t)), ...candidates.filter(waits)]
+    for (const t of inTurn.slice(0, room)) {
       // accountIds 는 위 필터가 비어 있지 않음을 보장한다(Slot.accountIds 의 주석)
       slots.push(
-        t.externalAgentId !== undefined
-          ? { runId: run.id, taskId: t.id, accountIds: [], externalAgentId: t.externalAgentId }
-          : { runId: run.id, taskId: t.id, accountIds: t.accountIds as string[] }
+        t.placement !== undefined
+          ? { runId: run.id, taskId: t.id, accountIds: [], placement: t.placement }
+          : t.externalAgentId !== undefined
+            ? { runId: run.id, taskId: t.id, accountIds: [], externalAgentId: t.externalAgentId }
+            : { runId: run.id, taskId: t.id, accountIds: t.accountIds as string[] }
       )
     }
   }
   return slots
+}
+
+/** How many more work agents this Run may have open: its Job's concurrency less its open Dispatches, never below zero;
+ *  zero for a Run that is not in the state. The same count `slotsToFill` fills up to. */
+export function roomIn(s: OrchState, runId: string): number {
+  const run = s.runs.find((r) => r.id === runId)
+  if (!run) return 0
+  const openHere = s.dispatches.filter((d) => !d.outcome && !d.endedAt && s.tasks.find((t) => t.id === d.taskId)?.runId === runId).length
+  return Math.max(0, (jobOf(s, run)?.concurrency ?? DEFAULT_CONCURRENCY) - openHere)
+}
+
+/** How many work agents are open on this computer across every Run: each Dispatch with no outcome and no end, a reviewer's
+ *  and a repair's included, one on a remote not. What a Runtime's limit is counted against (remote short resources design
+ *  §5.2). */
+export function openWorkCount(s: OrchState): number {
+  return s.dispatches.filter((d) => !d.outcome && !d.endedAt && d.remote === undefined).length
+}
+
+/** `slotsToFill`, within the room a computer used as a remote gives across all its Jobs (remote short resources design
+ *  §5.2). `room`: how many more work agents may start now; `Infinity` where nothing is counted. `skip`: Tasks left out
+ *  before choosing (the loop's "already tried this round"). `silent`: slotsToFill's.
+ *
+ *  One slot at a time goes to the Run with the fewest work agents open, counting what this call already gave it, and
+ *  to the earlier Run on a tie: a Job with twenty ready Tasks does not take every place a Job with one is waiting for.
+ *  Inside a Run, and in the result, the order is `slotsToFill`'s. A Task that goes to a remote takes none of this room: that
+ *  computer's own is counted there.
+ *
+ *  `held`: per Run, the slots its own limit would have started and the Runtime's room did not. A Task that stays
+ *  `ready` is all that "waiting" is; nothing is stored, and the next call decides afresh. */
+export function slotsWithin(
+  s: OrchState,
+  room: number,
+  skip?: ReadonlySet<string>,
+  silent?: ReadonlySet<string>
+): { slots: Slot[]; held: Record<string, number> } {
+  const all = skip ? slotsToFill(s, silent).filter((x) => !skip.has(x.taskId)) : slotsToFill(s, silent)
+  const here = all.filter((x) => x.placement === undefined)
+  if (!(room < here.length)) return { slots: all, held: {} }
+  const load = new Map<string, number>()
+  for (const d of s.dispatches) {
+    if (d.outcome || d.endedAt || d.remote !== undefined) continue
+    const runId = s.tasks.find((t) => t.id === d.taskId)?.runId
+    if (runId !== undefined) load.set(runId, (load.get(runId) ?? 0) + 1)
+  }
+  const waiting = new Map<string, Slot[]>()
+  for (const slot of here) waiting.set(slot.runId, [...(waiting.get(slot.runId) ?? []), slot])
+  const given = new Set<string>()
+  for (let left = Math.max(0, Math.floor(room)); left > 0; left--) {
+    let next: string | null = null
+    // `waiting` keeps the Runs in s.runs' order (slotsToFill walks them so), and `<` leaves a tie with the earlier one
+    for (const [runId, queue] of waiting)
+      if (queue.length > 0 && (next === null || (load.get(runId) ?? 0) < (load.get(next) ?? 0))) next = runId
+    const slot = next === null ? undefined : waiting.get(next)?.shift()
+    if (next === null || !slot) break
+    given.add(slot.taskId)
+    load.set(next, (load.get(next) ?? 0) + 1)
+  }
+  const held: Record<string, number> = {}
+  for (const [runId, queue] of waiting) if (queue.length > 0) held[runId] = queue.length
+  return { slots: all.filter((x) => x.placement !== undefined || given.has(x.taskId)), held }
 }
 
 /** 계정이 없어서 **띄울 수 없는** ready Task 들. slotsToFill 이 건너뛴 것들 중, 사람이 그 사실을
@@ -142,8 +215,8 @@ export function tasksMissingAccounts(s: OrchState): { runId: string; taskId: str
       // A lifecycle Task has no account by design: it has no worker (lifecycleToStart below places it)
       if (isLifecycleTask(t)) continue
       if ((t.accountIds?.length ?? 0) > 0) continue
-      // An external agent works it instead of an account (Phase 5 A1)
-      if (t.externalAgentId !== undefined) continue
+      // An external agent works it instead of an account (Phase 5 A1), or a remote's account does
+      if (t.externalAgentId !== undefined || t.placement !== undefined) continue
       if (open.some((d) => d.taskId === t.id)) continue
       out.push({ runId: run.id, taskId: t.id })
     }

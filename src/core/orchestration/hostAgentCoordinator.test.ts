@@ -17,9 +17,11 @@ const state = {
     job('job_none'),
     job('job_chat', { coordinatorAgentId: 'ext_acp', coordinatorAgentKind: 'chat' }),
     // A hand-edited file: an empty id names no coordinator (appCoordinatorOf)
-    job('job_empty', { coordinatorAgentId: '' })
+    job('job_empty', { coordinatorAgentId: '' }),
+    // Its coordinator is Claude, and its brief names the other computers, which only the Host can ask
+    job('job_far', { coordinatorAccountId: 'acc_c', computers: { here: true, remotes: [{ runtimeId: 'rt_1', projectId: 'prj_1' }] } })
   ],
-  runs: [run('run_agent', 'job_agent'), run('run_claude', 'job_claude'), run('run_none', 'job_none'), run('run_chat', 'job_chat'), run('run_empty', 'job_empty')]
+  runs: [run('run_agent', 'job_agent'), run('run_claude', 'job_claude'), run('run_none', 'job_none'), run('run_chat', 'job_chat'), run('run_empty', 'job_empty'), run('run_far', 'job_far')]
 } as unknown as OrchState
 
 const asks = (cmd: string, args: Record<string, unknown>): boolean => needsHostAgentCoordinator(state, cmd, args)
@@ -35,6 +37,16 @@ describe('needsHostAgentCoordinator', () => {
     expect(asks('jobs-create', { coordinatorAccount: 'acc_c' })).toBe(false)
     expect(asks('jobs-create-from-source', { source: 'github', item: '12', coordinatorAccount: 'acc_c' })).toBe(false)
     expect(asks('run-create', {})).toBe(false)
+  })
+
+  it('a Job that has other computers is started and stopped by the Host, whoever coordinates it', () => {
+    expect(asks('run-start', { run: 'run_far' })).toBe(true)
+    expect(asks('run-start', { run: 'job_far' })).toBe(true)
+    expect(asks('run-spawn', { run: 'job_far' })).toBe(true)
+    expect(asks('jobs-run', { id: 'job_far' })).toBe(true)
+    expect(asks('runs-resume', { id: 'run_far' })).toBe(true)
+    expect(asks('runs-stop', { id: 'run_far' })).toBe(true)
+    expect(asks('run-coordinator-stop', { run: 'run_far' })).toBe(true)
   })
 
   it("a chat kind agent coordinator is the Host's to start, as a terminal one is", () => {

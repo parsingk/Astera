@@ -2,6 +2,7 @@
 //   ESC ] 7501 ; key=value(:key=value)* (BEL | ESC \)
 // Pure module — run it over a pty's output. Browser-safe (atob + TextDecoder, no Buffer).
 import type { SessionState } from '../hooks/sessionState'
+import { createOscScanner } from './oscFrames'
 
 export type ProgramState = 'idle' | 'working' | 'done' | 'blocked' | 'error' | 'clear'
 
@@ -66,57 +67,15 @@ function parseBody(body: string): ProgramStatusReport | null {
   return report
 }
 
-/** Length of the longest suffix of `s` that is a proper prefix of PREFIX (a frame start cut by a chunk edge). */
-function partialPrefixLength(s: string): number {
-  for (let n = Math.min(PREFIX.length - 1, s.length); n > 0; n--) {
-    if (PREFIX.startsWith(s.slice(s.length - n))) return n
-  }
-  return 0
-}
-
-/** One instance per pty. A frame can be cut at a chunk boundary, so the unfinished tail is carried to the next push. */
+/** One instance per pty (createOscScanner). */
 export function createProgramStatusScanner(): { push(chunk: string): ProgramStatusReport[] } {
-  let tail = ''
+  const frames = createOscScanner(PREFIX, MAX_FRAME)
   return {
-    push(chunk: string): ProgramStatusReport[] {
-      let buf = tail + chunk
-      tail = ''
-      const out: ProgramStatusReport[] = []
-      for (;;) {
-        const start = buf.indexOf(PREFIX)
-        if (start < 0) {
-          tail = buf.slice(buf.length - partialPrefixLength(buf))
-          return out
-        }
-        // Terminator: BEL, or ESC \. A lone ESC at the very end may still become ESC \.
-        let end = -1
-        let termLen = 0
-        for (let i = start + PREFIX.length; i < buf.length; i++) {
-          const c = buf[i]
-          if (c === '\x07') {
-            end = i
-            termLen = 1
-            break
-          }
-          if (c === '\x1b') {
-            if (i + 1 >= buf.length) break // undecided: wait for the next chunk
-            end = i
-            termLen = buf[i + 1] === '\\' ? 2 : 0 // ESC followed by anything else ends the frame badly
-            break
-          }
-        }
-        if (end < 0) {
-          // Unfinished frame: carry it, unless it has already outgrown the cap.
-          if (buf.length - start <= MAX_FRAME) tail = buf.slice(start)
-          return out
-        }
-        if (termLen > 0 && end + termLen - start <= MAX_FRAME) {
-          const report = parseBody(buf.slice(start + PREFIX.length, end))
-          if (report) out.push(report)
-        }
-        buf = buf.slice(end + (termLen > 0 ? termLen : 0))
-      }
-    }
+    push: (chunk) =>
+      frames.push(chunk).flatMap((body) => {
+        const report = parseBody(body)
+        return report === null ? [] : [report]
+      })
   }
 }
 

@@ -158,7 +158,7 @@ async function hostRig() {
     // No codex runs here to hold its rollout open: the file this test writes is taken as the session's own, as a real
     // codex's would be (core/rolling/rolloutOwner.ts)
     rolloutOwner: async () => ({ verdict: 'own' }),
-    worktrees: { fork: () => Promise.reject(new Error('not in this test')), makeRunWorktree: async () => { throw new Error('no') }, mergeWorktrees: async () => { throw new Error('no') }, removeWorktrees: async () => { throw new Error('no') } }
+    worktrees: { fork: () => Promise.reject(new Error('not in this test')), mergeInto: async () => { throw new Error('no') }, makeRunWorktree: async () => { throw new Error('no') }, mergeWorktrees: async () => { throw new Error('no') }, removeWorktrees: async () => { throw new Error('no') } }
   })!
 
   // As index.ts makes them, before any pty opens: the token store, the token sources, the recorder reading the mode

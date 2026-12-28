@@ -107,6 +107,39 @@ const orchOver = (over: Partial<Parameters<typeof createHostOrch>[0]> = {}): Ret
   })
 
 describe('createHostOrch', () => {
+  // Remote short resources design §5.2: the gate's figures reach the command layer through this Host's own deps
+  describe('the Runtime’s gate', () => {
+    const GIB = 1024 ** 3
+    /** The seeded Task made placeable: ready, with an account. */
+    const seedReady = async (): Promise<string> => {
+      const { taskId } = await seed()
+      const file = path.join(dir, 'orchestration.json')
+      const state = JSON.parse(await fs.readFile(file, 'utf8')) as { tasks: Array<Record<string, unknown>> }
+      state.tasks = state.tasks.map((t) => (t.id === taskId ? { ...t, status: 'ready', accountIds: ['acc_c'] } : t))
+      await fs.writeFile(file, JSON.stringify(state, null, 2), 'utf8')
+      return taskId
+    }
+    const limits = { jobWorkers: 6, freeDiskGb: 5, freeMemoryPercent: 5 }
+    it('a placement asked for while the disk is short waits, with its code and reason, and the driver is not asked', async () => {
+      const taskId = await seedReady()
+      const dispatchTask = vi.fn(async () => ({ status: 200, body: {} }))
+      const orch = orchOver({ dispatchTask, gateFigures: async () => ({ limits, disk: { free: 3 * GIB }, memory: null }) })
+      const r = await orch.call({ cmd: 'tasks-dispatch', args: { id: taskId }, sessionId: '' })
+      expect(r.status).toBe(409)
+      expect(r.body).toMatchObject({ code: 'RUNTIME_HOLDS_WORK', hold: { why: 'disk', free: 3 * GIB, keep: 5 * GIB } })
+      expect(dispatchTask).not.toHaveBeenCalled()
+    })
+    it('with room, or with no gate at all, the driver is asked as before', async () => {
+      const taskId = await seedReady()
+      const dispatchTask = vi.fn(async () => ({ status: 200, body: { placed: true } }))
+      const roomy = orchOver({ dispatchTask, gateFigures: async () => ({ limits, disk: { free: 100 * GIB }, memory: null }) })
+      expect((await roomy.call({ cmd: 'tasks-dispatch', args: { id: taskId }, sessionId: '' })).status).toBe(200)
+      const none = orchOver({ dispatchTask })
+      expect((await none.call({ cmd: 'tasks-dispatch', args: { id: taskId }, sessionId: '' })).status).toBe(200)
+      expect(dispatchTask).toHaveBeenCalledTimes(2)
+    })
+  })
+
   it('파일에 있던 Job 을 그대로 답한다', async () => {
     const { jobId } = await seed()
     const orch = orchOver()
@@ -258,6 +291,9 @@ describe('createHostOrch', () => {
       const before = orch.state().jobs.length
       const r = await orch.call({ cmd: 'jobs-create', args: { objective: 'x', cwd: 'D:/p' }, sessionId: '', from: controller(), request: 'r-lost', retry: true })
       expect(r).toMatchObject({ status: 409, body: { code: 'RUNTIME_OUTCOME_UNKNOWN', retry: 'outcome-unknown', requestId: 'r-lost' } })
+      // R3 gap 3: says how to find out, and how to send it again if it did not happen
+      expect((r.body as { error: string }).error).toContain('astera jobs list')
+      expect((r.body as { error: string }).error).toContain('without --request-id')
       expect(orch.state().jobs.length).toBe(before)
     })
     it('replays a retry whose receipt is still held', async () => {
@@ -616,6 +652,47 @@ describe('createHostOrch', () => {
     await seed()
     const r = await orchOver({ hasApp: () => false }).call({ cmd: 'status', args: {}, sessionId: '' })
     expect(r.body).toMatchObject({ version: '9.9.9', sessionsRunning: 2, jobs: 1 })
+  })
+
+  // Several-remotes design §12: whichever way an attempt on a remote is closed, that remote is told
+  describe('an attempt on another computer that is over', () => {
+    const KEY = `plc_${'a'.repeat(32)}`
+    const seedRemote = async (): Promise<{ state: OrchState; runId: string }> => {
+      const { taskId } = await seed()
+      const file = path.join(dir, 'orchestration.json')
+      const s = JSON.parse(await fs.readFile(file, 'utf8')) as OrchState
+      const state: OrchState = {
+        ...s,
+        tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, status: 'dispatched' } : t)),
+        dispatches: [{
+          id: 'dsp_r', taskId, provider: 'claude', accountId: '', sessionId: `remote:${KEY}`, cwd: 'D:/p', specPath: '', startedAt: NOW, workerState: 'ready',
+          retained: false, remote: { key: KEY, runtimeId: 'rt_1', computer: 'build-box', base: 'b'.repeat(40), phase: 'placed' }
+        }]
+      }
+      await fs.writeFile(file, JSON.stringify(state), 'utf8')
+      return { state, runId: s.runs[0].id }
+    }
+    const saved = async (): Promise<OrchState> => JSON.parse(await fs.readFile(path.join(dir, 'orchestration.json'), 'utf8')) as OrchState
+    const owed = [{ runtimeId: 'rt_1', key: KEY, at: NOW }]
+
+    it('leaves the stop owed when a command closes it', async () => {
+      const { runId } = await seedRemote()
+      const r = await orchOver().call({ cmd: 'runs-stop', args: { id: runId }, sessionId: '' })
+      expect(r.status, JSON.stringify(r.body)).toBe(200)
+      expect((await saved()).owedStops).toEqual(owed)
+    })
+
+    it('and when the app’s own write does, which then cannot take it away', async () => {
+      const { state } = await seedRemote()
+      const from: OrchCaller = { role: 'app', toOthers: () => {} }
+      const orch = orchOver()
+      await orch.call({ cmd: 'state-get', args: {}, sessionId: '', from })
+      const closed: OrchState = { ...state, dispatches: state.dispatches.map((d) => ({ ...d, endedAt: NOW, closedBy: 'stop' as const })) }
+      expect((await orch.call({ cmd: 'state-put', args: { state: closed, version: 0 }, sessionId: '', from })).status).toBe(200)
+      expect((await saved()).owedStops).toEqual(owed)
+      expect((await orch.call({ cmd: 'state-put', args: { state: closed, version: 1 }, sessionId: '', from })).status).toBe(200)
+      expect((await saved()).owedStops).toEqual(owed)
+    })
   })
 
   describe('state-put', () => {
@@ -1016,6 +1093,42 @@ describe('state for a controller (remote runtime design §3.6)', () => {
   })
 })
 
+// Hermes's shell (spec 2026-12-19 decision 7): its CLI names no session, and says it is an agent's shell; the Host refuses it
+// what it refuses a session's shell, and answers it the rest
+describe('an agent shell with no session', () => {
+  const shell = { role: 'cli' as const, agentShell: true as const, toOthers: () => {} }
+  it('is refused pairing, adding a project and changing the shared extensions, and answered what it may read', async () => {
+    const seen: { agentRefusal?: string }[] = []
+    const extensions = { command: async (a: { agentRefusal?: string }) => (seen.push(a), { status: 200, body: { ok: true } }) }
+    const orch = orchOver({ controllers: createControllerRegistry(), extensions })
+    for (const cmd of ['pair-create', 'projects-add']) {
+      const r = await orch.call({ cmd, args: { permission: 'read-only', path: dir }, sessionId: '', from: shell })
+      expect(r, cmd).toEqual({ status: 403, body: { error: `${cmd} is for a person at their own shell or in the Astera app, not an agent session (an Astera agent session or agent shell)` } })
+    }
+    await orch.call({ cmd: 'extensions-sync', args: {}, sessionId: '', from: shell })
+    expect(seen[0].agentRefusal).toMatch(/not an agent session/)
+    expect((await orch.call({ cmd: 'extensions-list', args: {}, sessionId: '', from: shell })).status).toBe(200)
+  })
+  it('is refused what the command layer keeps for a person, as a session shell is', async () => {
+    const orch = orchOver()
+    for (const cmd of ['chats-answer', 'tasks-dismiss']) {
+      const args = { id: 'p1', allow: true, task: 'tsk_1', finding: 'f', note: 'n' }
+      expect((await orch.call({ cmd, args, sessionId: '', from: shell })).status, cmd).toBe(403)
+      expect((await orch.call({ cmd, args, sessionId: '', from: { role: 'cli', toOthers: () => {} } })).status, cmd).not.toBe(403)
+    }
+  })
+  it('is an agent to a remote session read', async () => {
+    const callers: unknown[] = []
+    const remoteSessions = { read: async (_c: string, _a: unknown, caller: { rule: unknown }) => (callers.push(caller.rule), { status: 200, body: {} }), change: async () => ({ status: 200, body: {} }) }
+    await orchOver({ remoteSessions } as unknown as Partial<Parameters<typeof createHostOrch>[0]>).call({ cmd: 'sessions-facts', args: { id: 'acp_1' }, sessionId: '', from: shell })
+    expect(callers).toEqual([{ sessionId: '', role: 'cli', agentShell: true }])
+  })
+  it('is only a mark of a CLI: an app that carried it is the app', async () => {
+    const r = await orchOver({ controllers: createControllerRegistry() }).call({ cmd: 'pair-create', args: { permission: 'read-only' }, sessionId: '', from: { role: 'app', agentShell: true, toOthers: () => {} } })
+    expect(r.status).toBe(200)
+  })
+})
+
 describe('projects-add (remote runtime N5)', () => {
   const cli = { role: 'cli' as const, toOthers: () => {} }
   it('registers an existing folder once, and answers the same project the second time', async () => {
@@ -1078,6 +1191,16 @@ describe('plugins (plugin runtime design P5)', () => {
     const r = await withPlugins().call({ cmd: 'plugins-install', args: { path: await pluginFolder(), grant: [] }, sessionId: 'sess_1', from: cli })
     expect(r.status).toBe(403)
     expect((r.body as { error: string }).error).toMatch(/not an agent session/)
+  })
+
+  // Hermes's shell (spec 2026-12-19 decision 7): no session, only the mark
+  it('refuses an install to an agent’s shell that says so with no session, and lists to it', async () => {
+    const shell = { ...cli, agentShell: true as const }
+    const orch = withPlugins()
+    const r = await orch.call({ cmd: 'plugins-install', args: { path: await pluginFolder(), grant: [] }, sessionId: '', from: shell })
+    expect(r.status).toBe(403)
+    expect((r.body as { error: string }).error).toMatch(/not an agent session \(an Astera agent session or agent shell\)/)
+    expect((await orch.call({ cmd: 'plugins-list', args: {}, sessionId: '', from: shell })).status).toBe(200)
   })
 
   it('answers 501 on a Host with no plugin manager', async () => {
@@ -1360,6 +1483,478 @@ describe('control-plane-report', () => {
   })
 })
 
+// A Runtime's overview (remote status design §7.1): a person on a paired computer at either permission, and this
+// machine's app and CLI. An agent over the link is refused, as it is refused the Runtime report.
+describe('runtime-overview', () => {
+  const cli = { role: 'cli' as const, toOthers: () => {} }
+  const OVERVIEW = { at: 1, marker: 'the overview' }
+  const answering = () => {
+    const asks: unknown[] = []
+    return { asks, overview: async (ask: unknown) => (asks.push(ask), OVERVIEW as never) }
+  }
+  const controller = (permission: 'read-only' | 'full-control', kind?: 'person' | 'agent' | 'unsaid', surface?: 'desktop' | 'cli' | 'mcp'): OrchCaller => ({
+    role: 'controller',
+    principal: { clientId: 'cli_x', name: 'laptop', permission, ...(kind ? { kind } : {}), ...(surface ? { surface } : {}) },
+    toOthers: () => {}
+  })
+  const ask = (orch: ReturnType<typeof orchOver>, from: OrchCaller, args: Record<string, unknown> = {}, sessionId = '', request?: string) =>
+    orch.call({ cmd: 'runtime-overview', args, sessionId, from, ...(request !== undefined ? { request } : {}) })
+
+  it('a person on a paired computer gets it at either permission, asked as that pairing', async () => {
+    const f = answering()
+    const orch = orchOver({ overview: f.overview })
+    expect(await ask(orch, controller('read-only', 'person', 'desktop'), { rows: true })).toEqual({ status: 200, body: OVERVIEW })
+    expect(await ask(orch, controller('full-control', 'person', 'desktop'), { rows: true, checks: true })).toEqual({ status: 200, body: OVERVIEW })
+    expect(f.asks).toEqual([
+      { rows: true, checks: false, caller: { clientId: 'cli_x', permission: 'read-only' } },
+      { rows: true, checks: true, caller: { clientId: 'cli_x', permission: 'full-control' } }
+    ])
+  })
+
+  it('this machine’s app and CLI get it as the machine itself, with nothing asked for but the machine by default', async () => {
+    const f = answering()
+    const orch = orchOver({ overview: f.overview })
+    expect((await ask(orch, { role: 'app', toOthers: () => {} })).status).toBe(200)
+    expect((await ask(orch, cli, { rows: 'yes', checks: 1 })).status).toBe(200)
+    expect(f.asks).toEqual([
+      { rows: false, checks: false, caller: { clientId: null, permission: 'full-control' } },
+      { rows: false, checks: false, caller: { clientId: null, permission: 'full-control' } }
+    ])
+  })
+
+  // Remote short resources design §5.10: the asker says what it reads, so an older window is sent no check it cannot read
+  it('passes on what the asker says it reads, as a whole number above one only', async () => {
+    const f = answering()
+    const orch = orchOver({ overview: f.overview })
+    await ask(orch, cli, { checks: true, reads: 2 })
+    for (const reads of [1, 0, -3, 2.5, '2', null]) await ask(orch, cli, { reads })
+    expect(f.asks[0]).toEqual({ rows: false, checks: true, reads: 2, caller: { clientId: null, permission: 'full-control' } })
+    for (const a of f.asks.slice(1)) expect(a).toEqual({ rows: false, checks: false, caller: { clientId: null, permission: 'full-control' } })
+  })
+
+  it('an agent on a paired computer and one that did not say are refused', async () => {
+    const f = answering()
+    const orch = orchOver({ overview: f.overview })
+    const SENTENCE = "runtime-overview answers a person on another computer: the Astera app or a person's own shell, not an MCP client or an agent session"
+    for (const from of [controller('full-control', 'agent', 'mcp'), controller('read-only', 'agent', 'cli'), controller('full-control')])
+      expect(await ask(orch, from)).toEqual({ status: 403, body: { error: SENTENCE, code: 'RUNTIME_PERMISSION_DENIED' } })
+    expect(await ask(orch, controller('full-control', 'unsaid', 'cli'))).toEqual({ status: 403, body: { error: `${SENTENCE}.${UNSAID_CLI_NOTE}`, code: 'RUNTIME_PERMISSION_DENIED' } })
+    expect(f.asks).toEqual([])
+  })
+
+  it('MCP and a plugin on this machine are refused', async () => {
+    const f = answering()
+    const orch = orchOver({ overview: f.overview })
+    await fs.writeFile(path.join(dir, 'app-settings.json'), JSON.stringify({ mcpAccess: 'control' }))
+    expect((await ask(orch, { role: 'mcp', toOthers: () => {} })).status).toBe(403)
+    expect((await ask(orch, { role: 'plugin', plugin: { id: 'astera-hello', granted: new Set(['jobs.read', 'jobs.create']) }, toOthers: () => {} })).status).toBe(403)
+    expect(f.asks).toEqual([])
+  })
+
+  it('a request id on it is refused 400', async () => {
+    const f = answering()
+    expect(await ask(orchOver({ overview: f.overview }), cli, {}, '', 'r-1')).toEqual({ status: 400, body: { error: 'runtime-overview does not take a request id' } })
+    expect(f.asks).toEqual([])
+  })
+
+  it('a Host with no overview answers 501', async () => {
+    expect((await ask(orchOver(), cli)).status).toBe(501)
+  })
+
+  it('an overview that cannot be read is a 500 with why, not a hung call', async () => {
+    const orch = orchOver({ overview: async () => Promise.reject(new Error('EIO: /proc')) })
+    const r = await ask(orch, cli)
+    expect(r.status).toBe(500)
+    expect((r.body as { error: string }).error).toContain('EIO: /proc')
+  })
+})
+
+// Remote logs and diagnosis design §5.3: the logs and the diagnostic file are a person's with full control, the internet
+// check a person's at either permission. All four are reads: no request id, no receipt, no line in the Host's log.
+describe('runtime-logs, runtime-log, runtime-diagnose and runtime-network', () => {
+  const PAGE = { name: 'host', text: 'a\n', start: '1.:0', end: '1.:2', atStart: true, atEnd: true }
+  const answering = () => {
+    const asks: unknown[] = []
+    return {
+      asks,
+      diagnostics: {
+        logs: async () => (asks.push('logs'), { logs: [], total: 0 }),
+        log: async (ask: { name: string }) => (asks.push(ask), ask.name === 'host' ? PAGE : null),
+        diagnose: async (o: { allLogs: boolean }) => (asks.push(o), { name: 'astera-diagnostics-20261226-1403.zip', size: 1, sha256: 'a'.repeat(64), base64: 'eA==', leftOut: [] }),
+        network: async () => (asks.push('network'), { checks: [] })
+      }
+    }
+  }
+  const CMDS = ['runtime-logs', 'runtime-log', 'runtime-diagnose', 'runtime-network'] as const
+  const controller = (permission: 'read-only' | 'full-control', kind: 'person' | 'agent' = 'person'): OrchCaller => ({ role: 'controller', principal: { clientId: 'cli_x', name: 'laptop', permission, kind }, toOthers: () => {} })
+  const app: OrchCaller = { role: 'app', toOthers: () => {} }
+  const cli: OrchCaller = { role: 'cli', toOthers: () => {} }
+  const ask = (orch: ReturnType<typeof orchOver>, from: OrchCaller, cmd: string, args: Record<string, unknown> = {}, o: { sessionId?: string; request?: string } = {}) =>
+    orch.call({ cmd, args, sessionId: o.sessionId ?? '', from, ...(o.request !== undefined ? { request: o.request } : {}) })
+
+  it('a person with full control, this machine\u2019s app and its shell are answered', async () => {
+    for (const from of [controller('full-control'), app, cli]) {
+      const f = answering()
+      const orch = orchOver({ diagnostics: f.diagnostics })
+      expect(await ask(orch, from, 'runtime-logs')).toEqual({ status: 200, body: { logs: [], total: 0 } })
+      expect(await ask(orch, from, 'runtime-log', { name: 'host', before: '1.:9', max: 100, path: '/etc/passwd' })).toEqual({ status: 200, body: PAGE })
+      expect((await ask(orch, from, 'runtime-diagnose', { allLogs: true })).status).toBe(200)
+      expect(await ask(orch, from, 'runtime-network')).toEqual({ status: 200, body: { checks: [] } })
+      expect(f.asks).toEqual(['logs', { name: 'host', before: '1.:9', max: 100 }, { allLogs: true }, 'network'])
+    }
+  })
+  it('a read-only pairing gets the internet check alone', async () => {
+    const f = answering()
+    const orch = orchOver({ diagnostics: f.diagnostics })
+    for (const cmd of CMDS) expect((await ask(orch, controller('read-only'), cmd, { name: 'host' })).status, cmd).toBe(cmd === 'runtime-network' ? 200 : 403)
+    expect(f.asks).toEqual(['network'])
+  })
+  it('an agent is refused, over the link, in a session, in its shell, by MCP and by a plugin', async () => {
+    const f = answering()
+    const orch = orchOver({ diagnostics: f.diagnostics })
+    await fs.writeFile(path.join(dir, 'app-settings.json'), JSON.stringify({ mcpAccess: 'control' }))
+    for (const cmd of CMDS) {
+      expect(await ask(orch, controller('full-control', 'agent'), cmd), cmd).toMatchObject({ status: 403, body: { code: 'RUNTIME_PERMISSION_DENIED' } })
+      expect((await ask(orch, cli, cmd, {}, { sessionId: 's1' })).status, cmd).toBe(403)
+      expect((await ask(orch, { ...cli, agentShell: true }, cmd)).status, cmd).toBe(403)
+      expect((await ask(orch, { role: 'mcp', toOthers: () => {} }, cmd)).status, cmd).toBe(403)
+      expect((await ask(orch, { role: 'plugin', plugin: { id: 'x', granted: new Set(['jobs.read']) }, toOthers: () => {} }, cmd)).status, cmd).toBe(403)
+    }
+    expect(f.asks).toEqual([])
+  })
+  it('a request id on one is refused, so no receipt ever keeps a file', async () => {
+    const orch = orchOver({ diagnostics: answering().diagnostics })
+    for (const cmd of CMDS) expect(await ask(orch, controller('full-control'), cmd, { name: 'host' }, { request: 'r-1' })).toEqual({ status: 400, body: { error: `${cmd} does not take a request id` } })
+  })
+  it('a log that is none is 404 with a code, and a name that is no text 400', async () => {
+    const orch = orchOver({ diagnostics: answering().diagnostics })
+    expect(await ask(orch, app, 'runtime-log', { name: '../accounts' })).toMatchObject({ status: 404, body: { code: 'LOG_NOT_FOUND' } })
+    expect((await ask(orch, app, 'runtime-log', { name: 3 })).status).toBe(400)
+  })
+  it('writes no line to the log it may be reading', async () => {
+    const lines: string[] = []
+    const orch = orchOver({ diagnostics: answering().diagnostics, log: (m: string) => void lines.push(m) })
+    for (const cmd of CMDS) await ask(orch, controller('full-control'), cmd, { name: 'host' })
+    expect(lines).toEqual([])
+  })
+  it('one that fails is a 500 with why, and a Host without the part answers 501', async () => {
+    const orch = orchOver({ diagnostics: { ...answering().diagnostics, logs: () => Promise.reject(new Error('EIO: disk')) } })
+    expect(await ask(orch, app, 'runtime-logs')).toMatchObject({ status: 500, body: { error: expect.stringContaining('EIO: disk') } })
+    for (const cmd of CMDS) expect((await ask(orchOver(), app, cmd, { name: 'host' })).status, cmd).toBe(501)
+  })
+})
+
+// Remote update design §5.3: a person asks a Runtime to change to the version installed on it.
+describe('runtime-update', () => {
+  const ANSWER = { state: 'waiting', installed: '1.6.0', running: '1.5.12', working: [{ kind: 'run', name: 'dev' }], more: 0, ends: { sessions: 1, terminals: 0, coordinated: 0 } }
+  const updating = (reply: unknown = { status: 200, body: ANSWER }) => {
+    const asked: string[] = []
+    return { asked, updater: { ask: async (when: string) => (asked.push(when), reply) } as never }
+  }
+  const controller = (permission: 'read-only' | 'full-control', kind: 'person' | 'agent' | 'unsaid' = 'person', surface: 'desktop' | 'cli' | 'mcp' = 'desktop'): OrchCaller => ({
+    role: 'controller',
+    principal: { clientId: 'cli_x', name: 'laptop', permission, kind, surface },
+    toOthers: () => {}
+  })
+  const shell: OrchCaller = { role: 'cli', toOthers: () => {} }
+  const ask = (orch: ReturnType<typeof orchOver>, from: OrchCaller, args: Record<string, unknown> = { when: 'idle' }, o: { request?: string; session?: string; retry?: boolean } = {}) =>
+    orch.call({ cmd: 'runtime-update', args, sessionId: o.session ?? '', from, ...(o.request ? { request: o.request } : {}), ...(o.retry ? { retry: true } : {}) })
+
+  it('a person with full control asks, and the Host’s log names who asked for what', async () => {
+    const u = updating()
+    const orch = orchOver({ updater: u.updater })
+    expect(await ask(orch, controller('full-control'), { when: 'idle' }, { request: 'r-1' })).toEqual({ status: 200, body: ANSWER })
+    expect(u.asked).toEqual(['idle'])
+    expect(logs.join('\n')).toMatch(/update asked by laptop: idle; waiting/)
+  })
+
+  it('a person at a shell on the Runtime itself asks too', async () => {
+    const u = updating()
+    expect((await ask(orchOver({ updater: u.updater }), shell, { when: 'now' }, { request: 'r-1' })).status).toBe(200)
+    expect(u.asked).toEqual(['now'])
+  })
+
+  it('an agent is refused, here and on a paired computer, and so is a read-only pairing', async () => {
+    const u = updating()
+    const orch = orchOver({ updater: u.updater })
+    const refused = [
+      await ask(orch, { ...shell, agentShell: true }, undefined, { request: 'r-1' }),
+      await ask(orch, shell, undefined, { request: 'r-2', session: 'sess_1' }),
+      await ask(orch, controller('full-control', 'agent', 'cli'), undefined, { request: 'r-3' }),
+      await ask(orch, controller('full-control', 'unsaid', 'mcp'), undefined, { request: 'r-4' }),
+      await ask(orch, controller('read-only'), undefined, { request: 'r-5' })
+    ]
+    for (const r of refused) expect(r.status).toBe(403)
+    expect(u.asked).toEqual([])
+  })
+
+  it('any other word than the three is refused, and marks nothing', async () => {
+    const u = updating()
+    const orch = orchOver({ updater: u.updater })
+    for (const when of [undefined, 'later', 1]) expect((await ask(orch, controller('full-control'), { when })).status).toBe(400)
+    expect(u.asked).toEqual([])
+  })
+
+  it('a refusal of the Host is passed on as it is', async () => {
+    const no = { status: 409, body: { error: 'no newer version is installed on this computer' } }
+    expect(await ask(orchOver({ updater: updating(no).updater }), controller('full-control'), undefined, { request: 'r-1' })).toMatchObject(no)
+  })
+
+  it('a resend after a lost answer is given the first one, and asks nothing twice', async () => {
+    const u = updating()
+    const orch = orchOver({ updater: u.updater })
+    await ask(orch, controller('full-control'), { when: 'now' }, { request: 'r-1' })
+    expect((await ask(orch, controller('full-control'), { when: 'now' }, { request: 'r-1', retry: true })).body).toEqual(ANSWER)
+    expect(u.asked).toEqual(['now'])
+  })
+
+  it('a Host that is no Host package answers 501', async () => {
+    expect((await ask(orchOver(), controller('full-control'), undefined, { request: 'r-1' })).status).toBe(501)
+  })
+})
+
+// A Host that leaves for a new version (remote update design §5.2): what it already took is let finish, nothing new begins.
+describe('settle', () => {
+  const person: OrchCaller = {
+    role: 'controller',
+    principal: { clientId: 'cli_x', name: 'laptop', permission: 'full-control', kind: 'person', surface: 'desktop' },
+    toOthers: () => {}
+  }
+  const slow = () => {
+    let done = (): void => {}
+    const held = new Promise<void>((r) => { done = r })
+    const setLimits = vi.fn(async () => (await held, { jobWorkers: 4, freeDiskGb: 5, freeMemoryPercent: 5 }))
+    return { setLimits, done: () => done() }
+  }
+  const change = (orch: ReturnType<typeof orchOver>, request: string) =>
+    orch.call({ cmd: 'runtime-limits-set', args: { jobWorkers: 4 }, sessionId: '', from: person, request })
+  const later = (ms: number): Promise<'later'> => new Promise((r) => setTimeout(() => r('later'), ms))
+
+  it('waits for a change under way, and answers a new one that this Host is leaving', async () => {
+    const f = slow()
+    const orch = orchOver({ setLimits: f.setLimits })
+    const first = change(orch, 'r-1')
+    await vi.waitFor(() => expect(f.setLimits).toHaveBeenCalledTimes(1))
+    const settled = orch.settle(20_000).then(() => 'settled')
+    expect(await change(orch, 'r-2')).toMatchObject({ status: 409, body: { retry: HostRetiring.RETRY } })
+    expect(await Promise.race([settled, later(50)])).toBe('later')
+    f.done()
+    expect((await first).status).toBe(200)
+    expect(await settled).toBe('settled')
+    expect(f.setLimits).toHaveBeenCalledTimes(1)
+  })
+
+  it('ends at once with nothing under way, and after its time with something that does not end', async () => {
+    await orchOver().settle(20_000)
+    const f = slow()
+    const orch = orchOver({ setLimits: f.setLimits })
+    const first = change(orch, 'r-1')
+    await vi.waitFor(() => expect(f.setLimits).toHaveBeenCalledTimes(1))
+    const at = Date.now()
+    await orch.settle(80)
+    expect(Date.now() - at).toBeGreaterThanOrEqual(70)
+    f.done()
+    await first
+  })
+
+  it('still answers a read', async () => {
+    const orch = orchOver()
+    await orch.settle(0)
+    expect((await orch.call({ cmd: 'jobs-list', args: {}, sessionId: '', from: { role: 'cli', toOthers: () => {} } })).status).toBe(200)
+  })
+
+  it('the change itself, asked again after its answer was lost, is answered and not told that the Host leaves', async () => {
+    const orch = orchOver({ updater: { ask: async () => ({ status: 200, body: { state: 'leaving' } }) } as never })
+    await orch.settle(0)
+    expect(await orch.call({ cmd: 'runtime-update', args: { when: 'now' }, sessionId: '', from: person, request: 'r-7' })).toMatchObject({ status: 200, body: { state: 'leaving' } })
+  })
+
+  it('a refused change leaves no receipt: the same request id runs on the next Host', async () => {
+    const orch = orchOver({ setLimits: slow().setLimits })
+    await orch.settle(0)
+    await change(orch, 'r-9')
+    const shown = await orch.call({ cmd: 'requests-show', args: { id: 'r-9' }, sessionId: '', from: person })
+    expect(shown.body).toMatchObject({ state: 'absent' })
+  })
+})
+
+// Stop-all on a Runtime (remote status design §7.9): a person on a paired computer with full control, under one request
+// id, so a resend after a lost answer replays what the first call did instead of doing it again.
+// Remote short resources design §5.5: a person on a paired computer with full control changes what the Runtime keeps
+describe('runtime-limits-set', () => {
+  const NOW_LIMITS = { jobWorkers: 4, freeDiskGb: 5, freeMemoryPercent: 5 }
+  const setting = () => {
+    const asked: unknown[] = []
+    return { asked, setLimits: async (patch: unknown) => (asked.push(patch), NOW_LIMITS) }
+  }
+  const controller = (permission: 'read-only' | 'full-control', kind: 'person' | 'agent' | 'unsaid' = 'person', surface: 'desktop' | 'cli' | 'mcp' = 'desktop'): OrchCaller => ({
+    role: 'controller',
+    principal: { clientId: 'cli_x', name: 'laptop', permission, kind, surface },
+    toOthers: () => {}
+  })
+  const ask = (orch: ReturnType<typeof orchOver>, from: OrchCaller, args: Record<string, unknown>, request?: string, retry?: boolean) =>
+    orch.call({ cmd: 'runtime-limits-set', args, sessionId: '', from, ...(request !== undefined ? { request } : {}), ...(retry ? { retry: true } : {}) })
+
+  it('a person with full control sets what was named, is answered the limits in force, and the Host’s log names who asked', async () => {
+    const f = setting()
+    const orch = orchOver({ setLimits: f.setLimits })
+    expect(await ask(orch, controller('full-control'), { jobWorkers: 4 }, 'r-1')).toEqual({ status: 200, body: { limits: NOW_LIMITS } })
+    expect(f.asked).toEqual([{ jobWorkers: 4 }])
+    expect(logs.join('\n')).toMatch(/limits set by laptop: jobWorkers=4; now jobWorkers=4, freeDiskGb=5, freeMemoryPercent=5/)
+  })
+
+  it('only the three limits are passed on, whatever else the call carries', async () => {
+    const f = setting()
+    const orch = orchOver({ setLimits: f.setLimits })
+    await ask(orch, controller('full-control'), { freeDiskGb: 10, freeMemoryPercent: 0, project: 'p1', enabled: false }, 'r-1')
+    expect(f.asked).toEqual([{ freeDiskGb: 10, freeMemoryPercent: 0 }])
+  })
+
+  it('the same request again answers what the first call answered, and sets nothing twice', async () => {
+    const f = setting()
+    const orch = orchOver({ setLimits: f.setLimits })
+    const first = await ask(orch, controller('full-control'), { jobWorkers: 4 }, 'r-1')
+    expect(await ask(orch, controller('full-control'), { jobWorkers: 4 }, 'r-1', true)).toEqual({ ...first, replayed: true })
+    expect(f.asked).toHaveLength(1)
+  })
+
+  it('a value out of range, a value that is no whole number and a call naming none are refused with the range, and nothing is set', async () => {
+    const f = setting()
+    const orch = orchOver({ setLimits: f.setLimits })
+    const low = await ask(orch, controller('full-control'), { jobWorkers: 0 }, 'r-1')
+    expect(low.status).toBe(400)
+    expect((low.body as { error: string }).error).toMatch(/1 to 32/)
+    expect((await ask(orch, controller('full-control'), { freeDiskGb: 1001 }, 'r-2')).status).toBe(400)
+    expect((await ask(orch, controller('full-control'), { freeMemoryPercent: 2.5 }, 'r-3')).status).toBe(400)
+    expect((await ask(orch, controller('full-control'), { jobWorkers: '4' }, 'r-4')).status).toBe(400)
+    expect((await ask(orch, controller('full-control'), {}, 'r-5')).status).toBe(400)
+    expect(f.asked).toEqual([])
+    // A refusal leaves no receipt: the same id is free to carry the corrected value
+    expect((await ask(orch, controller('full-control'), { jobWorkers: 4 }, 'r-1')).status).toBe(200)
+  })
+
+  it('a read-only pairing and an agent are refused, and nothing is set', async () => {
+    const f = setting()
+    const orch = orchOver({ setLimits: f.setLimits })
+    expect((await ask(orch, controller('read-only'), { jobWorkers: 4 }, 'r-1')).status).toBe(403)
+    for (const from of [controller('full-control', 'agent', 'mcp'), controller('full-control', 'agent', 'cli'), controller('full-control', 'unsaid', 'cli')]) {
+      const r = await ask(orch, from, { jobWorkers: 4 }, 'r-2')
+      expect(r.status).toBe(403)
+      expect(r.body).toMatchObject({ code: 'RUNTIME_PERMISSION_DENIED' })
+      expect((r.body as { error: string }).error).toMatch(/^runtime-limits-set is a person's on another computer/)
+    }
+    expect(f.asked).toEqual([])
+  })
+
+  it('this machine’s own callers are told it is a paired computer’s, and a Host that cannot set them says so', async () => {
+    const f = setting()
+    const orch = orchOver({ setLimits: f.setLimits })
+    for (const from of [{ role: 'app' as const, toOthers: () => {} }, { role: 'cli' as const, toOthers: () => {} }])
+      expect(await ask(orch, from, { jobWorkers: 4 })).toEqual({ status: 400, body: { error: 'runtime-limits-set is for a paired computer; on this computer use astera runtime limits' } })
+    expect(f.asked).toEqual([])
+    expect((await ask(orchOver(), controller('full-control'), { jobWorkers: 4 }, 'r-1')).status).toBe(501)
+  })
+
+  it('a write that fails is told, and leaves no receipt', async () => {
+    const orch = orchOver({ setLimits: async () => Promise.reject(new Error('ENOSPC')) })
+    const r = await ask(orch, controller('full-control'), { jobWorkers: 4 }, 'r-1')
+    expect(r.status).toBe(500)
+    expect((r.body as { error: string }).error).toMatch(/could not save the limits: ENOSPC/)
+    expect((await ask(orch, controller('full-control'), { jobWorkers: 4 }, 'r-1', true)).body).toMatchObject({ code: 'RUNTIME_OUTCOME_UNKNOWN' })
+  })
+})
+
+describe('runtime-stop-all', () => {
+  const RESULT = { ended: { job: 1, session: 2, run: 0, terminal: 3 }, left: { job: 0, session: 1, run: 0, terminal: 0 } }
+  const NOTHING = { ended: { job: 0, session: 0, run: 0, terminal: 0 }, left: { job: 0, session: 0, run: 0, terminal: 0 } }
+  const stopping = (result: unknown = RESULT) => {
+    let asked = 0
+    return { asked: () => asked, stopAll: async () => (asked++, result as never) }
+  }
+  const controller = (permission: 'read-only' | 'full-control', kind: 'person' | 'agent' | 'unsaid' = 'person', surface: 'desktop' | 'cli' | 'mcp' = 'desktop'): OrchCaller => ({
+    role: 'controller',
+    principal: { clientId: 'cli_x', name: 'laptop', permission, kind, surface },
+    toOthers: () => {}
+  })
+  const ask = (orch: ReturnType<typeof orchOver>, from: OrchCaller, request?: string, retry?: boolean) =>
+    orch.call({ cmd: 'runtime-stop-all', args: {}, sessionId: '', from, ...(request !== undefined ? { request } : {}), ...(retry ? { retry: true } : {}) })
+
+  it('a person with full control gets the tallies, and the Host’s log names who asked', async () => {
+    const f = stopping()
+    const orch = orchOver({ stopAll: f.stopAll })
+    expect(await ask(orch, controller('full-control'), 'r-1')).toEqual({ status: 200, body: RESULT })
+    expect(f.asked()).toBe(1)
+    expect(logs.join('\n')).toMatch(/stop-all asked by laptop: ended 1 job, 2 sessions, 0 runs, 3 terminals; left 0 jobs, 1 session, 0 runs, 0 terminals/)
+  })
+
+  it('the same request again answers what the first call answered, and stops nothing twice', async () => {
+    const f = stopping()
+    const orch = orchOver({ stopAll: f.stopAll })
+    const first = await ask(orch, controller('full-control'), 'r-1')
+    const again = await ask(orch, controller('full-control'), 'r-1', true)
+    expect(again).toEqual({ ...first, replayed: true })
+    expect(f.asked()).toBe(1)
+  })
+
+  // A resend that finds no receipt is answered "outcome unknown" (remote runtime design §3.9). A stop-all that found
+  // nothing to end still ran to its end, and its answer is what the person reads, so it is kept as well
+  it('a call that ended nothing is kept too: a resend reads the same answer, not an unknown outcome', async () => {
+    const f = stopping(NOTHING)
+    const orch = orchOver({ stopAll: f.stopAll })
+    const first = await ask(orch, controller('full-control'), 'r-1')
+    expect(first).toEqual({ status: 200, body: NOTHING })
+    expect(await ask(orch, controller('full-control'), 'r-1', true)).toEqual({ ...first, replayed: true })
+    expect(f.asked()).toBe(1)
+  })
+
+  it('a call that broke leaves no receipt: a resend is told the outcome is unknown', async () => {
+    const orch = orchOver({ stopAll: async () => Promise.reject(new Error('EIO')) })
+    expect((await ask(orch, controller('full-control'), 'r-1')).status).toBe(500)
+    expect((await ask(orch, controller('full-control'), 'r-1', true)).body).toMatchObject({ code: 'RUNTIME_OUTCOME_UNKNOWN' })
+  })
+
+  it('a read-only pairing and an agent are refused, and nothing is stopped', async () => {
+    const f = stopping()
+    const orch = orchOver({ stopAll: f.stopAll })
+    expect((await ask(orch, controller('read-only'), 'r-1')).status).toBe(403)
+    for (const from of [controller('full-control', 'agent', 'mcp'), controller('full-control', 'agent', 'cli'), controller('full-control', 'unsaid', 'cli')]) {
+      const r = await ask(orch, from, 'r-2')
+      expect(r.status).toBe(403)
+      expect(r.body).toMatchObject({ code: 'RUNTIME_PERMISSION_DENIED' })
+    }
+    expect(f.asked()).toBe(0)
+  })
+
+  it('this machine’s own callers are told it is a paired computer’s', async () => {
+    const f = stopping()
+    const orch = orchOver({ stopAll: f.stopAll })
+    for (const from of [{ role: 'app' as const, toOthers: () => {} }, { role: 'cli' as const, toOthers: () => {} }])
+      expect(await ask(orch, from)).toEqual({ status: 400, body: { error: 'runtime-stop-all is for a paired computer' } })
+    expect(f.asked()).toBe(0)
+  })
+
+  // Stop-all clears a worker's hold through `runs-stop` with `force`, which the command hears from the Host's caller id
+  // alone. Anything on this machine can write that id in a frame (HOST_OWN_RECORDS' reason), so a connection is refused
+  it('a connection naming itself the Host’s caller is refused force on runs-stop, and without force is answered as before', async () => {
+    const orch = orchOver()
+    for (const from of [{ role: 'cli' as const, toOthers: () => {} }, { role: 'app' as const, toOthers: () => {} }, controller('full-control')]) {
+      const r = await orch.call({ cmd: 'runs-stop', args: { id: 'nope', force: true }, sessionId: HOST_CALLER, from })
+      expect(r.status).toBe(403)
+      expect((r.body as { error: string }).error).toBe('astera:host is the Host\'s own caller id; a connection cannot use it for force')
+    }
+    expect((await orch.call({ cmd: 'runs-stop', args: { id: 'nope' }, sessionId: HOST_CALLER, from: { role: 'cli', toOthers: () => {} } })).status).toBe(404)
+    // And the Host's own door still hears it
+    expect((await orch.handle('runs-stop', { id: 'nope', force: true })).status).toBe(404)
+  })
+
+  it('a Host with no stop-all answers 501, and one that throws answers 500 with why', async () => {
+    expect((await ask(orchOver(), controller('full-control'), 'r-1')).status).toBe(501)
+    const broken = await ask(orchOver({ stopAll: async () => Promise.reject(new Error('EIO')) }), controller('full-control'), 'r-1')
+    expect(broken.status).toBe(500)
+    expect((broken.body as { error: string }).error).toContain('EIO')
+  })
+})
+
 // A sandboxed session only reads a Runtime (remote governance design §7.4): its CLI and MCP server ask this Host whether
 // the session they run in is sandboxed before they send a change to a paired Runtime.
 describe('caller-sandboxed', () => {
@@ -1512,6 +2107,22 @@ describe('pairing and clients (local only)', () => {
     expect(listed.body).toMatchObject({ clients: [{ clientId: got.clientId, name: 'laptop', permission: 'read-only' }] })
     const revoked = await orch.call({ cmd: 'clients-revoke', args: { id: got.clientId }, sessionId: '', from: cli })
     expect(revoked.body).toMatchObject({ revoked: true })
+  })
+  // Server terminal design 1.1: a revoked computer's shells on this machine end with it, rather than run on unowned for
+  // the Host's life.
+  it("clients-revoke ends the revoked client's server shells", async () => {
+    const controllers = createControllerRegistry()
+    const ended: string[] = []
+    const serverShells = { open: async () => ({ ok: false as const, code: 'SPAWN_FAILED' as const, message: '' }), list: () => [], input: () => 'not-found' as const, resize: () => 'not-found' as const, close: () => false, endAllOf: (id: string) => (ended.push(id), 2) }
+    const orch = orchOver({ controllers, serverShells })
+    const pair = await orch.call({ cmd: 'pair-create', args: { permission: 'full-control' }, sessionId: '', from: cli })
+    const got = await controllers.redeem((pair.body as { code: string }).code, 'laptop')
+    if (!got.ok) throw new Error('redeem')
+    await orch.call({ cmd: 'clients-revoke', args: { id: got.clientId }, sessionId: '', from: cli })
+    expect(ended).toEqual([got.clientId])
+    // An unknown id ends nothing
+    await orch.call({ cmd: 'clients-revoke', args: { id: 'nobody' }, sessionId: '', from: cli })
+    expect(ended).toEqual([got.clientId])
   })
   // Security audit SEC-10: an agent session's CLI is role `cli` too, so an agent talked into it could open this machine
   // to the network and hand out a full-control code. These are for a person at their own shell or in the app.
@@ -3207,7 +3818,7 @@ describe('Host-local spawn (S2)', () => {
       getState: () => box.orch!.state(),
       log: () => {},
       appKeepsWorktrees: () => false,
-      worktrees: { fork: async () => forkedDir, makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn() }
+      worktrees: { fork: async () => forkedDir, mergeInto: vi.fn(), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn() }
     })
     box.orch = orchOver({ hasApp: () => false, act, local: spawner })
     const r = await box.orch.call({ cmd: 'worker-start', args: { ...worker(taskId, 'new'), name: 'n' }, sessionId: '' })
@@ -3386,7 +3997,7 @@ describe('Host-local spawn (S2)', () => {
     const jobId = await coordinatorJob()
     await fs.writeFile(path.join(dir, 'app-settings.json'), '{ not json')
     const runWt = path.join(dir, 'wt-run')
-    const worktrees = { fork: vi.fn(), makeRunWorktree: vi.fn(async () => runWt), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async () => ({ failed: [] as string[] })) }
+    const worktrees = { fork: vi.fn(), mergeInto: vi.fn(), makeRunWorktree: vi.fn(async () => runWt), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async () => ({ failed: [] as string[] })) }
     const { orch, spawned } = await realSpawner(worktrees)
     const first = await orch.call({ cmd: 'run-start', args: { run: jobId }, sessionId: 'sesA', request: 'req-rs' })
     expect(first.status).toBe(409)
@@ -3408,7 +4019,7 @@ describe('Host-local spawn (S2)', () => {
     const jobId = await coordinatorJob()
     await fs.writeFile(path.join(dir, 'app-settings.json'), '{ not json')
     const runWt = path.join(dir, 'wt-run')
-    const worktrees = { fork: vi.fn(), makeRunWorktree: vi.fn(async () => runWt), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async (p: string[]) => ({ failed: p })) }
+    const worktrees = { fork: vi.fn(), mergeInto: vi.fn(), makeRunWorktree: vi.fn(async () => runWt), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async (p: string[]) => ({ failed: p })) }
     const { orch, spawned } = await realSpawner(worktrees)
     const first = await orch.call({ cmd: 'run-start', args: { run: jobId }, sessionId: 'sesA', request: 'req-rs' })
     expect(first.status).toBe(409)
@@ -3426,7 +4037,7 @@ describe('Host-local spawn (S2)', () => {
     const jobId = await coordinatorJob()
     await fs.writeFile(path.join(dir, 'app-settings.json'), '{ not json')
     const runWt = path.join(dir, 'wt-run')
-    const worktrees = { fork: vi.fn(), makeRunWorktree: vi.fn(async () => runWt), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async (p: string[]) => ({ failed: p, uncommitted: 0, unchecked: p })) }
+    const worktrees = { fork: vi.fn(), mergeInto: vi.fn(), makeRunWorktree: vi.fn(async () => runWt), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async (p: string[]) => ({ failed: p, uncommitted: 0, unchecked: p })) }
     const { orch } = await realSpawner(worktrees)
     const first = await orch.call({ cmd: 'run-start', args: { run: jobId }, sessionId: 'sesA', request: 'req-rs' })
     expect(first.status).toBe(409)
@@ -3438,7 +4049,7 @@ describe('Host-local spawn (S2)', () => {
   it('logs a failed fork kept as unchecked as not checked, not as in use', async () => {
     const { taskId } = await seed()
     const forkedDir = path.join(dir, 'wt-u'); await fs.mkdir(forkedDir)
-    const worktrees = { fork: vi.fn(async () => forkedDir), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async (p: string[]) => ({ failed: p, uncommitted: 0, unchecked: p })) }
+    const worktrees = { fork: vi.fn(async () => forkedDir), mergeInto: vi.fn(), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async (p: string[]) => ({ failed: p, uncommitted: 0, unchecked: p })) }
     const { orch } = await realSpawner(worktrees, () => true)
     await orch.call({ cmd: 'worker-start', args: { ...worker(taskId, 'new'), name: 'n' }, sessionId: 'sesA', request: 'req-u' })
     const text = logs.join('\n')
@@ -3449,7 +4060,7 @@ describe('Host-local spawn (S2)', () => {
     const { taskId } = await seed()
     const forkedDir = path.join(dir, 'wt-a'); await fs.mkdir(forkedDir)
     let failing = true
-    const worktrees = { fork: vi.fn(async () => forkedDir), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async () => ({ failed: [] as string[] })) }
+    const worktrees = { fork: vi.fn(async () => forkedDir), mergeInto: vi.fn(), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async () => ({ failed: [] as string[] })) }
     const { orch, spawned } = await realSpawner(worktrees, () => failing)
     const args = { ...worker(taskId, 'new'), name: 'n' }
     const first = await orch.call({ cmd: 'worker-start', args, sessionId: 'sesA', request: 'req-w' })
@@ -3469,7 +4080,7 @@ describe('Host-local spawn (S2)', () => {
   it('keeps no receipt for a keyed worker-start with no fork refused by a damaged settings file, and the retry after the repair starts', async () => {
     const { taskId } = await seed()
     await fs.writeFile(path.join(dir, 'app-settings.json'), '{ not json')
-    const worktrees = { fork: vi.fn(), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn() }
+    const worktrees = { fork: vi.fn(), mergeInto: vi.fn(), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn() }
     const { orch, spawned } = await realSpawner(worktrees)
     const args = worker(taskId, dir)
     const first = await orch.call({ cmd: 'worker-start', args, sessionId: 'sesA', request: 'req-s' })
@@ -3486,7 +4097,7 @@ describe('Host-local spawn (S2)', () => {
   // other way. A start a retiring Host refused touched nothing, so the same id acts on the next Host.
   it('keeps no receipt for a keyed worker-start a retiring Host refused, and the retry on the next Host starts', async () => {
     const { taskId } = await seed()
-    const worktrees = { fork: vi.fn(), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn() }
+    const worktrees = { fork: vi.fn(), mergeInto: vi.fn(), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn() }
     const { orch, spawned, spawner, replaceSpawner } = await realSpawner(worktrees)
     await spawner().closeAndSettle(1_000)
     const args = worker(taskId, dir)
@@ -3502,7 +4113,7 @@ describe('Host-local spawn (S2)', () => {
   it('keeps no receipt for a keyed run-start a retiring Host refused, and the retry on the next Host starts', async () => {
     const jobId = await coordinatorJob()
     const runWt = path.join(dir, 'wt-run')
-    const worktrees = { fork: vi.fn(), makeRunWorktree: vi.fn(async () => runWt), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async () => ({ failed: [] as string[] })) }
+    const worktrees = { fork: vi.fn(), mergeInto: vi.fn(), makeRunWorktree: vi.fn(async () => runWt), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async () => ({ failed: [] as string[] })) }
     const { orch, spawned, spawner, replaceSpawner } = await realSpawner(worktrees)
     await spawner().closeAndSettle(1_000)
     const first = await orch.call({ cmd: 'run-start', args: { run: jobId }, sessionId: 'sesA', request: 'req-rr' })
@@ -3524,7 +4135,7 @@ describe('Host-local spawn (S2)', () => {
       if (damaged) throw refusedBeforeActing(new RepairNeeded('worktrees.json is damaged; quit and reopen Astera', 'worktrees.json'))
       return forkedDir
     })
-    const worktrees = { fork, makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async () => ({ failed: [] as string[] })) }
+    const worktrees = { fork, mergeInto: vi.fn(), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async () => ({ failed: [] as string[] })) }
     const { orch, spawned } = await realSpawner(worktrees)
     const args = { ...worker(taskId, 'new'), name: 'n' }
     const first = await orch.call({ cmd: 'worker-start', args, sessionId: 'sesA', request: 'req-f' })
@@ -3597,7 +4208,7 @@ describe('Host-local spawn (S2)', () => {
   const noChecks = (): HostChecks => ({
     startValidation: vi.fn(), startReview: vi.fn(), startRepair: vi.fn(), startExternalWork: vi.fn(),
     repairTargetFor: vi.fn(() => null), repairOnce: vi.fn(async () => ({ ok: true as const })), lang: vi.fn(async () => 'en' as const),
-    stopValidation: vi.fn(() => false), stopForeignValidations: vi.fn(async () => 0), closeOrphanedExternalReviews: vi.fn(async () => {}), dispose: vi.fn(), checking: vi.fn(() => false), resumeSweep: vi.fn(), langNow: vi.fn(() => 'en' as const),
+    stopValidation: vi.fn(() => false), stopForeignValidations: vi.fn(async () => 0), closeOrphanedExternalReviews: vi.fn(async () => {}), externalInFlight: vi.fn(() => new Set<string>()), dispose: vi.fn(), checking: vi.fn(() => false), retryHeld: vi.fn(async () => {}), resumeSweep: vi.fn(), langNow: vi.fn(() => 'en' as const),
     accounts: vi.fn(async () => []), loginStatus: vi.fn(async () => false), settleHandedOff: vi.fn(async () => {})
   })
   /** R10's fixture: a --validate Task whose Host-spawned worker has just reported, with no app. */
@@ -3945,7 +4556,7 @@ describe('repair refusals (S2)', () => {
       getState: () => box.orch!.state(),
       log: () => {},
       appKeepsWorktrees: () => false,
-      worktrees: { fork: () => Promise.reject(new Error('not in this test')), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn() }
+      worktrees: { fork: () => Promise.reject(new Error('not in this test')), mergeInto: vi.fn(), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn() }
     })
     expect(spawner).not.toBeNull()
     box.orch = orchOver({ hasApp: () => false, act: vi.fn(), local: spawner })
@@ -4035,7 +4646,7 @@ describe('a retiring Host refuses new spawns (S2)', () => {
       getState: () => box.orch!.state(),
       log: () => {},
       appKeepsWorktrees: () => false,
-      worktrees: { fork: () => Promise.reject(new Error('not in this test')), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn() }
+      worktrees: { fork: () => Promise.reject(new Error('not in this test')), mergeInto: vi.fn(), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn() }
     })!
     box.orch = orchOver({ hasApp: () => false, act: vi.fn(), local: spawner })
     await spawner.closeAndSettle(1_000)
@@ -5140,20 +5751,34 @@ describe('the Host journal at the commit points (Host journal Task 5)', () => {
     expect(f.committed.map((c) => c.actor)).toEqual(f.committed.map(() => ({ surface: 'host' })))
   })
 
-  it('journal-append and journal-reload are the app’s alone, need a journal, and take no request id', async () => {
+  it('journal-append is the app’s alone, both need a journal, and take no request id', async () => {
     await seed()
     const f = fake()
     const orch = orchOver({ journal: f.journal })
     const cli: OrchCaller = { role: 'cli', toOthers: () => {} }
     const ops = [{ op: 'recovery-finish', id: 'rca_1', status: 'failed', at: NOW }]
     expect((await orch.call({ cmd: 'journal-append', args: { ops }, sessionId: '', from: cli })).status).toBe(403)
-    expect((await orch.call({ cmd: 'journal-reload', args: {}, sessionId: '', from: cli })).status).toBe(403)
     expect((await orchOver().call({ cmd: 'journal-append', args: { ops }, sessionId: '', from: app })).status).toBe(501)
     expect((await orch.call({ cmd: 'journal-append', args: { ops: [{ op: 'nope' }] }, sessionId: '', from: app })).status).toBe(400)
     expect((await orch.call({ cmd: 'journal-append', args: { ops }, sessionId: '', from: app, request: 'r1' })).status).toBe(400)
     expect(await orch.call({ cmd: 'journal-append', args: { ops }, sessionId: '', from: app })).toEqual({ status: 200, body: { applied: 1, failed: 0 } })
     expect(f.journal.append).toHaveBeenCalledWith([{ op: 'recovery-finish', id: 'rca_1', status: 'failed', at: NOW }])
     expect(await orch.call({ cmd: 'journal-reload', args: {}, sessionId: '', from: app })).toEqual({ status: 200, body: { enabled: true, writer: true } })
+  })
+
+  // Headless runtime design §2: `astera settings set` on a profile the app does not run asks the Host to read Job
+  // Continuity again, from a person's shell. Never an agent's, and never a paired controller's.
+  it('journal-reload is also a person’s CLI to send, never an agent shell’s or a controller’s', async () => {
+    await seed()
+    const f = fake()
+    const orch = orchOver({ journal: f.journal })
+    const cli: OrchCaller = { role: 'cli', toOthers: () => {} }
+    expect(await orch.call({ cmd: 'journal-reload', args: {}, sessionId: '', from: cli })).toEqual({ status: 200, body: { enabled: true, writer: true } })
+    expect((await orch.call({ cmd: 'journal-reload', args: {}, sessionId: 's1', from: cli })).status).toBe(403)
+    expect((await orch.call({ cmd: 'journal-reload', args: {}, sessionId: '', from: { ...cli, agentShell: true } })).status).toBe(403)
+    // A controller is refused before this line (the controller gate's 401); it never reaches the reload.
+    const controller: OrchCaller = { role: 'controller', toOthers: () => {} }
+    expect([401, 403]).toContain((await orch.call({ cmd: 'journal-reload', args: {}, sessionId: '', from: controller })).status)
   })
 })
 
@@ -6323,6 +6948,121 @@ describe('clients-revoke pauses the scheduled Jobs the client made (remote gover
 })
 
 describe('runtime-reload and runtime-status (remote runtime design §2.9)', () => {
+  it('runtime-status says which of claude, codex and git the Host finds on its own PATH, and its version', async () => {
+    const orch = orchOver({ gateway: gateway().dep, lookupTools: async () => ({ claude: null, codex: null, git: '/usr/bin/git' }) })
+    const s = await orch.call({ cmd: 'runtime-status', args: {}, sessionId: '', from: { role: 'cli', toOthers: () => {} } })
+    expect(s.status).toBe(200)
+    expect(s.body).toMatchObject({ tools: { claude: null, codex: null, git: '/usr/bin/git' }, hostVersion: '9.9.9' })
+  })
+  // Remote status design §7.4: the registered projects live here, so the Host says which disk is tightest, and it is the
+  // Host's PATH ffprobe is run from; `astera runtime status` judges its disk and media checks from these
+  it('runtime-status says how full the tightest disk is and whether the Host finds ffprobe', async () => {
+    const facts = { disk: { free: 3, total: 9, where: 'projects' as const }, ffprobe: false }
+    const orch = orchOver({ gateway: gateway().dep, statusFacts: async () => facts })
+    const s = await orch.call({ cmd: 'runtime-status', args: {}, sessionId: '', from: { role: 'cli', toOthers: () => {} } })
+    expect(s.body).toMatchObject({ disk: { free: 3, total: 9, where: 'projects' }, ffprobe: false })
+  })
+  // Remote status design §7.9: `astera runtime shutdown` asks what is running before it turns the Runtime off, and
+  // refuses while the machine's own app is attached
+  it('runtime-status says what runs here and whether this machine’s own app is attached', async () => {
+    const counts = { jobs: 1, sessions: 2, held: 0, runs: 0, terminals: 3 }
+    // Final review I1 and M9: the counts need no reading of the machine, so the whole overview is not asked for them
+    let overviews = 0
+    const orch = orchOver({
+      gateway: gateway().dep,
+      hasApp: () => true,
+      running: async () => counts,
+      overview: async () => (overviews++, { counts: { jobs: 9, sessions: 9, held: 9, runs: 9, terminals: 9 } } as never)
+    })
+    const s = await orch.call({ cmd: 'runtime-status', args: {}, sessionId: '', from: { role: 'cli', toOthers: () => {} } })
+    expect(s.body).toMatchObject({ running: counts, appAttached: true })
+    expect(overviews).toBe(0)
+    const bare = await orchOver({ gateway: gateway().dep, hasApp: () => false }).call({ cmd: 'runtime-status', args: {}, sessionId: '', from: { role: 'cli', toOthers: () => {} } })
+    expect(bare.body).not.toHaveProperty('running')
+    expect(bare.body).toMatchObject({ appAttached: false })
+    const broken = await orchOver({ gateway: gateway().dep, running: async () => Promise.reject(new Error('EIO')) }).call({ cmd: 'runtime-status', args: {}, sessionId: '', from: { role: 'cli', toOthers: () => {} } })
+    expect(broken.status).toBe(200)
+    expect(broken.body).not.toHaveProperty('running')
+  })
+  // Remote short resources design §5.5: `astera runtime limits` and `runtime status` say the limits and what waits
+  it('runtime-status carries the limits, what waits and why, and the memory, each only when this Host can tell', async () => {
+    const from = { role: 'cli' as const, toOthers: () => {} }
+    const limits = { jobWorkers: 4, freeDiskGb: 5, freeMemoryPercent: 5 }
+    const hold = { why: 'limit' as const, limit: 4, open: 4 }
+    const full = await orchOver({
+      gateway: gateway().dep,
+      statusFacts: async () => ({ disk: null, ffprobe: true, memory: { total: 16, available: 4 } }),
+      runtimeLimits: async () => limits,
+      holdNow: async () => ({ hold, held: { run_1: 2, run_2: 1 }, n: 3 })
+    }).call({ cmd: 'runtime-status', args: {}, sessionId: '', from })
+    expect(full.body).toMatchObject({ limits, waiting: { n: 3, hold }, memory: { total: 16, available: 4 } })
+    const off = await orchOver({
+      gateway: gateway().dep,
+      statusFacts: async () => ({ disk: null, ffprobe: true, memory: null }),
+      runtimeLimits: async () => null,
+      holdNow: async () => ({ hold: null, held: {}, n: 0 })
+    }).call({ cmd: 'runtime-status', args: {}, sessionId: '', from })
+    expect(off.body).not.toHaveProperty('limits')
+    expect(off.body).not.toHaveProperty('memory')
+    expect(off.body).toMatchObject({ waiting: { n: 0, hold: null } })
+    const broken = await orchOver({
+      gateway: gateway().dep,
+      runtimeLimits: async () => Promise.reject(new Error('EIO')),
+      holdNow: async () => Promise.reject(new Error('EIO'))
+    }).call({ cmd: 'runtime-status', args: {}, sessionId: '', from })
+    expect(broken.status).toBe(200)
+    expect(broken.body).not.toHaveProperty('limits')
+    expect(broken.body).not.toHaveProperty('waiting')
+    const reload = await orchOver({ gateway: gateway().dep, runtimeLimits: async () => limits, holdNow: async () => ({ hold, held: {}, n: 0 }) }).call({ cmd: 'runtime-reload', args: {}, sessionId: '', from })
+    expect(reload.body).not.toHaveProperty('limits')
+    expect(reload.body).not.toHaveProperty('waiting')
+  })
+  // Remote short resources design §5.10: the worktrees the Runtime gave up removing, for the `worktrees` check
+  it('runtime-status carries the left-behind worktrees after one more try at each, and none on a Host that cannot tell', async () => {
+    const from = { role: 'cli' as const, toOthers: () => {} }
+    const order: string[] = []
+    const full = await orchOver({
+      gateway: gateway().dep,
+      leftover: { retry: async () => void order.push('retry'), list: () => (order.push('list'), ['/w/a', '/w/b']) }
+    }).call({ cmd: 'runtime-status', args: { retryLeftover: true }, sessionId: '', from })
+    expect(full.body).toMatchObject({ leftover: ['/w/a', '/w/b'] })
+    expect(order).toEqual(['retry', 'list'])
+    // Final review, Minor 3: the status is also asked by a pairing screen every three seconds, by `runtime start`'s wait
+    // and by every SSH connect. Only an ask that says a person wants the checks tries the removals again (§5.8)
+    order.length = 0
+    for (const args of [{}, { retryLeftover: false }, { retryLeftover: 'yes' }]) {
+      const quiet = await orchOver({
+        gateway: gateway().dep,
+        leftover: { retry: async () => void order.push('retry'), list: () => (order.push('list'), ['/w/a']) }
+      }).call({ cmd: 'runtime-status', args, sessionId: '', from })
+      expect(quiet.body).toMatchObject({ leftover: ['/w/a'] })
+    }
+    expect(order).toEqual(['list', 'list', 'list'])
+    const none = await orchOver({ gateway: gateway().dep, leftover: { retry: async () => {}, list: () => [] } }).call({ cmd: 'runtime-status', args: {}, sessionId: '', from })
+    expect(none.body).toMatchObject({ leftover: [] })
+    expect((await orchOver({ gateway: gateway().dep }).call({ cmd: 'runtime-status', args: {}, sessionId: '', from })).body).not.toHaveProperty('leftover')
+    const broken = await orchOver({
+      gateway: gateway().dep,
+      leftover: { retry: async () => Promise.reject(new Error('EIO')), list: () => ['/w/a'] }
+    }).call({ cmd: 'runtime-status', args: { retryLeftover: true }, sessionId: '', from })
+    expect(broken.body).toMatchObject({ leftover: ['/w/a'] })
+    const reload = await orchOver({ gateway: gateway().dep, leftover: { retry: async () => void order.push('reload'), list: () => ['/w/a'] } }).call({ cmd: 'runtime-reload', args: {}, sessionId: '', from })
+    expect(reload.body).not.toHaveProperty('leftover')
+    expect(order).not.toContain('reload')
+  })
+  it('runtime-status leaves both out on a Host that cannot tell, when the read fails, and on a reload', async () => {
+    const from = { role: 'cli' as const, toOthers: () => {} }
+    const bare = await orchOver({ gateway: gateway().dep }).call({ cmd: 'runtime-status', args: {}, sessionId: '', from })
+    expect(bare.body).not.toHaveProperty('disk')
+    expect(bare.body).not.toHaveProperty('ffprobe')
+    const broken = await orchOver({ gateway: gateway().dep, statusFacts: async () => Promise.reject(new Error('EIO')) }).call({ cmd: 'runtime-status', args: {}, sessionId: '', from })
+    expect(broken.status).toBe(200)
+    expect(broken.body).not.toHaveProperty('disk')
+    let asked = 0
+    const reload = await orchOver({ gateway: gateway().dep, statusFacts: async () => (asked++, { disk: null, ffprobe: true }) }).call({ cmd: 'runtime-reload', args: {}, sessionId: '', from })
+    expect(reload.status).toBe(200)
+    expect(asked).toBe(0)
+  })
   const gateway = (state: object = { state: 'ready', listen: '127.0.0.1', port: 47831, fingerprint: 'fp' }) => {
     let reloads = 0
     return { reloads: () => reloads, dep: { reload: async () => void reloads++, status: () => state as never } }
@@ -6363,5 +7103,108 @@ describe('runtime-reload and runtime-status (remote runtime design §2.9)', () =
       expect((await orch.call({ cmd: 'runtime-reload', args: {}, sessionId: '', from })).status).toBe(403)
     expect((await orch.call({ cmd: 'runtime-status', args: {}, sessionId: '', from: { role: 'cli', toOthers: () => {} }, request: 'r-1' })).status).toBe(400)
     expect((await orchOver().call({ cmd: 'runtime-status', args: {}, sessionId: '', from: { role: 'cli', toOthers: () => {} } })).status).toBe(501)
+  })
+})
+
+// Server language servers (design §5.2): a paired person's lsp-* reach the controller's commands; the app's and the CLI's
+// stay on this machine's, and a read-only pairing is kept to the reads before either
+describe('language servers for a paired computer', () => {
+  const lspFakes = () => {
+    const opened: unknown[] = []
+    return {
+      opened,
+      lsp: {
+        installer: { list: async () => [], install: async () => {}, remove: async () => {} },
+        manager: { status: () => [], refresh: () => {}, restart: () => {}, withServerStopped: async (_id: string, fn: () => Promise<void>) => fn(), logFile: () => '' },
+        server: {
+          openSets: { controller: async (id: string, open: unknown) => void opened.push([id, open]), touch: () => {}, rootsOf: () => [] },
+          store: { wait: async () => ({ cursor: 1, files: [], servers: [] }) },
+          interpreterFor: async () => null,
+          venvFound: async () => null
+        }
+      }
+    }
+  }
+  const controller = (permission: 'full-control' | 'read-only', kind: 'person' | 'agent' = 'person') => ({
+    role: 'controller' as const,
+    principal: { clientId: 'cli_lsp', name: 'laptop', permission, kind },
+    toOthers: () => {}
+  })
+
+  it("routes a person's lsp-open to the server's open sets", async () => {
+    const f = lspFakes()
+    const orch = orchOver({ lsp: f.lsp as never })
+    await orch.ready()
+    const r = await orch.call({ cmd: 'lsp-open', args: { files: [] }, sessionId: '', from: controller('full-control') })
+    expect([r.status, r.body]).toEqual([200, { accepted: 0, refused: [] }])
+    expect(f.opened).toEqual([['cli_lsp', []]])
+  })
+
+  it('keeps a read-only pairing to the reads and an agent controller out of all', async () => {
+    const orch = orchOver({ lsp: lspFakes().lsp as never })
+    await orch.ready()
+    expect((await orch.call({ cmd: 'lsp-problems', args: {}, sessionId: '', from: controller('read-only') })).status).toBe(200)
+    expect((await orch.call({ cmd: 'lsp-install', args: { server: 'python' }, sessionId: '', from: controller('read-only') })).status).toBe(403)
+    expect((await orch.call({ cmd: 'lsp-status', args: {}, sessionId: '', from: controller('full-control', 'agent') })).status).toBe(403)
+  })
+
+  it("refuses the controller's own names to this machine's CLI", async () => {
+    const orch = orchOver({ lsp: lspFakes().lsp as never })
+    await orch.ready()
+    const r = await orch.call({ cmd: 'lsp-open', args: { files: [] }, sessionId: '', from: { role: 'cli', toOthers: () => {} } })
+    expect(r.status).toBe(400)
+  })
+})
+
+// Final review (server runs), Minor 2: a server run's control marked no effect, so a resend after a lost answer (the link
+// retries with the same request id) found no receipt and answered RUNTIME_OUTCOME_UNKNOWN for a stop that had acted
+describe('server runs for a paired computer', () => {
+  const serverRunFakes = () => {
+    const stopped: string[] = []
+    const runs = {
+      start: async () => ({ launchId: 'L1', firstRunId: 'run-1' }),
+      stop: (id: string) => (stopped.push(id), true),
+      dismiss: () => true,
+      input: () => true,
+      resize: () => true,
+      output: () => null,
+      link: async () => null,
+      watch: async () => ({ cursor: 1, runs: [], launches: [] }),
+      rootOf: () => '/srv/web'
+    }
+    const tests = { recordExit: async () => false, markRerun: () => {}, list: async () => [{ configId: 'user:t' }], forgetGone: async () => {}, seqOf: () => 1 }
+    return { stopped, serverRuns: { runs, tests, loginPath: { fresh: async () => null } } }
+  }
+  const person = { role: 'controller' as const, principal: { clientId: 'cli_run', name: 'laptop', permission: 'full-control' as const, kind: 'person' as const }, toOthers: () => {} }
+
+  it('replays a control sent again with its request id, and acts once', async () => {
+    const f = serverRunFakes()
+    const orch = orchOver({ serverRuns: f.serverRuns as never })
+    await orch.ready()
+    const first = await orch.call({ cmd: 'consoles-stop', args: { id: 'run-1' }, sessionId: '', from: person, request: 'req-stop-1' })
+    expect(first.status).toBe(200)
+    const again = await orch.call({ cmd: 'consoles-stop', args: { id: 'run-1' }, sessionId: '', from: person, request: 'req-stop-1' })
+    expect(again).toEqual({ ...first, replayed: true })
+    expect(f.stopped).toEqual(['run-1'])
+  })
+
+  // Server tests design §5.10: the store the Host keeps reaches the command
+  it("lists a server project's test results through the store it was given", async () => {
+    await fs.writeFile(path.join(dir, 'orchestration.json'), JSON.stringify({ ...emptyState(), projects: [{ id: 'p1', path: '/srv/web', name: 'web', addedAt: NOW }] }), 'utf8')
+    const f = serverRunFakes()
+    const orch = orchOver({ serverRuns: f.serverRuns as never })
+    await orch.ready()
+    const listed = await orch.call({ cmd: 'tests-list', args: { root: 'web' }, sessionId: '', from: person })
+    expect(listed).toMatchObject({ status: 200, body: { results: [{ configId: 'user:t' }] } })
+  })
+
+  it('keeps no receipt for a refused control', async () => {
+    const f = serverRunFakes()
+    const orch = orchOver({ serverRuns: f.serverRuns as never })
+    await orch.ready()
+    const refused = await orch.call({ cmd: 'consoles-input', args: { id: 'run-1' }, sessionId: '', from: person, request: 'req-in-1' })
+    expect(refused.status).toBe(404)
+    const shown = await orch.call({ cmd: 'requests-show', args: { id: 'req-in-1' }, sessionId: '', from: person })
+    expect((shown.body as { state: string }).state).toBe('absent')
   })
 })

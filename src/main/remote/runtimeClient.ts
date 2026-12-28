@@ -8,11 +8,18 @@
 // same boot, or any version from a new boot (the Runtime restarted, so its versions started again). A Runtime that
 // cannot be reached is marked offline and its last state stale; nothing else changes. Phase 5 refreshes on each read;
 // the Runtime's pushes arrive with its subscriptions in a later phase.
+import { OVERVIEW_CAPABILITY } from '../../core/remote/overview'
 import { randomUUID } from 'node:crypto'
+import { SERVER_LSP_CAPABILITY, SERVER_LSP_CONTROLS, SERVER_LSP_READS } from '../../core/remote/serverLsp'
+import { SERVER_LINK_CAPABILITY, SERVER_LINK_READS, SERVER_MEDIA_CAPABILITY, SERVER_MEDIA_READS } from '../../core/remote/outputs'
+import { CONSOLES_WATCH_MAX, SERVER_RUN_CAPABILITY, SERVER_RUN_CONTROLS, SERVER_RUN_READS, SERVER_TESTS_CAPABILITY, SERVER_TESTS_CONTROLS, SERVER_TESTS_READS } from '../../core/remote/serverRuns'
 import { RemoteError } from '../../core/remote/client'
 import type { PtyStreamHandlers, RemoteLink } from '../../core/remote/link'
 import type { HelloFrame } from '../../core/remote/frames'
 import { remoteMutation, remoteTarget } from '../../core/remote/targets'
+import { LIMITS_CAPABILITY } from '../../core/remote/limits'
+import { UPDATE_CAPABILITY } from '../../core/remote/update'
+import { DIAGNOSTICS_CAPABILITY } from '../../core/diagnostics/types'
 import { resolveRunId, type OrchState } from '../../core/orchestration/state'
 import { layersOf } from '../../core/orchestration/graph'
 import { timelineFor } from '../../core/orchestration/timeline'
@@ -46,9 +53,10 @@ export interface RemoteRuntimeClient {
   projects(): Promise<Array<{ id: string; name: string | null; path: string | null }> | null>
   /** What this app last heard from the Runtime, by any call: offline null before the first answer or failure, and when
    *  one last answered (ISO). Settings and the runtime selector show it (Phase 6 review minor). */
-  status(): { offline: boolean | null; lastSeenAt: string | null }
-  /** Whether the Runtime answers now, and who it says it is. */
-  ping(): Promise<{ ok: true; hello: HelloFrame | null } | { ok: false; code: string; message: string }>
+  status(): { offline: boolean | null; lastSeenAt: string | null; offlineReason: string | null }
+  /** Whether the Runtime answers now, and who it says it is. `reason` is the link failure's case when it names one
+   *  (`gateway-closed`: SSH reached the server and nothing listens on its Gateway, R3 gap 2). */
+  ping(): Promise<{ ok: true; hello: HelloFrame | null } | { ok: false; code: string; message: string; reason?: string }>
   /** A reply to a call made on this client's link from outside it (the report read, remote governance design §5.4),
    *  noted as this client's own calls are, so status() and last seen agree with it (ruling R16-1). */
   noteReply(reply: unknown): void
@@ -70,7 +78,7 @@ const TIMELINES_KEPT = 16
 
 /** A link failure as a command's reply: the Runtime may or may not have run it, so it is a 409 then, and a 503 when
  *  the Runtime could not be asked at all. */
-const replyOf = (e: RemoteError, change: boolean): { status: number; body: { error: string; code: string } } => ({
+const replyOf = (e: RemoteError, change: boolean): { status: number; body: { error: string; code: string; reason?: string } } => ({
   // A change whose answer was lost may have run: 409. A read that timed out changed nothing (review M-3): 504.
   status:
     e.code === 'RUNTIME_OUTCOME_UNKNOWN'
@@ -82,11 +90,93 @@ const replyOf = (e: RemoteError, change: boolean): { status: number; body: { err
         : e.code === 'RUNTIME_PERMISSION_DENIED'
           ? 403
           : 503,
-  body: { error: e.message, code: e.code }
+  // The failure's case rides along (R3 gap 2): a screen that hears `gateway-closed` says the server's Astera is off
+  body: { error: e.message, code: e.code, ...(e.reason !== undefined && { reason: e.reason }) }
 })
 
-/** Commands a Runtime serves only when its hello names the capability (remote runtime design §3.2, Phase 10). */
-const CAPABILITY_OF: Record<string, string> = { 'runs-changed-files': 'remote.changed-files', 'runs-diff': 'remote.diff' }
+/** Commands a Runtime serves only when its hello names the capability (remote runtime design §3.2, Phase 10): the files
+ *  commands too, which no released build serves (remote workspace screens design §2.1). */
+const CAPABILITY_OF: Record<string, string> = {
+  // Remote status design §7.1
+  'runtime-overview': OVERVIEW_CAPABILITY,
+  'runtime-stop-all': OVERVIEW_CAPABILITY,
+  // Remote short resources design §5.5
+  'runtime-limits-set': LIMITS_CAPABILITY,
+  // Remote update design §5.3
+  'runtime-update': UPDATE_CAPABILITY,
+  // Remote logs and diagnosis design §5.3, §5.9
+  'runtime-logs': DIAGNOSTICS_CAPABILITY,
+  'runtime-log': DIAGNOSTICS_CAPABILITY,
+  'runtime-diagnose': DIAGNOSTICS_CAPABILITY,
+  'runtime-network': DIAGNOSTICS_CAPABILITY,
+  'runs-changed-files': 'remote.changed-files',
+  'runs-diff': 'remote.diff',
+  'files-list': 'remote.files',
+  'files-read': 'remote.files',
+  'files-write': 'remote.files',
+  'files-search': 'remote.files',
+  'files-changes': 'remote.files',
+  'files-diff': 'remote.files',
+  'files-find': 'remote.files-find',
+  'files-image': 'remote.files-image',
+  // Server file operations design
+  'files-mkdir': 'remote.files-ops',
+  'files-rename': 'remote.files-ops',
+  'files-rm': 'remote.files-ops',
+  'files-history': 'remote.files-ops',
+  'files-restore': 'remote.files-ops',
+  'files-watch': 'remote.files-watch',
+  'files-chunk': 'remote.files-chunk',
+  // Server terminal design 1.2
+  'terminals-open': 'remote.terminal',
+  'terminals-list': 'remote.terminal',
+  'terminals-input': 'remote.terminal',
+  'terminals-resize': 'remote.terminal',
+  'terminals-close': 'remote.terminal',
+  // Server Git writes (design Part 2): the reads too, so an older Runtime keeps the files-changes view
+  'git-status': 'remote.git-write',
+  'git-diff': 'remote.git-write',
+  'git-amend-info': 'remote.git-write',
+  'git-stage': 'remote.git-write',
+  'git-unstage': 'remote.git-write',
+  'git-discard': 'remote.git-write',
+  'git-commit': 'remote.git-write',
+  'git-fetch': 'remote.git-write',
+  'git-pull': 'remote.git-write',
+  'git-push': 'remote.git-write',
+  // Server language servers (design §5.2): every one, so an older Runtime is asked for none
+  ...Object.fromEntries([...SERVER_LSP_READS, ...SERVER_LSP_CONTROLS].map((cmd) => [cmd, SERVER_LSP_CAPABILITY])),
+  // Server runs (design §5.3): every one, so an older Runtime is asked for none
+  ...Object.fromEntries([...SERVER_RUN_READS, ...SERVER_RUN_CONTROLS].map((cmd) => [cmd, SERVER_RUN_CAPABILITY])),
+  // Server tests (design §5.3): their own, so a Host that runs configurations but keeps no results is asked neither
+  ...Object.fromEntries([...SERVER_TESTS_READS, ...SERVER_TESTS_CONTROLS].map((cmd) => [cmd, SERVER_TESTS_CAPABILITY])),
+  // Remote render and outputs (design §7.5): each its own, so a Host from before them is asked for neither
+  ...Object.fromEntries(SERVER_MEDIA_READS.map((cmd) => [cmd, SERVER_MEDIA_CAPABILITY])),
+  ...Object.fromEntries(SERVER_LINK_READS.map((cmd) => [cmd, SERVER_LINK_CAPABILITY]))
+}
+
+/** The git writes, which the Host lets run ten minutes (a first push of a large branch, a slow hook, a write queued
+ *  behind a stalled fetch): the link waits as long, rather than calling the server gone while git goes on. */
+const GIT_WRITE_CALLS: ReadonlySet<string> = new Set(['git-stage', 'git-unstage', 'git-discard', 'git-commit', 'git-fetch', 'git-pull', 'git-push'])
+
+/** How long a call may take past the link's default (server file operations design): a delete copies a large folder into
+ *  history first, a git write may run as long as the Host lets it, and a watch waits by design. */
+export const callTimeoutOf = (cmd: string, args: Record<string, unknown>): number | undefined => {
+  // An install fetches a server's package; a removal waits for the server to stop first
+  if (cmd === 'files-rm' || GIT_WRITE_CALLS.has(cmd) || cmd === 'lsp-install' || cmd === 'lsp-remove') return 10 * 60_000
+  // A problems request waits on the Host up to 25 s (none unless asked)
+  if (cmd === 'lsp-problems') return (typeof args.wait === 'number' && Number.isFinite(args.wait) ? Math.max(0, Math.min(args.wait, 25_000)) : 0) + 15_000
+  // A runs watch waits on the Host up to 25 s (none unless asked)
+  if (cmd === 'consoles-watch') return (typeof args.wait === 'number' && Number.isFinite(args.wait) ? Math.max(0, Math.min(args.wait, CONSOLES_WATCH_MAX)) : 0) + 15_000
+  // Stop-all waits up to ten seconds for a worker that is still starting, then ends everything else
+  if (cmd === 'runtime-stop-all') return 60_000
+  // The diagnostic file reads every log and tries the internet first
+  if (cmd === 'runtime-diagnose') return 60_000
+  // One short read: past this its Host hangs, and the app reads the files over SSH (main/remote/diagnostics.ts)
+  if (cmd === 'runtime-logs' || cmd === 'runtime-log') return 15_000
+  if (cmd === 'files-watch') return (typeof args.wait === 'number' && Number.isFinite(args.wait) ? Math.max(0, Math.min(args.wait, 25_000)) : 25_000) + 15_000
+  return undefined
+}
 
 export function createRemoteRuntimeClient(a: {
   runtimeId: string
@@ -97,6 +187,9 @@ export function createRemoteRuntimeClient(a: {
   lang?(): string
   /** After every answered call, of any status (remote governance design §4.2: last seen). Must not throw. */
   onHeard?(): void
+  /** The capabilities the Runtime's last hello named, as the registry kept them: what decides before this link's own
+   *  hello, so a Runtime from a released build is told to update before the first call too. Null when none were kept. */
+  known?(): readonly string[] | null
 }): RemoteRuntimeClient {
   const now = a.now ?? Date.now
   const mint = a.mintRequest ?? (() => `desk_${randomUUID()}`)
@@ -108,10 +201,13 @@ export function createRemoteRuntimeClient(a: {
   let lastSeen: number | null = null
   /** Whether the last call of any kind went unanswered; null before the first. */
   let lastOffline: boolean | null = null
+  /** Why the last call went unanswered, when the link said (R3 gap 2); null once one is answered. */
+  let lastReason: string | null = null
   /** Notes what a call heard: an answer of any status is the Runtime answering. */
   const heard = <R>(r: R): R => {
     const lost = r instanceof RemoteError
     lastOffline = lost
+    lastReason = r instanceof RemoteError ? (r.reason ?? null) : null
     if (!lost) {
       lastSeen = now()
       a.onHeard?.()
@@ -243,11 +339,11 @@ export function createRemoteRuntimeClient(a: {
       const list = (r.body as Array<{ id: string; name?: string; path?: string }>).map((p) => ({ id: p.id, name: p.name ?? null, path: p.path ?? null }))
       return [...list, { id: 'unregistered', name: null, path: null }]
     },
-    status: () => ({ offline: lastOffline, lastSeenAt: lastSeen === null ? null : new Date(lastSeen).toISOString() }),
+    status: () => ({ offline: lastOffline, lastSeenAt: lastSeen === null ? null : new Date(lastSeen).toISOString(), offlineReason: lastReason }),
     noteReply: (reply) => void heard(reply),
     ping: async () => {
       const r = heard(await a.link.call('projects-list', {}))
-      if (r instanceof RemoteError) return { ok: false, code: r.code, message: r.message }
+      if (r instanceof RemoteError) return { ok: false, code: r.code, message: r.message, ...(r.reason !== undefined && { reason: r.reason }) }
       return { ok: true, hello: a.link.hello() }
     },
     completion: async (runId, taskId) => {
@@ -264,16 +360,30 @@ export function createRemoteRuntimeClient(a: {
       // A read the Runtime's hello does not offer (one from before it, Phase 10 review): said here, not sent to be
       // refused by its gate in words the person cannot act on.
       const needs = CAPABILITY_OF[cmd]
-      const offered = a.link.hello()?.capabilities
+      const offered = a.link.hello()?.capabilities ?? a.known?.() ?? undefined
       if (needs && offered && !offered.includes(needs))
         return { status: 501, body: { error: `this Runtime does not offer ${cmd}; update Astera there`, code: 'RUNTIME_CAPABILITY_MISSING' } }
       const change = remoteMutation(cmd)
       const request = change ? mint() : undefined
-      const r = heard(await a.link.call(cmd, args, request !== undefined ? { request } : {}))
+      const timeoutMs = callTimeoutOf(cmd, args)
+      const r = heard(await a.link.call(cmd, args, { ...(request !== undefined ? { request } : {}), ...(timeoutMs !== undefined ? { timeoutMs } : {}) }))
       if (r instanceof RemoteError) return replyOf(r, change)
       // The change ran: a refresh that fails after it must not turn its answer into "could not be asked" (review M-2).
-      // A session command (Phase 9b) changes no orchestration state: a keystroke must not cost a state read.
-      if (r.status >= 200 && r.status < 300 && change && !cmd.startsWith('sessions-')) await refresh().catch(() => undefined)
+      // A session command (Phase 9b) changes no orchestration state: a keystroke must not cost a state read, and a files
+      // command changes a project's folder, not the orchestration state. Nor does a server terminal's (final review I2), nor a
+      // server run's, its configurations' or a rerun of its tests (server runs design §5.3)
+      if (
+        r.status >= 200 &&
+        r.status < 300 &&
+        change &&
+        !cmd.startsWith('sessions-') &&
+        !cmd.startsWith('files-') &&
+        !cmd.startsWith('terminals-') &&
+        !cmd.startsWith('consoles-') &&
+        !cmd.startsWith('run-configs-') &&
+        !cmd.startsWith('tests-')
+      )
+        await refresh().catch(() => undefined)
       return { status: r.status, body: r.body }
     },
     subscribePty: (ptyId, h) => a.link.subscribe(ptyId, h),

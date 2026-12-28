@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import tls from 'node:tls'
-import type { AddressInfo } from 'node:net'
+import net, { type AddressInfo } from 'node:net'
+import { Duplex } from 'node:stream'
 import { generateKeyPairSync } from 'node:crypto'
 import { buildCertificate, certificatePem, spkiSha256 } from './cert'
 import { connectPinned } from './pin'
@@ -59,5 +60,34 @@ describe('connectPinned (remote runtime design §4.3)', () => {
     expect(called).toBe(false)
     expect(sock.destroyed).toBe(false)
     sock.destroy()
+  })
+
+  // Found in the real sshd e2e (managed SSH plan Task 7): over an `ssh -W` child's stdio (two pipes), a forward the server
+  // refuses ends stdout and drops stdin after the hello; the stream torn down under the TLS socket emits a second error
+  // (an AbortError) once the first was handled, and with nobody listening it ended the CLI.
+  it('over another stream, an error while it is torn down after the first is not thrown at the process', async () => {
+    const peers: net.Socket[] = []
+    const srv = net.createServer((s) => void peers.push(s))
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r))
+    const port = (srv.address() as AddressInfo).port
+    const out = net.connect(port, '127.0.0.1')
+    const inn = net.connect(port, '127.0.0.1')
+    while (peers.length < 2) await new Promise((r) => setTimeout(r, 10))
+    const [outPeer, inPeer] = peers
+    inPeer.once('data', () => setTimeout(() => (outPeer.end(), inPeer.destroy()), 20))
+    const stream = Duplex.from({ readable: out, writable: inn } as unknown as Parameters<typeof Duplex.from>[0])
+    stream.on('error', () => {})
+    const thrown: unknown[] = []
+    const catchIt = (e: unknown): void => void thrown.push(e)
+    process.on('uncaughtException', catchIt)
+    try {
+      await expect(connectPinned({ host: '127.0.0.1', port, pin: 'x', socket: stream })).rejects.toThrow()
+      await new Promise((r) => setTimeout(r, 200))
+      expect(thrown).toEqual([])
+    } finally {
+      process.off('uncaughtException', catchIt)
+      for (const s of [out, inn, ...peers]) s.destroy()
+      srv.close()
+    }
   })
 })

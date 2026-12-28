@@ -16,6 +16,9 @@ import { removeFixture } from '../core/testFixtures'
 import { promises as fs, existsSync } from 'node:fs'
 import path from 'node:path'
 import { composeHostDriving, type HostDrivingWiring } from './drivingWiring'
+import { createHostAdmission } from './admission'
+import { LIMIT_DEFAULTS } from '../core/remote/limits'
+import { GIB } from '../core/remote/overview'
 import { createHostOrch, type HostOrch } from './orch'
 import { createHostJournal, type HostJournal } from './hostJournal'
 import { PtyRegistry, type RegistryPty } from './registry'
@@ -50,7 +53,7 @@ interface Spawn {
 type FakePty = RegistryPty & { exit(code: number): void }
 
 /** The profile both Hosts share: a repo, accounts, and app-settings.json. */
-async function profile(settings: Record<string, unknown>) {
+async function profile(settings: Record<string, unknown>, o: { reviewer?: boolean } = {}) {
   const profileDir = await tempDir('astera-hostrecovery-profile-')
   const home = await tempDir('astera-hostrecovery-home-')
   const repo = await makeRepo('astera-hostrecovery-repo-')
@@ -66,12 +69,26 @@ async function profile(settings: Record<string, unknown>) {
   await fs.mkdir(configDir, { recursive: true })
   await fs.writeFile(path.join(configDir, '.credentials.json'), '{}')
   const account = { id: 'acc_1', label: 'acc_1', configDir, color: '#888', createdAt: '2026-10-08T00:00:00.000Z', provider: 'claude' as Provider }
-  await fs.writeFile(path.join(profileDir, 'accounts.json'), JSON.stringify({ accounts: [account] }))
+  // A reviewer is another vendor's account (a review is never the author's own)
+  const others: Array<typeof account> = []
+  if (o.reviewer) {
+    const dir = path.join(home, 'cfg', 'acc_2')
+    await fs.mkdir(dir, { recursive: true })
+    await fs.writeFile(path.join(dir, 'auth.json'), '{}')
+    others.push({ id: 'acc_2', label: 'acc_2', configDir: dir, color: '#888', createdAt: '2026-10-08T00:00:00.000Z', provider: 'codex' as Provider })
+  }
+  await fs.writeFile(path.join(profileDir, 'accounts.json'), JSON.stringify({ accounts: [account, ...others] }))
   return { profileDir, home, repo, accountId: account.id }
 }
 
 /** One Host's orchestration over the profile. `startedAt` keeps each Host's journal stamps apart. */
-async function boot(p: { profileDir: string; home: string }, startedAt: string, server: { app: boolean; keeps: Set<string> }) {
+async function boot(
+  p: { profileDir: string; home: string },
+  startedAt: string,
+  server: { app: boolean; keeps: Set<string> },
+  /** A computer used as a remote, whose disk is short while `short` (remote short resources design §5.2). */
+  gate?: { short: boolean }
+) {
   const logs: string[] = []
   const log = (m: string): void => {
     logs.push(m)
@@ -163,7 +180,11 @@ async function boot(p: { profileDir: string; home: string }, startedAt: string, 
       spawns.push({ dispatchId: a.dispatchId, taskId: a.taskId, sessionId, worktree: a.worktree, cwd, specFileContent: a.specFileContent, resume: a.resume })
       return { sessionId, cwd, specPath }
     }),
-    startCoordinator: async () => ({ sessionId: `ses_coord_${startedAt.slice(-6)}` }),
+    startCoordinator: async (a) => {
+      const opened = registry.open({ id: 'pty_ses_coord', file: 'agent', args: [], opts: { cwd: a.cwd, cols: 80, rows: 24, env: {} }, meta: { kind: 'session', id: 'ses_coord', restore: {} } })
+      if (!opened.ok) throw new Error(opened.error)
+      return { sessionId: 'ses_coord' }
+    },
     releaseWorker: async () => {},
     readWorker: async () => '',
     probeLimit: async () => null,
@@ -224,7 +245,14 @@ async function boot(p: { profileDir: string; home: string }, startedAt: string, 
       const pty = ptys.get(pid)
       if (pty) setTimeout(() => pty.exit(1), 5)
     },
-    journal
+    journal,
+    ...(gate ? { admission: () => admission } : {})
+  })
+  const admission = createHostAdmission({
+    remote: async () => ({ open: true, limits: { ...LIMIT_DEFAULTS } }),
+    disk: async () => ({ free: gate?.short ? 1 * GIB : 100 * GIB }),
+    memory: async () => null,
+    state: () => orchOf().state()
   })
   const orch = createHostOrch({
     profileDir: p.profileDir,
@@ -288,7 +316,7 @@ async function boot(p: { profileDir: string; home: string }, startedAt: string, 
     registry.killAll()
   })
   return {
-    orch, wiring, journal, registry, cli, ok, state, settle, kill, logs,
+    orch, wiring, journal, registry, cli, ok, state, settle, kill, logs, admission,
     spawns: () => spawns,
     exitRunPty: (code: number) => {
       const entry = registry.list().filter((e) => e.meta?.kind === 'run').at(-1)
@@ -313,14 +341,39 @@ const journalRows = (profileDir: string, runId: string) => {
 }
 
 /** A Job with one Task, run by the first Host until its worker is started; that Host is then killed. */
-async function lostWorker(o: { settings?: Record<string, unknown>; validate?: string[]; convergence?: boolean; coordinator?: boolean; tasks?: number } = {}) {
-  const p = await profile({ jobContinuityEnabled: true, ...o.settings })
+async function lostWorker(
+  o: {
+    settings?: Record<string, unknown>
+    validate?: string[]
+    convergence?: boolean
+    coordinator?: boolean
+    tasks?: number
+    /** The first Host is a computer used as a remote, short of disk while `short`. */
+    gate?: { short: boolean }
+    /** The Task asks for a review, and the profile has another vendor's account to give it. */
+    review?: boolean
+  } = {}
+) {
+  const p = await profile({ jobContinuityEnabled: true, ...o.settings }, { reviewer: o.review === true })
   const server = { app: false, keeps: new Set<string>() }
-  const first = await boot(p, '2026-10-08T01:00:00.000Z', server)
-  const job = await first.ok('jobs-create', { objective: 'the rig', cwd: p.repo, concurrency: 1, ...(o.convergence ? { convergence: true, maxFixAttempts: 1 } : {}) })
-  const task = await first.ok('tasks-add', { job: job.id, title: 'task 1', spec: 'do it', account: p.accountId, ...(o.validate ? { validate: o.validate.join(',') } : {}) })
+  const first = await boot(p, '2026-10-08T01:00:00.000Z', server, o.gate)
+  const job = await first.ok('jobs-create', { objective: 'the rig', cwd: p.repo, concurrency: 1, ...(o.convergence ? { convergence: true, maxFixAttempts: 1 } : {}), ...(o.coordinator ? { coordinatorAccount: p.accountId } : {}) })
+  const task = await first.ok('tasks-add', {
+    job: job.id,
+    title: 'task 1',
+    spec: 'do it',
+    account: p.accountId,
+    ...(o.validate ? { validate: o.validate.join(',') } : {}),
+    ...(o.review ? { review: true } : {})
+  })
   for (let i = 2; i <= (o.tasks ?? 1); i++) await first.ok('tasks-add', { job: job.id, title: `task ${i}`, spec: 'do it too', account: p.accountId })
-  await first.ok('jobs-run', { id: job.id, ...(o.coordinator ? { coordinator: p.accountId } : {}) })
+  await first.ok('jobs-run', { id: job.id })
+  if (o.coordinator) {
+    // Nothing places a coordinator's Run but the coordinator, whose session starts the worker as its CLI would
+    expect(first.state().runs[0].coordinatorSessionId).toBe('ses_coord')
+    const started = await first.cli('worker-start', { task: first.state().tasks.find((t) => t.runId === first.state().runs[0].id)!.id, agent: 'claude', account: p.accountId }, 'ses_coord')
+    expect(started.status, JSON.stringify(started.body)).toBe(200)
+  }
   await until(() => expect(first.spawns()).toHaveLength(1))
   // The Run's own Task (jobs-run copies the Job's definition Task into the Run under a new id).
   void task
@@ -347,12 +400,115 @@ describe('Host-owned recovery after a restart, with no app (remote runtime desig
     const s = second.state()
     expect(s.dispatches.find((d) => d.id === again.dispatchId)?.retryOf).toBe(lostSpawn.dispatchId)
     const runId = s.tasks.find((t) => t.id === taskId)!.runId!
-    const rows = journalRows(p.profileDir, runId).filter((r) => r.dispatchId === lostSpawn.dispatchId && r.type.startsWith('RECOVERY_'))
-    expect(rows.map((r) => r.type)).toEqual(expect.arrayContaining(['RECOVERY_DETECTED', 'RECOVERY_STRATEGY_SELECTED', 'RECOVERY_COMPLETED']))
-    for (const r of rows) expect(r.actor).toEqual({ surface: 'host' })
-    expect(recoveryActionsIn(path.join(p.profileDir, 'orch', 'continuity.sqlite'), runId)).toEqual([
-      expect.objectContaining({ dispatchId: lostSpawn.dispatchId, status: 'completed' })
-    ])
+    // How the recovery ended is journalled after the resume itself returns, and settle() cannot see the
+    // journal: on a busy disk the quiet it waits for comes first. So the journal is waited on, not read once.
+    await until(() => {
+      const rows = journalRows(p.profileDir, runId).filter((r) => r.dispatchId === lostSpawn.dispatchId && r.type.startsWith('RECOVERY_'))
+      expect(rows.map((r) => r.type)).toEqual(expect.arrayContaining(['RECOVERY_DETECTED', 'RECOVERY_STRATEGY_SELECTED', 'RECOVERY_COMPLETED']))
+      for (const r of rows) expect(r.actor).toEqual({ surface: 'host' })
+    })
+    await until(() =>
+      expect(recoveryActionsIn(path.join(p.profileDir, 'orch', 'continuity.sqlite'), runId)).toEqual([
+        expect.objectContaining({ dispatchId: lostSpawn.dispatchId, status: 'completed' })
+      ])
+    )
+  })
+
+  // Remote short resources design §5.2 (4): the restart of a worker that died on a full disk would fail at once and
+  // spend one of the Task's tries, so on a computer used as a remote it waits for the disk
+  it('on a remote whose disk is short the lost worker is not restarted and nothing fails; it is once space is freed', async () => {
+    const { p, server, first, taskId } = await lostWorker({ settings: { resumeStrategy: 'smart' }, tasks: 2 })
+    first.kill()
+    const gate = { short: true }
+    const second = await boot(p, '2026-10-08T02:00:00.000Z', server, gate)
+    await second.cli('jobs-list', {})
+    await until(() => expect(second.logs.some((m) => /recovery|waits for the Runtime/.test(m))).toBe(true))
+    await second.settle()
+    expect(second.spawns()).toHaveLength(0)
+    const held = second.state()
+    const runId = held.tasks.find((t) => t.id === taskId)!.runId!
+    expect(held.gates).toEqual([])
+    expect(held.tasks.filter((t) => t.runId === runId).map((t) => [t.status, t.consecutiveFailures])).toEqual([['dispatched', 0], ['ready', 0]])
+    expect(journalRows(p.profileDir, runId).filter((r) => r.type.startsWith('RECOVERY_'))).toEqual([])
+    // What a status would say: the disk, and the restart that waits for it (the ready Task has no slot in a Run of one)
+    expect(await second.admission.now()).toMatchObject({ hold: { why: 'disk' }, held: { [runId]: 1 }, n: 1 })
+
+    gate.short = false
+    await second.wiring.driving.tick()
+    await until(() => expect(second.spawns()).toHaveLength(1))
+    expect(second.spawns()[0].taskId).toBe(taskId)
+    await until(async () => expect(await second.admission.now()).toEqual({ hold: null, held: {}, n: 0 }))
+  })
+
+  // Final review, Minor 10 (Review Focus 4): what was held at the gate when the Host went away. Nothing of a hold is
+  // persisted, so the restarted Host finds an open repair Dispatch that never started, or a Task under review with no
+  // reviewer. Still short, it starts neither and fails neither; each starts once there is room
+  it('a repair held for the disk when the Host goes away: the restarted Host, still short, starts and fails nothing; the repair starts once space is freed', async () => {
+    const before = { short: false }
+    const { p, server, first, taskId } = await lostWorker({ validate: ['seed:npm:test'], convergence: true, gate: before })
+    await first.workerReports(first.spawns()[0], 'succeeded')
+    await until(() => expect(first.runPtys()).toHaveLength(1))
+    before.short = true
+    first.exitRunPty(1)
+    await until(() => expect(first.logs.some((m) => /repair dispatch=\S+ waits for the Runtime \(disk/.test(m))).toBe(true))
+    await first.settle()
+    expect(first.spawns()).toHaveLength(1)
+    // the failed check is the one failure counted so far; the restart must add none
+    const failuresBefore = first.state().tasks.find((x) => x.id === taskId)!.consecutiveFailures
+    first.kill()
+
+    const gate = { short: true }
+    const second = await boot(p, '2026-10-08T02:00:00.000Z', server, gate)
+    await second.cli('jobs-list', {})
+    await second.settle()
+    await second.wiring.driving.tick()
+    await second.settle()
+    expect(second.spawns()).toHaveLength(0)
+    const held = second.state()
+    expect(held.gates.filter((g) => g.status === 'open')).toEqual([])
+    const t = held.tasks.find((x) => x.id === taskId)!
+    expect(['failed', 'blocked']).not.toContain(t.status)
+    expect(t.consecutiveFailures).toBe(failuresBefore)
+    expect(await second.admission.now()).toMatchObject({ hold: { why: 'disk' }, n: 1 })
+
+    gate.short = false
+    await second.wiring.driving.tick()
+    await until(() => expect(second.spawns()).toHaveLength(1))
+    const again = second.spawns()[0]
+    expect(again.taskId).toBe(taskId)
+    expect(second.state().dispatches.find((x) => x.id === again.dispatchId)?.repair).toBeDefined()
+    expect(again.specFileContent).toBeDefined()
+    await until(async () => expect(await second.admission.now()).toEqual({ hold: null, held: {}, n: 0 }))
+  })
+
+  it('a review held for the disk when the Host goes away: the restarted Host, still short, starts no reviewer and the Task stays under review; the reviewer starts once space is freed', async () => {
+    const before = { short: false }
+    const { p, server, first, taskId } = await lostWorker({ review: true, gate: before })
+    before.short = true
+    await first.workerReports(first.spawns()[0], 'succeeded')
+    await until(() => expect(first.logs.some((m) => /review of task=\S+ waits for the Runtime \(disk/.test(m))).toBe(true))
+    await first.settle()
+    expect(first.spawns()).toHaveLength(1)
+    first.kill()
+
+    const gate = { short: true }
+    const second = await boot(p, '2026-10-08T02:00:00.000Z', server, gate)
+    await second.cli('jobs-list', {})
+    await until(() => expect(second.logs.some((m) => /review of task=\S+ waits for the Runtime \(disk/.test(m))).toBe(true))
+    await second.settle()
+    expect(second.spawns()).toHaveLength(0)
+    const held = second.state()
+    expect(held.gates.filter((g) => g.status === 'open')).toEqual([])
+    expect(held.tasks.find((x) => x.id === taskId)?.status).toBe('reviewing')
+    expect(await second.admission.now()).toMatchObject({ hold: { why: 'disk' }, n: 1 })
+
+    gate.short = false
+    await second.wiring.driving.tick()
+    await until(() => expect(second.spawns()).toHaveLength(1))
+    const reviewer = second.spawns()[0]
+    expect(reviewer.taskId).toBe(taskId)
+    expect(second.state().dispatches.find((x) => x.id === reviewer.dispatchId)).toMatchObject({ review: true, provider: 'codex' })
+    expect(second.state().gates.filter((g) => g.status === 'open')).toEqual([])
   })
 
   // Final review C1: with a ready Task waiting, the scheduler must not take the lost worker's slot first.
@@ -378,7 +534,12 @@ describe('Host-owned recovery after a restart, with no app (remote runtime desig
     expect(second.spawns()).toHaveLength(0)
     // The reconciler's own review, not the journal-off Gate: its decision is journalled, as the Host.
     const runId = second.state().tasks.find((t) => t.id === taskId)!.runId!
-    const review = journalRows(p.profileDir, runId).find((r) => r.type === 'RECOVERY_REQUIRES_REVIEW')
+    // Journalled after the review's Gate is open (see the first test): waited on, not read once.
+    const review = await until(() => {
+      const row = journalRows(p.profileDir, runId).find((r) => r.type === 'RECOVERY_REQUIRES_REVIEW')
+      expect(row).toBeDefined()
+      return row
+    })
     expect(review?.actor).toEqual({ surface: 'host' })
   })
 
@@ -413,26 +574,23 @@ describe('Host-owned recovery after a restart, with no app (remote runtime desig
     expect(second.state().gates.filter((g) => g.status === 'open')).toEqual([])
   })
 
-  it('a lost coordinator: the restarted Host empties its slot and recovers its worker as the Run’s rules say', async () => {
-    const { p, server, first, taskId } = await lostWorker({ coordinator: true })
+  it('a lost coordinator: the restarted Host empties its slot, and asks a person about the worker its Run lost', async () => {
+    const { p, server, first, taskId } = await lostWorker({ coordinator: true, settings: { lang: 'ko' } })
     first.kill()
     const second = await boot(p, '2026-10-08T02:00:00.000Z', server)
     await second.cli('jobs-list', {})
-    // The sweep reads git before it starts anything, so a quiet spell alone is not the end of it.
-    await until(() => expect(second.spawns()).toHaveLength(1))
+    // What to start in a coordinator's Run is the coordinator's to say, and it died with the Host (recovery/decide.ts): the
+    // Host starts nothing, and the Gate says why
+    await until(() => expect(second.state().tasks.find((t) => t.id === taskId)?.status).toBe('blocked'))
     await second.settle()
     const s = second.state()
     const run = s.runs.find((r) => r.id === s.tasks.find((t) => t.id === taskId)!.runId)!
-    // The outcome the acceptance asks to be documented (the design's Done note states it).
-    const outcome = {
-      coordinatorSlot: run.coordinatorSessionId ?? null,
-      taskStatus: s.tasks.find((t) => t.id === taskId)?.status,
-      newWorkers: second.spawns().length,
-      openGates: s.gates.filter((g) => g.status === 'open').length
-    }
-    // The slot is emptied by the load (today's path: the Run's own restart offers a new coordinator), and the
-    // worker the coordinator's Run lost is recovered by the Host once, with no Gate.
-    expect(outcome).toEqual({ coordinatorSlot: null, taskStatus: 'dispatched', newWorkers: 1, openGates: 0 })
+    expect(run.coordinatorSessionId).toBeUndefined()
+    expect(second.spawns()).toEqual([])
+    const gates = s.gates.filter((g) => g.status === 'open')
+    expect(gates).toHaveLength(1)
+    expect(gates[0]).toMatchObject({ taskId, options: ['새 워커로 다시 시작'] })
+    expect(gates[0].question).toContain('이 Job 은 코디네이터가 관리합니다')
   })
 
   it('an attached app that yields recovery: the Host recovers; one that keeps it: the Host starts nothing', async () => {

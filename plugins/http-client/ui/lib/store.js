@@ -36,7 +36,8 @@
     entry: (id) => `he:${project}:${id}`,
     collections: `c:${project}`,
     collection: (id) => `ce:${project}:${id}`,
-    environments: `e:${project}`
+    environments: `e:${project}`,
+    environment: `ec:${project}`
   })
 
   /** A history entry to keep: the draft masked, the answer's status, time, size and masked headers, never its body;

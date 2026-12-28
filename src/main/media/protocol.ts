@@ -1,6 +1,6 @@
 import { createReadStream, promises as fsp } from 'node:fs'
 import { Readable } from 'node:stream'
-import { mediaMime, pathOfMediaUrl } from '../../core/files/media'
+import { mediaHostOf, mediaMime, pathOfMediaUrl } from '../../core/files/media'
 
 /** A single byte range, inclusive at both ends as HTTP counts them; 'unsatisfiable' when the range
  *  starts past the file; null when the header is absent, malformed or asks for several ranges — RFC
@@ -77,4 +77,18 @@ export async function handleMediaRequest(req: Request, deps: MediaDeps): Promise
     'Content-Length': String(range.end - range.start + 1)
   }
   return new Response(head ? null : open(p, range.start, range.end), { status: 206, headers })
+}
+
+/** The scheme's one handler (remote render and outputs design §7.3): an address's host picks its reader and nothing
+ *  else does. `file` is a file of this computer, read from disk behind the allowlist; `remote` is a file of a paired
+ *  Runtime, read over its link (./remoteProtocol.ts). So a remote address can never open a path here, and a local one
+ *  never reaches a Runtime (A2). Any other host is nothing of ours. */
+export function routeMediaRequest(
+  req: Request,
+  h: { local: (req: Request) => Promise<Response>; remote: (req: Request) => Promise<Response> }
+): Promise<Response> {
+  const host = mediaHostOf(req.url)
+  if (host === 'file') return h.local(req)
+  if (host === 'remote') return h.remote(req)
+  return Promise.resolve(status(404))
 }

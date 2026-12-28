@@ -87,7 +87,8 @@
               "themes.register",
               "network.request",
               "files.read",
-              "files.write"
+              "files.write",
+              "agents.register"
             ]
           }
         },
@@ -153,7 +154,8 @@
               "panels": { "description": "Panels showing the plugin's ui page.", "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/panel" } },
               "sidebar": { "description": "A panel shown in the sidebar from a rail button.", "type": "array", "maxItems": 2, "items": { "$ref": "#/$defs/sidebarView" } },
               "statusBar": { "description": "A short text in the status bar that runs one of the plugin's commands.", "type": "array", "maxItems": 2, "items": { "$ref": "#/$defs/statusItem" } },
-              "themes": { "description": "Colour themes over a built-in base.", "type": "array", "maxItems": 4, "items": { "$ref": "#/$defs/theme" } }
+              "themes": { "description": "Colour themes over a built-in base.", "type": "array", "maxItems": 4, "items": { "$ref": "#/$defs/theme" } },
+              "agents": { "description": "Agents Astera starts itself, over ACP or in a terminal; needs agents.register and engines.astera >=1.5.12 (Astera 1.5.12).", "type": "array", "maxItems": 4, "items": { "$ref": "#/$defs/agent" } }
             }
           }
         }
@@ -265,6 +267,90 @@
         "default": { "type": ["string", "number", "boolean"] },
         "enum": { "type": "array", "maxItems": 50 },
         "secret": { "description": "A string kept in Astera's secret store and never shown.", "const": true }
+      }
+    },
+    "agentArgs": { "type": "array", "maxItems": 32, "items": { "type": "string", "maxLength": 1000 } },
+    "agentText": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "agentEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{1,63}$" },
+    "agent": {
+      "description": "One agent: its program (command or script), its chat side (acp), its terminal side (terminal) or both, and optionally where it keeps its sign-in (account).",
+      "type": "object",
+      "required": ["id", "name", "publisher", "roles"],
+      "properties": {
+        "id": { "$ref": "#/$defs/contributionId" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "publisher": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "icon": {
+          "description": "One SVG path drawn in the current colour.",
+          "type": "object",
+          "required": ["viewBox", "d"],
+          "properties": { "viewBox": { "type": "string" }, "d": { "type": "string", "maxLength": 4000 } }
+        },
+        "command": { "description": "A program on PATH or an absolute path.", "type": "string", "minLength": 1 },
+        "script": { "description": "A file in the plugin that Astera's Node runs.", "type": "string", "pattern": "\\.(?:m|c)?js$" },
+        "version": {
+          "description": "For a command: how to ask its version, and the oldest Astera starts.",
+          "type": "object",
+          "properties": { "args": { "type": "array", "maxItems": 8, "items": { "type": "string", "maxLength": 1000 } }, "min": { "type": "string", "pattern": "^(\\d+)\\.(\\d+)\\.(\\d+)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$" } }
+        },
+        "install": {
+          "description": "Text Astera shows a person who has not installed the program; never run.",
+          "type": "object",
+          "properties": {
+            "docs": { "type": "string", "pattern": "^https://" },
+            "command": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": { "win32": { "type": "string", "maxLength": 300 }, "darwin": { "type": "string", "maxLength": 300 }, "linux": { "type": "string", "maxLength": 300 } }
+            }
+          }
+        },
+        "roles": { "type": "array", "maxItems": 4, "uniqueItems": true, "items": { "enum": ["interactive", "coordinator", "worker", "reviewer"] } },
+        "acp": {
+          "type": "object",
+          "properties": {
+            "args": { "$ref": "#/$defs/agentArgs" },
+            "openMs": { "type": "integer" },
+            "cancelMs": { "type": "integer" },
+            "closeGraceMs": { "type": "integer" },
+            "signIn": { "description": "Phrases the agent says when nobody is signed in.", "type": "array", "maxItems": 8, "items": { "type": "string", "minLength": 1, "maxLength": 100 } }
+          }
+        },
+        "terminal": {
+          "type": "object",
+          "required": ["prompt", "status"],
+          "properties": {
+            "args": { "$ref": "#/$defs/agentArgs" },
+            "prompt": {
+              "description": "args holding {prompt} once, or typed after a text the program shows.",
+              "type": "object",
+              "properties": { "args": { "$ref": "#/$defs/agentArgs" }, "typed": { "type": "object", "required": ["after"], "properties": { "after": { "$ref": "#/$defs/agentText" } } } }
+            },
+            "sessionId": { "type": "object", "required": ["args"], "properties": { "args": { "$ref": "#/$defs/agentArgs" } } },
+            "resume": { "type": "object", "required": ["args"], "properties": { "args": { "$ref": "#/$defs/agentArgs" } } },
+            "ask": { "type": "object", "required": ["args"], "properties": { "args": { "$ref": "#/$defs/agentArgs" } } },
+            "skip": { "type": "object", "required": ["args"], "properties": { "args": { "$ref": "#/$defs/agentArgs" } } },
+            "status": { "enum": ["osc7501", "none"] },
+            "ready": { "$ref": "#/$defs/agentText" }
+          }
+        },
+        "account": {
+          "type": "object",
+          "required": ["homeEnv"],
+          "properties": {
+            "homeEnv": { "$ref": "#/$defs/agentEnv" },
+            "pcDir": { "type": "string", "minLength": 1 },
+            "secretFiles": { "type": "array", "maxItems": 16, "items": { "type": "string", "minLength": 1 } },
+            "secretDirs": { "type": "array", "maxItems": 16, "items": { "type": "string", "minLength": 1 } },
+            "clearEnv": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/agentEnv" } },
+            "signIn": {
+              "type": "object",
+              "required": ["in"],
+              "properties": { "in": { "enum": ["session", "terminal"] }, "hint": { "$ref": "#/$defs/agentText" }, "args": { "type": "array", "maxItems": 8, "items": { "type": "string" } } }
+            },
+            "signedIn": { "type": "object", "required": ["files"], "properties": { "files": { "type": "array", "maxItems": 8, "items": { "type": "string", "minLength": 1 } } } }
+          }
+        }
       }
     }
   }

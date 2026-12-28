@@ -45,11 +45,11 @@ describe('the palette on files (Quick Open)', () => {
   })
 
   it('asks for files only in file mode, under the project it was given', () => {
-    expect(src).toMatch(/useQuickOpenFiles\(projectRoot, text, mode === 'files'\)/)
+    expect(src).toMatch(/useQuickOpenFiles\(projectRoot, text, mode === 'files' && !server\)/)
   })
 
   it('opens a chosen file, and counts only actions as recent', () => {
-    expect(src).toMatch(/pick: \(\) => onOpenFile\(p\)/)
+    expect(src).toMatch(/pick: \(\) => \(server \? server\.onOpen\(p\) : onOpenFile\(p\)\)/)
     expect(src.match(/rememberAction\(/g)).toHaveLength(1)
     expect(src).toMatch(/pick: \(\) => \{\s*rememberAction\(r\.id, known\)/)
   })
@@ -90,12 +90,12 @@ const textHook = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.u
 // W2b: the same box finds text in the files (lib/quickOpen.ts decides the mode, main/textSearch.ts the lines).
 describe('the palette on text in files', () => {
   it('searches only in text mode, under the project it was given', () => {
-    expect(src).toMatch(/useTextSearch\(projectRoot, text, mode === 'text'\)/)
+    expect(src).toMatch(/useTextSearch\(projectRoot, text, mode === 'text' && !server\)/)
   })
 
   // Enter lands on the line and column of the match, in the editor (not the media viewer: an SVG's text is what matched).
   it('opens a chosen line at its line and column', () => {
-    expect(src).toMatch(/pick: \(\) => onOpenAt\(m\.path, \{ line: m\.line, col: m\.col \}\)/)
+    expect(src).toMatch(/: onOpenAt\(m\.path, \{ line: m\.line, col: m\.col \}\)\)/)
     expect(src).toMatch(/onOpenAt: \(path: string, at: \{ line: number; col: number \}\) => void/)
   })
 

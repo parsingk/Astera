@@ -25,9 +25,11 @@ export function isHttpUrl(u: string): boolean {
 }
 
 const LOOPBACK_V4 = /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/
+/** An IPv4 loopback written as an IPv6 address (`[::ffff:127.0.0.1]`): the URL parser gives it back in hex. */
+const LOOPBACK_MAPPED = /^\[::ffff:(7f[0-9a-f]{2}:[0-9a-f]{1,4}|127(\.\d{1,3}){3})\]$/
 
 /** Does `u` point at this machine? http/https only, and a host of `localhost`, `*.localhost`,
- *  `127.0.0.0/8`, `[::1]`, `0.0.0.0` or `[::]`. The last two are "every interface" — a dev server that
+ *  `127.0.0.0/8` (also written as `[::ffff:127.x.y.z]`), `[::1]`, `0.0.0.0` or `[::]`. The last two are "every interface" — a dev server that
  *  prints them is reachable here even though a browser cannot navigate to them (previewTargetOf).
  *  `URL.hostname` is already lowercased, and an IPv6 host keeps its brackets. */
 export function isLoopbackUrl(u: string): boolean {
@@ -43,6 +45,7 @@ export function isLoopbackUrl(u: string): boolean {
     host === 'localhost' ||
     host.endsWith('.localhost') ||
     LOOPBACK_V4.test(host) ||
+    LOOPBACK_MAPPED.test(host) ||
     host === '[::1]' ||
     host === '0.0.0.0' ||
     host === '[::]'

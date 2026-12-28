@@ -2,7 +2,7 @@
 // every step names an Astera MCP tool with the argument names its input schema uses (src/cli/mcp/tools.ts), never an
 // `astera` shell command: the chat has the tools and no terminal to run the command in. Astera sends this chat a turn
 // with the Run's news, each line naming the next call, so there is no `check` to loop on. Pure, English: an agent reads it.
-import type { HandoverInput } from './handover'
+import { computersSection, type HandoverInput } from './handover'
 
 export function buildChatHandoverPrompt(a: HandoverInput): string {
   const sequential = a.concurrency <= 1
@@ -122,6 +122,18 @@ export function buildChatHandoverPrompt(a: HandoverInput): string {
         : `- This Run is parallel (limit ${a.concurrency}): pass \`worktree=new name=<short-name>\` to ${startWorker}. Each worker gets its own worktree.`,
     '- Why: merging the work back requires a clean tree, so parallel workers must not share one',
     delegateOnly ? '  folder — they would overwrite each other.' : '  folder — they would overwrite each other. `start_worker` rejects that combination.',
+    ...(a.computers
+      ? computersSection(
+          a.computers,
+          planning
+            ? [
+                `- Put a Task on one with \`create_task runId=${a.runId} spec=… on=<name> accountId=<id>\`: \`on=<name>\` with an account and`,
+                '  `validate` run configurations of that computer, from this list. `review=true` has it reviewed there.'
+              ]
+            : null,
+          '`start_worker`'
+        )
+      : []),
     ...(a.convergence
       ? [
           '',

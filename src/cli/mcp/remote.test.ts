@@ -234,6 +234,21 @@ describe('openMcpRuntimes', () => {
     expect(await rts().refusal('jobs-run')).toBeNull()
   })
 
+  // Final review M5: a call too large for one frame reads the same through MCP as through the CLI
+  it('reports a call too large for one frame as INVALID_ARGUMENTS', async () => {
+    const link = { call: async () => new RemoteError('REMOTE_CALL_TOO_LARGE', 'sessions-send is larger than one call', { unsent: true }), close: () => {} } as unknown as RemoteLink
+    expect(await remoteHostLink(link).call('sessions-send', { text: 'x' })).toEqual({ code: 'INVALID_ARGUMENTS', message: 'sessions-send is larger than one call' })
+  })
+
+  // Remote files design: the files commands are not MCP's, so no laptop setting sends one to a Runtime
+  it('refuses every files command at every MCP access level', async () => {
+    for (const mcpAccess of ['off', 'read', 'control']) {
+      await write({ mcpAccess, mcpSessions: true })
+      for (const cmd of ['files-list', 'files-read', 'files-write', 'files-search', 'files-find', 'files-changes', 'files-diff', 'files-image'])
+        expect(await rts().refusal(cmd), `${cmd} ${mcpAccess}`).toMatch(/./)
+    }
+  })
+
   it('opens one link per Runtime, by id or name, and says RUNTIME_NOT_FOUND for none', async () => {
     opened.length = 0
     const r = rts()
@@ -447,5 +462,114 @@ describe('remoteHostLink', () => {
   it('a link failure is its §3.10 code', async () => {
     const link = remoteHostLink({ hello: () => null, call: async () => new RemoteError('RUNTIME_OUTCOME_UNKNOWN', 'lost'), subscribe: () => () => {}, close: () => {} })
     expect(await link.call('jobs-run', { id: 'j' })).toMatchObject({ code: 'RUNTIME_OUTCOME_UNKNOWN' })
+  })
+})
+
+describe('openMcpRuntimes and an SSH Runtime (managed SSH design §4)', () => {
+  it("opens an SSH profile's link with its route", async () => {
+    await (await controllerRegistry(dir)).add({ runtimeId: 'rt_s', name: 'build-box', address: '127.0.0.1', port: 47831, fingerprint: FP, permission: 'full-control', createdAt: 'x', lastSeenAt: null, ssh: { destination: 'build-box', remoteCommand: '/opt/a' } }, 'tok-s')
+    const opened: RemoteTarget[] = []
+    const fake = (): RemoteLink => ({ hello: () => null, call: async () => ({ status: 200, body: [] }), subscribe: () => () => {}, close: () => {} })
+    const r = openMcpRuntimes({ profileDir: dir, version: '1.4.8', client: () => undefined, open: (t) => (opened.push(t), fake()) })
+    await r.linkFor('build-box')
+    expect(opened.map((t) => t.ssh)).toEqual([{ destination: 'build-box', remoteCommand: '/opt/a', knownHostsFile: path.join(dir, 'runtimes', 'ssh_known_hosts') }])
+  })
+})
+
+describe('an SSH failure through MCP (managed SSH design §5)', () => {
+  it('the answer keeps the reason', async () => {
+    const link = { call: async () => new RemoteError('RUNTIME_AUTH_FAILED', 'build-box refused the SSH login', { reason: 'ssh-auth' }), close: () => {} } as unknown as RemoteLink
+    expect(await remoteHostLink(link).call('jobs-list', {})).toEqual({ code: 'RUNTIME_AUTH_FAILED', message: 'build-box refused the SSH login', details: { reason: 'ssh-auth' } })
+  })
+})
+
+describe('openMcpRuntimes, a sandboxed session and an SSH Runtime (managed SSH design §4a)', () => {
+  const fake = (): RemoteLink => ({ hello: () => null, call: async () => ({ status: 200, body: [] }), subscribe: () => () => {}, close: () => {} })
+  it('refuses an SSH Runtime to a sandboxed session, and to a server with no session, before ssh runs', async () => {
+    await (await controllerRegistry(dir)).add({ runtimeId: 'rt_s', name: 'build-box', address: '127.0.0.1', port: 47831, fingerprint: FP, permission: 'full-control', createdAt: 'x', lastSeenAt: null, ssh: { destination: 'build-box' } }, 'tok-s')
+    for (const o of [{ sandboxed: async () => true }, { noSession: true }]) {
+      const opened: RemoteTarget[] = []
+      const r = openMcpRuntimes({ profileDir: dir, version: '1.4.8', client: () => undefined, open: (t) => (opened.push(t), fake()), ...o })
+      expect(await r.linkFor('build-box')).toMatchObject({ code: 'RUNTIME_PERMISSION_DENIED', details: { reason: 'sandboxed' } })
+      expect(opened).toEqual([])
+    }
+  })
+  it('a sandboxed session still opens a direct Runtime', async () => {
+    const opened: RemoteTarget[] = []
+    const r = openMcpRuntimes({ profileDir: dir, version: '1.4.8', client: () => undefined, open: (t) => (opened.push(t), fake()), sandboxed: async () => true })
+    expect(await r.linkFor('rt_a')).not.toHaveProperty('code')
+    expect(opened).toHaveLength(1)
+  })
+})
+
+// Remote status design §7.8: the MCP server is this computer too, and a long-lived one may hold a link when the person
+// disconnects
+describe('openMcpRuntimes and a disconnected Runtime', () => {
+  const MESSAGE = 'Office is disconnected on this computer. Reconnect it with "astera runtimes reconnect --id rt_a", or with Reconnect in the app\'s Settings.'
+  const rig = () => {
+    const opened: RemoteTarget[] = []
+    const closed: string[] = []
+    const fake = (t: RemoteTarget): RemoteLink => ({ hello: () => null, call: async () => ({ status: 200, body: [] }), subscribe: () => () => {}, close: () => void closed.push(t.runtimeId) })
+    const r = openMcpRuntimes({ profileDir: dir, version: '1.4.8', client: () => undefined, open: (t) => (opened.push(t), fake(t)) })
+    return { r, opened, closed }
+  }
+  it('linkFor answers the code and how to reconnect, and opens nothing', async () => {
+    await (await controllerRegistry(dir)).setDisconnected('rt_a', true)
+    const h = rig()
+    // Real check S11: with the Runtime's id, so the next step a client reads is the reconnect itself, as the command
+    // line's is
+    expect(await h.r.linkFor('Office')).toEqual({ code: 'RUNTIME_DISCONNECTED', message: MESSAGE, details: { runtime: 'rt_a' } })
+    expect(await h.r.linkFor('rt_a')).toEqual({ code: 'RUNTIME_DISCONNECTED', message: MESSAGE, details: { runtime: 'rt_a' } })
+    expect(h.opened).toEqual([])
+  })
+  // Final review M3: a tool call in flight when the person disconnects (a long wait) loses its connection and would
+  // dial again; its link is given the check to ask before every dial
+  it('hands each link a check that refuses a dial once this computer has disconnected', async () => {
+    const reg = await controllerRegistry(dir)
+    let mayDial: (() => Promise<unknown>) | undefined
+    const r = openMcpRuntimes({
+      profileDir: dir,
+      version: '1.4.8',
+      client: () => undefined,
+      open: (_t, o) => ((mayDial = o.mayDial), { hello: () => null, call: async () => ({ status: 200, body: [] }), subscribe: () => () => {}, close: () => {} })
+    })
+    await r.linkFor('rt_a')
+    expect(await mayDial?.()).toBeNull()
+    await reg.setDisconnected('rt_a', true)
+    expect(await mayDial?.()).toMatchObject({ code: 'RUNTIME_DISCONNECTED', message: MESSAGE })
+    await reg.setDisconnected('rt_a', false)
+    expect(await mayDial?.()).toBeNull()
+  })
+  it('a link it held is closed when the Runtime is found disconnected, and a new one is opened after a reconnect', async () => {
+    const reg = await controllerRegistry(dir)
+    const h = rig()
+    await h.r.linkFor('rt_a')
+    await reg.setDisconnected('rt_a', true)
+    expect(await h.r.linkFor('rt_a')).toMatchObject({ code: 'RUNTIME_DISCONNECTED' })
+    expect(h.closed).toEqual(['rt_a'])
+    await reg.setDisconnected('rt_a', false)
+    expect(await h.r.linkFor('rt_a')).not.toHaveProperty('code')
+    expect(h.opened).toHaveLength(2)
+  })
+  it('a held link of a disconnected Runtime is closed at the next call to any Runtime', async () => {
+    const reg = await controllerRegistry(dir)
+    await reg.add({ runtimeId: 'rt_b', name: 'Lab', address: '10.0.0.3', port: 47831, fingerprint: FP, permission: 'full-control', createdAt: 'x', lastSeenAt: null }, 'tok-b')
+    const h = rig()
+    await h.r.linkFor('rt_a')
+    await h.r.linkFor('rt_b')
+    await reg.setDisconnected('rt_a', true)
+    expect(await h.r.linkFor('rt_b')).not.toHaveProperty('code')
+    expect(h.closed).toEqual(['rt_a'])
+  })
+  it('list_runtimes and get_runtime say which Runtime is disconnected', async () => {
+    await (await controllerRegistry(dir)).setDisconnected('rt_a', true)
+    const client = await connected(recording().link, rig().r)
+    const listed = (await client.callTool({ name: 'list_runtimes', arguments: {} })).structuredContent as { runtimes: Array<Record<string, unknown>> }
+    const one = (await client.callTool({ name: 'get_runtime', arguments: { runtimeId: 'rt_a' } })).structuredContent as Record<string, unknown>
+    expect(listed.runtimes[0]).toMatchObject({ runtimeId: 'rt_a', disconnected: true })
+    expect(one).toMatchObject({ runtimeId: 'rt_a', disconnected: true })
+    await (await controllerRegistry(dir)).setDisconnected('rt_a', false)
+    const again = (await client.callTool({ name: 'list_runtimes', arguments: {} })).structuredContent as { runtimes: Array<Record<string, unknown>> }
+    expect(again.runtimes[0]).not.toHaveProperty('disconnected')
   })
 })

@@ -676,6 +676,15 @@ describe('the MCP server', () => {
   })
 
   // Universal agents Task 18: a Task names its own reviewer when it is made, as `tasks add --reviewer` takes it
+  it('create_task names the computer it runs on, and defaults no account of this one there', async () => {
+    const { link, calls } = answering({ 'tasks-add': { status: 200, body: { id: 'tsk_1' } } })
+    await (await connected(link)).callTool({ name: 'create_task', arguments: { runId: 'run_1', spec: 'Fix', on: 'build-box' } })
+    expect(calls.some((c) => c.cmd === 'jobs-get')).toBe(false)
+    const { args } = calls.find((c) => c.cmd === 'tasks-add')!
+    expect(args).toMatchObject({ on: 'build-box' })
+    expect(args).not.toHaveProperty('account')
+  })
+
   it('create_task passes its reviewer as tasks add takes it, and sends none when none is given', async () => {
     const { link, calls } = answering({ 'tasks-add': { status: 200, body: { id: 'tsk_1' } } })
     const client = await connected(link)
@@ -971,6 +980,7 @@ describe('the MCP server', () => {
     expect(tools.find((t) => t.name === 'list_agents')?.annotations?.readOnlyHint).toBe(true)
     // agents doctor starts a program: no tool sends it
     expect(tools.map((t) => t.name).filter((n) => n.includes('agent') && !n.includes('profile'))).toEqual(['list_agents', 'list_eligible_agents'])
+    expect(tools.find((t) => t.name === 'list_agents')?.description).toContain('DeepSeek Harness, Hermes Agent, OpenCode')
   })
 
   // Universal agents Task 9: who may take which role in a Run, read only
@@ -1358,6 +1368,39 @@ describe('serveMcp drains remote calls as well', () => {
     await done
     const answer = lines.map((l) => JSON.parse(l)).find((m) => m.id === 2)
     expect(answer?.result?.structuredContent).toMatchObject({ id: 'run_9' })
+  })
+})
+
+// Remote status real check S11: the command line answered a disconnected Runtime with the reconnect command as its next
+// step, and the MCP server, for the same refusal, with `astera runtimes list`
+describe('a tool call for a Runtime this computer disconnected from', () => {
+  it('names the reconnect command as its next step', async () => {
+    const stdin = new PassThrough()
+    const stdout = new PassThrough()
+    const lines: string[] = []
+    stdout.on('data', (c: Buffer) => lines.push(...c.toString('utf8').split('\n').filter(Boolean)))
+    const message = 'Office is disconnected on this computer. Reconnect it with "astera runtimes reconnect --id rt_a", or with Reconnect in the app\'s Settings.'
+    const done = serveMcp({
+      env: { ASTERA_PROFILE_DIR: '/nonexistent-astera-mcp-test' },
+      platform: process.platform,
+      home: '/nonexistent',
+      version: '1.4.1',
+      stdin,
+      stdout,
+      link: answering({}).link,
+      runtimes: { list: async () => [], refusal: async () => null, linkFor: async () => ({ code: 'RUNTIME_DISCONNECTED', message, details: { runtime: 'rt_a' } }), close: () => {} }
+    })
+    const send = (m: unknown): void => void stdin.write(JSON.stringify(m) + '\n')
+    send(INITIALIZE)
+    send({ jsonrpc: '2.0', method: 'notifications/initialized' })
+    send({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'get_run', arguments: { runId: 'run_9', runtimeId: 'Office' } } })
+    stdin.end()
+    await done
+    const answer = lines.map((l) => JSON.parse(l)).find((m) => m.id === 2)
+    expect(answer?.result?.isError).toBe(true)
+    const text: string = answer.result.content[0].text
+    expect(text.startsWith(`RUNTIME_DISCONNECTED: ${message}`)).toBe(true)
+    expect(JSON.parse(text.slice(text.indexOf('\n') + 1))).toMatchObject({ code: 'RUNTIME_DISCONNECTED', nextSteps: ['astera runtimes reconnect --id rt_a'], details: { runtime: 'rt_a' } })
   })
 })
 

@@ -1,5 +1,5 @@
 // The evidence records the catalog's statuses come from (provider-capability-baseline.json, measured 2026-12-09). Only
-// real-account records make a status supported. Of the ACP agents, Antigravity has real-account records for its worker role (PoC-A), seven conversation-session capabilities (S5 real run) and its terminal session (S5b real run). OpenCode has them for cancel, its terminal session (S5b), and, from release step 3's real role runs, its worker, reviewer, coordinator and interactive roles, structured chat, streaming and tool calls. Every other ACP status stays unverified, as does Antigravity's coordinator role: its record waits for its app-started run. The S5c real run added records for both agents' terminal sessions and Antigravity's conversation, each opened from New Session's account list. Release step 3 (2026-12-11) ran real role runs B, A', C, D and F' on a scratch Host (coordinator, worker and reviewer, and an OpenCode chat); Antigravity's run E and Antigravity as worker and reviewer again wait for its weekly quota reset. Release step 8 (2026-12-12) built the model, thought level and mode pickers and attachments of the agent chat, shown as contract records for every ACP agent; its real check on a scratch Host adds real-account records for Antigravity's thought level and mode and OpenCode's model and mode, and none for attachments, since nothing was sent. Release step 9 (2026-12-12) built the limit auto-resume of Antigravity's terminal sessions (limitResume), shown as a contract record only: no resume through a real reset was observed. The model profiles real runs (2026-12-13, Runs 1-4, Ruling 31) add real-account records for OpenCode's model profiles and usage. The chat coordinator real run (T13, 2026-12-15) adds one for OpenCode's MCP: a real chat got the Astera tools and called them. Its chat coordinator stays a contract record, as that run's worker was a fake account with no reviewer, and its resume record waits for a check that the reopened conversation recalls an earlier turn.
+// real-account records make a status supported. Of the ACP agents, Antigravity has real-account records for its worker role (PoC-A), seven conversation-session capabilities (S5 real run) and its terminal session (S5b real run). OpenCode has them for cancel, its terminal session (S5b), and, from release step 3's real role runs, its worker, reviewer, coordinator and interactive roles, structured chat, streaming and tool calls. Copilot has them for its conversation, terminal session, permission asks, Astera tools and accounts (real run 2026-12-17). Every other ACP status stays unverified, as does Antigravity's coordinator role: its record waits for its app-started run. The S5c real run added records for both agents' terminal sessions and Antigravity's conversation, each opened from New Session's account list. Release step 3 (2026-12-11) ran real role runs B, A', C, D and F' on a scratch Host (coordinator, worker and reviewer, and an OpenCode chat); Antigravity's run E and Antigravity as worker and reviewer again wait for its weekly quota reset. Release step 8 (2026-12-12) built the model, thought level and mode pickers and attachments of the agent chat, shown as contract records for every ACP agent; its real check on a scratch Host adds real-account records for Antigravity's thought level and mode and OpenCode's model and mode, and none for attachments, since nothing was sent. Release step 9 (2026-12-12) built the limit auto-resume of Antigravity's terminal sessions (limitResume), shown as a contract record only: no resume through a real reset was observed. The model profiles real runs (2026-12-13, Runs 1-4, Ruling 31) add real-account records for OpenCode's model profiles and usage. The chat coordinator real run (T13, 2026-12-15) adds one for OpenCode's MCP: a real chat got the Astera tools and called them. Its chat coordinator stays a contract record, as that run's worker was a fake account with no reviewer, and its resume record waits for a check that the reopened conversation recalls an earlier turn.
 import type { AgentCapabilities, Capability, Evidence, Role } from './types'
 
 export interface EvidenceRecord {
@@ -16,7 +16,7 @@ const contract = (ref: string): Evidence => ({ kind: 'contract', ref, date: '202
 
 type Cap = EvidenceRecord['capability']
 const NATIVE = ['claude', 'codex'] as const
-const ACP_IDS = ['google-antigravity', 'deepseek-harness', 'opencode', 'gemini-cli', 'github-copilot-cli'] as const
+const ACP_IDS = ['google-antigravity', 'deepseek-harness', 'opencode', 'gemini-cli', 'github-copilot-cli', 'grok-build', 'kimi-code', 'qwen-code', 'pi'] as const
 
 // Shipped native features the baseline's capabilities block marks present (usageMeter only for claude), and two long-standing Astera
 // features the baseline did not measure: the account chosen per session and the MCP servers shared with the sessions; and sessions on a paired Runtime (Remote Runtime).
@@ -117,6 +117,9 @@ const r8Run = (session: string, version: string, note: string): Evidence => ({ k
 /** The model profiles real runs (task 12, 2026-12-13, task-12-run-report.md): `run` names the run and its sessions. */
 const mpRun = (run: string, version: string, note: string): Evidence => ({ kind: 'real-account', ref: `Model profiles real run 2026-12-13, ${run}`, date: '2026-12-13', version, platform: 'win32', note })
 
+/** The real check of Copilot with a GitHub account on Copilot Free (2026-12-17), on a scratch Host: `session` names what showed it. */
+const copilotRun = (session: string, note: string): Evidence => ({ kind: 'real-account', ref: `Copilot real run 2026-12-17, ${session}`, date: '2026-12-17', version: '1.0.128', platform: 'win32', note })
+
 const RECORDS: readonly EvidenceRecord[] = [
   { agentId: 'claude', capability: 'role:interactive', evidence: real('existing terminal and chat sessions') },
   { agentId: 'claude', capability: 'role:coordinator', evidence: real('coordinator.ts, astera-orchestration skill, external coordinator design 2026-10-13') },
@@ -207,10 +210,50 @@ const RECORDS: readonly EvidenceRecord[] = [
   ...(['src/core/agentTerminals/limitResume.test.ts', 'src/host/agentLimitResume.test.ts'] as const).map((ref): EvidenceRecord => ({
     agentId: 'google-antigravity', capability: 'limitResume', evidence: { kind: 'contract', ref, date: '2026-12-12', note: 'fake terminal and fake clock; no real agent or account, and no real limit reset' }
   })),
-  // Antigravity accounts (2026-12-16): added, signed in to, picked, signed out of and removed with a stand-in agy; no Google account signed in.
-  ...(['src/main/agyAccounts.test.ts', 'src/core/agentTerminals/launch.test.ts'] as const).map((ref): EvidenceRecord => ({
-    agentId: 'google-antigravity', capability: 'accountSelection', evidence: { kind: 'contract', ref, date: '2026-12-16', note: 'fake agy; no real Google sign-in in an account folder' }
+  // Copilot (2026-12-16): its terminal session, and a Run coordinated from one. Both were measured by hand too, with a local Ollama model and no GitHub account, which is no real-account record.
+  ...([
+    ['role:coordinator', 'src/host/agentTerminals.commands.test.ts'],
+    ['terminalSession', 'src/core/agentTerminals/launch.test.ts'],
+    ['terminalSession', 'src/host/agentTerminals.test.ts'],
+    ['terminalSession', 'src/renderer/src/lib/agentTerminals.test.ts'],
+  ] as const).map(([capability, ref]): EvidenceRecord => ({
+    agentId: 'github-copilot-cli', capability, evidence: { kind: 'contract', ref, date: '2026-12-16', note: 'fake pty and fake status channel; no real agent or account' }
   })),
+  ...([
+    ['role:interactive', 'acp_9dc2b18fa1c9, acp_94d1720938c8', 'conversations from New Session › Chat; each answered, with the model left on Auto'],
+    ['structuredChat', 'acp_9dc2b18fa1c9, acp_94d1720938c8', 'turns, messages and tool rows showed in the chat'],
+    ['toolCalls', 'acp_9dc2b18fa1c9, acp_94d1720938c8', 'a shell command and an Astera tool call showed as rows, with their outcome'],
+    ['permission', 'acp_9dc2b18fa1c9, acp_94d1720938c8', 'asked before a command that writes a file and before each Astera tool; nothing was written until it was allowed; two asks in one turn were answered one after the other. A refusal was not tried'],
+    ['mcp', 'acp_9dc2b18fa1c9, acp_94d1720938c8', 'list_accounts answered with the accounts of the scratch profile; list_sessions was refused, as the setting for it was off'],
+    ['terminalSession', 'agt_0576f91ea5af', 'session tab from New Session › Terminal; it asked before a command that writes a file, with the needs-you mark on the tab, and ran it once allowed; stop and resume were not tried with this account'],
+    ['accountSelection', 'agt_66b654788337, acp_9dc2b18fa1c9', 'two accounts added; signed in to one from its terminal with a device code, the other stayed signed out; /logout left no sign-in behind and the account list said so'],
+  ] as const).map(([capability, session, note]): EvidenceRecord => ({ agentId: 'github-copilot-cli', capability, evidence: copilotRun(session, note) })),
+  // Grok Build, Kimi Code, Qwen Code and Pi (2026-12-17), as Copilot's above: their own programs were run by hand on a local model, with no vendor account. On 2026-12-18 these four and Copilot each did a Task, reviewed one, coordinated a Run, were handed files and a picture, and resumed a lost conversation that way.
+  ...(['grok-build', 'kimi-code', 'qwen-code', 'pi'] as const).flatMap((agentId) => [
+    ...([
+      ['role:coordinator', 'src/host/agentTerminals.commands.test.ts'],
+      ['terminalSession', 'src/core/agentTerminals/launch.test.ts'],
+      ['terminalSession', 'src/host/agentTerminals.test.ts'],
+      ['terminalSession', 'src/renderer/src/lib/agentTerminals.test.ts'],
+    ] as const).map(([capability, ref]): EvidenceRecord => ({ agentId, capability, evidence: { kind: 'contract', ref, date: '2026-12-17', note: 'fake pty and fake status channel; no real agent or account' } })),
+    ...(['src/main/agentAccounts.test.ts', 'src/core/agents/homeSignIn.test.ts'] as const).map((ref): EvidenceRecord => ({ agentId, capability: 'accountSelection', evidence: { kind: 'contract', ref, date: '2026-12-17', note: 'sign-in files written by the test; no real sign-in in an account folder' } })),
+  ]),
+  // DeepSeek Harness accounts (2026-12-18), as the four's above: its own program run in a scratch folder on a stand-in model, with no DeepSeek account.
+  // Its terminal is the community dsh-tui, where the person installed it beside dsh (0.21.3 measured the same way).
+  ...([
+    ['role:coordinator', 'src/host/agentTerminals.commands.test.ts'],
+    ['terminalSession', 'src/core/agentTerminals/launch.test.ts'],
+    ['terminalSession', 'src/host/agentTerminals.test.ts'],
+  ] as const).map(([capability, ref]): EvidenceRecord => ({ agentId: 'deepseek-harness', capability, evidence: { kind: 'contract', ref, date: '2026-12-18', note: 'fake pty and fake status channel; no real agent or account' } })),
+  ...(['src/main/agentAccounts.test.ts', 'src/core/agents/homeSignIn.test.ts'] as const).map((ref): EvidenceRecord => ({ agentId: 'deepseek-harness', capability: 'accountSelection', evidence: { kind: 'contract', ref, date: '2026-12-18', note: 'sign-in files written by the test; no real sign-in in an account folder' } })),
+  // Hermes Agent accounts (2026-12-19): profiles of a Hermes root and their config.yaml written by the test, as Hermes 1.0.7
+  // run in a scratch folder on a stand-in model lays them out; no provider account
+  ...(['src/main/agentAccounts.test.ts', 'src/core/agents/homeSignIn.test.ts'] as const).map((ref): EvidenceRecord => ({ agentId: 'hermes-agent', capability: 'accountSelection', evidence: { kind: 'contract', ref, date: '2026-12-19', note: 'profiles and config.yaml written by the test; no real sign-in in an account folder' } })),
+  // What an agent says it used in a turn: Copilot and Grok Build tokens, Qwen Code and Pi how much of the context is full. Kimi Code says nothing (measured 2026-12-18 on a local model, with no vendor account).
+  ...(['github-copilot-cli', 'grok-build', 'qwen-code', 'pi'] as const).map((agentId): EvidenceRecord => ({ agentId, capability: 'usage', evidence: { kind: 'contract', ref: 'src/core/acp/client.test.ts', date: '2026-12-18', note: 'the reports as the agents sent them, replayed; no vendor account' } })),
+  // Antigravity and Copilot accounts (2026-12-16): added, asked who is signed in, picked and removed with a stand-in program or folder; no Google or GitHub account signed in.
+  ...([['google-antigravity', 'fake agy; no real Google sign-in in an account folder'], ['github-copilot-cli', 'a config.json written by the test; no real GitHub sign-in in an account folder']] as const).flatMap(([agentId, note]) =>
+    ['src/main/agentAccounts.test.ts', 'src/core/agentTerminals/launch.test.ts'].map((ref): EvidenceRecord => ({ agentId, capability: 'accountSelection', evidence: { kind: 'contract', ref, date: '2026-12-16', note } }))),
 ]
 
 const CONTRACT_SUITE = 'src/core/orchestration/collabContract.test.ts'

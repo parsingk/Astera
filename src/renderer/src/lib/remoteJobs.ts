@@ -3,6 +3,7 @@
 // still be running: a network loss never fails a Job (§1.2), so the screen must not say so either.
 import type { OrchSnapshot, RuntimeView } from '../../../core/types'
 import { findRun } from '../../../core/orchestration/snapshot'
+import { holdOf, type Hold } from '../../../core/remote/limits'
 
 /** The runtime selector's value for this computer's own Host. */
 export const LOCAL = 'local'
@@ -22,9 +23,14 @@ export function runtimeOptions(paired: Array<{ runtimeId: string; name: string; 
 
 /** Whether the remote list may be asked: the view is open, a paired Runtime is chosen, and the project is that
  *  Runtime's own. In the commit that switches Runtimes the project is still the last one's (review minor). */
-export function remotePollReady(a: { open: boolean; runtimeId: string; project: string | null; projectFor: string | null }): boolean {
-  return a.open && isRemoteRuntime(a.runtimeId) && a.project !== null && a.projectFor === a.runtimeId
+export function remotePollReady(a: { runtimeId: string; project: string | null; projectFor: string | null; disconnected?: boolean }): boolean {
+  // Nothing is asked of a Runtime this computer disconnected from (remote status design §7.8)
+  return isRemoteRuntime(a.runtimeId) && a.project !== null && a.projectFor === a.runtimeId && a.disconnected !== true
 }
+
+/** The remote Jobs poll's interval while the window is hidden (R3 gap 1): slower, never stopped, so a worker that starts
+ *  waiting on a person is still heard. Shown, it is App's REMOTE_JOBS_POLL_MS. */
+export const REMOTE_JOBS_HIDDEN_POLL_MS = 15_000
 
 /** What a remote detail is asked again on: its own row and whether the Runtime answers, not every poll's new
  *  snapshot (review minor: each poll asked the Runtime's whole state and timeline again). */
@@ -37,8 +43,17 @@ export function projectOptions(projects: Array<{ id: string; name: string | null
   return projects.map((p) => ({ value: p.id, label: p.id === 'unregistered' ? tt(t)('jobs.runtime.unregistered') : (p.name ?? p.path ?? p.id) }))
 }
 
-/** The line over an unreachable Runtime's Jobs, or null while it answers. */
-export function offlineNote(view: RuntimeView | undefined, name: string, lastSeenAt: string | null, t: T, when: (iso: string) => string): string | null {
+/** The line over an unreachable Runtime's Jobs, or null while it answers. `disconnected`: this computer disconnected from
+ *  it (remote status design §7.8), said in the place of "does not answer" whatever was last read. */
+export function offlineNote(
+  view: RuntimeView | undefined,
+  name: string,
+  lastSeenAt: string | null,
+  t: T,
+  when: (iso: string) => string,
+  disconnected = false
+): string | null {
+  if (disconnected) return tt(t)('settings.remote.now.disconnected.band', { name })
   if (!view?.offline) return null
   const head = tt(t)('jobs.runtime.offline', { name })
   return lastSeenAt ? `${head} ${tt(t)('jobs.runtime.lastSeen', { at: when(lastSeenAt) })}` : head
@@ -69,4 +84,18 @@ export function detailRunGone(a: { remote: boolean; found: boolean; seen: boolea
  *  Run it cannot find — no title, graph or GitHub block. */
 export function detailOffScreen(a: { jobsOpen: boolean; sidebarOpen: boolean }): boolean {
   return !a.jobsOpen || !a.sidebarOpen
+}
+
+/** What a paired Runtime's Jobs answer says of work it holds back (short resources design §6), read as another
+ *  computer's words: a hold this version can read, and how many work agents wait per Run, a count that is no count left
+ *  out. Nothing from an answer kept from before the Runtime went out of reach, which says nothing of now. */
+export function remoteHold(snapshot: OrchSnapshot | null): { hold: Hold | null; held: Record<string, number> | undefined; away?: string[] } {
+  if (snapshot === null || snapshot.runtime?.offline === true) return { hold: null, held: undefined }
+  const raw: unknown = snapshot.held
+  const counts =
+    typeof raw === 'object' && raw !== null && !Array.isArray(raw)
+      ? Object.entries(raw as Record<string, unknown>).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isSafeInteger(e[1]) && e[1] > 0)
+      : []
+  const away = Array.isArray(snapshot.away) ? (snapshot.away as unknown[]).filter((x): x is string => typeof x === 'string') : []
+  return { hold: holdOf(snapshot.hold), held: counts.length > 0 ? Object.fromEntries(counts) : undefined, ...(away.length > 0 ? { away } : {}) }
 }

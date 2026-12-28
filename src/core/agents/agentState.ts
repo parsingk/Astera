@@ -5,6 +5,7 @@ import { currentCheck, type AgentCheck } from './agentChecks'
 import { PROGRAM_OF_AGENT, type AgentSearchRecord } from './agentSearch'
 import { STATE_RANK, testStateOf, type AgentState } from './agentStateNames'
 import type { ExternalReviewer } from '../settings/externalReviewers'
+import { DECLARED_AGENT_KEY } from './declaredKey'
 
 export { STATE_RANK, type AgentState }
 
@@ -14,7 +15,8 @@ export interface AgentStateInput {
   /** registration id to the names of its stored secrets; null when the store could not be read. */
   stored: Record<string, string[]> | null
   trustUnavailable: boolean
-  /** registration id to whether its program is there (the Host's locateProgram, which runs nothing). */
+  /** registration id, or the key of a declared agent nobody registered, to whether its program is there (the Host's
+   *  locateProgram, which runs nothing). */
   found: Record<string, boolean>
   platform: NodeJS.Platform
 }
@@ -46,6 +48,11 @@ function searchedPath(agentId: string, s: AgentStateInput): string | null | unde
 
 /** An ACP agent nobody registered: only the search says whether it is installed. */
 export function unregisteredStateOf(agentId: string, s: AgentStateInput): { state: AgentState; found?: boolean; path?: string } {
+  // A declared agent's program is its plugin's: main's search never looks for it, the Host does (host/agents.ts)
+  if (DECLARED_AGENT_KEY.test(agentId)) {
+    const found = s.found[agentId]
+    return found === undefined ? { state: 'unsearched' } : found ? { state: 'found', found: true } : { state: 'not-installed', found: false }
+  }
   if (s.search === null) return { state: 'unsearched' }
   const path = searchedPath(agentId, s)
   return typeof path === 'string' ? { state: 'found', found: true, path } : { state: 'not-installed', found: false }

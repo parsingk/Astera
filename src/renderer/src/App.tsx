@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { Account, AgentTerminalHeld, AgentTerminalState, CliInstallStatus, CliStatus, HistoryEntry, HostDriverReport, HostHoldings, HostStatus, HostRuntimeInstallState, RollStateEvent, SchedStateEvent, ScheduleConfig, SessionInfo, SessionKind, SessionUsage, UpdateStatus, UpdateCampaignInfo, InstallOutcome } from '../../core/types'
+import type { PreviewFailure, PreviewOpenAnswer, Account, AgentTerminalHeld, AgentTerminalState, CliInstallStatus, CliStatus, HistoryEntry, HostDriverReport, HostHoldings, HostStatus, HostRuntimeInstallState, RollStateEvent, SchedStateEvent, ScheduleConfig, SessionInfo, SessionKind, SessionUsage, UpdateStatus, UpdateCampaignInfo, InstallOutcome, RemoteRuntimeInfo } from '../../core/types'
 import type { UnattendedPermission } from '../../core/chat/types'
 import type { Lang, MessageKey } from '../../core/i18n'
 import { CATALOGS, LANGS } from '../../core/i18n'
@@ -12,22 +12,66 @@ import { HistoryBrowser } from './components/HistoryBrowser'
 import { Select } from './components/Select'
 import { type BrowserTab, type FileTab, type PluginPanelTabInfo, type RecordTab } from './components/WorkbenchTabs'
 import { BrowserPane, type BrowserStatePatch } from './components/BrowserPane'
+import { RemotePreviewPending } from './components/RemotePreviewNotice'
 import { AppMirrorPane } from './components/AppMirrorPane'
 import type { AgentPointerState } from './components/agentOverlay'
 import { FileEditor, buildEditorState, liveEditorView } from './components/FileEditor'
 import { PanelAsks, type EditorSaveAnswer } from './components/PanelAsks'
 import { applyPanelEdit, tabForSave } from './lib/panelEdit'
 import { MarkdownSplit } from './components/MarkdownSplit'
-import { invalidateImageCache } from './components/MarkdownPreview'
+import { invalidateImageCache, invalidateImagesWhere, type PreviewImages } from './components/MarkdownPreview'
 import type { EditorState, StateEffect } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import { EditorStateCache } from './lib/editorStateCache'
 import { createSessionSizeReporters, mirrorsFromList, newlyOpened, openSessionIds, placeAppTabs, removeAppTab, type Mirrors } from './lib/workspaceMirror'
-import { flushPendingEdits } from './lib/editCoalescer'
+import { flushPendingEdits, watchPendingEdits } from './lib/editCoalescer'
 import { writeThrough } from './lib/writeThrough'
 import { mirrorFrames, takeWorkspaceEvent } from './lib/mirrorFrames'
 import { FileExplorer, type ExplorerTreeState } from './components/FileExplorer'
-import type { ExplorerPicker } from './components/ExplorerFolderPicker'
+import type { ExplorerPicker, PickerRequest } from './components/ExplorerFolderPicker'
+import { serverCaps, serverSections, servesFiles } from './lib/serverPicker'
+import { serverSource } from './lib/serverSource'
+import { isServerDirty, restoredServerTab, rootOfServerTab, type ServerFileTab } from './lib/serverFile'
+import {
+  connectedRemoteTab,
+  forwardIdsOf,
+  gateNotice,
+  heldRefreshed,
+  isOwnOrigin,
+  joinedRemoteTab,
+  movedRemoteTab,
+  newlyDropped,
+  otherPortStep,
+  refusalNotice,
+  refusedAs,
+  reloadsOnMove,
+  remoteCtxOfRoot,
+  remoteCtxOfTab,
+  restoredBrowserTab,
+  runsToPreview,
+  sameRemoteTab,
+  savedBrowserOf,
+  standingRefusals,
+  strayHome,
+  strayOf,
+  type RemoteCtx
+} from './lib/remotePreview'
+import { useRemotePreviews } from './hooks/useRemotePreviews'
+import { localUrlOf, remoteAddressOf, type RemoteAddress } from '../../core/remote/previewForward'
+import { remotePreviewPartition } from '../../core/preview/guards'
+import { createServerLspLoop, serverFixStep, serverLspFiles, serverProblemRows, type ServerLspAnswer, type ServerLspLoop } from './lib/serverLsp'
+import { serverImageKeyPrefix, serverImages } from './lib/serverImages'
+import { relOfServerPath } from './lib/serverPath'
+import { createServerFileFlow, useServerFileFlow } from './lib/serverFileFlow'
+import { createWatchLoop, emitWatch, setWatchActive, watchActive, watchedDirsOf, watchesTab, watchFiles, watchKeyOf } from './lib/serverWatch'
+import { isSeedFile, seedsTouched } from './lib/runSeeds'
+import { describeServerFailure } from './lib/serverFailure'
+import { ServerConflictDialog, type ConflictChoice } from './components/ServerConflictDialog'
+import { ServerExplorer } from './components/ServerExplorer'
+import { downloadEndKey, listenServerDownloads, startServerDownload } from './components/ServerDownloads'
+import { ServerGitPanel } from './components/git/ServerGitPanel'
+import { ServerDiffTab } from './components/git/ServerDiffTab'
+import type { ChangedFile } from '../../core/git/changedFile'
 import { JobsView } from './components/JobsView'
 import { jobsStall, jobsStallRecheckInMs } from '../../core/orchestration/jobsView'
 import { UnderstandingView } from './components/UnderstandingView'
@@ -37,7 +81,7 @@ import { NewRunModal } from './components/NewRunModal'
 import { CommandPalette } from './components/CommandPalette'
 import { TitlebarSearch, titlebarSearchTarget } from './components/TitlebarSearch'
 import { ContextPreview, type AttachOutcome, type ContextTarget } from './components/ContextPreview'
-import { contentRevision, contextText, isUnder, sessionFits, type ContextRef } from '../../core/context/contextRef'
+import { contentRevision, contextText, isUnder, relativeTo, sessionFits, type ContextRef } from '../../core/context/contextRef'
 import { logContext, problemsContext, selectionContext } from './lib/contextSources'
 import { problemsObjective } from './lib/problemsDraft'
 import { repairAnswer, repairRequestOf, type RepairRequest } from './lib/problemsRepair'
@@ -55,6 +99,7 @@ import { SourceJobModal } from './components/SourceJobModal'
 import { NewSessionDialog } from './components/NewSessionDialog'
 import { RemoteSessionsDialog } from './components/RemoteSessionsDialog'
 import { WorktreePanel } from './components/WorktreePanel'
+import { SidebarSplit } from './components/SidebarSplit'
 import { RunToolbar } from './components/RunToolbar'
 import { RunConfigManager } from './components/RunConfigManager'
 import { BottomPanel } from './components/BottomPanel'
@@ -79,9 +124,32 @@ import type { FindingPlace } from '../../core/findings/types'
 import { jobName } from './lib/jobName'
 import { RuntimeSelector } from './components/RuntimeSelector'
 import { createReplyGate } from './lib/replyGate'
-import { LOCAL, controlReason, detailOffScreen, detailRunGone, isRemoteRuntime, offlineNote, remoteDetailKey, remoteNewJobFolder, remotePollReady } from './lib/remoteJobs'
+import { LOCAL, REMOTE_JOBS_HIDDEN_POLL_MS, controlReason, detailOffScreen, detailRunGone, isRemoteRuntime, offlineNote, remoteDetailKey, remoteHold, remoteNewJobFolder, remotePollReady } from './lib/remoteJobs'
+import { newWaits, nextBaseline } from './lib/needsPersonWatch'
 import { startSerialPoll } from './lib/serialPoll'
 import { pollWhileVisible } from './lib/visiblePoll'
+import {
+  heldRemoteAfter,
+  mappedOrSame,
+  namedNow,
+  readHeldRemote,
+  sameRoot,
+  serverProjectOfCwd,
+  stillPaired,
+  workspaceRootOf,
+  writeHeldRemote,
+  type RemoteRoot,
+  type ServerProjectRow,
+  type WorkspaceRoot
+} from './lib/workspaceRoot'
+import { canTurnOnServer, downServers, linkUsable, noteServerList, noteServerPing, pingDue, pingServer, reconnectServer, serverLinkOf, subscribeServerLinks, useServerLink } from './lib/serverLinks'
+import { serverDotClass, serverStatusParts } from './lib/serverStatus'
+import { BAR_POLL_MS, nowWindowFor, overviewAsk, watchBarWarning, type BarWarning } from './lib/remoteNow'
+import { startFailure } from './lib/remoteUpdate'
+import { failureLine } from './components/remoteRuntimesText'
+import { OVERVIEW_CAPABILITY } from '../../core/remote/overview'
+import { RemoteNowPopover } from './components/RemoteNowPopover'
+import { ServerLinkBanner } from './components/ServerLinkBanner'
 import { dropKeys } from './lib/dropKeys'
 import { draftOf, forgetDraft, forgetDrafts, keepDraft } from './components/conversation/drafts'
 import { localDoor, remoteDoor, type OrchDoor } from './lib/orchDoor'
@@ -143,6 +211,12 @@ import { foldPathCase, parentDir } from '../../core/files/paths'
 import { cycleViewMode, isMdViewMode, type MdViewMode } from '../../core/files/markdownView'
 import type { UndoEntry } from '../../core/files/undo'
 import * as sessionBus from './lib/sessionBus'
+import { useServerRuns } from './hooks/useServerRuns'
+import { useServerTests, useServerTestsWake } from './hooks/useServerTests'
+import { serverTestRows, withTestRows } from './lib/serverTests'
+import { outputsOfRun, serverApplyResult, serverRefusal, serverRunPick, serverRunShown } from './lib/serverRuns'
+import { serverRunSource, serverRunSourceKey } from './lib/serverRunSource'
+import type { RunConsoleSource } from './lib/runConsoleSource'
 import * as sticky from './lib/stickyProject'
 import * as explorerPinStore from './lib/explorerPin'
 import { explorerProjectOf, explorerRootOf, pendingRunAction, revealKeepsPin, samePath, tabProjects } from './lib/explorerPin'
@@ -183,18 +257,22 @@ import {
   type PaneLeaf,
   type PaneNode
 } from '../../core/panes/tree'
-import { browserTab, fileTab, isRemoteSessionKey, kubeTab, mediaTab, parseKubeTab, parsePluginTab, parseTab, pluginTab, recordTab, remoteSessionKey, sessionTab } from '../../core/panes/tabId'
+import { browserTab, fileTab, isRemoteSessionKey, kubeTab, mediaTab, parseKubeTab, parsePluginTab, parseRemoteDiffTab, parseRemoteFileTab, parseRemoteMediaTab, parseRemoteSessionKey, parseTab, pluginTab, recordTab, remoteDiffTab, remoteGitDiffKey, remoteMediaTab, remoteSessionKey, sessionTab } from '../../core/panes/tabId'
 import { isAcpSessionId } from '../../core/acpSessions/ids'
 import { isAgentTerminalId } from '../../core/agentTerminals/ids'
 import { HOST_FEATURE_ACP_SESSIONS } from '../../core/host/protocol'
 import { agentCoordinatorsOffered, chatHostOffered } from './lib/coordinatorPick'
-import { movedOrder, orderedViews, panelCommands, panelIconOf, panelsForFile, pluginRowsOf, pluginThemesOf, railViews, sidebarViewsOf, statusItemsOf, type PanelCommand } from '../../core/plugins/pluginRows'
+import { movedOrder, orderedViews, panelCommands, panelIconOf, panelInfo, panelsForFile, pluginRowsOf, pluginThemesOf, railViews, sidebarViewsOf, statusItemsOf, type PanelCommand } from '../../core/plugins/pluginRows'
 import { readPluginRail, type PluginRail } from '../../core/settings/pluginRail'
 import { PluginPanelTab } from './components/PluginPanelTab'
+import { SidebarPluginHead } from './components/SidebarPluginHead'
+import { changedPanelTab, openedPanelTab, savedPluginTab } from './lib/pluginTabs'
+import { panelProject, panelRemoteBand, remoteOpenInItems, remoteOpenInLine, tabProject } from './lib/pluginRemote'
+import type { PanelOpenMessage } from '../../core/plugins/panelTabs'
 import { usePluginRows } from './lib/pluginRows'
 import { noticesSeenAfter, noticesToMark, readSeenNotices, unseenNotices } from './lib/pluginNotices'
 import { useTheme } from './lib/theme'
-import { callErrorText, canStartSession, followAction, pollEvery, remoteCall, sameOrNext, type RemoteFacts, type RemoteSessionRef } from './lib/remoteSessions'
+import { callErrorText, canStartSession, followAction, pollEvery, refOf, remoteCall, sameOrNext, workerRowOf, type RemoteFacts, type RemoteSessionRef, type RemoteSessionRow } from './lib/remoteSessions'
 import {
   ACP_WATCH_MS,
   acpRefusalMessage,
@@ -252,13 +330,16 @@ import {
 import { AgentBadge } from './components/ProviderBadge'
 import { useAgentAccounts } from './hooks/useAgentAccounts'
 import { useRemoteSessionWatch } from './hooks/useRemoteSessionWatch'
-import { mediaTabsUnder, placeGitBlameTab, placeGitDiffTab, placeKubeTab, placeMediaTab, placePluginTab, placeTab } from '../../core/panes/place'
+import { mediaTabsUnder, placeGitBlameTab, placeGitDiffTab, placeKubeTab, placeMediaTab, placePluginTab, placeRemoteDiffTab, placeRemoteMediaTab, placeTab, remoteMediaTabsUnder } from '../../core/panes/place'
 import { asBottomTab, mergeTabs, restoreTree, toSaved, type SavedPanels } from '../../core/panes/savedLayout'
 import { applySaved, presetPanels, presetTree, withPreset, withoutPreset, type PresetId, type SavedPreset } from '../../core/panes/presets'
 import { clearLayout, readLayout, readSavedPresets, writeLayout, writeSavedPresets } from './lib/layoutStore'
 import { LayoutPresetsDialog } from './components/LayoutPresetsDialog'
 import { checkSavedTabs, keepSavedTab, restoredAcpTabs, restoredAgentTerminalTabs, savedAcpTabs, savedAgentTerminalTabs } from './lib/restoreLayout'
 import { mediaKindOf } from '../../core/files/media'
+import { SERVER_MEDIA_CAPABILITY } from '../../core/remote/outputs'
+import { rebaseRel } from './lib/serverOps'
+import { remoteLinkResolver } from './lib/remoteLinks'
 import { openPath } from './lib/openPath'
 import { folderLinkAction, type FolderReveal } from './lib/folderLink'
 import { errText } from './hooks/useFileOps'
@@ -284,6 +365,9 @@ import { ClusterView } from './components/kube/cluster/ClusterView'
 import { ClusterDetail } from './components/kube/cluster/ClusterDetail'
 import { KubeLogView } from './components/kube/logs/KubeLogView'
 import { KubeShellView } from './components/kube/shell/KubeShellView'
+import { RemoteTerminalView } from './components/RemoteTerminalView'
+import { useServerShells, type ShellPlace } from './hooks/useServerShells'
+import { serverShellSession, serverTerminalOff, terminalButtonDoes } from './lib/serverShellTabs'
 import { useClusterView } from './hooks/useClusterView'
 import type { ManifestMatch, ObjectRef } from '../../core/kube/cluster/types'
 import type { GitBlameTarget, GitDiffTarget } from '../../core/git/panelTypes'
@@ -305,7 +389,7 @@ import { sessionKindOf } from '../../core/sessions/kind'
 import { AGENT_TAB_CLOSE_DELAY_MS, AGENT_TAB_LOST_SIGHT_CLOSE_MS, closesWhenEnded } from '../../core/sessions/agentTab'
 import { PTY_LOST_SIGHT_EXIT_CODE } from '../../core/sessions/pty'
 import { holdActivationFocus } from './lib/focusHold'
-import { displayHostOf, linkDestination, normalizeUrl, previewTargetOf } from '../../core/preview/url'
+import { displayHostOf, isLoopbackUrl, linkDestination, normalizeUrl, previewTargetOf } from '../../core/preview/url'
 import { isWaitingOnDialog } from '../../core/preview/pick/send'
 import { PaneGrid } from './components/PaneGrid'
 import { HeldTab } from './components/HeldTab'
@@ -628,9 +712,17 @@ function UsageChip({
 /** The value the "System" row carries. Empty string, because Select keys rows by string and null is
  *  not one — it is mapped back to null on the way out. Same convention as TerminalFontSettings. */
 const SYSTEM_LANG = ''
+/** Where main is told a plugin's sidebar view is drawn (core/plugins/panelTabs.ts). */
+const IN_SIDEBAR = { view: 'sidebar' } as const
 
 /** What the palette box opens with: `>` on actions, nothing on files, `%` on text in files (lib/quickOpen.ts paletteMode). */
 type PaletteStart = '>' | '' | '%'
+/** What a remote session's printed paths and sent files open by (remote render and outputs design §7.8). */
+interface RemoteSessionLinks {
+  resolvePath(target: string): Promise<string | null>
+  onOpenFile(rel: string, at: { line?: number; col?: number }): void
+  onOpenSentFile(file: string): void
+}
 
 export default function App(): React.JSX.Element {
   const { t, tm, lang, storedLang, systemLang, setLang } = useI18n()
@@ -712,6 +804,10 @@ export default function App(): React.JSX.Element {
   // `sessions`: nothing local runs, reads or restarts for them (D1.6), and the explorer never takes their folder
   // (activeTabRoot finds no local session for the key).
   const [remoteSessions, setRemoteSessions] = useState<RemoteSessionRef[]>([])
+  /** The open remote tabs, for the Jobs poll: a worker with an open tab is notified by that tab's own watch (R3 final
+   *  review I4). */
+  const remoteSessionsRef = useRef(remoteSessions)
+  remoteSessionsRef.current = remoteSessions
   /** The Runtime the remote sessions dialog is on, or null while it is closed. */
   const [remoteDialog, setRemoteDialog] = useState<string | null>(null)
   const [remoteStatus, setRemoteStatus] = useState<Record<string, RemoteFacts['status']>>({})
@@ -830,7 +926,7 @@ export default function App(): React.JSX.Element {
   // The entry gate's other half (agents screen design 4.4): whether New Session has an agent to pick, read at once and
   // again after the startup search (lib/appEntry.ts says what each part means). With Claude or Codex present it decides
   // nothing, so nothing waits on it.
-  const [agentEntry, setAgentEntry] = useState<Omit<EntryFacts, 'cliInstalled'>>({ pickableNow: null, searchDone: false, pickableAfter: false })
+  const [agentEntry, setAgentEntry] = useState<Omit<EntryFacts, 'cliInstalled'>>({ pickableNow: null, searchDone: false, pickableAfter: false, paired: null, toRemote: false })
   const [appVersion, setAppVersion] = useState('')
   const [hostStatus, setHostStatus] = useState<HostStatus | null>(null)
   /** What the Host says it is holding, or null while it has not said — which is the state this
@@ -1010,7 +1106,7 @@ export default function App(): React.JSX.Element {
   const sidebarOpenRef = useRef(sidebarOpen)
   sidebarOpenRef.current = sidebarOpen
   const [showSettings, setShowSettings] = useState(false)
-  const agentAccounts = useAgentAccounts(showSettings)
+  const agentAccounts = useAgentAccounts(showSettings, agentTabs)
   // Whose colours the agents' tabs, History rows and status bar draw
   const agentRegs = agentAccounts.settings?.reviewers ?? []
   // The CLI tab's install status, as CliSettings last read it, for McpSettings beside it.
@@ -1055,8 +1151,13 @@ export default function App(): React.JSX.Element {
   /** The paired Runtime a finding's button opened Settings › Remote Runtimes for (remote governance design §6.3), whose
    *  detail opens there, until the tab changes or Settings closes. */
   const [runtimeFocus, setRuntimeFocus] = useState<string | null>(null)
+  /** The install screen's [연결] opened Settings › Remote Runtimes, to connect one (remote verification design F5). */
+  const [toConnect, setToConnect] = useState(false)
   useEffect(() => {
-    if (!showSettings || settingsTab !== 'remote') setRuntimeFocus(null)
+    if (!showSettings || settingsTab !== 'remote') {
+      setRuntimeFocus(null)
+      setToConnect(false)
+    }
   }, [showSettings, settingsTab])
   /** Settings › Plugins opened at the left rail section, from the rail's More plugins menu, until the tab changes or it
    *  closes. */
@@ -1243,6 +1344,9 @@ export default function App(): React.JSX.Element {
   /** Plugin tab id → retry nonce (openPluginPanel bumps it: a tab not showing its page asks main again) */
   const [pluginNonces, setPluginNonces] = useState<Record<string, number>>({})
   const browserTabsRef = useRef(browserTabs)
+  /** Which tab each preview guest belongs to, as its pane said when the guest came to be: main names a guest when its
+   *  page asks for a new window or is refused a move (remote preview design §7.5). */
+  const browserGuests = useRef(new Map<number, string>())
   browserTabsRef.current = browserTabs
   /** Browser tab id → loading. Chip state, not tab identity */
   const [browserLoading, setBrowserLoading] = useState<Record<string, boolean>>({})
@@ -1276,6 +1380,50 @@ export default function App(): React.JSX.Element {
     conflict: boolean
   }
   const [fileBuffers, setFileBuffers] = useState<Record<string, FileBuffer>>({}) // file buffers — editing, saving, external changes
+  /** A server project's file tabs (remote workspace screens design §2.5) and their buffers by tab id: the server file
+   *  flow keeps them (polish design M15), each change read fresh in the same turn; App wires it to the screen. */
+  const serverFlowTRef = useRef(t)
+  serverFlowTRef.current = t
+  /** Lets go of one server project's pictures (server markdown preview): kept ones are dropped and shown ones asked again. */
+  const dropServerImages = (root: Pick<RemoteRoot, 'runtimeId' | 'projectId'>): void => {
+    invalidateImagesWhere((k) => k.startsWith(serverImageKeyPrefix(root)))
+  }
+  const serverFlow = useMemo(
+    () =>
+      createServerFileFlow({
+        source: (root) => serverSource(root),
+        permissionOf: (id) => pairedRuntimesRef.current.find((r) => r.runtimeId === id)?.permission,
+        platformOf: (id) => pairedRuntimesRef.current.find((r) => r.runtimeId === id)?.platform,
+        linkOf: serverLinkOf,
+        askConflict: (name) => new Promise((resolve) => setServerConflict({ name, resolve })),
+        confirmClose: (title) =>
+          confirmModal({
+            title: serverFlowTRef.current('files.unsaved.title'),
+            body: title ? serverFlowTRef.current('files.unsaved.bodyWithTitle', { title }) : serverFlowTRef.current('files.unsaved.body'),
+            confirmLabel: serverFlowTRef.current('common.close')
+          }),
+        toastError: (message) => void toast.error(message),
+        toastLost: (message) => {
+          const id = toast.error(message)
+          return () => dismiss(id)
+        },
+        flush: flushPendingEdits,
+        describe: (f) => describeServerFailure(f, serverFlowTRef.current),
+        t: (key, p) => serverFlowTRef.current(key, p),
+        onSaved: () => setServerRefreshKey((n) => n + 1),
+        // A file that took the server's text may name pictures that changed with it
+        onReloaded: (tab) => {
+          if (isMarkdownPath(tab.rel)) dropServerImages(rootOfServerTab(tab))
+        }
+      }),
+    []
+  )
+  const { tabs: serverFileTabs, buffers: serverBuffers } = useServerFileFlow(serverFlow)
+  /** A server change's diff tabs (remote workspace screens design §2.7): the project and the file each shows. */
+  const [serverDiffTabs, setServerDiffTabs] = useState<Array<{ id: string; root: RemoteRoot; path: string; title: string }>>([])
+  /** The diff tabs as they are now, for a step that runs after an await (closeServerExplorer's unsaved-changes question) */
+  const serverDiffTabsRef = useRef(serverDiffTabs)
+  serverDiffTabsRef.current = serverDiffTabs
   /** Per file tab, the line a console link asked to see (Task: run console). Consumed once by
    *  FileEditor; dropped when the user clicks or edits in that tab first, or when the tab closes. */
   const [pendingReveal, setPendingReveal] = useState<Record<string, { line: number; col?: number; nonce: number }>>({})
@@ -1304,6 +1452,9 @@ export default function App(): React.JSX.Element {
    *  기다리므로). 뷰가 생기는 시점은 FileEditor 의 마운트라 ref 로는 렌더가 다시 돌지 않는다 —
    *  그래서 상태다. */
   const [mdViews, setMdViews] = useState<Record<string, EditorView | null>>({})
+  /** The same for a pane's server file editor. Kept apart from mdViews: a pane's local editor stays mounted (hidden) while
+   *  a server tab shows and tells its view only when it mounts, so a server editor leaving would take the local one's. */
+  const [serverMdViews, setServerMdViews] = useState<Record<string, EditorView | null>>({})
   // 죽은 페인의 항목을 지운다 — PaneGrid 의 lastFileOfPane 이 자기 것을 정리하는 것과 같은 이유
   // (그 파일의 주석 참고)다. FileEditor 의 언마운트가 이미 onViewChange(null) 을 부르므로 이 정리가
   // 없어도 죽은 참조가 남지는 않지만(destroy() 된 EditorView 를 계속 붙잡지는 않는다), 다시 쓰이지
@@ -1360,7 +1511,7 @@ export default function App(): React.JSX.Element {
   // 탭 트리에서 파생시킨다 — activeFileId 와 같은 이유다: 따로 상태를 두면 다른 페인의 탭을
   // 누르는 순간 트리와 갈라진다
   closableTabIdRef.current =
-    activeTab?.kind === 'file' || activeTab?.kind === 'record' || activeTab?.kind === 'browser' || activeTab?.kind === 'app' || activeTab?.kind === 'media' || activeTab?.kind === 'kube' || activeTab?.kind === 'plugin' || activeTab?.kind === 'git'
+    activeTab?.kind === 'file' || activeTab?.kind === 'rfile' || activeTab?.kind === 'rdiff' || activeTab?.kind === 'record' || activeTab?.kind === 'browser' || activeTab?.kind === 'app' || activeTab?.kind === 'media' || activeTab?.kind === 'rmedia' || activeTab?.kind === 'kube' || activeTab?.kind === 'plugin' || activeTab?.kind === 'git'
       ? activeTabId
       : null
   /** The close function itself. `closeWorkbenchTab` is recreated every render and its body reads
@@ -1481,7 +1632,7 @@ export default function App(): React.JSX.Element {
       outcome = { mode: 'failed', message: (e as Error)?.message ?? String(e) }
     }
     const notice = installOutcomeNotice(outcome)
-    if (!notice) return // the automatic path — the app is already on its way out
+    if (!notice) return // the automatic path (the app is already on its way out), or the person kept their unsaved files
 
     if (outcome.mode === 'failed') {
       await confirmModal({
@@ -1590,16 +1741,18 @@ export default function App(): React.JSX.Element {
       .then(async (features) => {
         if (!features.layoutMemory) clearLayout()
         const saved = features.layoutMemory ? savedAtStart : null
-        return { saved, checked: await checkSavedTabs(saved) }
+        // The paired list is asked here too: a remote media tab comes back by it (remote render and outputs design
+        // §7.2), and the read at start may not have answered yet. A local file read, nothing remote
+        return { saved, checked: await checkSavedTabs(saved), paired: await window.api.remote.list().catch(() => null) }
       })
-      .then(({ saved, checked }) =>
+      .then(({ saved, checked, paired }) =>
         window.api.sessions
           .list()
           // No list: the rest of the layout still comes back, and the sessions arrive as session:created
           .catch((): SessionInfo[] => [])
-          .then((all) => ({ saved, checked, all }))
+          .then((all) => ({ saved, checked, paired, all }))
       )
-      .then(({ saved: savedThen, checked, all }) => {
+      .then(({ saved: savedThen, checked, paired, all }) => {
         if (!restoreLive) return
         layoutRestoredRef.current = true
         const saved = workspaceFeaturesRef.current?.layoutMemory === false ? null : savedThen
@@ -1609,6 +1762,9 @@ export default function App(): React.JSX.Element {
           applyPanels(presetPanels('default'))
           setKubeHeld(false)
         }
+        // The link store hears the list before any restored tab of a Runtime is drawn: one this computer disconnected from
+        // (remote status design §7.8) is asked nothing
+        if (paired) noteServerList(paired)
         // An agent's session that ended closed its tab (core/sessions/agentTab.ts): a reload does not bring it back. One the
         // app lost sight of is left out too: if the Host still runs it, its hand-back places a tab again (session:created)
         const list = all.filter((s) => !closesWhenEnded(s, { afterLostSight: true }))
@@ -1617,7 +1773,7 @@ export default function App(): React.JSX.Element {
         const arrived = sessionsRef.current.filter((s) => !listed.has(s.id))
         setSessions([...list, ...arrived])
         for (const s of list) if (s.status === 'running') { seedSchedState(s.id); seedRollState(s.id) }
-        const keep = keepSavedTab(saved, checked, new Set([...listed, ...arrived.map((s) => s.id)]))
+        const keep = keepSavedTab(saved, checked, new Set([...listed, ...arrived.map((s) => s.id)]), new Set((paired ?? pairedRuntimesRef.current).map((r) => r.runtimeId)))
         const restored = restoreTree(saved?.tree ?? null, saved?.active ?? -1, keep)
         let root: PaneNode | null = restored?.root ?? null
         let paneId: string | null = restored?.activePaneId ?? null
@@ -1626,14 +1782,20 @@ export default function App(): React.JSX.Element {
           // opened while the restore waited) is not added twice
           const kept = leaves(root).flatMap((l) => l.tabIds)
           const held: string[] = []
+          const restoredServer: ServerFileTab[] = []
           for (const id of kept) {
             const kind = parseTab(id)?.kind
             const file = kind === 'file' ? saved.tabs.files[id] : undefined
             if (file && !fileTabsRef.current.some((t) => t.id === id)) loadFileTab(id, file.path, file.projectRoot)
+            // A server file comes back waiting for its Runtime (remote workspace screens design §2.5)
+            const server = kind === 'rfile' ? saved.tabs.remoteFiles?.[id] : undefined
+            const serverTab = server ? restoredServerTab(id, server) : null
+            if (serverTab) restoredServer.push(serverTab)
             if (kind === 'browser' || kind === 'kube' || kind === 'plugin') held.push(id)
           }
           const records = kept.flatMap((id) => (saved.tabs.records[id] ? [{ id, ...saved.tabs.records[id] }] : []))
-          const browsers = kept.flatMap((id) => (saved.tabs.browsers[id] ? [{ id, ...saved.tabs.browsers[id] }] : []))
+          // A remote preview tab comes back held, with no forward (remote preview design §7.8)
+          const browsers = kept.flatMap((id) => (saved.tabs.browsers[id] ? [restoredBrowserTab(id, saved.tabs.browsers[id])] : []))
           if (records.length > 0) setRecordTabs((prev) => [...prev, ...records.filter((r) => !prev.some((x) => x.id === r.id))])
           if (browsers.length > 0) setBrowserTabs((prev) => [...prev, ...browsers.filter((b) => !prev.some((x) => x.id === b.id))])
           const plugins = kept.flatMap((id) => {
@@ -1658,6 +1820,8 @@ export default function App(): React.JSX.Element {
             seedRollState(a.sessionId)
           }
           if (held.length > 0) setHeldTabs(new Set(held))
+          // Each waits for its Runtime and is read once; an offline answer keeps it waiting (serverFlow.restore)
+          if (restoredServer.length > 0) serverFlow.restore(restoredServer)
         }
         const named = new Set(root ? leaves(root).flatMap((l) => l.tabIds) : [])
         const unnamed = list.filter((s) => !named.has(sessionTab(s.id)))
@@ -1713,6 +1877,10 @@ export default function App(): React.JSX.Element {
       if (acp) return openAcpSessionRef.current(acp)
       // An agent terminal session with no tab (S5b Task 9): main holds it, so it gets one, in front
       if (isAgentTerminalId(sessionId) && !agentTabsRef.current.some((a) => a.sessionId === sessionId)) return void openHeldAgentTerminalRef.current(sessionId, false)
+      // A remote Job worker with no tab (R3 gap 1: the Jobs poll said it waits): opened from its Runtime's list
+      const remote = parseRemoteSessionKey(sessionId)
+      if (remote && pairedRuntimesRef.current.some((r) => r.runtimeId === remote.runtimeId) && !(layoutRef.current && groupOfTab(layoutRef.current, sessionTab(sessionId))))
+        return void openRemoteWorkerRef.current(remote.runtimeId, remote.sessionId)
       selectWorkbenchTabRef.current?.(sessionTab(sessionId))
     })
     // The looks the exit handler below has pending, cleared with the listeners
@@ -2038,7 +2206,8 @@ export default function App(): React.JSX.Element {
     const panels = (pluginRowsRef.current ?? []).find((p) => p.id === m.plugin)?.contributes?.panels ?? []
     const panel = panels.find((x) => x.id === m.panel) ?? panels[0]
     if (panel === undefined) return
-    // A new tab opens in the call's project, whose connections and requests the panel shows; an open one keeps its own
+    // A new tab opens in the call's project, whose connections and requests the panel shows; an open one keeps its own,
+    // and takes the call's when it had none (one opened while a remote project was in view)
     openPluginPanelRef.current({ key: contributionKey(m.plugin, panel.id), pluginId: m.plugin, panelId: panel.id, title: panel.title, panelTitle: panel.title, pluginName: m.displayName, projectRoot: m.project ?? undefined })
   }
   useEffect(() => {
@@ -2547,10 +2716,13 @@ export default function App(): React.JSX.Element {
   const openPluginPanel = (c: { pluginId: string; panelId: string; panelTitle: string; pluginName: string; projectRoot?: string }): void => {
     const id = pluginTab(c.pluginId, c.panelId)
     releaseTab(id)
+    // The project in view, none while that is a remote one; whoever opens the tab for something of a project (a waiting
+    // agent call, a file) names that project instead, and a tab that has one keeps it (lib/pluginRemote.ts tabProject)
+    const inView = panelProject(currentProject, pluginRemoteView)
     setPluginTabs((prev) =>
       prev.some((x) => x.id === id)
-        ? prev.map((x) => (x.id === id ? { ...x, title: c.panelTitle, pluginName: c.pluginName, projectRoot: x.projectRoot || (currentProject ?? '') } : x))
-        : [...prev, { id, pluginId: c.pluginId, panelId: c.panelId, title: c.panelTitle, pluginName: c.pluginName, projectRoot: c.projectRoot ?? currentProject ?? '' }]
+        ? prev.map((x) => (x.id === id ? { ...x, title: c.panelTitle, pluginName: c.pluginName, projectRoot: tabProject(x.projectRoot, c.projectRoot, inView) } : x))
+        : [...prev, { id, pluginId: c.pluginId, panelId: c.panelId, title: c.panelTitle, pluginName: c.pluginName, projectRoot: tabProject(undefined, c.projectRoot, inView) }]
     )
     setPluginNonces((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 }))
     const placed = placePluginTab(layoutRef.current, c.pluginId, c.panelId, { activePaneId: activePaneIdRef.current })
@@ -2559,20 +2731,47 @@ export default function App(): React.JSX.Element {
   }
   openPluginPanelRef.current = openPluginPanel
 
-  /** "Open in <panel>" for a file (PE-B part 1): main holds the file until a guest of that panel listens, and the panel's
-   *  tab opens or comes forward as its command would bring it. */
-  const openFileInPanel = (p: { pluginId: string; panelId: string; panelTitle: string; pluginName: string }, path: string): void => {
+  /** A tab a plugin's panel asked for (`panels.open`, plugin results in tabs): opened for what the person picked in it, or
+   *  brought forward. One whose page is loaded was told by main what it is for now, so it keeps the focus where the person
+   *  is, in the sidebar say; any other asks main again, as for the plugin's command. */
+  const openPanelTab = (m: PanelOpenMessage): void => {
+    const id = pluginTab(m.pluginId, m.panelId, m.key)
+    releaseTab(id)
+    setPluginTabs((prev) => openedPanelTab(prev, m))
+    if (!m.live) setPluginNonces((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 }))
+    const placed = placePluginTab(layoutRef.current, m.pluginId, m.panelId, { activePaneId: activePaneIdRef.current }, m.key)
+    setLayout(placed.root)
+    if (placed.paneId) setActivePaneId(placed.paneId)
+  }
+  const openPanelTabRef = useRef(openPanelTab)
+  openPanelTabRef.current = openPanelTab
+  useEffect(() => {
+    const offs = [
+      window.api.on('plugins:panel-open', (m) => openPanelTabRef.current(m)),
+      window.api.on('plugins:panel-update', (m) => setPluginTabs((prev) => changedPanelTab(prev, m))),
+      // "Open in <panel>" for a file the panel's tab, in another project, could not take: said, where the tab used to come
+      // forward with nothing in it
+      window.api.on('plugins:open-refused', (m) => toast.error(tRef.current('plugins.openIn.outside', { name: m.file.split(/[\\/]/).pop() || m.file })))
+    ]
+    return () => offs.forEach((off) => off())
+  }, [])
+
+  /** "Open in <panel>" for a file (PE-B part 1): main holds the file until a guest of that panel whose project holds it
+   *  listens, and the panel's tab opens or comes forward as its command would bring it, in the file's own project
+   *  (`projectRoot`): the view's may be none (a remote project in view) or another, and a panel is offered a file only
+   *  inside its project (final review I2). */
+  const openFileInPanel = (p: { pluginId: string; panelId: string; panelTitle: string; pluginName: string }, path: string, projectRoot: string | null | undefined): void => {
     void window.api.plugins.openFileIn(p.pluginId, p.panelId, path).then(
       (r) => {
         if (!r.ok) toast.error(t('plugins.openIn.failed', { reason: r.reason }))
       },
       (e: unknown) => toast.error(t('plugins.openIn.failed', { reason: e instanceof Error ? e.message : String(e) }))
     )
-    openPluginPanel(p)
+    openPluginPanel(projectRoot ? { ...p, projectRoot } : p)
   }
-  /** The "Open in <panel>" items for a file, from the plugins that can show a panel now. */
-  const openWithItems = (path: string): MenuItem[] =>
-    panelsForFile(pluginRows ?? [], path).map((p) => ({ label: t('plugins.openIn', { panel: p.panelTitle, plugin: p.pluginName }), onSelect: () => openFileInPanel(p, path) }))
+  /** The "Open in <panel>" items for a file of `projectRoot`, from the plugins that can show a panel now. */
+  const openWithItems = (path: string, projectRoot: string | null | undefined): MenuItem[] =>
+    panelsForFile(pluginRows ?? [], path).map((p) => ({ label: t('plugins.openIn', { panel: p.panelTitle, plugin: p.pluginName }), onSelect: () => openFileInPanel(p, path, projectRoot) }))
 
   /** A plugin panel's save into a file open in the editor (PE-B part 1, main/plugins/panelFiles.ts): a tab with unsaved
    *  changes refuses; a clean one takes the text as one edit, so undo reverts it, and saves it as Ctrl+S would. A file in
@@ -2733,6 +2932,190 @@ export default function App(): React.JSX.Element {
     dropTabFromTree(id)
   }
 
+  /** Opens a remote project's video or image in the media viewer, or focuses the tab already showing it
+   *  (placeRemoteMediaTab; remote render and outputs design §7.2). The tab id is the whole record. A second open is how
+   *  the person asks for the new version, as openMedia's is: the viewer looks at the file again on the bump. */
+  const openServerMedia = (root: RemoteRoot, rel: string): void => {
+    const target = { runtimeId: root.runtimeId, projectId: root.projectId, path: rel }
+    const placed = placeRemoteMediaTab(layoutRef.current, target, { activePaneId: activePaneIdRef.current })
+    setLayout(placed.root)
+    if (placed.paneId) setActivePaneId(placed.paneId)
+    const reopened = placed.reopened
+    if (reopened) setMediaNonces((prev) => ({ ...prev, [reopened]: (prev[reopened] ?? 0) + 1 }))
+  }
+  /** Opens a server project's file in a tab, or brings its open tab forward (remote workspace screens design §2.5). */
+  const openServerFile = (root: RemoteRoot, rel: string, at?: { line: number; col?: number }, o: { outside?: boolean } = {}): void => {
+    // A link out of the project opens nothing (review M9): the server refuses to read through it anyway
+    if (o.outside) {
+      toast.info(t('workspace.server.outsideLink'))
+      return
+    }
+    // A video or an image plays in the media viewer, from every place a remote file opens (remote render and outputs
+    // design §7.2): the editor would only say it cannot show it
+    if (mediaKindOf(rel) !== null) {
+      openServerMedia(root, rel)
+      return
+    }
+    const { tab, existed } = serverFlow.open(root, rel, o)
+    // A line is a source line: a markdown tab showing only its preview turns to the editor (openFile's rule)
+    if (at && isMarkdownPath(rel) && (mdModesRef.current[tab.id] ?? defaultMdMode()) === 'preview')
+      setMdModes((prev) => ({ ...prev, [tab.id]: 'editor' }))
+    if (existed) {
+      selectWorkbenchTabRef.current(tab.id)
+      if (at) requestReveal(tab.id, at)
+      return
+    }
+    if (at) requestReveal(tab.id, at)
+    const placed = placeTab(layoutRef.current, tab.id, { activePaneId: activePaneIdRef.current })
+    setLayout(placed.root)
+    if (placed.paneId) setActivePaneId(placed.paneId)
+  }
+  /** The latest openServerFile, for an opener that is kept across draws (remoteSessionLinks). */
+  const openServerFileRef = useRef(openServerFile)
+  openServerFileRef.current = openServerFile
+  /** A server file editor's state into the cache while its tab is open, keyed by the tab id (retireEditorState's rule). */
+  const retireServerEditorState = (id: string, state: EditorState, scroll: StateEffect<unknown> | null): void => {
+    if (!serverFlow.getState().tabs.some((t) => t.id === id)) return
+    editorCacheRef.current.save(id, state, scroll)
+  }
+  /** Closes a server file tab: the flow asks first when its text was not saved (closeFileTab's rule). */
+  const closeServerFileTab = async (id: string): Promise<void> => {
+    const tab = serverFlow.getState().tabs.find((x) => x.id === id)
+    if (!(await serverFlow.close(id))) return
+    editorCacheRef.current.drop(id)
+    dropReveal(id)
+    dropTabFromTree(id)
+    setMdModes((prev) => {
+      const { [id]: _drop, ...rest } = prev
+      return rest
+    })
+    // Its project's pictures go once no tab of that project is left to show them
+    if (tab && !serverFlow.getState().tabs.some((x) => x.runtimeId === tab.runtimeId && x.projectId === tab.projectId))
+      dropServerImages(rootOfServerTab(tab))
+  }
+  /** A rename in the server explorer, by the person or an undo (server file operations design): the project's tabs at
+   *  and under it take their new ids in place, their text, unsaved or not, and their markdown mode kept. */
+  const handleServerRenamed = (root: RemoteRoot, from: string, to: string): void => {
+    // A media tab at or under the path follows too, keeping its place and its reload nonce (handlePathRenamed's rule)
+    const media = new Map<string, string>()
+    // A name that is no longer a video's or an image's leaves the viewer nothing to show: that tab closes
+    const unshown: string[] = []
+    for (const oldId of remoteMediaTabsUnder(layoutRef.current, { runtimeId: root.runtimeId, projectId: root.projectId, rel: from })) {
+      const target = parseRemoteMediaTab(oldId.slice('rmedia:'.length))
+      const rel = target ? rebaseRel(target.path, from, to) : null
+      if (!target || rel === null) continue
+      if (mediaKindOf(rel) === null) unshown.push(oldId)
+      else media.set(oldId, remoteMediaTab({ ...target, path: rel }))
+    }
+    for (const id of unshown) {
+      dropTabFromTree(id)
+      setMediaNonces(({ [id]: _n, ...rest }) => rest)
+    }
+    if (media.size > 0) {
+      setLayout((cur) => {
+        if (!cur) return cur
+        let next = cur
+        for (const [oldId, newId] of media) if (groupOfTab(next, oldId)) next = replaceTabId(next, oldId, newId)
+        return next
+      })
+      setMediaNonces((prev) => {
+        const next: typeof prev = {}
+        for (const [k, v] of Object.entries(prev)) next[media.get(k) ?? k] = v
+        return next
+      })
+    }
+    const moved = serverFlow.retarget(root, from, to)
+    if (moved.size === 0) return
+    // The editor is drawn again from the buffer under its new id: what was kept for the old one goes
+    for (const oldId of moved.keys()) {
+      editorCacheRef.current.drop(oldId)
+      dropReveal(oldId)
+    }
+    setMdModes((prev) => {
+      const next: typeof prev = {}
+      for (const [k, v] of Object.entries(prev)) next[moved.get(k) ?? k] = v
+      return next
+    })
+    setLayout((cur) => {
+      if (!cur) return cur
+      let next = cur
+      for (const [oldId, newId] of moved) if (groupOfTab(next, oldId)) next = replaceTabId(next, oldId, newId)
+      return next
+    })
+  }
+  /** A delete in the server explorer: each tab at or under it closes in turn, asking first for unsaved text (a tab kept
+   *  shows the file gone at its next read). */
+  const handleServerDeleted = async (root: RemoteRoot, rel: string): Promise<void> => {
+    // A media tab of a deleted file goes at once: it has nothing unsaved to ask about (handlePathDeleted's rule)
+    for (const id of remoteMediaTabsUnder(layoutRef.current, { runtimeId: root.runtimeId, projectId: root.projectId, rel })) {
+      dropTabFromTree(id)
+      setMediaNonces(({ [id]: _n, ...rest }) => rest)
+    }
+    for (const id of serverFlow.tabsUnder(root, rel)) await closeServerFileTab(id)
+  }
+  /** The Runtime's platform, from the paired list: how its paths are compared. */
+  const runtimePlatformOf = (runtimeId: string): string | undefined => pairedRuntimesRef.current.find((r) => r.runtimeId === runtimeId)?.platform
+  /** A server markdown tab's pictures, read from its Runtime. */
+  const serverImagesOf = (f: ServerFileTab): PreviewImages =>
+    serverImages(serverSource(rootOfServerTab(f)), rootOfServerTab(f), runtimePlatformOf(f.runtimeId))
+  /** A link in a server markdown tab's preview: a file of the same project opens in its own server tab; anything outside
+   *  the project opens nothing and says why (review M9's rule). */
+  const openServerLink = (f: ServerFileTab, abs: string): void => {
+    const rel = relOfServerPath(rootOfServerTab(f), abs, runtimePlatformOf(f.runtimeId))
+    if (rel === null) {
+      toast.info(t('workspace.server.outsideLink'))
+      return
+    }
+    openServerFile(rootOfServerTab(f), rel)
+  }
+  /** Opens a server change's diff in a tab, or brings its open tab forward (remote workspace screens design §2.7). */
+  /** A server diff tab, opened or focused: a change against the last commit (`files-changes`' id) or, from the Git view,
+   *  one side of it (server Git writes). */
+  const openServerDiffTab = (root: RemoteRoot, fileId: string, path: string): void => {
+    const target = { runtimeId: root.runtimeId, projectId: root.projectId, fileId }
+    const id = remoteDiffTab(target)
+    const title = path.slice(path.lastIndexOf('/') + 1)
+    setServerDiffTabs((prev) => (prev.some((x) => x.id === id) ? prev : [...prev, { id, root, path, title }]))
+    const placed = placeRemoteDiffTab(layoutRef.current, target, { activePaneId: activePaneIdRef.current })
+    setLayout(placed.root)
+    if (placed.paneId) setActivePaneId(placed.paneId)
+  }
+  const openServerDiff = (root: RemoteRoot, file: ChangedFile): void => openServerDiffTab(root, file.id, file.path)
+  const openServerGitDiff = (root: RemoteRoot, path: string, side: 'staged' | 'working'): void => openServerDiffTab(root, remoteGitDiffKey(side, path), path)
+  /** The save conflict on screen, one at a time: the tab's name and how the person's choice gets back to the save. */
+  const [serverConflict, setServerConflict] = useState<{ name: string; resolve: (c: ConflictChoice) => void } | null>(null)
+  // The open server tab is read again on window focus and every 10 s while the window has focus and its link is up: a
+  // server pushes nothing (serverFlow.checkActive)
+  const activeServerTabId = activeTab?.kind === 'rfile' ? activeTabId : null
+  useEffect(() => {
+    if (activeServerTabId === null) return
+    const id = activeServerTabId
+    const onFocus = (): void => void serverFlow.checkActive(id)
+    window.addEventListener('focus', onFocus)
+    // While its project's waiting watch runs, the watch reads the tab when its file changes (server file operations)
+    const watchOf = (tabId: string): boolean => {
+      const tab = serverFlow.getState().tabs.find((x) => x.id === tabId)
+      return tab !== undefined && watchActive(watchKeyOf(tab)) && watchesTab(serverFlow.getState().buffers[tabId])
+    }
+    const stop = pollWhileVisible(() => {
+      if (document.hasFocus() && !watchOf(id)) void serverFlow.checkActive(id)
+    }, 10_000)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      stop()
+    }
+  }, [activeServerTabId])
+  // A link that moved locks or unlocks its Runtime's tabs and reads the waiting ones; a tab still waiting is read again
+  // every 10 s: a link that went down comes back only by an answer
+  useEffect(() => {
+    const stopLinks = subscribeServerLinks(() => serverFlow.onLinks())
+    const stopPoll = pollWhileVisible(() => serverFlow.readWaiting(), 10_000)
+    return () => {
+      stopLinks()
+      stopPoll()
+    }
+  }, [])
+
   /** 탭 줄에서 탭을 골랐다. 종류에 상관없이 트리에서 그 탭을 활성으로 만들고 그 페인에 포커스를 준다 —
    *  다른 페인의 탭을 눌렀을 때 그 페인으로 옮겨 가는 것도 이 한 줄이 한다 */
   /** Opens a session on a paired Runtime in a tab, or brings its open tab forward. */
@@ -2740,6 +3123,23 @@ export default function App(): React.JSX.Element {
     setRemoteSessions((prev) => (prev.some((r) => r.key === ref.key) ? prev.map((r) => (r.key === ref.key ? ref : r)) : [...prev, ref]))
     place(layoutRef.current, ref.key)
   }
+  /** Opens a remote Job worker's session in a tab, or brings its open tab forward (R3 gap 1): found in the Runtime's
+   *  session list, since a Task carries only its id. One the list no longer has has ended, and is said so. */
+  const openRemoteWorker = async (runtimeId: string, sessionId: string): Promise<void> => {
+    let found: ReturnType<typeof workerRowOf>
+    try {
+      found = workerRowOf(await remoteCall(runtimeId, 'sessions-list', {}), sessionId)
+    } catch (err) {
+      toast.error(callErrorText(err))
+      return
+    }
+    if (found === 'ended') toast.info(t('jobs.remoteWorker.ended'))
+    // The Runtime did not answer with its list: said as that, never as a session that ended (final review I3)
+    else if ('failed' in found) toast.error(t('remote.session.failed', { message: found.failed }))
+    else openRemoteSession(refOf(runtimeId, found))
+  }
+  const openRemoteWorkerRef = useRef(openRemoteWorker)
+  openRemoteWorkerRef.current = openRemoteWorker
   /** Opens one of this computer's Host's ACP agent sessions in a tab, or brings its open tab forward (S5 Task 11). An
    *  open tab keeps the folder its calls go through. */
   /** `background`: one nobody asked for just now (G2: started from a shell or by an agent), placed as session:created places
@@ -2956,6 +3356,15 @@ export default function App(): React.JSX.Element {
       void closeFileTab(tabId)
       return
     }
+    if (ref.kind === 'rfile') {
+      void closeServerFileTab(tabId)
+      return
+    }
+    if (ref.kind === 'rdiff') {
+      setServerDiffTabs((prev) => prev.filter((x) => x.id !== tabId))
+      dropTabFromTree(tabId)
+      return
+    }
     if (ref.kind === 'record') {
       // Drops the remembered scope along with it — same place as clearing a file tab's buffer when
       // it closes. Left alone it would grow for the life of the session, and reopening a closed tab
@@ -2972,15 +3381,24 @@ export default function App(): React.JSX.Element {
     }
     if (ref.kind === 'browser') {
       // A page, not a process: dropping the tab is the whole close. The webview unmounts with its slot.
+      // A remote tab gives its forwards back, the one its page is on and the ones it came from: a forward ends with its
+      // last tab (remote preview design §7.4). Main gives back every use it has under the tab's id, in one call: the
+      // window may not have heard of each of them yet
+      if (browserTabsRef.current.find((x) => x.id === tabId)?.remote) void window.api.remote.preview.release({ tabId })
+      setRemoteRefusals(({ [tabId]: _r, ...rest }) => rest)
+      const offer = portOffers.current.get(tabId)
+      if (offer !== undefined) dismiss(offer)
+      portOffers.current.delete(tabId)
+      for (const [guest, tab] of browserGuests.current) if (tab === tabId) browserGuests.current.delete(guest)
       setBrowserTabs((prev) => prev.filter((x) => x.id !== tabId))
       setBrowserLoading(({ [tabId]: _l, ...rest }) => rest)
       setBrowserNonce(({ [tabId]: _n, ...rest }) => rest)
       dropTabFromTree(tabId)
       return
     }
-    if (ref.kind === 'media') {
-      // The tab id is the whole record (tabId's mediaTab): dropping it, and its reload nonce, is the
-      // whole close; the viewer's slot unmounts with it
+    if (ref.kind === 'media' || ref.kind === 'rmedia') {
+      // The tab id is the whole record (tabId's mediaTab, and remoteMediaTab for a remote file): dropping it, and its
+      // reload nonce, is the whole close; the viewer's slot unmounts with it
       setMediaNonces(({ [tabId]: _n, ...rest }) => rest)
       dropTabFromTree(tabId)
       return
@@ -3068,6 +3486,12 @@ export default function App(): React.JSX.Element {
     // new path is admitted first, or the viewer could not load it; the tab keeps its place and its reload nonce.
     for (const old of mediaTabsUnder(layoutRef.current, from)) {
       const moved = rebasePath(old, from, to)
+      // A name that is no longer a video's or an image's leaves the viewer nothing to show: that tab closes
+      if (mediaKindOf(moved) === null) {
+        dropTabFromTree(mediaTab(old))
+        setMediaNonces(({ [mediaTab(old)]: _n, ...rest }) => rest)
+        continue
+      }
       void window.api.files.admitMedia(moved).then((r) => {
         const next = r?.path ?? moved
         setLayout((cur) => (cur && groupOfTab(cur, mediaTab(old)) ? replaceTabId(cur, mediaTab(old), mediaTab(next)) : cur))
@@ -3402,6 +3826,22 @@ export default function App(): React.JSX.Element {
       alive = false
     }
   }, [])
+  // Whether a remote is paired: its agents are the ones a person with none here works with (remote verification design F5).
+  // Read once, from this computer's own list; nothing is asked of a remote
+  useEffect(() => {
+    let alive = true
+    void window.api.remote.list().then(
+      (list) => {
+        if (alive) setAgentEntry((e) => ({ ...e, paired: list.length > 0 }))
+      },
+      () => {
+        if (alive) setAgentEntry((e) => ({ ...e, paired: false }))
+      }
+    )
+    return () => {
+      alive = false
+    }
+  }, [])
   // Claude and Codex both missing and nothing to pick at once: wait for the startup search, which finds Antigravity and
   // registers OpenCode when it finds it, and read again. loadAgentPickData awaits agentAccounts.state(), which awaits that
   // search, before it reads the registrations. Meanwhile the gate draws one line, not a screen the answer could take away.
@@ -3582,6 +4022,17 @@ export default function App(): React.JSX.Element {
   const dirtyIds = new Set(
     fileTabs.filter((t) => { const b = fileBuffers[t.id]; return b && !b.readOnly && b.content !== b.savedContent }).map((t) => t.id)
   )
+  // What main asks about before the app quits (main/quitGuard.ts): this computer's files and a server's, not saved, and
+  // whether an editor still holds typed text back (it reaches the buffers up to a second late: final review m3). Both go
+  // after the same render, the count first, so "no longer editing" never reaches main ahead of the count it ended in.
+  const unsavedCount =
+    dirtyIds.size + serverFileTabs.filter((f) => serverBuffers[f.id] !== undefined && isServerDirty(serverBuffers[f.id])).length
+  const [editsPending, setEditsPending] = useState(false)
+  useEffect(() => watchPendingEdits(setEditsPending), [])
+  useEffect(() => {
+    window.api.app.setUnsaved(unsavedCount)
+    window.api.app.setEditing(editsPending)
+  }, [unsavedCount, editsPending])
 
   // Project Run/Stop: run configurations, the active run, the list of all active runs, and whether the panel is open
   const [runConfigs, setRunConfigs] = useState<RunConfig[]>([])
@@ -3645,9 +4096,10 @@ export default function App(): React.JSX.Element {
         browsers: Object.fromEntries(
           browserTabs
             .filter((b) => !b.agentSessionId)
-            .map((b) => [b.id, { url: b.url, title: b.title, projectRoot: b.projectRoot }])
+            .map((b) => [b.id, savedBrowserOf(b)])
         ),
-        plugins: Object.fromEntries(pluginTabs.map((p) => [p.id, { title: p.title, pluginName: p.pluginName, projectRoot: p.projectRoot }])),
+        plugins: Object.fromEntries(pluginTabs.map((p) => [p.id, savedPluginTab(p)])),
+        remoteFiles: Object.fromEntries(serverFileTabs.map((f) => [f.id, { runtimeName: f.runtimeName, projectName: f.projectName, serverPath: f.serverPath }])),
         acp: savedAcpTabs(acpTabs),
         agentTerminals: savedAgentTerminalTabs(agentTabs)
       }
@@ -3663,7 +4115,7 @@ export default function App(): React.JSX.Element {
       if (workspaceFeaturesRef.current?.layoutMemory === true) writeLayout(layoutRecordRef.current())
     }, 300)
     return () => clearTimeout(timer)
-  }, [workspaceFeatures?.layoutMemory, layout, activePaneId, sidebarOpen, explorerOpen, jobsOpen, hiwOpen, pluginSidebar, runPanelOpen, bottomTab, fileTabs, recordTabs, browserTabs, pluginTabs, savedAgentKey])
+  }, [workspaceFeatures?.layoutMemory, layout, activePaneId, sidebarOpen, explorerOpen, jobsOpen, hiwOpen, pluginSidebar, runPanelOpen, bottomTab, fileTabs, serverFileTabs, recordTabs, browserTabs, pluginTabs, savedAgentKey])
   // ...and at once when the window goes, so a change in the last 300 ms is not lost
   useEffect(() => {
     const flush = (): void => {
@@ -3746,14 +4198,22 @@ export default function App(): React.JSX.Element {
   // the remote project never becomes `currentProject`, and the remote snapshot never mixes with `orchSnapshot`, so
   // with "This computer" selected every local path, call and push is what it was.
   const [jobsRuntime, setJobsRuntime] = useState<string>(LOCAL)
-  const [pairedRuntimes, setPairedRuntimes] = useState<Array<{ runtimeId: string; name: string; lastSeenAt: string | null; offline: boolean | null; permission: string }>>([])
+  const [pairedRuntimes, setPairedRuntimes] = useState<RemoteRuntimeInfo[]>([])
+  const pairedRuntimesRef = useRef(pairedRuntimes)
+  pairedRuntimesRef.current = pairedRuntimes
   /** Bumped when Settings pairs or removes a Runtime: the paired list is read again (review minor). */
   const [pairedChanged, setPairedChanged] = useState(0)
+  /** The Runtimes of the last paired list that was read (takeWorkspacePaired), null before one: a Runtime it lacks is
+   *  gone (review M7), so its diff tabs say so and none of its records is a workspace root. A failed read changes nothing. */
+  const [pairedReadIds, setPairedReadIds] = useState<ReadonlySet<string> | null>(null)
+  const runtimeGone = (runtimeId: string): boolean => pairedReadIds !== null && !pairedReadIds.has(runtimeId)
   /** Which Runtime `remoteProject` is a project of: the poll never asks one Runtime for another's (review minor). */
   const [remoteProjectFor, setRemoteProjectFor] = useState<string | null>(null)
   const [remoteProjects, setRemoteProjects] = useState<Array<{ id: string; name: string | null; path: string | null }> | null>(null)
   const [remoteProject, setRemoteProject] = useState<string | null>(null)
   const [remoteSnapshot, setRemoteSnapshot] = useState<OrchSnapshot | null>(null)
+  /** What that Runtime says of work it holds back (short resources design §6), read as another computer's words. */
+  const remoteHeld = useMemo(() => remoteHold(remoteSnapshot), [remoteSnapshot])
   /** Drops a remote reply whose Runtime is no longer selected, or that a newer one overtook (X1-11). */
   const replyGate = useRef(createReplyGate()).current
   const jobsRuntimeRef = useRef(jobsRuntime)
@@ -3873,8 +4333,9 @@ export default function App(): React.JSX.Element {
           // tab would drop this tab from the list, with no way left to close it.
           recordTabs.find((t) => t.id === activeTabId)?.projectRoot
         : activeTab?.kind === 'browser'
-          ? // A browser tab names its project the same way a file tab does
-            browserTabs.find((t) => t.id === activeTabId)?.projectRoot
+          ? // A browser tab names its project the same way a file tab does. A remote preview tab names none of this
+            // computer's (its projectRoot is empty): the last folder stays, and with it the panel under the page
+            browserTabs.find((t) => t.id === activeTabId)?.projectRoot || undefined
           : // A plugin's panel names the project it was opened in, and none when it was opened without one
             activeTab?.kind === 'plugin'
             ? pluginTabs.find((t) => t.id === activeTabId)?.projectRoot || undefined
@@ -3944,6 +4405,404 @@ export default function App(): React.JSX.Element {
   const explorerRoot = explorerRootOf(explorerPin, currentProject)
   const explorerRootRef = useRef(explorerRoot)
   explorerRootRef.current = explorerRoot
+  /** The explorer pinned to a server project (remote workspace screens design §2.2), beside a local pin and never with
+   *  one: pinning either clears the other. Read at once, since a server project is not probed on this computer. */
+  const [explorerPinRemote, setExplorerPinRemote] = useState<RemoteRoot | null>(() => explorerPinStore.readRemote())
+
+  // **The workspace root** (remote workspace screens design §2.2): what the views that read files show, a folder here or
+  // a project on a paired Runtime. currentProject above stays this computer's: sessions, Jobs, agents and run seeds read it.
+  /** Each paired Runtime's projects as `remote.projects` gave them: a server session tab's folder is matched against them. */
+  const [serverProjects, setServerProjects] = useState<Record<string, ServerProjectRow[]>>({})
+  /** The last server root a tab gave, kept while no tab gives one, across restarts, until a local tab becomes active. */
+  const [heldRemote, setHeldRemote] = useState<RemoteRoot | null>(() => readHeldRemote())
+  const activeRemoteSession = activeTab?.kind === 'session' ? remoteSessions.find((r) => r.key === activeTab.id) : undefined
+  /** The root of a server project this app already knows by its ids: held, pinned, or in its Runtime's project list. */
+  const knownRemoteRoot = (runtimeId: string, projectId: string): RemoteRoot | null => {
+    if (runtimeGone(runtimeId)) return null
+    const held = [heldRemote, explorerPinRemote].find((r) => r !== null && r.runtimeId === runtimeId && r.projectId === projectId)
+    if (held) return held
+    const row = serverProjects[runtimeId]?.find((p) => p.id === projectId)
+    if (!row || row.path === null) {
+      // A server file tab knows its project too, a restored one before the project list is read
+      const tab = serverFileTabs.find((t) => t.runtimeId === runtimeId && t.projectId === projectId)
+      if (tab) return rootOfServerTab(tab)
+      const diff = serverDiffTabs.find((d) => d.root.runtimeId === runtimeId && d.root.projectId === projectId)?.root
+      if (diff) return diff
+      // A remote preview tab knows the project it was opened from too (remote preview design §7.2)
+      const preview = browserTabs.find((b) => b.remote?.runtimeId === runtimeId && b.remote.root?.projectId === projectId)?.remote
+      return preview?.root ? { kind: 'remote', runtimeId, runtimeName: preview.runtimeName, ...preview.root } : null
+    }
+    const runtimeName = pairedRuntimes.find((r) => r.runtimeId === runtimeId)?.name ?? runtimeId
+    return { kind: 'remote', runtimeId, runtimeName, projectId, projectName: row.name ?? row.id, path: row.path }
+  }
+  /** The active tab's root: a local tab's as activeTabRoot gives it, a server file or diff tab's project, and a server
+   *  session tab's project by its folder (none when no project holds it). */
+  const activeWorkspaceRoot: WorkspaceRoot | null = (() => {
+    if (activeTabRoot) return { kind: 'local', path: activeTabRoot }
+    if (activeTab?.kind === 'rfile' || activeTab?.kind === 'rdiff') {
+      const t = activeTab.kind === 'rfile' ? parseRemoteFileTab(activeTab.id) : parseRemoteDiffTab(activeTab.id)
+      return t ? knownRemoteRoot(t.runtimeId, t.projectId) : null
+    }
+    // A remote video's or image's tab brings its project into view too (remote render and outputs design §7.2)
+    if (activeTab?.kind === 'rmedia') {
+      const m = parseRemoteMediaTab(activeTab.id)
+      return m ? knownRemoteRoot(m.runtimeId, m.projectId) : null
+    }
+    // A remote preview tab opened from a remote project brings that project into view (remote preview design §7.2)
+    if (activeTab?.kind === 'browser') {
+      const remote = browserTabs.find((b) => b.id === activeTab.id)?.remote
+      if (remote?.root) return knownRemoteRoot(remote.runtimeId, remote.root.projectId)
+    }
+    if (activeRemoteSession?.cwd) {
+      const { runtimeId, cwd } = activeRemoteSession
+      const runtime = pairedRuntimes.find((r) => r.runtimeId === runtimeId)
+      // An older Runtime serves no files: its session keeps the workspace where it was
+      if (!servesFiles(runtime)) return null
+      const p = serverProjectOfCwd(cwd, serverProjects[runtimeId] ?? [], runtime?.platform)
+      return p ? { kind: 'remote', runtimeId, runtimeName: runtime?.name ?? runtimeId, projectId: p.id, projectName: p.name, path: p.path } : null
+    }
+    return null
+  })()
+  const activeRootKey = activeWorkspaceRoot ? JSON.stringify(activeWorkspaceRoot) : ''
+  useEffect(() => {
+    const next = heldRemoteAfter(heldRemote, activeWorkspaceRoot)
+    if (JSON.stringify(next) === JSON.stringify(heldRemote)) return
+    writeHeldRemote(next)
+    setHeldRemote(next)
+    // Keyed on the root's content: the object is made again every render
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeRootKey])
+  /** A Runtime's projects, asked and kept; null when it cannot be asked now. */
+  const readServerProjects = async (runtimeId: string): Promise<ServerProjectRow[] | null> => {
+    const list = await window.api.remote.projects(runtimeId).catch(() => null)
+    if (list) setServerProjects((m) => (JSON.stringify(m[runtimeId]) === JSON.stringify(list) ? m : { ...m, [runtimeId]: list }))
+    return list
+  }
+  const remoteSessionRuntime = activeRemoteSession?.cwd ? activeRemoteSession.runtimeId : null
+  useEffect(() => {
+    if (remoteSessionRuntime !== null && serverProjects[remoteSessionRuntime] === undefined) void readServerProjects(remoteSessionRuntime)
+    // readServerProjects is an IPC call and a setter
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remoteSessionRuntime])
+  // A remote session's printed paths open as files of the project that holds its folder (remote render and outputs
+  // design §7.8), so every Runtime with such a session has its projects read once, not only the active tab's: a session
+  // in a pane beside the active one prints paths too
+  const remoteSessionRuntimes = [...new Set(remoteSessions.filter((r) => r.cwd).map((r) => r.runtimeId))].sort().join('\n')
+  useEffect(() => {
+    for (const id of remoteSessionRuntimes === '' ? [] : remoteSessionRuntimes.split('\n')) if (serverProjects[id] === undefined) void readServerProjects(id)
+    // readServerProjects is an IPC call and a setter
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remoteSessionRuntimes])
+  // A remote media tab knows its project only by the ids in its tab id (a restored one has nothing else): its Runtime's
+  // projects are read once, so the tab can bring the project into view
+  const remoteMediaRuntime = activeTab?.kind === 'rmedia' ? (parseRemoteMediaTab(activeTab.id)?.runtimeId ?? null) : null
+  useEffect(() => {
+    if (remoteMediaRuntime !== null && serverProjects[remoteMediaRuntime] === undefined) void readServerProjects(remoteMediaRuntime)
+    // readServerProjects is an IPC call and a setter
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remoteMediaRuntime])
+  const workspaceRoot = workspaceRootOf(activeWorkspaceRoot, heldRemote, stickyRoot)
+  /** What the explorer shows: its pin, local or a server project, else the workspace root. */
+  const explorerWorkspaceRoot: WorkspaceRoot | null =
+    explorerPin !== null ? { kind: 'local', path: explorerPin } : (explorerPinRemote ?? workspaceRoot)
+  /** The explorer's server project and its source, made again only when the project changes. */
+  const explorerServerRoot = explorerWorkspaceRoot?.kind === 'remote' ? explorerWorkspaceRoot : null
+  const explorerServerKey = explorerServerRoot ? JSON.stringify(explorerServerRoot) : ''
+  const explorerServerSource = useMemo(
+    () => (explorerServerRoot ? serverSource(explorerServerRoot) : null),
+    // Keyed on the root's content: the object is made again every render
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [explorerServerKey]
+  )
+  /** The workspace root's server project and its source, for quick open and text search (remote workspace screens
+   *  design §2.6), made again only when the project changes. */
+  const workspaceServerRoot = workspaceRoot?.kind === 'remote' ? workspaceRoot : null
+  const workspaceServerKey = workspaceServerRoot ? JSON.stringify(workspaceServerRoot) : ''
+  const workspaceServerSource = useMemo(
+    () => (workspaceServerRoot ? serverSource(workspaceServerRoot) : null),
+    // Keyed on the root's content: the object is made again every render
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [workspaceServerKey]
+  )
+  /** The workspace server's link, for the banner and the status bar (remote workspace screens design §2.8). While it is
+   *  down the Runtime is asked every 10 s, so "다시 연결하는 중" is what happens: a link comes back only by an answer. */
+  const workspaceServerLink = useServerLink(workspaceServerRoot?.runtimeId ?? null)
+  // The status bar's warning (remote status design §7.12): while a remote project is the root, its link is usable and
+  // its Astera has the overview, the Runtime is read once a minute for a disk or a memory nearly gone
+  const [barWarning, setBarWarning] = useState<BarWarning | null>(null)
+  const barRuntime = workspaceServerRoot?.runtimeId ?? null
+  const barUsable = linkUsable(workspaceServerLink)
+  const barCapable = pairedRuntimes.find((r) => r.runtimeId === barRuntime)?.capabilities?.includes(OVERVIEW_CAPABILITY) === true
+  useEffect(() => {
+    setBarWarning(null)
+    if (barRuntime === null || !barUsable || !barCapable) return
+    return watchBarWarning({
+      read: () => remoteCall(barRuntime, 'runtime-overview', overviewAsk({})),
+      onWarning: setBarWarning,
+      hidden: () => document.hidden,
+      everyMs: BAR_POLL_MS
+    })
+  }, [barRuntime, barUsable, barCapable])
+  /** The small window over the status bar's Runtime name (§7.6): which Runtime it is open for and where its button was. */
+  const [remoteNow, setRemoteNow] = useState<{ runtimeId: string; anchor: DOMRect } | null>(null)
+  const remoteNowButton = useRef<HTMLButtonElement | null>(null)
+  // It is over the name of the Runtime that is the root: when another root comes to the front it is closed, so it never
+  // comes back by itself, at the old place, when that Runtime is the root again
+  useEffect(() => {
+    setRemoteNow((cur) => nowWindowFor(cur, barRuntime))
+  }, [barRuntime])
+  const workspaceServerDown = workspaceServerRoot !== null && workspaceServerLink.down
+  /** Terminals on paired servers, in the bottom panel after the Kubernetes shells (server terminal design 1.3). */
+  const serverShells = useServerShells({
+    paired: pairedRuntimes,
+    pairedRead: pairedReadIds !== null,
+    t: (key, params) => t(key as Parameters<typeof t>[0], params),
+    onShow: (key) => {
+      setBottomTab(key)
+      setRunPanelOpen(true)
+    },
+    onClosed: (key) => setBottomTab((cur) => (cur === key ? 'run' : cur))
+  })
+  /** The server project in view, where a new terminal opens: the explorer's (a project opened from its list is pinned
+   *  there), else the workspace root's (real check, scene 1). */
+  const shellServerRoot = explorerServerRoot ?? workspaceServerRoot
+  const shellServerLink = useServerLink(shellServerRoot?.runtimeId ?? null)
+  /** The server project whose runs the Run tab and ▶ are: the tab in front's project wins, as currentProject's does for
+   *  this computer's runs, so a server project pinned in the explorer never takes ▶ from the local file being edited.
+   *  With no tab naming a project, the server project in view (the explorer's, else the one held). */
+  const runServerRoot = activeWorkspaceRoot === null ? shellServerRoot : workspaceServerRoot
+  /** A remote project is in view, by that same rule, so the Run tab and a plugin's panel never disagree on one screen:
+   *  a panel is handed no project then, never this computer's (lib/pluginRemote.ts, remote workspace spec RW-43). */
+  const pluginRemoteView = runServerRoot !== null
+  /** That server project runs its own configurations when its Runtime has `remote.run` (server runs design §5.8): the
+   *  Run tab and the title bar's toolbar are its then. An older Host's project has neither, as before. */
+  const serverRunRuntime = runServerRoot === null ? undefined : pairedRuntimes.find((r) => r.runtimeId === runServerRoot.runtimeId)
+  const serverRunRoot = runServerRoot !== null && serverCaps(serverRunRuntime).run ? runServerRoot : null
+  const serverRuns = useServerRuns(serverRunRoot, { enabled: serverRunRoot !== null })
+  const serverRunLink = useServerLink(serverRunRoot?.runtimeId ?? null)
+  /** Its configurations read again: when the watch names a file they are found from, as this computer's own are, and as
+   *  the menu opens, since the watch does not follow a file that is in no tab. */
+  const serverSeedsRef = useRef<{ key: string | null; read(): void }>({ key: null, read: () => {} })
+  serverSeedsRef.current = { key: serverRunRoot === null ? null : watchKeyOf(serverRunRoot), read: () => void serverRuns.reloadConfigs() }
+  useEffect(() => {
+    if (runMenuOpen) serverSeedsRef.current.read()
+  }, [runMenuOpen])
+  const serverRunRows = useRef(serverRuns.rows)
+  serverRunRows.current = serverRuns.rows
+  /** That server project's Tests tab is its own when its Runtime also keeps test results, `remote.tests` (server runs
+   *  design §5.10); a Host that runs configurations but keeps none shows no Tests tab for it. */
+  const serverTestsRoot = serverRunRoot !== null && serverCaps(serverRunRuntime).tests ? serverRunRoot : null
+  const serverRunReadOnly = serverRunRuntime?.permission !== 'full-control'
+  /** Why ▶, stop and ✕ are off for the server's runs: the server out of reach first, then a read-only pairing. */
+  const serverRunActionsOff = serverRunRoot === null ? null : serverRuns.offline ? t('serverRun.offline') : serverRunReadOnly ? t('serverRun.readOnly') : null
+  const serverRunConfigs = useMemo(() => serverRuns.configs?.configs ?? [], [serverRuns.configs])
+  /** The toolbar's configuration for the server project in view, remembered per server project as runSelectedByProject
+   *  remembers this computer's. */
+  const [serverRunSelectedId, setServerRunSelectedId] = useState<string | null>(null)
+  const serverRunSelectedBy = useRef<Record<string, string>>({})
+  const serverRunKey = serverRunRoot === null ? null : `${serverRunRoot.runtimeId}\n${serverRunRoot.projectId}`
+  /** The configuration of a run still going on the server, which the toolbar takes when nothing was picked, as locally. */
+  const serverRunLiveConfig = serverRuns.rows.find((r) => r.status !== 'exited')?.configId
+  useEffect(() => {
+    if (serverRunKey === null) {
+      setServerRunSelectedId(null)
+      return
+    }
+    const remembered = serverRunSelectedBy.current[serverRunKey]
+    const p = serverRunPick(serverRunConfigs, remembered, serverRunLiveConfig)
+    setServerRunSelectedId(p.id)
+    if (p.remember) serverRunSelectedBy.current[serverRunKey] = p.id!
+  }, [serverRunKey, serverRunConfigs, serverRunLiveConfig])
+  const applyServerRunSelection = (id: string | null): void => {
+    setServerRunSelectedId(id)
+    if (serverRunKey === null) return
+    if (id) serverRunSelectedBy.current[serverRunKey] = id
+    else delete serverRunSelectedBy.current[serverRunKey]
+  }
+  /** The run whose console the Run tab shows: the one picked or started, else the one shown last while it is listed (a run
+   *  that ends stays on screen, as locally), else the first live one. */
+  const serverRunLastShown = useRef<string | null>(null)
+  const serverRunShownId = serverRunShown(serverRuns.runs, serverRuns.selected, serverRunLastShown.current)
+  serverRunLastShown.current = serverRunShownId
+  /** ▶ on the server: the Run tab opens on it, and the run the server starts is selected when its answer comes. */
+  const serverRunStart = (configId: string | null = serverRunSelectedId): void => {
+    if (serverRunRoot === null || !configId || serverRunActionsOff !== null) return
+    setBottomTab('run')
+    setRunPanelOpen(true)
+    void serverRuns.start(configId)
+  }
+  /** The configuration editor open on the server project in view (its key), and the configuration it opened on. It
+   *  shows only while that project stays in view and its list is read. */
+  const [serverManagerFor, setServerManagerFor] = useState<{ key: string; initialSelectedId?: string } | null>(null)
+  const serverManagerShown = serverManagerFor !== null && serverManagerFor.key === serverRunKey && serverRuns.configs !== null
+  /** The editor's Apply for a server project: a refusal whole is said in a toast (the editor names refused items only),
+   *  and the list is read again when the server's state may have moved (its app attached, a Docker kind refused). */
+  const serverManagerApply = async (list: RunConfig[]): Promise<SaveConfigsResult & { changed?: true }> => {
+    const r = await serverRuns.saveConfigs(list)
+    if (typeof r === 'object' && 'refused' in r) {
+      toast.error(serverRefusal(r.refused, t) ?? t('run.config.saveFailed', { detail: r.refused }))
+      if (r.refused !== 'OFFLINE') void serverRuns.reloadConfigs()
+    }
+    return serverApplyResult(r, list)
+  }
+  /** One console source per server run, kept while its pty and the pairing's reach stay (a new one connects again). */
+  const serverRunSources = useRef(new Map<string, RunConsoleSource>())
+  useEffect(() => {
+    for (const id of [...serverRunSources.current.keys()]) if (!serverRuns.rows.some((r) => r.runId === id)) serverRunSources.current.delete(id)
+  }, [serverRuns.rows])
+  /** Why a terminal cannot open on that server, or null when it can (or there is none in view). */
+  const shellServerOff =
+    shellServerRoot === null ? null : serverTerminalOff(pairedRuntimes.find((r) => r.runtimeId === shellServerRoot.runtimeId), shellServerLink.down)
+  /** The same, said. */
+  const workspaceShellOff = ((): string | null => {
+    if (shellServerRoot === null) return null
+    // Disconnected on this computer (remote status design §7.8): said as that, not as a server that cannot be reached
+    if (shellServerLink.disconnected) return t('settings.remote.now.disconnected.state')
+    const off = shellServerOff
+    return off === null ? null : t(off === 'readOnly' ? 'serverTerminal.off.readOnly' : off === 'down' ? 'serverTerminal.off.down' : 'serverTerminal.off.update')
+  })()
+  const workspaceShellPlace = (root: RemoteRoot): ShellPlace => ({ runtimeId: root.runtimeId, serverName: root.runtimeName, projectId: root.projectId })
+  /** The server project the Git view shows in the local panel's place: the one in view, as for a terminal (a project
+   *  opened from the explorer's list is pinned there, else the workspace root's; real check, server Git writes). */
+  const serverGitRoot = shellServerRoot
+  const serverGitSource = explorerServerRoot !== null ? explorerServerSource : workspaceServerSource
+  /** Its view (server Git writes, design Part 2): all of it on a full-control pairing whose Runtime serves git-*, lists
+   *  and diffs on a read-only one, and the read-only list it had on an older Runtime. */
+  const serverGitMode = ((): 'write' | 'read' | 'old' | 'old-read' => {
+    const r = serverGitRoot === null ? undefined : pairedRuntimes.find((x) => x.runtimeId === serverGitRoot.runtimeId)
+    const full = r?.permission === 'full-control'
+    if (!serverCaps(r).gitWrite) return full ? 'old' : 'old-read'
+    return full ? 'write' : 'read'
+  })()
+  /** The Git view's terminal link: shows the project's live server terminal, else opens one there; null (no link) where
+   *  none can open, as the rail terminal button decides. */
+  const serverGitTerminal = ((): (() => void) | null => {
+    const root = serverGitRoot
+    if (root === null || workspaceShellOff !== null) return null
+    return () => {
+      const live = serverShells.tabs.find((x) => x.runtimeId === root.runtimeId && x.projectId === root.projectId && x.ended === null)
+      if (live !== undefined) {
+        setBottomTab(live.key)
+        setRunPanelOpen(true)
+        return
+      }
+      void serverShells.open(workspaceShellPlace(root))
+    }
+  })()
+  // A server with a terminal closed while it was down is asked every 10 s while it stays down, as the workspace server
+  // is, so its shell is ended once it answers: nothing else may be asking it (real check)
+  const shellsWaitingKey = serverShells.waiting.join(' ')
+  useEffect(() => {
+    const stops = serverShells.waiting.map((id) =>
+      pollWhileVisible(() => {
+        if (pingDue(serverLinkOf(id))) void pingServer(id)
+      }, 10_000)
+    )
+    return () => stops.forEach((stop) => stop())
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the list's content
+  }, [shellsWaitingKey])
+  /** The server whose Astera the banner is turning on (R3 gap 2), one at a time. */
+  const [turningOnServer, setTurningOnServer] = useState<string | null>(null)
+  /** "켜기": the server's Astera turned on over its SSH route, then what it answered noted for every screen on it. Only
+   *  when the person presses it: starting its Host resumes the workers a restart interrupted. */
+  const turnOnServer = async (runtimeId: string): Promise<void> => {
+    if (turningOnServer !== null) return
+    setTurningOnServer(runtimeId)
+    try {
+      const r = await window.api.remote.startServer(runtimeId)
+      if (r.ok) noteServerPing(runtimeId, r.ping)
+      else toast.error(startFailure(r, pairedRuntimes.find((x) => x.runtimeId === runtimeId)?.name ?? runtimeId, t as never))
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err))
+    } finally {
+      setTurningOnServer(null)
+    }
+  }
+  /** The servers in view whose link is down, the workspace root's and the explorer's, each asked every 10 s while it
+   *  stays down (real check, server runs): the explorer's server project is not the workspace root, and its Run tab and
+   *  terminals said the server was out of reach long after the link was back, until something in the explorer asked. */
+  // The Runtimes of open remote preview tabs too: their forwards start again only once the link is known to be back
+  const remoteTabRuntimes = browserTabs.flatMap((b) => (b.remote?.forwardId ? [b.remote.runtimeId] : []))
+  const downInViewKey = downServers([workspaceServerRoot?.runtimeId ?? null, shellServerRoot?.runtimeId ?? null, ...remoteTabRuntimes]).join(' ')
+  useEffect(() => {
+    if (downInViewKey === '') return
+    const stops = downInViewKey.split(' ').map((id) =>
+      pollWhileVisible(() => {
+        if (pingDue(serverLinkOf(id))) void pingServer(id)
+      }, 10_000)
+    )
+    return () => stops.forEach((stop) => stop())
+  }, [downInViewKey])
+  /** The workspace server project's branch for the status bar, read when the project changes and after a save. */
+  const [workspaceServerBranch, setWorkspaceServerBranch] = useState<string | null>(null)
+  /** Moved after the person's own save to a server file: the server explorer and Git view read again. */
+  const [serverRefreshKey, setServerRefreshKey] = useState(0)
+  const workspaceServerSourceRef = useRef(workspaceServerSource)
+  workspaceServerSourceRef.current = workspaceServerSource
+  useEffect(() => {
+    setWorkspaceServerBranch(null)
+    if (workspaceServerSource === null) return
+    const asked = workspaceServerSource
+    void asked.changes().then((a) => {
+      if (asked === workspaceServerSourceRef.current && a.ok) setWorkspaceServerBranch(a.value.git?.branch ?? null)
+    })
+  }, [workspaceServerSource, serverRefreshKey])
+  /** The paired list as the server views read it: each Runtime's reach for the link store, and a held root or a pin
+   *  whose Runtime is gone dropped. Only a list that was read does this: a failed read drops nothing. */
+  const takeWorkspacePaired = (list: RemoteRuntimeInfo[]): void => {
+    setPairedRuntimes((prev) => sameOrNext(prev, list))
+    setPairedReadIds((prev) => {
+      const ids = new Set(list.map((r) => r.runtimeId))
+      return prev !== null && prev.size === ids.size && [...ids].every((id) => prev.has(id)) ? prev : ids
+    })
+    noteServerList(list)
+    // The server file tabs follow it: gone, back, and each permission's lock (review M7, M8)
+    serverFlow.takePaired(list)
+    // A Runtime paired again under another name keeps its id: whatever names it says the name it has now (real check 12-24)
+    setHeldRemote((h) => {
+      const kept = stillPaired(h, list)
+      const next = kept && namedNow(kept, list)
+      if (next !== h) writeHeldRemote(next)
+      return next
+    })
+    setExplorerPinRemote((p) => {
+      const kept = stillPaired(p, list)
+      const next = kept && namedNow(kept, list)
+      if (next === null) {
+        if (p !== null) explorerPinStore.clear()
+      } else if (next !== p) explorerPinStore.write(next)
+      return next
+    })
+    setServerDiffTabs((prev) => mappedOrSame(prev, (d) => {
+      const root = namedNow(d.root, list)
+      return root === d.root ? d : { ...d, root }
+    }))
+    setBrowserTabs((prev) => mappedOrSame(prev, (b) => {
+      const remote = b.remote && namedNow(b.remote, list)
+      return remote === b.remote ? b : { ...b, remote }
+    }))
+    // A preview tab the gate refused asks again by itself once its Runtime has what a preview needs: paired again with
+    // full control, or over SSH
+    setRemoteRefusals((m) => standingRefusals(m, browserTabsRef.current, list))
+  }
+  // A diff tab counts too: its gone mark comes from this list, and with no other server root open it would never clear.
+  // So do a remote preview tab and a remote terminal: each says its Runtime's name, which only this list brings
+  const anyServerRoot =
+    heldRemote !== null ||
+    explorerPinRemote !== null ||
+    activeWorkspaceRoot?.kind === 'remote' ||
+    serverFileTabs.length > 0 ||
+    serverDiffTabs.length > 0 ||
+    browserTabs.some((b) => b.remote !== undefined) ||
+    serverShells.tabs.length > 0
+  useEffect(() => {
+    if (!anyServerRoot) return
+    // Every 10 s while a server root is in use and the window is shown: a Runtime pushes nothing to this app
+    // A pairing removed or made in Settings is read at once, not at the next turn (review M7)
+    return pollWhileVisible(() => void window.api.remote.list().then(takeWorkspacePaired, () => {}), 10_000)
+    // takeWorkspacePaired holds only setters and the flow
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [anyServerRoot, pairedChanged])
   /** 탐색기 메뉴의 '예전에 연 폴더'(main 의 목록과 지금 있는지). 탐색기가 보일 때, 메뉴를 열 때, 목록을 바꾼 뒤에만
    *  읽는다 — 있는지 묻는 일이 잠든 공유 폴더에서는 느릴 수 있어 주기적으로 묻지 않는다. */
   const [explorerOpened, setExplorerOpened] = useState<ExplorerFolder[]>([])
@@ -3960,20 +4819,84 @@ export default function App(): React.JSX.Element {
       }
     )
   }
+  /** The paired Runtimes and the projects of each that can open them, for the picker's server sections (remote workspace
+   *  screens design §2.3): read when the explorer shows and when its menu opens. */
+  const readPickerServers = async (): Promise<void> => {
+    const list = await window.api.remote.list().catch(() => null)
+    if (!list) return
+    takeWorkspacePaired(list)
+    await Promise.all(serverSections(list, {}).filter((s) => s.note === null).map((s) => readServerProjects(s.runtimeId)))
+  }
+  /** 프로젝트 열기 after connecting: the explorer's picker opens at that Runtime (FileExplorer pickerRequest). */
+  const [explorerPickerRequest, setExplorerPickerRequest] = useState<PickerRequest | null>(null)
+  const openServerProjects = (runtimeId: string): void => {
+    setShowSettings(false)
+    showExplorer()
+    void readPickerServers()
+    setExplorerPickerRequest((r) => ({ runtimeId, n: (r?.n ?? 0) + 1 }))
+  }
   const explorerShown = sidebarOpen && explorerOpen
   useEffect(() => {
     if (explorerShown) loadExplorerOpened()
     // loadExplorerOpened 는 렌더의 값을 읽지 않는다: IPC 와 상태 setter 뿐이다
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [explorerShown])
+  // The picker's server sections are read when the explorer shows, as the opened folders are
+  useEffect(() => {
+    if (explorerShown) void readPickerServers()
+    // readPickerServers holds IPC calls and setters
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [explorerShown])
   /** 고정과 풀기는 상태와 저장소를 언제나 함께 바꾼다 — 한쪽만 바뀌면 다시 켰을 때 다른 폴더가 나온다. */
   const pinExplorer = (path: string): void => {
     explorerPinStore.write(path)
     setExplorerPin(path)
+    setExplorerPinRemote(null)
   }
   const followExplorerTab = (): void => {
     explorerPinStore.clear()
     setExplorerPin(null)
+    setExplorerPinRemote(null)
+  }
+  /** Pins the explorer to a server project (remote workspace screens design §2.3); a local pin goes. */
+  const pinServerProject = (root: RemoteRoot): void => {
+    followExplorerTab()
+    explorerPinStore.write(root)
+    setExplorerPinRemote(root)
+  }
+  /** The server explorer's ✕ (review M12): the local ✕ for the server project it shows. The panel closes, that project
+   *  stops being held or pinned, and its file and diff tabs close, asked once when one has unsaved text. Agent session
+   *  tabs (closing one ends work) and this computer's tabs are left alone. */
+  const closeServerExplorer = async (root: RemoteRoot): Promise<void> => {
+    const closed = await serverFlow.closeProject(root)
+    if (closed === null) return
+    for (const id of closed.closed) {
+      editorCacheRef.current.drop(id)
+      dropReveal(id)
+      dropTabFromTree(id)
+    }
+    setMdModes((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => !closed.closed.includes(id))))
+    dropServerImages(root)
+    // The question above can stay open a while: what follows reads the state as it is now, not as the click saw it
+    for (const d of serverDiffTabsRef.current) if (sameRoot(d.root, root)) dropTabFromTree(d.id)
+    // Its media tabs go too (remote render and outputs design §7.2): one left would bring the project back into view
+    for (const id of remoteMediaTabsUnder(layoutRef.current, { runtimeId: root.runtimeId, projectId: root.projectId, rel: '' })) {
+      dropTabFromTree(id)
+      setMediaNonces(({ [id]: _n, ...rest }) => rest)
+    }
+    setServerDiffTabs((prev) => prev.filter((d) => !sameRoot(d.root, root)))
+    setExplorerOpen(false)
+    dropExplorerCheck()
+    setHeldRemote((h) => {
+      if (!sameRoot(h, root)) return h
+      writeHeldRemote(null)
+      return null
+    })
+    setExplorerPinRemote((p) => {
+      if (!sameRoot(p, root)) return p
+      explorerPinStore.clear()
+      return null
+    })
   }
   /** 메뉴에서 고른 마지막 선택의 번호. 고른 폴더를 확인하는 사이(잠든 공유 폴더는 몇 초 걸린다) 다른 것을 고르면 늦게 온
    *  옛 확인의 답은 버린다 — 사람의 마지막 선택이 이긴다. 그 폴더를 목록에서 빼는 것(×)도 기다리던 확인을 버린다. */
@@ -4104,7 +5027,20 @@ export default function App(): React.JSX.Element {
         (err: unknown) => void toast.error(errText(err))
       )
     },
-    onMenuOpen: loadExplorerOpened
+    onMenuOpen: () => {
+      loadExplorerOpened()
+      void readPickerServers()
+      // A 프로젝트 열기 request is spent once the menu is open: the explorer drawn after a choice (a server project's,
+      // a new component) must not see it and open its menu again
+      setExplorerPickerRequest(null)
+    },
+    servers: serverSections(pairedRuntimes, serverProjects),
+    pinRemote: explorerPinRemote,
+    onChooseServer: (root) => {
+      // 확인을 기다리던 선택보다 이 선택이 이긴다
+      dropExplorerCheck()
+      pinServerProject(root)
+    }
   }
 
   /** Kubernetes kind of the open file tabs (tab icons now, the editor toolbar later). One instance here,
@@ -4392,7 +5328,14 @@ export default function App(): React.JSX.Element {
   // ... when the new session dialog opens, for its choice of where the session runs; and once at start, so a
   // controller with no CLI of its own can open that dialog at all (canStart). A local file read, nothing remote.
   useEffect(() => {
-    void window.api.remote.list().then(setPairedRuntimes, () => {})
+    void window.api.remote.list().then(
+      (list) => {
+        // The link store too: a Runtime this computer disconnected from is asked nothing by any tab
+        noteServerList(list)
+        setPairedRuntimes(list)
+      },
+      () => {}
+    )
   }, [anyRemoteTab, showNew, pairedChanged])
   useRemoteSessionWatch({
     refs: remoteSessions,
@@ -4636,7 +5579,7 @@ export default function App(): React.JSX.Element {
   // suppression right after it. The dialog is pinned to the project (and context) it was opened
   // with, not the live currentProject, so this is just "was it opened" — managerFor going null on
   // close drops the suppression in the same render as the unmount.
-  const runManagerVisible = managerFor !== null
+  const runManagerVisible = managerFor !== null || serverManagerShown
   // OR-ed onto the value the other modals already set above — runManagerVisible depends on
   // currentProject, which is not computed yet at that point in the component. The history modal joins
   // the same chain: while it is open the shortcuts must not reach the workbench behind it.
@@ -4770,6 +5713,7 @@ export default function App(): React.JSX.Element {
             onModeChange={(mode) => setMdMode(f.id, mode)}
             text={buf.content}
             docPath={f.path}
+            rootPath={isUnder(f.projectRoot, f.path) ? f.projectRoot : undefined}
             onOpenFile={openProjectFile}
             onSave={() => saveFile(f.id)}
             editor={editor}
@@ -4779,6 +5723,91 @@ export default function App(): React.JSX.Element {
           />
           {buf.loading && <div className="file-overlay">{t('files.editor.loading')}</div>}
           {!buf.loading && buf.error && <div className="file-overlay">{buf.error}</div>}
+        </div>
+      </div>
+    )
+  }
+
+  /** A server file tab's body (remote workspace screens design §2.5): where it is, why it is read-only when it is, and
+   *  the editor, keyed by the tab id so its language comes from the extension and its cache never meets a local path. */
+  const renderServerFile = (paneId: string, tabId: string, focused: boolean): React.ReactNode => {
+    const f = serverFileTabs.find((x) => x.id === tabId)
+    const buf = serverBuffers[tabId]
+    if (!f || !buf) return null
+    const lockLine =
+      buf.lock === 'pairing'
+        ? t('workspace.server.file.readOnlyPairing')
+        : buf.lock === 'binary'
+          ? t('files.editor.binaryUnsupported')
+          : buf.lock === 'large'
+            ? t('files.editor.readOnlyReason')
+            : buf.lock === 'outside'
+              ? t('workspace.server.file.outside')
+              : buf.lock === 'offline'
+                ? t(serverLinkOf(f.runtimeId).refused?.title ?? 'workspace.server.link.stale')
+                : buf.lock === 'gone'
+                  ? t('workspace.server.file.gone')
+                  : null
+    return (
+      <div className="workbench-body" data-pane={paneId}>
+        <div className="file-editor-wrap">
+          <div className="server-crumb" title={f.serverPath}>
+            <span>{f.runtimeName}</span>
+            <span className="server-crumb-sep">›</span>
+            <span>{f.projectName}</span>
+            <span className="server-crumb-sep">›</span>
+            <span className="server-crumb-path">{f.rel}</span>
+          </div>
+          {lockLine !== null && !buf.loading && (
+            <div className="file-truncated">
+              {lockLine}
+              {(buf.lock === 'large' || buf.lock === 'binary') && serverCaps(pairedRuntimes.find((r) => r.runtimeId === f.runtimeId)).chunk && (
+                <button type="button" className="file-truncated-action" onClick={() => void startServerDownload(f, f.rel, t('workspace.server.download.failed'))}>
+                  {t('workspace.server.download.start')}
+                </button>
+              )}
+            </div>
+          )}
+          {buf.changedOnServer && <div className="file-conflict">{t('workspace.server.file.changed')}</div>}
+          {/* Always the split, whatever the file (renderEditor's rule): the editor's place never changes element type */}
+          <MarkdownSplit
+            markdown={isMarkdownPath(f.rel)}
+            mode={mdModes[f.id] ?? defaultMdMode()}
+            onModeChange={(mode) => setMdMode(f.id, mode)}
+            text={buf.content}
+            docPath={f.serverPath}
+            rootPath={rootOfServerTab(f).path}
+            onOpenFile={(abs) => openServerLink(f, abs)}
+            onExternal={(url) => {
+              if (!isLoopbackUrl(url)) return false
+              openRemoteUrl(remoteCtxOfRoot(rootOfServerTab(f)), url)
+              return true
+            }}
+            onSave={() => void serverFlow.save(f.id)}
+            editorView={serverMdViews[paneId] ?? null}
+            images={serverImagesOf(f)}
+            editor={
+              <FileEditor
+                path={f.id}
+                content={buf.content}
+                readOnly={buf.lock !== null || buf.loading || buf.error !== null}
+                cache={editorCacheRef.current}
+                focused={focused}
+                onRetire={retireServerEditorState}
+                onViewChange={(view) => setServerMdViews((prev) => ({ ...prev, [paneId]: view }))}
+                onChange={(fromId, next) => {
+                  dropReveal(fromId)
+                  serverFlow.setContent(fromId, next)
+                }}
+                onSave={(fromId) => void serverFlow.save(fromId)}
+                reveal={buf.loading || buf.error ? undefined : pendingReveal[f.id]}
+                onRevealed={() => dropReveal(f.id)}
+                onInteract={() => dropReveal(f.id)}
+              />
+            }
+          />
+          {buf.loading && <div className="file-overlay">{buf.lock === 'waiting' ? t('workspace.server.file.waiting') : t('files.editor.loading')}</div>}
+          {!buf.loading && buf.error && buf.lock !== 'gone' && <div className="file-overlay">{buf.error}</div>}
         </div>
       </div>
     )
@@ -4832,8 +5861,10 @@ export default function App(): React.JSX.Element {
     if (!root) return
     const target = normalizeUrl(url)
     if (!target) return
+    // Never a remote preview tab: its address is this computer's only by a forward, and it belongs to its Runtime
+    // (remote preview design §7.5)
     const existing = browserTabsRef.current.find(
-      (b) => b.projectRoot === root && normalizeUrl(b.url) === target
+      (b) => !b.remote && b.projectRoot === root && normalizeUrl(b.url) === target
     )
     if (existing) {
       setBrowserTabs((prev) =>
@@ -4852,6 +5883,154 @@ export default function App(): React.JSX.Element {
   // The run:status subscription (registered once) opens previews through this — same reason as closeWorkbenchTabRef
   const openBrowserTabRef = useRef(openBrowserTab)
   openBrowserTabRef.current = openBrowserTab
+
+  /** Remote tabs whose ask for a forward main refused (remote preview design §7.6): what each says until Retry. */
+  const [remoteRefusals, setRemoteRefusals] = useState<Record<string, PreviewFailure>>({})
+  /** Remote tabs whose ask is in flight, each with that ask, and addresses being opened: a second selection or click
+   *  opens nothing more, and waits for the same answer. */
+  const remoteConnecting = useRef(new Map<string, Promise<void>>())
+  const remoteOpening = useRef(new Set<string>())
+  /** Asks main for the forward of a remote address, as `tabId`'s: the one place this window asks (remote preview
+   *  design §7.3). A call that itself failed is a refusal with no code of main's. */
+  const askRemoteForward = (runtimeId: string, to: RemoteAddress, tabId: string): Promise<PreviewOpenAnswer | { ok: false; code: 'FAILED'; message: string }> =>
+    window.api.remote.preview.open({ runtimeId, target: to.target, port: to.port, tabId }).catch(() => ({ ok: false as const, code: 'FAILED' as const, message: '' }))
+  /** The one entry every surface that shows a remote's own address calls (remote preview design §7.2, §7.3, §7.5): the
+   *  gate's notice, the forward, then the tab by the reuse rule. A person's act alone reaches it (a link pressed, the
+   *  tab's address field, the Open of an offer, a run this window started): what a page asks for is taken to a forward
+   *  that stands, or offered (openOnStandingForward). */
+  const openRemoteAddress = async (a: RemoteCtx & { url: string; awaitRunId?: string }): Promise<void> => {
+    const to = remoteAddressOf(a.url)
+    if (!to) {
+      // The remote's loopback, but nothing a forward can lead to (a port no listener has, a sign-in in the address):
+      // said, and never left to this computer, where the same address is another program's
+      const said = refusalNotice('BAD_TARGET', a.url)
+      toast.info(t(said.key, said.params))
+      return
+    }
+    // Said at once. A Runtime the list has not brought yet is not refused here: main is asked, and its answer is said
+    const notice = gateNotice(pairedRuntimesRef.current.find((r) => r.runtimeId === a.runtimeId))
+    if (notice) {
+      toast.info(t(notice))
+      return
+    }
+    const opening = JSON.stringify([a.runtimeId, a.root?.projectId ?? null, a.url])
+    if (remoteOpening.current.has(opening)) return
+    remoteOpening.current.add(opening)
+    const id = browserTab(crypto.randomUUID())
+    const answer = await askRemoteForward(a.runtimeId, to, id)
+    remoteOpening.current.delete(opening)
+    if (!answer.ok) {
+      const said = refusalNotice(answer.code, a.url)
+      toast.info(t(said.key, said.params))
+      return
+    }
+    const localUrl = localUrlOf(a.url, answer.local, { ipv6: answer.ipv6 })
+    const existing = browserTabsRef.current.find((b) => sameRemoteTab(b, { runtimeId: a.runtimeId, projectId: a.root?.projectId ?? null, localUrl }))
+    if (existing) {
+      // The tab that is there uses the forward as itself, so the use asked for under the new id is given back. One that
+      // has no forward yet (restored, or refused before) has its own first: given back before that, the forward would
+      // be without a user for a moment, end, and start over
+      if (existing.remote?.forwardId === null) await connectRemoteTabRef.current(existing.id)
+      void window.api.remote.preview.release({ forwardId: answer.forwardId, tabId: id })
+      setBrowserTabs((prev) => prev.map((b) => (b.id === existing.id ? { ...b, url: localUrl, awaitRunId: a.awaitRunId } : b)))
+      setBrowserNonce((prev) => ({ ...prev, [existing.id]: (prev[existing.id] ?? 0) + 1 }))
+      selectWorkbenchTab(existing.id)
+      return
+    }
+    const root = a.root ? { projectId: a.root.projectId, projectName: a.root.projectName, path: a.root.path } : undefined
+    const remote = { runtimeId: a.runtimeId, runtimeName: a.runtimeName, ...(root ? { root } : {}), target: to.target, port: to.port, forwardId: answer.forwardId, local: answer.local, ipv6: answer.ipv6 }
+    setBrowserTabs((prev) => [...prev, { id, url: localUrl, title: '', projectRoot: '', awaitRunId: a.awaitRunId, partition: remotePreviewPartition(a.runtimeId), remote }])
+    const placed = placeTab(layoutRef.current, id, { activePaneId: activePaneIdRef.current })
+    setLayout(placed.root)
+    if (placed.paneId) setActivePaneId(placed.paneId)
+  }
+  const openRemoteAddressRef = useRef(openRemoteAddress)
+  openRemoteAddressRef.current = openRemoteAddress
+  /** The remote runs whose preview was opened, or refused, already: once per run. */
+  const previewOffered = useRef(new Set<string>())
+  useEffect(() => {
+    // A remote run this window started is running: its configuration's preview address, when it is the remote's own,
+    // opens as a remote preview with that run as the one the tab waits for (remote preview design §7.7). Once per run,
+    // so a Runtime that may not have a preview says so once
+    const root = serverRunRoot
+    if (!root) return
+    for (const p of runsToPreview({ rows: serverRuns.rows, ownLaunches: serverRuns.ownLaunches, configs: serverRunConfigs, offered: previewOffered.current })) {
+      previewOffered.current.add(p.runId)
+      void openRemoteAddressRef.current({ ...remoteCtxOfRoot(root), url: p.url, awaitRunId: p.runId })
+    }
+  }, [serverRuns.rows, serverRuns.ownLaunches, serverRunConfigs])
+  /** A remote tab without a forward asks for one as itself (remote preview design §7.8): a restored tab once the
+   *  person selects it, a refused one on Retry. Nothing of the tab is loaded before it has one. */
+  const connectRemoteTab = (tabId: string): Promise<void> => {
+    const going = remoteConnecting.current.get(tabId)
+    if (going) return going
+    const r = browserTabsRef.current.find((b) => b.id === tabId)?.remote
+    if (!r || r.forwardId !== null) return Promise.resolve()
+    const ask = (async (): Promise<void> => {
+      setRemoteRefusals(({ [tabId]: _was, ...rest }) => rest)
+      const answer = await askRemoteForward(r.runtimeId, { target: r.target, port: r.port }, tabId)
+      remoteConnecting.current.delete(tabId)
+      // Closed while main was asked: the use it was given is given back
+      if (!browserTabsRef.current.some((b) => b.id === tabId)) {
+        if (answer.ok) void window.api.remote.preview.release({ forwardId: answer.forwardId, tabId })
+        return
+      }
+      if (!answer.ok) {
+        setRemoteRefusals((m) => ({ ...m, [tabId]: refusedAs(answer.code) }))
+        return
+      }
+      setBrowserTabs((prev) => prev.map((b) => (b.id === tabId ? connectedRemoteTab(b, answer) : b)))
+    })()
+    remoteConnecting.current.set(tabId, ask)
+    return ask
+  }
+  const connectRemoteTabRef = useRef(connectRemoteTab)
+  connectRemoteTabRef.current = connectRemoteTab
+  // A restored remote tab the person selected is no longer held: it asks for its forward, as a local tab then loads.
+  // One main refused waits for Retry
+  const remoteTabsToConnect = browserTabs.filter((b) => b.remote && b.remote.forwardId === null && !heldTabs.has(b.id) && remoteRefusals[b.id] === undefined)
+  const remoteTabsToConnectKey = remoteTabsToConnect.map((b) => b.id).join('\n')
+  useEffect(() => {
+    for (const id of remoteTabsToConnectKey.split('\n')) if (id) void connectRemoteTabRef.current(id)
+  }, [remoteTabsToConnectKey])
+  /** Every forward main told this window about, by its id (remote preview design §7.4). */
+  const remotePreviews = useRemotePreviews()
+  useEffect(() => {
+    // A forward that came up on another local port (the first was taken here): its tabs' own pages go with it
+    const moved = browserTabsRef.current.filter((b) => {
+      const f = b.remote?.forwardId ? remotePreviews[b.remote.forwardId] : undefined
+      return f !== undefined && b.remote?.local !== f.local
+    })
+    if (moved.length === 0) return
+    const ids = new Set(moved.map((b) => b.id))
+    // Only a tab whose page is on the forward loads again: a page elsewhere is left as it is
+    const reload = moved.filter((b) => {
+      const f = b.remote?.forwardId ? remotePreviews[b.remote.forwardId] : undefined
+      return f !== undefined && reloadsOnMove(b, f.local)
+    })
+    setBrowserTabs((prev) =>
+      prev.map((b) => {
+        const f = b.remote?.forwardId ? remotePreviews[b.remote.forwardId] : undefined
+        return f !== undefined && ids.has(b.id) ? movedRemoteTab(b, f.local) : b
+      })
+    )
+    if (reload.length > 0) setBrowserNonce((prev) => ({ ...prev, ...Object.fromEntries(reload.map((b) => [b.id, (prev[b.id] ?? 0) + 1])) }))
+  }, [remotePreviews])
+  useEffect(() => {
+    // A forward a tab came from that listens on another port now: the tab knows it by the new one, so a page's link
+    // back to that port is turned into the number it has here. Nothing is loaded again: the page is on another forward
+    if (browserTabsRef.current.some((b) => heldRefreshed(b, remotePreviews) !== b)) setBrowserTabs((prev) => prev.map((b) => heldRefreshed(b, remotePreviews)))
+  }, [remotePreviews])
+  /** The forwards already known dropped, so each drop asks about its Runtime's link once. */
+  const droppedForwards = useRef<ReadonlySet<string>>(new Set())
+  useEffect(() => {
+    // A forward that just dropped: main's restarts wait while the Runtime's link is down, and what this app knows of
+    // a link moves only when something asks, so the link is asked about now; while it stays down the poll of the
+    // servers in view keeps asking, and main starts the forward again once it is back
+    const now = newlyDropped(browserTabsRef.current, remotePreviews, droppedForwards.current)
+    droppedForwards.current = now.dropped
+    for (const id of now.runtimes) void pingServer(id)
+  }, [remotePreviews])
 
   /** Main asks for a session's agent tab on its first open(). One per session, found by session; a
    *  request for a session that already has one is a no-op. Placed in the background: the agent
@@ -4895,18 +6074,273 @@ export default function App(): React.JSX.Element {
 
   /** The one link rule (core/preview/url.ts): a loopback address opens in a preview tab, anything else
    *  in the system browser, and Ctrl (Cmd on macOS) inverts; with no project open everything goes to the system
-   *  browser. Every xterm's URL link, the guest's popups and a port forward's Open land here. */
+   *  browser. Every xterm's URL link of this computer, a local preview's popups and a port forward's Open land here;
+   *  what a paired Runtime printed goes through openRemoteUrl first. */
   const openUrl = (url: string, ev?: { ctrlKey: boolean; metaKey: boolean }): void => {
     const modifier = !!ev && (ev.ctrlKey || ev.metaKey)
     if (linkDestination(url, { modifier, hasProject: currentProjectRef.current !== null }) === 'preview') openBrowserTab(previewTargetOf(url))
     else void window.api.system.openExternal(url)
   }
-  const openUrlRef = useRef(openUrl)
-  openUrlRef.current = openUrl
+  /** The link rule of every surface that shows what a paired Runtime printed (remote preview design §7.2): an address
+   *  on the remote's loopback is the remote's own, never this computer's port of that number, so it opens its remote
+   *  preview, whatever the modifier (the system browser could not reach it); any other goes the ordinary way. */
+  const openRemoteUrl = (ctx: RemoteCtx, url: string, ev?: { ctrlKey: boolean; metaKey: boolean }): void => {
+    if (isLoopbackUrl(url)) {
+      void openRemoteAddress({ ...ctx, url })
+      return
+    }
+    openUrl(url, ev)
+  }
+  /** A link in a remote run's console: the run's Runtime and project. */
+  const openServerRunUrl = (url: string, ev?: { ctrlKey: boolean; metaKey: boolean }): void => {
+    if (serverRunRoot) openRemoteUrl(remoteCtxOfRoot(serverRunRoot), url, ev)
+    else openUrl(url, ev)
+  }
+  /** A link in a paired Runtime's session, its terminal or its chat: the session's Runtime, and the registered project
+   *  that holds the session's folder when there is one. */
+  const openRemoteSessionUrl = (session: RemoteSessionRef, url: string, ev?: { ctrlKey: boolean; metaKey: boolean }): void => {
+    const { runtimeId } = session
+    const name = runtimeName(runtimeId)
+    const p = session.cwd ? serverProjectOfCwd(session.cwd, serverProjects[runtimeId] ?? [], pairedRuntimesRef.current.find((r) => r.runtimeId === runtimeId)?.platform) : null
+    const root: RemoteRoot | null = p ? { kind: 'remote', runtimeId, runtimeName: name, projectId: p.id, projectName: p.name, path: p.path } : null
+    openRemoteUrl({ runtimeId, runtimeName: name, root }, url, ev)
+  }
+  /** What a remote session's printed paths and sent files open by (remote render and outputs design §7.8): the Runtime
+   *  resolves them against the registered project that holds the session's folder, and what it names opens as that
+   *  project's file. None for a session outside every project, and for a Runtime that resolves no links. */
+  const remoteLinksHeld = useRef(new Map<string, { sig: string; links: RemoteSessionLinks }>())
+  // What was kept for a session that is no longer open is let go
+  useEffect(() => {
+    const open = new Set(remoteSessions.map((r) => r.key))
+    for (const key of [...remoteLinksHeld.current.keys()]) if (!open.has(key)) remoteLinksHeld.current.delete(key)
+  }, [remoteSessions])
+  const remoteSessionLinks = (session: RemoteSessionRef): RemoteSessionLinks | null => {
+    const { runtimeId } = session
+    const runtime = pairedRuntimesRef.current.find((r) => r.runtimeId === runtimeId)
+    const p = session.cwd ? serverProjectOfCwd(session.cwd, serverProjects[runtimeId] ?? [], runtime?.platform) : null
+    const resolvePath = remoteLinkResolver({ runtimeId, capabilities: runtime?.capabilities, projectId: p?.id ?? null, cwd: session.cwd })
+    if (!p || resolvePath === null) return null
+    const root: RemoteRoot = { kind: 'remote', runtimeId, runtimeName: runtimeName(runtimeId), projectId: p.id, projectName: p.name, path: p.path }
+    // The same object while nothing it is made of changed: a chat's rows read the opener from a context, and a new one
+    // every draw would draw every row again
+    const sig = JSON.stringify([root, session.cwd])
+    const held = remoteLinksHeld.current.get(session.key)
+    if (held?.sig === sig) return held.links
+    const links: RemoteSessionLinks = {
+      resolvePath,
+      onOpenFile: (rel, at) => openServerFileRef.current(root, rel, at.line !== undefined ? { line: at.line, ...(at.col !== undefined ? { col: at.col } : {}) } : undefined),
+      onOpenSentFile: (file) =>
+        void resolvePath(file).then((rel) => (rel === null ? toast.error(tRef.current('media.error.cannotOpen')) : openServerFileRef.current(root, rel)))
+    }
+    remoteLinksHeld.current.set(session.key, { sig, links })
+    return links
+  }
+  const serverRunSourceOf = (runId: string): RunConsoleSource => {
+    const root = serverRunRoot!
+    const row = serverRuns.rows.find((r) => r.runId === runId)
+    const a = { runtimeId: root.runtimeId, runId, ptyId: row?.ptyId ?? null, readOnly: serverRunReadOnly }
+    const want = serverRunSourceKey(a)
+    const held = serverRunSources.current.get(runId)
+    if (held?.key === want) return held
+    // A run the Host took along is ended here with no exit code (serverRuns.ts, endedWithHost)
+    const endedItself = (): boolean => {
+      const now = serverRunRows.current.find((r) => r.runId === runId)
+      return now?.status === 'exited' && (now.exitCode !== undefined || now.stopped === true)
+    }
+    const made = serverRunSource({ ...a, endedItself, call: remoteCall, bus: sessionBus, api: window.api.remoteSessions, on: window.api.on, t: (key) => t(key) })
+    serverRunSources.current.set(runId, made)
+    return made
+  }
+  /** The tab a preview guest is in: main names the guest whose page asked. */
+  const tabOfGuest = (guestId: number): BrowserTab | undefined => {
+    const id = browserGuests.current.get(guestId)
+    return id === undefined ? undefined : browserTabsRef.current.find((b) => b.id === id)
+  }
+  const tabOfGuestRef = useRef(tabOfGuest)
+  tabOfGuestRef.current = tabOfGuest
+  /** Loads another address into a browser tab, in place. */
+  const moveBrowserTab = (tabId: string, url: string): void => {
+    setBrowserTabs((prev) => prev.map((b) => (b.id === tabId ? { ...b, url } : b)))
+    setBrowserNonce((prev) => ({ ...prev, [tabId]: (prev[tabId] ?? 0) + 1 }))
+  }
+  /** The remote tabs whose page is on a loopback port that is not their forward's, each with that port (remote preview
+   *  design §7.5). */
+  const strayTabs = browserTabs.flatMap((b) => {
+    const port = strayOf(b)
+    return port === null ? [] : [`${b.id}\n${port}`]
+  })
+  const strayTabsKey = strayTabs.join('\n\n')
+  const remoteJoining = useRef(new Set<string>())
+  /** A remote tab's page is on another loopback port than its forward's: a page's own move to a port the Runtime has
+   *  open, which stays in the tab, or the person's way back in the tab's history. Main says whether that port is one of
+   *  the Runtime's forwards. It is: the tab is on that forward now and uses it, so the forward does not end under the
+   *  page when the tab it was opened for closes. It is not: main's own rule lets no port of this computer load in the
+   *  tab (main/preview/remoteFrames.ts), so this is a forward that is not up yet, and the tab goes to the same page on
+   *  its own forward, keeping its place. Nothing here opens a forward. */
+  const settleStrayTab = async (tabId: string, port: number): Promise<void> => {
+    const key = `${tabId}\n${port}`
+    const r = browserTabsRef.current.find((b) => b.id === tabId)?.remote
+    if (!r || remoteJoining.current.has(key)) return
+    remoteJoining.current.add(key)
+    const answer = await window.api.remote.preview
+      .join({ runtimeId: r.runtimeId, local: port, tabId })
+      .catch(() => ({ ok: false as const }))
+    remoteJoining.current.delete(key)
+    const tab = browserTabsRef.current.find((b) => b.id === tabId)
+    // Closed, or on another page by now: a use the tab does not keep is given back
+    if (!tab?.remote || strayOf(tab) !== port) {
+      if (answer.ok && !(tab && forwardIdsOf(tab).includes(answer.forwardId))) void window.api.remote.preview.release({ forwardId: answer.forwardId, tabId })
+      return
+    }
+    if (answer.ok) setBrowserTabs((prev) => prev.map((b) => (b.id === tabId ? joinedRemoteTab(b, answer) : b)))
+    else {
+      const home = strayHome(tab)
+      if (home !== null) moveBrowserTab(tabId, home)
+    }
+  }
+  const settleStrayTabRef = useRef(settleStrayTab)
+  settleStrayTabRef.current = settleStrayTab
+  useEffect(() => {
+    for (const key of strayTabsKey.split('\n\n')) {
+      const [tabId, port] = key.split('\n')
+      if (tabId) void settleStrayTabRef.current(tabId, Number(port))
+    }
+  }, [strayTabsKey])
+  /** The offer to open a port that stands now, by tab: a page that keeps asking, for one port or for many, has one. */
+  const portOffers = useRef(new Map<string, number>())
+  /** Tells the person a page asked for a port of the remote that is not open, with its Open (remote preview design
+   *  §7.5): pressing it is the person's own act, the only way from a page's ask to a forward. */
+  const offerPort = (tab: BrowserTab, port: number, url: string): void => {
+    if (!tab.remote) return
+    const ctx = remoteCtxOfTab(tab.remote)
+    const was = portOffers.current.get(tab.id)
+    if (was !== undefined) dismiss(was)
+    const id = toast.info(t('preview.remote.notOpen', { port }), {
+      action: {
+        label: t('preview.remote.open'),
+        onClick: () => {
+          dismiss(id)
+          void openRemoteAddressRef.current({ ...ctx, url })
+        }
+      }
+    })
+    portOffers.current.set(tab.id, id)
+  }
+  /** A page's new window to an address on a forward the window knows as open: another remote tab on that forward, by
+   *  the reuse rule (remote preview design §7.5). The page opens no forward (N4): main is asked only whether the
+   *  forward stands (`join`, which starts nothing), and when it does not the person is told and may open the port. */
+  const openOnStandingForward = async (tab: BrowserTab, url: string, f: { local: number; ipv6: boolean; port: number }): Promise<void> => {
+    if (!tab.remote) return
+    const ctx = remoteCtxOfTab(tab.remote)
+    const localUrl = localUrlOf(url, f.local, { ipv6: f.ipv6 })
+    const existing = browserTabsRef.current.find((b) => sameRemoteTab(b, { runtimeId: ctx.runtimeId, projectId: ctx.root?.projectId ?? null, localUrl }))
+    if (existing && existing.remote?.forwardId !== null) {
+      moveBrowserTab(existing.id, localUrl)
+      selectWorkbenchTab(existing.id)
+      return
+    }
+    // A tab on that address that has no forward yet (restored, or refused before) gets this one, as itself
+    const id = existing?.id ?? browserTab(crypto.randomUUID())
+    const answer = await window.api.remote.preview
+      .join({ runtimeId: ctx.runtimeId, local: f.local, tabId: id })
+      .catch(() => ({ ok: false as const }))
+    if (!answer.ok) {
+      offerPort(tab, f.port, url)
+      return
+    }
+    if (existing) {
+      // Closed while main was asked: the use it was given is given back
+      if (!browserTabsRef.current.some((b) => b.id === id)) {
+        void window.api.remote.preview.release({ forwardId: answer.forwardId, tabId: id })
+        return
+      }
+      setRemoteRefusals(({ [id]: _was, ...rest }) => rest)
+      setBrowserTabs((prev) => prev.map((b) => (b.id === id && b.remote?.forwardId === null ? connectedRemoteTab(b, answer) : b)))
+      selectWorkbenchTab(id)
+      return
+    }
+    const root = ctx.root ? { projectId: ctx.root.projectId, projectName: ctx.root.projectName, path: ctx.root.path } : undefined
+    const remote = { runtimeId: ctx.runtimeId, runtimeName: ctx.runtimeName, ...(root ? { root } : {}), target: answer.target, port: answer.port, forwardId: answer.forwardId, local: answer.local, ipv6: answer.ipv6 }
+    setBrowserTabs((prev) => [...prev, { id, url: localUrlOf(url, answer.local, { ipv6: answer.ipv6 }), title: '', projectRoot: '', partition: remotePreviewPartition(ctx.runtimeId), remote }])
+    const placed = placeTab(layoutRef.current, id, { activePaneId: activePaneIdRef.current })
+    setLayout(placed.root)
+    if (placed.paneId) setActivePaneId(placed.paneId)
+  }
+  /** A page's move of its whole tab to a port the window knows as open under another number than the remote's: it
+   *  goes on in the tab, at the number the forward has here, once main said that forward stands. The tab uses it from
+   *  then, as it would once its page is there (settleStrayTab). */
+  const moveToStandingForward = async (tab: BrowserTab, url: string, step: { url: string; local: number; port: number }): Promise<void> => {
+    const remote = tab.remote
+    if (!remote) return
+    const answer = await window.api.remote.preview
+      .join({ runtimeId: remote.runtimeId, local: step.local, tabId: tab.id })
+      .catch(() => ({ ok: false as const }))
+    if (!answer.ok) {
+      offerPort(tab, step.port, url)
+      return
+    }
+    // Closed while main was asked: the use it was given is given back
+    if (!browserTabsRef.current.some((b) => b.id === tab.id)) {
+      void window.api.remote.preview.release({ forwardId: answer.forwardId, tabId: tab.id })
+      return
+    }
+    moveBrowserTab(tab.id, step.url)
+  }
+  /** A remote tab's page asked for a loopback address on another port: a new window, or a move of the whole tab that
+   *  main refused (remote preview design §7.5). The page never opens a forward: it is taken to one a person opened,
+   *  whatever number this computer gave it, or the person is told and may open the port. */
+  const askOtherPort = (tab: BrowserTab, url: string, how: 'window' | 'move'): void => {
+    const remote = tab.remote
+    if (!remote) return
+    const step = otherPortStep(browserTabsRef.current, tab, url, how)
+    if (step === null) return
+    if (step.kind === 'own') {
+      if (how === 'window' && remote.local !== null) void openOnStandingForward(tab, url, { local: remote.local, ipv6: remote.ipv6, port: remote.port })
+      else moveBrowserTab(tab.id, step.url)
+      return
+    }
+    if (step.kind === 'open') {
+      void openOnStandingForward(tab, url, step)
+      return
+    }
+    if (step.kind === 'there') {
+      void moveToStandingForward(tab, url, step)
+      return
+    }
+    offerPort(tab, step.port, url)
+  }
+  const askOtherPortRef = useRef(askOtherPort)
+  askOtherPortRef.current = askOtherPort
+  /** A preview page asked for a new window (the guest opens none itself). A local tab's goes by the ordinary link rule.
+   *  A remote tab's: an address on the tab's own port is another remote tab on the same forward, in the same
+   *  partition; any other loopback port is askOtherPort's; anything else goes the ordinary way. */
+  const openGuestUrl = (url: string, guestId: number, remoteGuest: boolean): void => {
+    const tab = tabOfGuest(guestId)
+    const remote = tab?.remote
+    if (!tab || !remote) {
+      // A remote preview's guest whose tab is gone (it was just closed): its loopback address is the remote's, with no
+      // tab left to say whose. Dropped, never opened as this computer's port of that number
+      if (remoteGuest && isLoopbackUrl(url)) return
+      openUrl(url)
+      return
+    }
+    if (!isLoopbackUrl(url)) {
+      openUrl(url)
+      return
+    }
+    if (isOwnOrigin(tab, url) && remote.local !== null) {
+      void openOnStandingForward(tab, url, { local: remote.local, ipv6: remote.ipv6, port: remote.port })
+      return
+    }
+    askOtherPort(tab, url, 'window')
+  }
+  const openGuestUrlRef = useRef(openGuestUrl)
+  openGuestUrlRef.current = openGuestUrl
 
   /** What BrowserPane reports. Split across the two states so a page title update does not touch the
    *  loading map and vice versa. */
   const onBrowserState = (tabId: string, patch: BrowserStatePatch): void => {
+    if (patch.guestId !== undefined) browserGuests.current.set(patch.guestId, tabId)
     if (patch.loading !== undefined) {
       const loading = patch.loading
       setBrowserLoading((prev) => (prev[tabId] === loading ? prev : { ...prev, [tabId]: loading }))
@@ -5095,8 +6529,14 @@ export default function App(): React.JSX.Element {
   const renderBrowser = (browserTabId: string): React.ReactNode => {
     const b = browserTabs.find((x) => x.id === browserTabId)
     if (!b) return null
+    // A remote tab has no page before it has a forward (remote preview design §7.5): no guest is made for it, so
+    // nothing of it can load this computer's port of the same number
+    if (b.remote && b.remote.forwardId === null)
+      return <RemotePreviewPending remote={b.remote} url={b.url} failure={remoteRefusals[b.id]} onRetry={() => void connectRemoteTab(b.id)} />
+    // The run the tab waits for is alive: a run of this computer, or a remote run of the project in view
     const serverPending =
-      b.awaitRunId !== undefined && runs.some((r) => r.runId === b.awaitRunId && r.status !== 'exited')
+      b.awaitRunId !== undefined &&
+      (runs.some((r) => r.runId === b.awaitRunId && r.status !== 'exited') || serverRuns.rows.some((r) => r.runId === b.awaitRunId && r.status !== 'exited'))
     // Esc cancels the agent only on the tab the user is looking at: the agent's tab is drawn behind
     // other tabs while a script runs, and a key pressed there is theirs.
     const group = layout ? groupOfTab(layout, b.id) : null
@@ -5106,6 +6546,13 @@ export default function App(): React.JSX.Element {
         tab={b}
         serverPending={serverPending}
         navigateNonce={browserNonce[b.id] ?? 0}
+        forward={b.remote?.forwardId ? remotePreviews[b.remote.forwardId]?.state : undefined}
+        onRetryForward={() => {
+          if (b.remote?.forwardId) void window.api.remote.preview.retry({ forwardId: b.remote.forwardId })
+        }}
+        onOpenRemote={(url) => {
+          if (b.remote) void openRemoteAddress({ ...remoteCtxOfTab(b.remote), url })
+        }}
         agentRunning={b.agentSessionId !== undefined && agentBusy[b.agentSessionId] === true}
         agentTabFocused={agentTabFocused}
         pointer={b.agentSessionId !== undefined ? agentPointer[b.agentSessionId] : undefined}
@@ -5203,9 +6650,11 @@ export default function App(): React.JSX.Element {
     () =>
       pluginTabs.map((p) => {
         const icon = pluginRows === null ? undefined : panelIconOf(pluginRows, p.pluginId, p.panelId)
-        return icon ? { ...p, icon } : p
+        // A tab with no project, seen while a remote project is in view, says its plugin does not work there
+        const remoteBand = panelRemoteBand(pluginRows, p.pluginId, p.projectRoot, pluginRemoteView)
+        return icon || remoteBand ? { ...p, ...(icon ? { icon } : {}), ...(remoteBand ? { remoteBand } : {}) } : p
       }),
-    [pluginTabs, pluginRows]
+    [pluginTabs, pluginRows, pluginRemoteView]
   )
   // What plugins' Host code set in their status items since the list was read (batch C design §1a), by item key. A plugin
   // gone from the list, or no longer running, keeps none: its process ending sets each back anyway
@@ -5225,6 +6674,8 @@ export default function App(): React.JSX.Element {
   // A plugin's status items (Phase 2 remaining): text that runs one of its commands, at most six in all
   const statusItems = useMemo(() => (pluginRows === null ? [] : statusItemsOf(pluginRows, liveStatusText)), [pluginRows, liveStatusText])
   const shownPluginView = pluginSidebar === null ? undefined : sidebarViews.find((v) => v.key === pluginSidebar)
+  /** The project the sidebar's panel is prepared with: none while a remote project is in view. */
+  const sidebarPanelProject = panelProject(currentProject, pluginRemoteView)
   pluginOfferedRef.current = shownPluginView !== undefined
   const sidebarPane: 'explorer' | 'jobs' | 'understanding' | 'plugin' | 'sessions' = explorerOpen
     ? 'explorer'
@@ -5235,6 +6686,49 @@ export default function App(): React.JSX.Element {
         : shownPluginView
           ? 'plugin'
           : 'sessions'
+  // Server file operations design: one waiting watch per server project the explorer shows or a tab is open in, on a
+  // Runtime whose hello says it serves the watch. Its answers read the folders they name again (the explorer hears
+  // them) and the tabs of the files they name (checkActive)
+  const watchIdBase = useRef(`w-${Math.random().toString(36).slice(2)}`)
+  // Main's download rows, heard from the start (final review): a download begun from a tab before any server explorer
+  // showed keeps its rows for the strip. One that ends while no strip is on screen (a media tab's or a run's outputs'
+  // download, with the sidebar closed or on another view) says so in a toast, in the strip's own words
+  useEffect(() => {
+    listenServerDownloads((row) => (row.state === 'done' ? toast.success : toast.error)(`${row.name}: ${tRef.current(downloadEndKey(row))}`))
+  }, [])
+  const watchRoots = useMemo(() => {
+    const roots = new Map<string, RemoteRoot>()
+    if (sidebarPane === 'explorer' && explorerServerRoot) roots.set(watchKeyOf(explorerServerRoot), explorerServerRoot)
+    for (const tab of serverFileTabs) if (!roots.has(watchKeyOf(tab))) roots.set(watchKeyOf(tab), rootOfServerTab(tab))
+    return [...roots.values()].filter((r) => serverCaps(pairedRuntimes.find((p) => p.runtimeId === r.runtimeId)).watch)
+  }, [sidebarPane, explorerServerKey, serverFileTabs, pairedRuntimes])
+  const watchRootsKey = watchRoots.map((r) => JSON.stringify(r)).join('\n')
+  useEffect(() => {
+    const loops = watchRoots.map((root) => {
+      const key = watchKeyOf(root)
+      const source = serverSource(root)
+      return createWatchLoop({
+        id: `${watchIdBase.current}:${key}`,
+        watch: (a) => source.watch(a),
+        targets: () => ({ dirs: watchedDirsOf(key), files: watchFiles(serverFlow.getState().tabs.filter((x) => watchKeyOf(x) === key), serverFlow.getState().buffers) }),
+        onChanged: (c) => {
+          emitWatch(key, c.dirs)
+          for (const tab of serverFlow.getState().tabs) if (watchKeyOf(tab) === key && c.files.includes(tab.rel)) void serverFlow.checkActive(tab.id)
+          if (seedsTouched(c) && serverSeedsRef.current.key === key) serverSeedsRef.current.read()
+        },
+        linkUp: () => linkUsable(serverLinkOf(root.runtimeId)),
+        paused: () => document.hidden,
+        onActive: (on) => setWatchActive(key, on),
+        sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+        now: () => Date.now()
+      })
+    })
+    return () => {
+      for (const l of loops) l.stop()
+    }
+    // Keyed on the roots' content: the array is made again whenever a tab or the paired list moves
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [watchRootsKey])
   /** 아래쪽 패널이 쓰는 경로. 프로젝트가 없으면 홈으로 떨어진다 — 셸을 직접 띄웠을 때와 같은 곳이고,
    *  그래야 탭이 하나도 없을 때도 터미널을 열 수 있다. 홈에서는 Run 탭이 없다(runAvailable):
    *  실행 구성은 프로젝트 단위이고, 홈의 파일 목록으로 시드를 감지하면 남의 홈 package.json 스크립트를
@@ -5243,7 +6737,7 @@ export default function App(): React.JSX.Element {
   bottomRootRef.current = bottomRoot
   // The Run tab is there for as long as a project is. Rows are closed one by one in the list; with none
   // left the tab shows where to start one rather than disappearing.
-  const runAvailable = currentProject !== null
+  const runAvailable = currentProject !== null || serverRunRoot !== null
   // The Kubernetes tab is there while kubectl is found, its log has entries or a port forward is listed.
   const kubeAvailable = kubectlFound || kubeOps.log.length > 0 || forwards.forwards.length > 0
   /** 아래쪽 패널에 실제로 넘길 탭. 여러 자리(closeTerminal, 터미널 목록 효과, 초기값)가 'run' 을
@@ -5255,7 +6749,8 @@ export default function App(): React.JSX.Element {
     kubeAvailable,
     gitAvailable: gitInstalled,
     problemsAvailable: workspaceFeatures?.problemsTab === true,
-    testsAvailable: workspaceFeatures?.testsTab === true,
+    serverProject: shellServerRoot !== null,
+    testsAvailable: workspaceFeatures?.testsTab === true && (serverRunRoot === null || serverTestsRoot !== null),
     terminalIds: terminals.map((x) => x.id)
   })
   /** One git watcher for the panel and the status bar (git panel design §12): the panel's repository while the Git tab
@@ -5273,6 +6768,13 @@ export default function App(): React.JSX.Element {
     return gitHost.current
   }
   const [gitShownOnce, setGitShownOnce] = useState(false)
+  // The local Git panel stands aside while a server project is in view (ServerGitPanel takes its place)
+  const gitServerShown = serverGitRoot !== null
+  useEffect(() => {
+    gitHostEl().classList.toggle('is-server', gitServerShown)
+    // gitHostEl only makes the element once
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gitServerShown])
   const gitMounted = gitShownOnce || gitTabShown
   useEffect(() => {
     if (gitTabShown) setGitShownOnce(true)
@@ -5357,16 +6859,157 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     void window.api.lsp.setOpen(lspOpen).catch(() => {})
   }, [lspOpen])
-  /** The explorer's project's test results (Phase 3 Part 2, main/testResults.ts): undefined while asked for. Asked again
-   *  when main says a run left a result (tests:changed) and when the switch or the project changes. */
+
+  // Server language servers (design §5.4): the server files open in the editor (TS/JS and Python tabs, each once) go to
+  // their server's language servers, and one waiting request per server reads the problems back. Only while the switch
+  // is on and the server's hello offers them
+  const serverLspSets = useMemo(() => serverLspFiles(serverFileTabs), [serverFileTabs])
+  const serverLspSetsKey = JSON.stringify([...serverLspSets.entries()])
+  const serverLspRuntimes = useMemo(() => {
+    if (workspaceFeatures?.languageServers !== true) return []
+    return [...serverLspSets.keys()].filter((id) => serverCaps(pairedRuntimes.find((r) => r.runtimeId === id)).lsp).sort()
+  }, [workspaceFeatures?.languageServers, serverLspSets, pairedRuntimes])
+  const serverLspRuntimesKey = serverLspRuntimes.join('\n')
+  /** Each server's latest answer; a server whose loop stopped has none. */
+  const [serverLspAnswers, setServerLspAnswers] = useState<Readonly<Record<string, ServerLspAnswer>>>({})
+  const serverLspLoops = useRef(new Map<string, ServerLspLoop>())
+  useEffect(() => {
+    // Server language servers: a loop per server, started when it gains a language file and stopped when it has none
+    const want = new Set(serverLspRuntimes)
+    for (const [id, loop] of serverLspLoops.current) {
+      if (want.has(id)) continue
+      loop.stop()
+      serverLspLoops.current.delete(id)
+      // Its set goes empty once, so the server lets the files go now rather than after the lapse
+      if (linkUsable(serverLinkOf(id))) void remoteCall(id, 'lsp-open', { files: [] }).catch(() => {})
+      setServerLspAnswers((prev) => {
+        const { [id]: _gone, ...rest } = prev
+        return rest
+      })
+    }
+    for (const runtimeId of want) {
+      if (serverLspLoops.current.has(runtimeId)) continue
+      serverLspLoops.current.set(
+        runtimeId,
+        createServerLspLoop({
+          open: async (files) => (await remoteCall(runtimeId, 'lsp-open', { files }).catch(() => null))?.status === 200,
+          problems: async (cursor) => {
+            const r = await remoteCall(runtimeId, 'lsp-problems', { ...(cursor !== undefined ? { cursor } : {}), wait: 25_000 }).catch(() => null)
+            return r?.status === 200 ? (r.body as ServerLspAnswer) : null
+          },
+          files: () => serverLspFiles(serverFlow.getState().tabs).get(runtimeId) ?? [],
+          linkUp: () => linkUsable(serverLinkOf(runtimeId)),
+          paused: () => document.hidden,
+          onAnswer: (a) =>
+            setServerLspAnswers((prev) => {
+              if (a !== null) return { ...prev, [runtimeId]: a }
+              const { [runtimeId]: _gone, ...rest } = prev
+              return rest
+            }),
+          sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+          now: () => Date.now()
+        })
+      )
+    }
+    // Keyed on the list's content: the array is made again whenever a tab or the paired list moves
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serverLspRuntimesKey])
+  useEffect(
+    () => () => {
+      for (const loop of serverLspLoops.current.values()) loop.stop()
+      serverLspLoops.current.clear()
+    },
+    []
+  )
+  // A tab opened or closed: each server's set goes now, not after the waiting request
+  useEffect(() => {
+    for (const loop of serverLspLoops.current.values()) loop.changed()
+  }, [serverLspSetsKey])
+  /** The Tests tab's server project's results (server runs design §5.10), read again when the runs' watch names a new
+   *  count; also the Problems list's when it is the same project. */
+  const serverTests = useServerTests(serverTestsRoot, { enabled: serverTestsRoot !== null && (workspaceFeatures?.testsTab === true || problemsOn), seq: serverRuns.testsSeq, revision: serverRuns.configsRevision })
+  /** The Problems list follows the server project in view (explorer first, design §5.5): when it is not the Run tab's,
+   *  its results are read apart, on project change, when its own watch names a new count or list, and on the Problems
+   *  refresh (design §5.11). */
+  const problemsTestsRuntime = shellServerRoot === null ? undefined : pairedRuntimes.find((r) => r.runtimeId === shellServerRoot.runtimeId)
+  const problemsTestsRoot = shellServerRoot !== null && serverCaps(problemsTestsRuntime).tests ? shellServerRoot : null
+  const problemsTestsShared =
+    problemsTestsRoot !== null && serverTestsRoot !== null && problemsTestsRoot.runtimeId === serverTestsRoot.runtimeId && problemsTestsRoot.projectId === serverTestsRoot.projectId
+  const problemsTestsApartOn = problemsOn && !problemsTestsShared && problemsTestsRoot !== null
+  const problemsTestsWake = useServerTestsWake(problemsTestsShared ? null : problemsTestsRoot, problemsTestsApartOn)
+  const problemsTestsApart = useServerTests(problemsTestsShared ? null : problemsTestsRoot, { enabled: problemsTestsApartOn, seq: problemsTestsWake.seq, revision: problemsTestsWake.revision })
+  const problemsTestResults = problemsTestsRoot === null ? undefined : problemsTestsShared ? serverTests.results : problemsTestsApart.results
+  /** The server project in view's language server rows (design §5.5): undefined while its first answer is coming, null
+   *  when its server cannot be reached and nothing came, empty when no file of it is open. */
+  const serverLspProblems = useMemo<Diagnostic[] | null | undefined>(() => {
+    if (shellServerRoot === null) return undefined
+    const answer = serverLspAnswers[shellServerRoot.runtimeId]
+    if (answer !== undefined) return serverProblemRows(answer, { id: shellServerRoot.projectId, path: shellServerRoot.path })
+    if (!(serverLspSets.get(shellServerRoot.runtimeId) ?? []).some((f) => f.project === shellServerRoot.projectId)) return []
+    return shellServerLink.down ? null : undefined
+  }, [shellServerRoot, serverLspAnswers, serverLspSets, shellServerLink.down])
+  /** With its failed tests (design §5.11): they stand alone while the language servers show nothing. */
+  const serverProblems = useMemo(() => withTestRows(serverLspProblems, serverTestRows(problemsTestResults)), [serverLspProblems, problemsTestResults])
+  /** Why the server project in view shows no rows: the switch is off, or its server's Astera is too old to answer. */
+  const serverProblemsNotice = ((): string | null => {
+    if (shellServerRoot === null) return null
+    if (workspaceFeatures?.languageServers !== true) return t('problems.server.off')
+    const runtime = pairedRuntimes.find((r) => r.runtimeId === shellServerRoot.runtimeId)
+    if (runtime !== undefined && runtime.offline !== true && !serverCaps(runtime).lsp) return t('problems.server.update')
+    return null
+  })()
+  /** "고치기" on server rows (design §5.5): a new Job on that server and project, the problems as its objective. The
+   *  Jobs view is pointed there first; the form opens once it holds them (choosing a Runtime or project closes a form). */
+  const [remoteFix, setRemoteFix] = useState<{ runtimeId: string; projectId: string; objective: string; cwd: string } | null>(null)
+  const [remoteNewRunDraft, setRemoteNewRunDraft] = useState<{ objective: string; cwd: string } | null>(null)
+  /** Whether the server project in view is paired with full control: a read-only pairing makes no Job there. */
+  const shellServerFull = shellServerRoot !== null && pairedRuntimes.find((r) => r.runtimeId === shellServerRoot.runtimeId)?.permission === 'full-control'
+  const fixServerProblems = (rows: Diagnostic[]): void => {
+    const root = shellServerRoot
+    if (root === null) return
+    setRemoteFix({ runtimeId: root.runtimeId, projectId: root.projectId, objective: problemsObjective(rows, root.path), cwd: root.path })
+    // Shown, so the view asks the server for its projects (it does not while hidden), and the Job lands in sight
+    showJobs()
+    setJobsRuntime(root.runtimeId)
+    setRemoteProject(root.projectId)
+  }
+  useEffect(() => {
+    // A server problems draft opens once the Jobs view holds its server's projects and the project
+    if (remoteFix === null) return
+    const step = serverFixStep(remoteFix, {
+      runtime: jobsRuntime,
+      project: remoteProject,
+      projectFor: remoteProjectFor,
+      projects: remoteProjects?.map((p) => p.id) ?? null,
+      reached: remoteProjects?.[0] !== UNREGISTERED_PROJECT
+    })
+    if (step === 'wait') return
+    if (step === 'pick') {
+      setRemoteProject(remoteFix.projectId)
+      return
+    }
+    setRemoteFix(null)
+    if (step === 'unreachable') {
+      toast.error(t('lsp.fix.unreachable', { server: pairedRuntimes.find((r) => r.runtimeId === remoteFix.runtimeId)?.name ?? remoteFix.runtimeId }))
+      return
+    }
+    if (step === 'drop') return
+    setRemoteNewRunDraft({ objective: remoteFix.objective, cwd: remoteFix.cwd })
+    setRemoteNewRunOpen(true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remoteFix, jobsRuntime, remoteProject, remoteProjectFor, remoteProjects])
+  /** The explorer's project's test results (Phase 3 Part 2, core/tests/results.ts): undefined while asked for. Asked again
+   *  when main says a run left a result (tests:changed) and when the switch or the project changes; not asked while the
+   *  Tests tab shows a server project's (design §5.10), and asked again when it is back. */
   const testsOn = workspaceFeatures?.testsTab === true
+  const localTestsOn = testsOn && serverRunRoot === null
   const [testResults, setTestResults] = useState<TestRunResult[] | undefined>(undefined)
   const [testsAsk, setTestsAsk] = useState(0)
   useEffect(() => {
     setTestResults(undefined)
   }, [currentProject])
   useEffect(() => {
-    if (!testsOn) return
+    if (!localTestsOn) return
     if (!currentProject) {
       setTestResults([])
       return
@@ -5383,12 +7026,19 @@ export default function App(): React.JSX.Element {
     return () => {
       cancelled = true
     }
-  }, [testsOn, currentProject, testsAsk])
+  }, [localTestsOn, currentProject, testsAsk])
   useEffect(() => window.api.on('tests:changed', () => setTestsAsk((n) => n + 1)), [])
   // A bottom panel on the Tests tab when its switch goes off moves to Run, as the Problems tab's does
   useEffect(() => {
     if (workspaceFeatures?.testsTab === false) setBottomTab((cur) => (cur === 'tests' ? 'run' : cur))
   }, [workspaceFeatures?.testsTab])
+  /** A server case opens in the server file at its line (design §5.10); a path outside the project opens nothing. */
+  const openServerTest = (file: string, line?: number): void => {
+    const root = serverRunRoot
+    if (root === null) return
+    const rel = relOfServerPath(root, file, runtimePlatformOf(root.runtimeId))
+    if (rel !== null) openServerFile(root, rel, line !== undefined ? { line } : undefined)
+  }
   /** A configuration run again from the Tests tab: main works out how far it narrows, and the toast says when less. */
   const rerunTests = (configId: string, failuresOnly: boolean): void => {
     if (!currentProject) return
@@ -5631,8 +7281,17 @@ export default function App(): React.JSX.Element {
   // **The paired Runtimes, read each time the Jobs view opens** (Phase 6): Settings may have paired or removed one.
   useEffect(() => {
     if (!jobsOpen || !sidebarOpen) return
-    void window.api.remote.list().then(setPairedRuntimes, () => setPairedRuntimes([]))
+    void window.api.remote.list().then(
+      (list) => {
+        noteServerList(list)
+        setPairedRuntimes(list)
+      },
+      () => setPairedRuntimes([])
+    )
   }, [jobsOpen, sidebarOpen, pairedChanged])
+  /** Whether this computer disconnected from the Jobs panel's Runtime (remote status design §7.8): nothing of it is polled
+   *  then, and the view says so over what it last showed. */
+  const jobsDisconnected = useServerLink(isRemoteRuntime(jobsRuntime) ? jobsRuntime : null).disconnected
   // A Runtime removed in Settings falls back to this computer.
   useEffect(() => {
     if (isRemoteRuntime(jobsRuntime) && !pairedRuntimes.some((r) => r.runtimeId === jobsRuntime)) setJobsRuntime(LOCAL)
@@ -5664,8 +7323,9 @@ export default function App(): React.JSX.Element {
       setRemoteProject((p) => (p !== null && list.some((x) => x.id === p) ? p : (list[0]?.id ?? null)))
       setRemoteProjectFor(jobsRuntime)
     }, REMOTE_JOBS_POLL_MS, {
-      // Not asked while nobody sees it (performance audit, small): a hidden window, or the Jobs view closed
-      paused: () => document.hidden || !jobsOpenRef.current || !sidebarOpenRef.current
+      // Not asked while nobody sees it (performance audit, small): a hidden window, or the Jobs view closed. Nor while
+      // this computer is disconnected from the Runtime
+      paused: () => document.hidden || !jobsOpenRef.current || !sidebarOpenRef.current || serverLinkOf(jobsRuntime).disconnected
     })
     return () => {
       alive = false
@@ -5679,29 +7339,44 @@ export default function App(): React.JSX.Element {
   // **The remote list**: asked now and every few seconds, since a Runtime pushes nothing to this app yet, and drawn
   // only through the reply gate. An unreachable Runtime answers with its last list marked offline (main keeps it).
   useEffect(() => {
-    if (!remotePollReady({ open: jobsOpen && sidebarOpen, runtimeId: jobsRuntime, project: remoteProject, projectFor: remoteProjectFor })) return
+    // R3 gap 1: while a remote Runtime is the Jobs panel's choice, the view or sidebar open or not: a person who goes to a
+    // worker's tab to answer often closes them, and a wait is still to be heard
+    if (!remotePollReady({ runtimeId: jobsRuntime, project: remoteProject, projectFor: remoteProjectFor, disconnected: jobsDisconnected })) return
     const project = remoteProject as string
     let alive = true
+    // The last answered reply, to hear which workers start waiting on a person (R3 gap 1). Afresh for each Runtime and
+    // project: the first reply is a baseline, so the waits already there do not all notify at once.
+    let baseline: OrchSnapshot | null = null
     // One request at a time (review C1): a Runtime slower than the interval still has its offline answer drawn.
-    // Nothing is asked while the window is hidden; the first turn after it shows asks again.
+    // Hidden, it asks every 15 s instead of stopping (R3 gap 1), so a worker that waits is heard when it matters most.
     const stop = startSerialPoll(
       async () => {
         const token = replyGate.begin('jobs', jobsRuntime)
         const snapshot = await window.api.orch.list(project, jobsRuntime)
+        if (!alive) return
+        for (const w of newWaits(baseline, snapshot)) {
+          const key = remoteSessionKey(jobsRuntime, w.sessionId)
+          // An open tab's own watch notifies its wait (factsTransition): said once, not twice (final review I4)
+          if (remoteSessionsRef.current.some((s) => s.key === key)) continue
+          window.api.notify.remoteWaiting({ key, title: w.title })
+        }
+        baseline = nextBaseline(baseline, snapshot)
         // An unchanged answer keeps the object App holds (second pass R2-4), so nothing below draws again for it.
-        if (alive && replyGate.accept('jobs', jobsRuntime, token, jobsRuntimeRef.current)) setRemoteSnapshot((prev) => sameOrNext(prev, snapshot))
+        if (replyGate.accept('jobs', jobsRuntime, token, jobsRuntimeRef.current)) setRemoteSnapshot((prev) => sameOrNext(prev, snapshot))
         // The paired list too: a Runtime's reach and last answer for the choice, and one removed elsewhere.
         const paired = await window.api.remote.list().catch(() => null)
-        if (alive && paired) setPairedRuntimes((prev) => sameOrNext(prev, paired))
+        if (alive && paired) {
+          noteServerList(paired)
+          setPairedRuntimes((prev) => sameOrNext(prev, paired))
+        }
       },
-      REMOTE_JOBS_POLL_MS,
-      { paused: () => document.hidden }
+      () => (document.hidden ? REMOTE_JOBS_HIDDEN_POLL_MS : REMOTE_JOBS_POLL_MS)
     )
     return () => {
       alive = false
       stop()
     }
-  }, [jobsOpen, sidebarOpen, jobsRuntime, remoteProject, remoteProjectFor, replyGate, remoteRefresh])
+  }, [jobsRuntime, remoteProject, remoteProjectFor, replyGate, remoteRefresh, jobsDisconnected])
 
   // 배경 재생성이 끝나면 main 이 밀어 준다 — 그 결과가 화면에 닿는 유일한 길이다. 재생성은
   // 작업 단위가 닫힐 때 저절로 돌고 수십 초가 걸리므로, 이것이 없으면 새 설명은 사용자가 프로젝트를
@@ -5831,7 +7506,16 @@ export default function App(): React.JSX.Element {
   }, [])
 
   // A preview page asked for a window. Main denied it and sent the address; the link rule routes it.
-  useEffect(() => window.api.on('preview:popup', ({ url }) => openUrlRef.current(url)), [])
+  useEffect(() => window.api.on('preview:popup', ({ url, guestId, remote }) => openGuestUrlRef.current(url, guestId, remote)), [])
+  // A remote tab's page tried to move the whole tab to a loopback port that is not its Runtime's here: main refused
+  useEffect(
+    () =>
+      window.api.on('preview:otherPort', ({ url, guestId }) => {
+        const tab = tabOfGuestRef.current(guestId)
+        if (tab) askOtherPortRef.current(tab, url, 'move')
+      }),
+    []
+  )
 
   // The agent browser: main asks for a session's tab, asks it closed, and reports whether a script is
   // running in it — see CoreEvents' preview:agentTab / preview:agentTabClose / preview:agentBusy.
@@ -5870,23 +7554,8 @@ export default function App(): React.JSX.Element {
   }, [runs, selectedRunId])
 
   // Re-detects run configurations when a seed source at the project root changes.
-  // On the JVM side the build file **body** feeds the verdict too — adding the Spring Boot plugin to
-  // build.gradle has to produce a bootRun seed, so a content change is as much a trigger as a creation.
-  // Wrapper files are included as well: whether they exist changes the launcher choice (gradlew.bat,
-  // ./gradlew, or gradle).
+  // Which files those are: lib/runSeeds.ts.
   useEffect(() => {
-    const SEED_FILES = new Set([
-      'package.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lockb', 'Cargo.toml', 'go.mod',
-      'build.gradle', 'build.gradle.kts', 'gradlew', 'gradlew.bat',
-      'pom.xml', 'mvnw', 'mvnw.cmd',
-      // These two do not seed a config (python/pytest have none — see hasPythonProject), but their
-      // presence is what flips RunTypePicker's "detected" grouping, so they still belong in this set.
-      // A root-level *.py file flips it too, but that is any of countless names and does not fit a
-      // fixed set — the picker just does not update live for that trigger until the project reopens.
-      'pyproject.toml', 'requirements.txt',
-      // Same situation for 'dockerfile' — no seed, but its presence flips the picker's detection (hasDockerfile)
-      'Dockerfile'
-    ])
     const norm = (p: string): string => foldPathCase(p.replace(/\\/g, '/'), window.api.platform)
     // A batch is one watcher window — seed files touched together (a git checkout) re-read the run list once
     const off = onFileChanges((batch) => {
@@ -5894,7 +7563,7 @@ export default function App(): React.JSX.Element {
       if (!root) return
       const touchesSeed = batch.changes.some((c) => {
         const base = c.path.split(/[\\/]/).pop() ?? ''
-        return SEED_FILES.has(base) && norm(parentDir(c.path)) === norm(root)
+        return isSeedFile(base) && norm(parentDir(c.path)) === norm(root)
       })
       if (!touchesSeed) return
       void window.api.run.list(root).then((r) => {
@@ -6012,6 +7681,12 @@ export default function App(): React.JSX.Element {
    *  configuration when the manager deletes it or the temporary cap evicts it), which the rail says in the same
    *  words (rerunGone). Sending the dead id would show the person a raw NO_CONFIG. */
   const rerunBlocked = (): MessageKey | null => {
+    if (serverRunRoot !== null) {
+      if (serverRunActionsOff !== null) return serverRuns.offline ? 'serverRun.offline' : 'serverRun.readOnly'
+      const run = serverRunShownId ? serverRuns.runs.find((r) => r.runId === serverRunShownId) : undefined
+      if (!run) return 'action.blocked.noSelectedRun'
+      return serverRunConfigs.some((c) => c.id === run.configId) ? null : 'run.rail.rerunGone'
+    }
     const run = selectedRunId ? runs.find((r) => r.runId === selectedRunId) : undefined
     if (!run) return 'action.blocked.noSelectedRun'
     return runConfigs.some((c) => c.id === run.configId) ? null : 'run.rail.rerunGone'
@@ -6514,26 +8189,55 @@ export default function App(): React.JSX.Element {
     'pane.focusDown': paneKeyAction('pane.focusDown'),
     // ▶ for the toolbar's selection.
     'run.run': {
-      blockedBy: () => (!currentProject ? 'action.blocked.noProject' : !runSelectedId ? 'action.blocked.noRunConfig' : null),
-      run: () => runStart()
+      blockedBy: () =>
+        serverRunRoot !== null
+          ? serverRuns.offline
+            ? 'serverRun.offline'
+            : serverRunReadOnly
+              ? 'serverRun.readOnly'
+              : !serverRunSelectedId
+                ? 'action.blocked.noRunConfig'
+                : null
+          : !currentProject
+            ? 'action.blocked.noProject'
+            : !runSelectedId
+              ? 'action.blocked.noRunConfig'
+              : null,
+      run: () => (serverRunRoot !== null ? serverRunStart() : runStart())
     },
     // The expansion the toolbar's ⏹ makes (toolbarState.stopTargets), so a compound stops every live member.
     'run.stop': {
-      blockedBy: () => (toolbarState(runs, runSelectedId, runConfigs).stopTargets.length > 0 ? null : 'action.blocked.nothingRunning'),
-      run: () => toolbarState(runs, runSelectedId, runConfigs).stopTargets.forEach(runStop)
+      blockedBy: () =>
+        serverRunRoot !== null && serverRunActionsOff !== null
+          ? serverRuns.offline
+            ? 'serverRun.offline'
+            : 'serverRun.readOnly'
+          : (serverRunRoot !== null ? toolbarState(serverRuns.runs, serverRunSelectedId, serverRunConfigs) : toolbarState(runs, runSelectedId, runConfigs)).stopTargets.length > 0
+            ? null
+            : 'action.blocked.nothingRunning',
+      run: () =>
+        serverRunRoot !== null
+          ? toolbarState(serverRuns.runs, serverRunSelectedId, serverRunConfigs).stopTargets.forEach(serverRuns.stop)
+          : toolbarState(runs, runSelectedId, runConfigs).stopTargets.forEach(runStop)
     },
     // What the run list's ↻ does: restart the selected run's own configuration.
     'run.rerun': {
       blockedBy: rerunBlocked,
       run: () => {
+        if (rerunBlocked() !== null) return
+        if (serverRunRoot !== null) {
+          const configId = serverRuns.runs.find((r) => r.runId === serverRunShownId)?.configId
+          if (configId) serverRunStart(configId)
+          return
+        }
         const configId = runs.find((r) => r.runId === selectedRunId)?.configId
-        if (configId && rerunBlocked() === null) runStart(configId)
+        if (configId) runStart(configId)
       }
     },
     // The toolbar and its menu exist only for an open project. Forcing the menu open with none would arm it to
     // spring open by itself the next time a project opens, since RunConfigMenu is controlled and mounts open.
     'run.selectConfig': {
-      blockedBy: () => (currentProjectRef.current ? null : 'action.blocked.noProject'),
+      blockedBy: () => (currentProjectRef.current || serverRunRoot !== null ? null : 'action.blocked.noProject'),
       run: () => setRunMenuOpen((v) => !v)
     },
     // The placeholder's and a group's + button: the same gate (canStart), then the new-session dialog.
@@ -6560,7 +8264,7 @@ export default function App(): React.JSX.Element {
     // The bottom panel on the Problems tab (spec W5); there is no tab without a project
     'problems.open': {
       blockedBy: () =>
-        workspaceFeaturesRef.current?.problemsTab !== true ? 'action.blocked.featureOff' : currentProject ? null : 'action.blocked.noProject',
+        workspaceFeaturesRef.current?.problemsTab !== true ? 'action.blocked.featureOff' : currentProject || shellServerRoot ? null : 'action.blocked.noProject',
       run: () => {
         setRunPanelOpen(true)
         setBottomTab('problems')
@@ -6582,12 +8286,27 @@ export default function App(): React.JSX.Element {
     const remaining = runs.filter((r) => r.runId !== runId)
     setRuns(remaining)
     if (selectedRunId === runId) setSelectedRunId(pickRunToShow(remaining))
-    if (remaining.length === 0 && terminals.length === 0 && logTabs.length === 0 && shellTabs.length === 0) setRunPanelOpen(false)
+    if (remaining.length === 0 && terminals.length === 0 && logTabs.length === 0 && shellTabs.length === 0 && serverShells.tabs.length === 0) setRunPanelOpen(false)
   }
   /** Opens the two-pane manager, snapshotting the current project the way managerFor's own comment
    *  explains. Shared by the toolbar's ⋮ item and the configuration menu's "Edit '<name>'…" row — the
    *  only difference between them is which configuration the dialog opens on. */
   const openRunManager = (initialSelectedId?: string): void => {
+    // A server project's configurations are the server's (server runs design §5.8): the editor opens on its list, once read
+    if (serverRunRoot !== null) {
+      if (serverRuns.configs === null) {
+        // Said why (offline, a damaged file on the server), and asked for again: the next press may find it
+        const why = serverRuns.offline ? 'OFFLINE' : serverRuns.configsRefused
+        if (why !== null) toast.error(serverRefusal(why, t) ?? t('serverRun.config.readFailed', { detail: why }))
+        void serverRuns.reloadConfigs()
+        return
+      }
+      // Read again as it opens: the server's own app may have attached or let go since the list was read, and the lock
+      // follows the answer before anything is typed
+      void serverRuns.reloadConfigs()
+      setServerManagerFor({ key: `${serverRunRoot.runtimeId}\n${serverRunRoot.projectId}`, ...(initialSelectedId !== undefined ? { initialSelectedId } : {}) })
+      return
+    }
     if (!currentProject || !runContext) return
     setManagerFor({
       projectPath: currentProject,
@@ -6693,6 +8412,27 @@ export default function App(): React.JSX.Element {
 
   // The rail terminal button: opens the panel, creates a terminal if this project has none, and otherwise just focuses
   const openTerminal = async (): Promise<void> => {
+    // A server project in view (server terminal design 1.3; the explorer's, else the workspace root's): its live server
+    // terminal is shown, else one is opened there. Out of reach, nothing opens and the button says why; where the server
+    // gives no terminal at all (a read-only pairing, an older server) a local one opens, as it always has
+    if (shellServerRoot !== null) {
+      const root = shellServerRoot
+      const live = serverShells.tabs.find((x) => x.runtimeId === root.runtimeId && x.projectId === root.projectId && x.ended === null)
+      const does = terminalButtonDoes(live !== undefined, shellServerOff)
+      if (live !== undefined) {
+        setBottomTab(live.key)
+        setRunPanelOpen(true)
+        return
+      }
+      if (does === 'say') {
+        toast.info(t('serverTerminal.off.down'))
+        return
+      }
+      if (does === 'server') {
+        await serverShells.open(workspaceShellPlace(root))
+        return
+      }
+    }
     // bottomRoot — 프로젝트가 없으면 홈에서 연다
     if (!bottomRoot) return
     const root = bottomRoot
@@ -6722,6 +8462,26 @@ export default function App(): React.JSX.Element {
     }
     setRunPanelOpen(true)
     await newTerminal()
+  }
+
+  /** A DeepSeek or Hermes account's sign-in (as Orca's): a terminal of the bottom panel with that account's variables, `dsh
+   *  web` or `hermes model` typed in it (main's agentAccounts.signInTerminal). The person signs in in the browser dsh web
+   *  opens, or picks a provider and a model in the tab, and closes the tab. */
+  const signInAccount = async (id: string): Promise<void> => {
+    const root = bottomRoot
+    if (!root) return
+    try {
+      const r = await window.api.agentAccounts.signInTerminal(id, root)
+      if (!r.ok) {
+        toast.error(tm(r.message) ?? '')
+        return
+      }
+      setTerminals((prev) => [...prev, { id: r.terminal.id, buffer: '', ...(r.terminal.label !== undefined ? { label: r.terminal.label } : {}), ...(r.terminal.badge !== undefined ? { badge: r.terminal.badge } : {}) }])
+      setBottomTab(r.terminal.id)
+      setRunPanelOpen(true)
+    } catch (err) {
+      toast.error(t('terminal.open.failed', { detail: err instanceof Error ? err.message : String(err) }))
+    }
   }
 
   const closeTerminal = (id: string): void => {
@@ -6869,6 +8629,9 @@ export default function App(): React.JSX.Element {
   // Before the machine answers about Claude and Codex the workbench is drawn, as it always was, so a
   // person who has either one waits for nothing.
   //
+  // A paired remote lets the person in too, and [연결] on the install screen goes to Settings › Remote to pair one (remote
+  // verification design F5): someone whose agents are all on another computer has nothing to install here.
+  //
   // [다시 찾기] on the install screen, after main's search ran again: the agents read again, and Claude
   // and Codex asked of the machine's PATH again and handed back as onFound hands an install back (a
   // program installed by hand from the shown command is found the same way). Either one found takes
@@ -6906,6 +8669,12 @@ export default function App(): React.JSX.Element {
               void window.api.system.checkCli().then(setCli)
             }}
             onSearchAgain={searchAgainOnInstallScreen}
+            onRemote={() => {
+              setAgentEntry((e) => ({ ...e, toRemote: true }))
+              setSettingsTab('remote')
+              setShowSettings(true)
+              setToConnect(true)
+            }}
           />
         )}
       </div>
@@ -6918,7 +8687,9 @@ export default function App(): React.JSX.Element {
     return chord ? formatChord(chord) : undefined
   }
   // The title bar's search box (components/TitlebarSearch.tsx): the list its key would open, named with that key
-  const searchTarget = titlebarSearchTarget(currentProject !== null)
+  const searchTarget = titlebarSearchTarget(currentProject !== null || workspaceServerRoot !== null)
+  // A server project names itself and its Runtime (remote workspace screens design §2.6, artboard 5)
+  const searchLabel = workspaceServerRoot !== null ? `${workspaceServerRoot.projectName} · ${workspaceServerRoot.runtimeName}` : t(searchTarget.labelKey)
   const searchChord = bindingsRef.current[searchTarget.action]?.[0]
   /** The box opens the palette as its key does: through the registry, and not while a dialog is open. A modal's backdrop
    *  covers the title bar anyway, but a confirm dialog is asked for rather than drawn here, as the key's guard knows. */
@@ -6942,14 +8713,14 @@ export default function App(): React.JSX.Element {
         searchSlot={
           campaign?.mode === 'block' ? null : (
             <TitlebarSearch
-              label={t(searchTarget.labelKey)}
+              label={searchLabel}
               chord={searchChord ? formatChord(searchChord) : undefined}
               onOpen={openFromTitlebar}
             />
           )
         }
         runSlot={
-          currentProject ? (
+          currentProject || serverRunRoot !== null ? (
             // The title bar toggles maximize on a double-click, and that is a React handler, so it
             // reaches anything inside it. `-webkit-app-region: no-drag` on .tb-run does not help —
             // that only stops the window being dragged by this widget, which is a different gesture.
@@ -6957,16 +8728,21 @@ export default function App(): React.JSX.Element {
             // event stops here, the same way .tb-controls stops it for the window buttons.
             <div className="tb-run" onDoubleClick={(e) => e.stopPropagation()}>
               <RunToolbar
-                configs={runConfigs}
-                selectedId={runSelectedId}
-                onSelect={(id) => applyRunSelection(currentProject, id)}
-                runs={runs}
-                onRun={() => runStart()}
+                configs={serverRunRoot !== null ? serverRunConfigs : runConfigs}
+                selectedId={serverRunRoot !== null ? serverRunSelectedId : runSelectedId}
+                onSelect={(id) => (serverRunRoot !== null ? applyServerRunSelection(id) : applyRunSelection(currentProject, id))}
+                runs={serverRunRoot !== null ? serverRuns.runs : runs}
+                onRun={() => (serverRunRoot !== null ? serverRunStart() : runStart())}
                 onRunConfig={(id) => {
+                  if (serverRunRoot !== null) {
+                    applyServerRunSelection(id)
+                    serverRunStart(id)
+                    return
+                  }
                   applyRunSelection(currentProject, id)
                   runStart(id)
                 }}
-                onStop={runStop}
+                onStop={serverRunRoot !== null ? serverRuns.stop : runStop}
                 onOpenManager={() => openRunManager()}
                 onEditConfig={(id) => openRunManager(id)}
                 activeRuns={activeRuns}
@@ -6975,6 +8751,7 @@ export default function App(): React.JSX.Element {
                 menuOpen={runMenuOpen}
                 onMenuOpenChange={setRunMenuOpen}
                 shortcut={runSelectConfigShortcut}
+                actionsOff={serverRunActionsOff}
               />
             </div>
           ) : null
@@ -7254,7 +9031,29 @@ export default function App(): React.JSX.Element {
         </nav>
         {sidebarOpen && (
           <aside className="sidebar" ref={sidebarRef} style={{ width: sidebarWidth }}>
-            {sidebarPane === 'explorer' ? (
+            {sidebarPane === 'explorer' && explorerServerRoot !== null && explorerServerSource !== null ? (
+              <ServerExplorer
+                root={explorerServerRoot}
+                source={explorerServerSource}
+                platform={pairedRuntimes.find((r) => r.runtimeId === explorerServerRoot.runtimeId)?.platform}
+                picker={explorerPicker}
+                pickerRequest={explorerPickerRequest}
+                refreshKey={serverRefreshKey}
+                onOpenFile={(rel, o) => openServerFile(explorerServerRoot, rel, undefined, o)}
+                onClose={() => void closeServerExplorer(explorerServerRoot)}
+                onChanges={(c) => {
+                  if (sameRoot(explorerServerRoot, workspaceServerRoot)) setWorkspaceServerBranch(c.git?.branch ?? null)
+                }}
+                onOutside={() => toast.info(t('workspace.server.outsideLink'))}
+                openWith={(rel) => remoteOpenInItems(pluginRows, rel, t)}
+                caps={serverCaps(pairedRuntimes.find((r) => r.runtimeId === explorerServerRoot.runtimeId))}
+                permission={pairedRuntimes.find((r) => r.runtimeId === explorerServerRoot.runtimeId)?.permission}
+                onRenamed={(from, to) => handleServerRenamed(explorerServerRoot, from, to)}
+                onDeleted={(rel) => void handleServerDeleted(explorerServerRoot, rel)}
+                onCreatedFile={(rel) => openServerFile(explorerServerRoot, rel)}
+                onDownload={(rel) => void startServerDownload(explorerServerRoot, rel, t('workspace.server.download.failed'))}
+              />
+            ) : sidebarPane === 'explorer' ? (
               <FileExplorer
                 root={explorerRoot}
                 project={currentProject}
@@ -7266,7 +9065,7 @@ export default function App(): React.JSX.Element {
                 onPathRenamed={handlePathRenamed}
                 onPathDeleted={handlePathDeleted}
                 onRunFile={runExplorerFile}
-                openWith={openWithItems}
+                openWith={(path) => openWithItems(path, explorerProjectOf([path], explorerRoot, currentProject))}
                 onKube={(verb, selection) => {
                   // A selection within the current project acts under it, as before the pin; one outside it under the
                   // explorer's root (a pinned folder's files)
@@ -7292,6 +9091,7 @@ export default function App(): React.JSX.Element {
                 revealFolder={explorerReveal}
                 onRevealDone={(seq) => setExplorerReveal((r) => (r !== null && r.seq === seq ? null : r))}
                 picker={explorerPicker}
+                pickerRequest={explorerPickerRequest}
               />
             ) : sidebarPane === 'jobs' ? (
               <>
@@ -7313,7 +9113,8 @@ export default function App(): React.JSX.Element {
                       pairedRuntimes.find((r) => r.runtimeId === jobsRuntime)?.lastSeenAt ??
                       null,
                     t as never,
-                    (iso) => new Date(iso).toLocaleString()
+                    (iso) => new Date(iso).toLocaleString(),
+                    jobsDisconnected
                   )}
                 />
               )}
@@ -7328,14 +9129,27 @@ export default function App(): React.JSX.Element {
                   hasProject={remoteProject !== null}
                   remote
                   disabledReason={controlReason(remoteViewPermission, t as never) ?? undefined}
-                  canOpenSession={() => false}
-                  onOpenSession={() => {}}
+                  // The Runtime holds new work back: its line at the top, each Job's count, and the way to its detail
+                  hold={remoteHeld.hold}
+                  held={remoteHeld.held}
+                  awayRuns={remoteHeld.away}
+                  holdName={runtimeName(jobsRuntime)}
+                  onHoldDetails={() => {
+                    setRuntimeFocus(jobsRuntime)
+                    setSettingsTab('remote')
+                    setShowSettings(true)
+                  }}
+                  canOpenSession={() => true}
+                  onOpenSession={(sessionId) => void openRemoteWorker(jobsRuntime, sessionId)}
                   onOpenRun={(runId) => {
                     setDetail(null)
                     if (remoteProject) setOpenRun({ projectPath: remoteProject, runId, runtimeId: jobsRuntime })
                   }}
                   onNewRun={() => {
-                    if (remoteViewDoor) setRemoteNewRunOpen(true)
+                    if (remoteViewDoor) {
+                      setRemoteNewRunDraft(null)
+                      setRemoteNewRunOpen(true)
+                    }
                   }}
                   onPauseRun={(runId) => {
                     if (remoteViewDoor) void pauseRun(remoteViewDoor, runId, remoteActionUi)
@@ -7356,6 +9170,12 @@ export default function App(): React.JSX.Element {
                 hostGate={orchHostGate}
                 // 아무것도 움직이지 않을 때 그 까닭(한도 L3): 멈춰 둔 Host, 응답하지 않는 Host.
                 stall={jobsStall({ hostStatus, driver: hostDriver, parkedSinceMs, nowMs: Date.now() })}
+                // This computer used as a remote and short of disk or memory (short resources design §5.9): the same
+                // line and counts, as "this computer" and with no way to a detail.
+                hold={hostDriver?.hold ?? null}
+                held={hostDriver?.held}
+                awayRuns={hostDriver?.away}
+                onOpenRemote={(runtimeId, sessionId) => void openRemoteWorker(runtimeId, sessionId)}
                 // 빈 상태의 "+ 새 작업" 버튼을 가리는 신호 — snapshot 만으로는 프로젝트가 없는
                 // 경우와 프로젝트가 있는데 Run 이 없는 경우를 구별할 수 없다(JobsView 의
                 // hasProject 주석). onNewRun 의 가드(아래)와 함께 newRunOpen 이 프로젝트 없이
@@ -7423,28 +9243,39 @@ export default function App(): React.JSX.Element {
             ) : sidebarPane === 'plugin' && shownPluginView ? (
               // The same guest a panel tab draws: main decides what it may show (ADR-008)
               <div className="sidebar-plugin">
-                <div className="sidebar-plugin-head" title={shownPluginView.pluginName}>
-                  {shownPluginView.title}
-                </div>
+                <SidebarPluginHead
+                  title={shownPluginView.title}
+                  pluginName={shownPluginView.pluginName}
+                  onOpenTab={() => openPluginPanel({ ...shownPluginView, panelTitle: panelInfo(pluginRows ?? [], shownPluginView.pluginId, shownPluginView.panelId)?.title ?? shownPluginView.title })}
+                />
                 <PluginPanelTab
-                  key={`${shownPluginView.key}|${currentProject ?? ''}`}
+                  key={`${shownPluginView.key}|${sidebarPanelProject}`}
                   pluginId={shownPluginView.pluginId}
                   panelId={shownPluginView.panelId}
-                  projectRoot={currentProject ?? ''}
+                  projectRoot={sidebarPanelProject}
+                  remoteBand={panelRemoteBand(pluginRows, shownPluginView.pluginId, sidebarPanelProject, pluginRemoteView)}
+                  place={IN_SIDEBAR}
                   title={shownPluginView.title}
                   nonce={0}
                   onFocus={() => {}}
                 />
               </div>
             ) : (
-              <>
-                <AccountPanel accounts={accounts} agents={agentAccounts} />
-                <WorktreePanel
-                  onStartSession={(p) => {
-                    setNewSessionCwd(p)
-                    setShowNew(true)
-                  }}
-                />
+              // Accounts and worktrees above an edge the person can drag, history below it: a long list above no longer
+              // squeezes history to nothing (SidebarSplit)
+              <SidebarSplit
+                top={
+                  <>
+                    <AccountPanel accounts={accounts} agents={agentAccounts} />
+                    <WorktreePanel
+                      onStartSession={(p) => {
+                        setNewSessionCwd(p)
+                        setShowNew(true)
+                      }}
+                    />
+                  </>
+                }
+              >
                 <HistoryBrowser
                   accounts={accounts}
                   ghostAccounts={ghostAccounts}
@@ -7458,7 +9289,7 @@ export default function App(): React.JSX.Element {
                   agentSessions={acpHostOn}
                   onOpenAgentSession={(tab) => openAcpSession(tab, null)}
                 />
-              </>
+              </SidebarSplit>
             )}
           </aside>
         )}
@@ -7512,6 +9343,20 @@ export default function App(): React.JSX.Element {
           />
         )}
         <main className="content">
+          {workspaceServerDown && workspaceServerRoot !== null && (
+            <ServerLinkBanner
+              name={workspaceServerRoot.runtimeName}
+              // Disconnected on this computer (remote status design §7.8): the band says that, and its button reconnects
+              disconnected={workspaceServerLink.disconnected}
+              onReconnect={() => void (workspaceServerLink.disconnected ? reconnectServer(workspaceServerRoot.runtimeId, (why) => toast.error(failureLine({ ok: false, ...why }, t as never))) : pingServer(workspaceServerRoot.runtimeId))}
+              // R3 gap 2: the server's Astera is off; turned on only by a pairing with full control over SSH
+              refused={workspaceServerLink.refused}
+              hostOff={workspaceServerLink.hostOff}
+              canTurnOn={canTurnOnServer(pairedRuntimes.find((r) => r.runtimeId === workspaceServerRoot.runtimeId))}
+              turningOn={turningOnServer === workspaceServerRoot.runtimeId}
+              onTurnOn={() => void turnOnServer(workspaceServerRoot.runtimeId)}
+            />
+          )}
           {/* The container everything shares. Always mounted — .session-view must live inside it so
               opening or closing the explorer does not remount it (same rule as PaneGrid's slots).
               Named .surfaces, not .workbench: the app shell above already uses that class, and giving
@@ -7528,7 +9373,10 @@ export default function App(): React.JSX.Element {
                 acpSessions={acpTabs}
                 acpStatus={acpStatus}
                 onOpenAcp={openAcpRow}
+                onOpenRemoteUrl={openRemoteSessionUrl}
+                remoteSessionLinks={remoteSessionLinks}
                 onAcpRow={takeAcpRow}
+                onSignInAccount={(id) => void signInAccount(id)}
                 agentTerminals={agentTabs}
                 agentRegistrations={agentRegs}
                 agentBodies={agentBodies}
@@ -7556,6 +9404,20 @@ export default function App(): React.JSX.Element {
                 browserLoading={browserLoading}
                 agentBusy={agentBusy}
                 renderEditor={renderEditor}
+                serverFileTabs={serverFileTabs.map((f) => ({
+                  id: f.id,
+                  title: f.title,
+                  serverPath: f.serverPath,
+                  runtimeName: f.runtimeName,
+                  dirty: serverBuffers[f.id] !== undefined && isServerDirty(serverBuffers[f.id])
+                }))}
+                renderServerFile={renderServerFile}
+                serverDiffTabs={serverDiffTabs.map((d) => ({ id: d.id, title: d.title, path: d.path, runtimeName: d.root.runtimeName }))}
+                renderServerDiff={(_paneId, tabId, visible) => {
+                  const d = serverDiffTabs.find((x) => x.id === tabId)
+                  const target = parseRemoteDiffTab(tabId.slice('rdiff:'.length))
+                  return d && target ? <ServerDiffTab target={target} source={serverSource(d.root)} visible={visible} gone={runtimeGone(d.root.runtimeId)} /> : null
+                }}
                 renderRecord={renderRecord}
                 renderBrowser={renderBrowser}
                 held={heldTabs}
@@ -7583,16 +9445,17 @@ export default function App(): React.JSX.Element {
                 onOpenPath={openLinkedPath}
                 onOpenFolder={openLinkedFolder}
                 mediaNonces={mediaNonces}
+                remoteMedia={{ runtimeName, canProbe: (id) => pairedRuntimes.find((r) => r.runtimeId === id)?.capabilities?.includes(SERVER_MEDIA_CAPABILITY) === true }}
               />
               {/* When the layout is empty (not one group in the tree) there is no group tab bar, so there
                   is no '+' anywhere on screen — this placeholder becomes the sole entry point in its
                   place. Same guard as a group's '+' (newInGroup): with no CLI, pressing it does not open
                   the dialog */}
               {!layout && (
-                <div style={{ margin: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>
-                  {firstSessionMade === false && guideAgents !== null && (
+                <div className="session-empty">
+                  {firstSessionMade === false && (
                     <FirstSessionGuide
-                      agents={guideAgents}
+                      agents={guideAgents ?? []}
                       onOpenAgentList={() => {
                         setSettingsTab('agentList')
                         setShowSettings(true)
@@ -7676,27 +9539,65 @@ export default function App(): React.JSX.Element {
                 {runPanelOpen && (
                   <BottomPanel
                     runAvailable={runAvailable}
-                    runs={runs}
-                    configIds={runConfigs.map((c) => c.id)}
-                    selectedRunId={selectedRunId}
-                    onSelectRun={setSelectedRunId}
-                    onStopRun={runStop}
-                    onRerun={(configId) => runStart(configId)}
-                    onDismissRun={runDismiss}
+                    runs={serverRunRoot !== null ? serverRuns.runs : runs}
+                    configIds={(serverRunRoot !== null ? serverRunConfigs : runConfigs).map((c) => c.id)}
+                    selectedRunId={serverRunRoot !== null ? serverRunShownId : selectedRunId}
+                    onSelectRun={serverRunRoot !== null ? serverRuns.select : setSelectedRunId}
+                    onStopRun={serverRunRoot !== null ? serverRuns.stop : runStop}
+                    onRerun={(configId) => (serverRunRoot !== null ? serverRunStart(configId) : runStart(configId))}
+                    onDismissRun={serverRunRoot !== null ? serverRuns.dismiss : runDismiss}
+                    serverRun={
+                      serverRunRoot === null
+                        ? undefined
+                        : {
+                            source: serverRunSourceOf,
+                            byOther: (id) => serverRuns.rows.some((r) => r.runId === id && r.byOther),
+                            offline: serverRuns.offline,
+                            lost: !serverRunLink.down ? null : serverRunLink.disconnected ? { kind: 'disconnected', name: serverRunRoot.runtimeName } : { kind: 'down', hostOff: serverRunLink.hostOff, run: true },
+                            onReconnect: () => void (serverRunLink.disconnected ? reconnectServer(serverRunRoot.runtimeId, (why) => toast.error(failureLine({ ok: false, ...why }, t as never))) : pingServer(serverRunRoot.runtimeId)),
+                            readOnly: serverRunReadOnly,
+                            onOpenFile: (rel, at) => openServerFile(serverRunRoot, rel, at.line !== undefined ? { line: at.line, ...(at.col !== undefined ? { col: at.col } : {}) } : undefined),
+                            onOpenUrl: openServerRunUrl,
+                            // A finished run's videos and images (remote render and outputs design §7.4): open is the
+                            // remote file's open, which plays them in a tab; download is the explorer's
+                            outputs: (id) => outputsOfRun(serverRuns.rows.find((r) => r.runId === id)),
+                            onOpenOutput: (rel) => openServerFile(serverRunRoot, rel),
+                            onDownloadOutput: (rel) => void startServerDownload(serverRunRoot, rel, t('workspace.server.download.failed'))
+                          }
+                    }
                     onOpenFile={openLinkedPath}
                     onOpenFolder={openLinkedFolder}
                     onOpenUrl={openUrl}
                     onOpenPreview={(url) => openBrowserTab(previewTargetOf(url))}
                     problemsEnabled={problemsOn}
-                    problemsRoot={currentProject}
-                    problems={problems}
-                    onOpenProblem={(file, line, column) => openFile(file, line !== undefined ? { line, ...(column !== undefined ? { col: column } : {}) } : undefined)}
-                    problemActions={contextOn ? { send: sendProblems, fix: fixProblems, dismiss: dismissProblems, undismiss: undismissProblems } : undefined}
-                    onRefreshProblems={() => setProblemsAsk((n) => n + 1)}
-                    testsEnabled={testsOn}
-                    testResults={testResults}
-                    onOpenTest={(file, line) => openFile(file, line !== undefined ? { line } : undefined)}
-                    onRerunTests={rerunTests}
+                    problemsRoot={shellServerRoot ? shellServerRoot.path : currentProject}
+                    problems={shellServerRoot ? serverProblems : problems}
+                    problemsServer={
+                      shellServerRoot
+                        ? // A notice stands in place of the rows: shown only while there is none (a test row is one)
+                          { name: shellServerRoot.runtimeName, project: shellServerRoot.projectName, notice: (serverProblems?.length ?? 0) > 0 ? null : serverProblemsNotice, tests: problemsTestsRoot !== null }
+                        : undefined
+                    }
+                    problemsLanguageServers={workspaceFeatures?.languageServers === true}
+                    onOpenProblem={(file, line, column) =>
+                      shellServerRoot
+                        ? openServerFile(shellServerRoot, relativeTo(shellServerRoot.path, file), line !== undefined ? { line, ...(column !== undefined ? { col: column } : {}) } : undefined)
+                        : openFile(file, line !== undefined ? { line, ...(column !== undefined ? { col: column } : {}) } : undefined)
+                    }
+                    problemActions={contextOn ? (shellServerRoot ? (shellServerFull ? { fix: fixServerProblems } : undefined) : { send: sendProblems, fix: fixProblems, dismiss: dismissProblems, undismiss: undismissProblems }) : undefined}
+                    onRefreshProblems={() => {
+                      if (!shellServerRoot) {
+                        setProblemsAsk((n) => n + 1)
+                        return
+                      }
+                      serverLspLoops.current.get(shellServerRoot.runtimeId)?.refresh()
+                      ;(problemsTestsShared ? serverTests : problemsTestsApart).refresh()
+                    }}
+                    testsEnabled={testsOn && (serverRunRoot === null || serverTestsRoot !== null)}
+                    testResults={serverRunRoot !== null ? serverTests.results : testResults}
+                    onOpenTest={(file, line) => (serverRunRoot !== null ? openServerTest(file, line) : openFile(file, line !== undefined ? { line } : undefined))}
+                    onRerunTests={serverRunRoot !== null ? (id, failuresOnly) => void serverRuns.rerunTests(id, failuresOnly) : rerunTests}
+                    testsRerunOff={serverRunRoot !== null ? serverRunActionsOff : null}
                     onSendRunLog={(runId) => {
                       // A run's log to an agent (spec W4): what its console holds, through the same preview as a selection
                       const run = runs.find((r) => r.runId === runId)
@@ -7788,6 +9689,20 @@ export default function App(): React.JSX.Element {
                     onCloseShellTab={closeShell}
                     shellHost={shellHostOf}
                     onShellAction={(id, what) => setShellTabs((prev) => bumpShellTab(prev, id, what))}
+                    serverShellTabs={serverShells.tabs}
+                    serverShellHost={serverShells.hostOf}
+                    onCloseServerShellTab={serverShells.close}
+                    newTerminalMenu={
+                      shellServerRoot === null
+                        ? null
+                        : {
+                            serverLabel: t('serverTerminal.menu.server', { server: shellServerRoot.runtimeName }),
+                            serverSub: t('serverTerminal.menu.serverSub', { project: shellServerRoot.projectName }),
+                            off: workspaceShellOff,
+                            onServer: () => void serverShells.open(workspaceShellPlace(shellServerRoot)),
+                            onLocal: () => void newTerminal()
+                          }
+                    }
                   />
                 )}
                 {/* The logs views live here, outside the panel's mount: collapsing the panel unmounts it, and a view's
@@ -7828,6 +9743,23 @@ export default function App(): React.JSX.Element {
                     gitHostEl(),
                     'git-panel'
                   )}
+                {/* A server project in view (the explorer's, else the workspace root's): its own Git view in the same place, the local panel kept mounted
+                    and hidden (the host's is-server class) so its selection and pages survive (remote workspace screens
+                    design §2.7) */}
+                {gitInstalled && gitMounted && serverGitRoot !== null && serverGitSource !== null &&
+                  createPortal(
+                    <ServerGitPanel
+                      root={serverGitRoot}
+                      source={serverGitSource}
+                      refreshKey={serverRefreshKey}
+                      mode={serverGitMode}
+                      onOpenDiff={(f) => openServerDiff(serverGitRoot, f)}
+                      onOpenGitDiff={(path, side) => openServerGitDiff(serverGitRoot, path, side)}
+                      onOpenTerminal={serverGitTerminal}
+                    />,
+                    gitHostEl(),
+                    'server-git-panel'
+                  )}
                 {/* The shell views live here for the same reason; each shell lasts as long as its tab. */}
                 {shellTabs.map((tab) =>
                   createPortal(
@@ -7843,13 +9775,113 @@ export default function App(): React.JSX.Element {
                     tab.id
                   )
                 )}
+                {/* The server terminals live here for the same reason: each shell's stream lasts as long as its tab, and
+                    the shell itself runs on its server until the tab is closed. */}
+                {serverShells.tabs.map((tab) =>
+                  createPortal(
+                    <RemoteTerminalView
+                      session={serverShellSession(tab)}
+                      readOnly={false}
+                      active={runPanelOpen && bottomTabShown === tab.key}
+                      onOpenUrl={(url, ev) => openRemoteUrl({ runtimeId: tab.runtimeId, runtimeName: tab.serverName, root: knownRemoteRoot(tab.runtimeId, tab.projectId) }, url, ev)}
+                      shell={{
+                        serverName: tab.serverName,
+                        ended: tab.ended,
+                        onEnded: (end) => serverShells.end(tab.key, end),
+                        onReopen: () => void serverShells.open({ runtimeId: tab.runtimeId, serverName: tab.serverName, projectId: tab.projectId }, tab.key)
+                      }}
+                      // A path printed here is read from the project's root (remote render and outputs design §7.8)
+                      resolvePath={remoteLinkResolver({ runtimeId: tab.runtimeId, capabilities: pairedRuntimes.find((r) => r.runtimeId === tab.runtimeId)?.capabilities, projectId: tab.projectId, cwd: null }) ?? undefined}
+                      onOpenFile={(rel, at) => {
+                        const root = knownRemoteRoot(tab.runtimeId, tab.projectId)
+                        if (root) openServerFile(root, rel, at.line !== undefined ? { line: at.line, ...(at.col !== undefined ? { col: at.col } : {}) } : undefined)
+                      }}
+                    />,
+                    serverShells.hostOf(tab.key),
+                    tab.key
+                  )
+                )}
               </div>
             )}
           </div>
         </main>
       </div>
       <div className="statusbar">
-        <GitStatusItem repo={projectRepo} onOpen={openGitTab} />
+        {workspaceServerRoot !== null ? (
+          // A server project as the workspace root: the server line in the Git item's place (remote workspace screens §2.8)
+          (() => {
+            const runtimeId = workspaceServerRoot.runtimeId
+            const info = pairedRuntimes.find((r) => r.runtimeId === runtimeId)
+            const parts = serverStatusParts({
+              runtimeName: workspaceServerRoot.runtimeName,
+              ssh: info?.ssh !== undefined,
+              link: workspaceServerLink,
+              permission: info?.permission ?? 'read-only',
+              branch: workspaceServerBranch,
+              now: new Date(),
+              warning: barWarning
+            })
+            const remoteNowOpen = remoteNow !== null && remoteNow.runtimeId === runtimeId
+            return (
+              <>
+                {/* The Runtime's name opens the small window over it (remote status design §7.6), and closes it */}
+                <button
+                  type="button"
+                  ref={remoteNowButton}
+                  className="status-item server-status status-remote-now"
+                  title={workspaceServerRoot.path}
+                  aria-haspopup="dialog"
+                  aria-expanded={remoteNowOpen}
+                  onClick={(e) => {
+                    const anchor = e.currentTarget.getBoundingClientRect()
+                    setRemoteNow((cur) => (cur !== null && cur.runtimeId === runtimeId ? null : { runtimeId, anchor }))
+                  }}
+                >
+                  <span className={serverDotClass(parts)} aria-hidden="true" />
+                  {parts.name}
+                </button>
+                {remoteNowOpen && info !== undefined && (
+                  <RemoteNowPopover
+                    runtime={info}
+                    anchor={remoteNow.anchor}
+                    previews={browserTabs.filter((b) => b.remote?.runtimeId === runtimeId).length}
+                    onClose={() => {
+                      setRemoteNow(null)
+                      remoteNowButton.current?.focus()
+                    }}
+                    onDetails={() => {
+                      setRemoteNow(null)
+                      setRuntimeFocus(runtimeId)
+                      setSettingsTab('remote')
+                      setShowSettings(true)
+                    }}
+                  />
+                )}
+                <span className="status-item">{t(parts.method === 'ssh' ? 'workspace.server.method.ssh' : 'workspace.server.method.direct')}</span>
+                <span className="status-item">
+                  {t(
+                    parts.state === 'up'
+                      ? 'workspace.server.status.up'
+                      : parts.state === 'disconnected'
+                        ? 'settings.remote.now.disconnected.state'
+                        : parts.state === 'host-off'
+                          ? 'workspace.server.status.hostOff'
+                          : parts.state === 'refused'
+                            ? 'settings.info.hostNotConnected'
+                            : 'workspace.server.status.down'
+                  )}
+                  {parts.lastRead !== null && ` · ${t('workspace.server.status.lastRead', { time: parts.lastRead })}`}
+                </span>
+                {/* Its disk or its memory nearly gone (§7.12), in the danger colour */}
+                {parts.warning !== undefined && <span className="status-item status-remote-danger">{t(parts.warning.key, { free: parts.warning.free })}</span>}
+                <span className="status-item">{t(parts.permission === 'read-only' ? 'settings.remote.connect.readOnly' : 'settings.remote.connect.fullControl')}</span>
+                {parts.branch !== null && <span className="status-item">{parts.branch}</span>}
+              </>
+            )
+          })()
+        ) : (
+          <GitStatusItem repo={projectRepo} onOpen={openGitTab} />
+        )}
         {activeRemote ? (
           <>
             <span className="status-item">{activeRemote.title ?? activeRemote.sessionId}</span>
@@ -7902,7 +9934,7 @@ export default function App(): React.JSX.Element {
           <>
             <span className="status-account">
               <span className="status-dot" style={{ background: agentColorOf(agentRegs, agentBar.registration) ?? '#888' }} />
-              {agentBar.badge && <AgentBadge kind={agentBar.badge} />}
+              {agentBar.badge && <AgentBadge kind={agentBar.badge} agentId={agentBar.agentId} />}
               {agentBar.account}
             </span>
             <span className="status-item">{agentBar.title}</span>
@@ -8282,6 +10314,7 @@ export default function App(): React.JSX.Element {
                       setReviewerAddFocus((n) => n + 1)
                     }}
                     onOpenTerminal={openAgentTerminalDialog}
+                    onOpenPlugins={() => setSettingsTab('plugins')}
                   />
                 )}
                 {settingsTab === 'agent' && (
@@ -8415,7 +10448,12 @@ export default function App(): React.JSX.Element {
                     <TerminalFontSettings />
                   </>
                 )}
-                {settingsTab === 'accounts' && <AccountSettings accounts={accounts} />}
+                {settingsTab === 'accounts' && (
+                  <AccountSettings accounts={accounts} onSignIn={(id) => {
+                    setShowSettings(false)
+                    void signInAccount(id)
+                  }} />
+                )}
                 {settingsTab === 'creativeHub' && <CreativeHubSettings />}
                 {settingsTab === 'info' && (
                   <>
@@ -8633,11 +10671,28 @@ export default function App(): React.JSX.Element {
                 {settingsTab === 'notifications' && <NotificationSettings />}
                 {settingsTab === 'github' && <GithubSettings />}
                 {settingsTab === 'kubernetes' && <KubernetesSettings />}
-                {settingsTab === 'lsp' && <LanguageServerSettings project={currentProject} />}
-                {settingsTab === 'remote' && (
-                  <RemoteRuntimesSettings onChanged={() => setPairedChanged((n) => n + 1)} {...(runtimeFocus !== null ? { focusRuntimeId: runtimeFocus } : {})} />
+                {settingsTab === 'lsp' && (
+                  <LanguageServerSettings
+                    project={currentProject}
+                    serverProject={shellServerRoot ? { runtimeId: shellServerRoot.runtimeId, projectId: shellServerRoot.projectId } : null}
+                    machines={pairedRuntimes.map((r) => ({ id: r.runtimeId, name: r.name, permission: r.permission, lsp: serverCaps(r).lsp }))}
+                  />
                 )}
-                {settingsTab === 'plugins' && <PluginsSettings rail={{ views: railOrdered, hidden: pluginRail.hidden, onToggle: togglePluginRailView, onMove: movePluginRailView, focus: railFocus }} />}
+                {settingsTab === 'remote' && (
+                  <RemoteRuntimesSettings
+                    onChanged={() => setPairedChanged((n) => n + 1)}
+                    onOpenProjects={openServerProjects}
+                    // Remote status design §7.7: "지금" lists this app's own previews of the Runtime, named by the address
+                    // there, and closes one as its tab's own button does
+                    previewsOf={(runtimeId) =>
+                      browserTabs.flatMap((b) => (b.remote?.runtimeId === runtimeId ? [{ tabId: b.id, title: `${b.remote.target}:${b.remote.port}` }] : []))
+                    }
+                    onClosePreview={closeWorkbenchTab}
+                    {...(runtimeFocus !== null ? { focusRuntimeId: runtimeFocus } : {})}
+                    {...(toConnect ? { toConnect: true } : {})}
+                  />
+                )}
+                {settingsTab === 'plugins' && <PluginsSettings hasRemote={pairedRuntimes.length > 0} rail={{ views: railOrdered, hidden: pluginRail.hidden, onToggle: togglePluginRailView, onMove: movePluginRailView, focus: railFocus }} />}
                 {settingsTab === 'extensions' && <ExtensionsSettings accounts={accounts} />}
                 {settingsTab === 'agentProfiles' && (
                   <AgentProfilesSettings
@@ -8767,9 +10822,11 @@ export default function App(): React.JSX.Element {
             const agentTab = parseTab(tid)?.kind === 'browser' ? browserTabsRef.current.find((b) => b.id === tid && b.agentSessionId !== undefined) : undefined
             const agentSid = agentTab?.agentSessionId
             const agentRunning = agentSid !== undefined && agentBusy[agentSid] === true
-            // A file tab's file in a plugin panel that opens its type (PE-B part 1)
+            // A file tab's file in a plugin panel that opens its type (PE-B part 1); a remote file's tab says plugins cannot
+            // open it, as the remote explorer does for the same file (plugin "remote unsupported" marks)
             const fileTab = tabRef?.kind === 'file' ? fileTabsRef.current.find((f) => f.id === tid) : undefined
-            const openWith = fileTab ? openWithItems(fileTab.path) : []
+            const serverTab = tabRef?.kind === 'rfile' ? serverFileTabs.find((f) => f.id === tid) : undefined
+            const openWith = fileTab ? openWithItems(fileTab.path, fileTab.projectRoot) : serverTab ? remoteOpenInLine(pluginRows, serverTab.serverPath, t) : []
             return [
               ...(openWith.length > 0 ? ([...openWith, 'separator'] as MenuItem[]) : []),
               // 세션 탭에만. 파일 탭의 라벨은 파일 이름이라 여기서 바꿀 것이 아니고, 기록 탭의
@@ -8877,6 +10934,26 @@ export default function App(): React.JSX.Element {
           }}
         />
       )}
+      {serverManagerShown && serverRunRoot !== null && serverRuns.configs !== null && (
+        <RunConfigManager
+          key={serverManagerFor!.key}
+          configs={serverRuns.configs.configs}
+          context={serverRuns.configs.context}
+          isSpringBoot={serverRuns.configs.isSpringBoot}
+          isPythonProject={serverRuns.configs.isPythonProject}
+          hasDockerfile={serverRuns.configs.hasDockerfile}
+          projectPath={serverRunRoot.path}
+          initialSelectedId={serverManagerFor!.initialSelectedId}
+          server={{
+            helpers: serverRuns.helpers,
+            readOnlyIds: serverRuns.configs.readOnlyIds,
+            lock: serverRunReadOnly ? 'readOnly' : serverRuns.configs.appAttached ? 'appAttached' : null,
+            reload: async () => (await serverRuns.reloadConfigs())?.configs ?? null
+          }}
+          onApply={serverManagerApply}
+          onClose={() => setServerManagerFor(null)}
+        />
+      )}
       {openRun && detailDoor && (
         <KeyedRunDetail
           open={openRun}
@@ -8900,11 +10977,21 @@ export default function App(): React.JSX.Element {
           // the tab tree is the only place that knows whether the worker's tab is still open, so a
           // sessions.some(...) check would keep saying yes after the user closed it and the ↗ would
           // silently do nothing.
-          canOpenSession={(sessionId) => !!layout && !!groupOfTab(layout, sessionTab(sessionId))}
+          // A remote worker is opened from its Runtime's list (R3 gap 1): any Task with a session can be
+          canOpenSession={(sessionId) => (openRun.runtimeId ? true : !!layout && !!groupOfTab(layout, sessionTab(sessionId)))}
           onOpenSession={(sessionId) => {
             setOpenRun(null) // 탭으로 가면서 닫는다
-            selectWorkbenchTab(sessionTab(sessionId))
+            if (openRun.runtimeId) void openRemoteWorker(openRun.runtimeId, sessionId)
+            else selectWorkbenchTab(sessionTab(sessionId))
           }}
+          {...(openRun.runtimeId === undefined
+            ? {
+                onOpenRemote: (runtimeId: string, sessionId: string) => {
+                  setOpenRun(null)
+                  void openRemoteWorker(runtimeId, sessionId)
+                }
+              }
+            : {})}
           onShowOlderJournal={() =>
             setJournalPagesFor((prev) => ({
               runId: openRun.runId,
@@ -8912,6 +10999,7 @@ export default function App(): React.JSX.Element {
             }))
           }
           onClose={() => setOpenRun(null)}
+          paired={pairedRuntimes.length > 0}
           // Audit Logs filtered to this Run (observe mode design §11): this computer's Runs only, whose records are here
           {...(openRun.runtimeId === undefined
             ? {
@@ -8962,14 +11050,19 @@ export default function App(): React.JSX.Element {
         // under "Unregistered folders" (remoteNewJobFolder).
         <NewRunModal
           door={remoteViewDoor}
-          cwd={remoteNewJobFolder(remoteProjects, remoteProject)}
+          cwd={remoteNewRunDraft?.cwd ?? remoteNewJobFolder(remoteProjects, remoteProject)}
+          initialObjective={remoteNewRunDraft?.objective}
           projectFolderBusy={remoteSnapshot?.projectFolderBusy ?? false}
           accounts={remoteAccounts}
           agentCoordinators={false}
           chatCoordinators={false}
-          onClose={() => setRemoteNewRunOpen(false)}
+          onClose={() => {
+            setRemoteNewRunOpen(false)
+            setRemoteNewRunDraft(null)
+          }}
           onCreated={(runId) => {
             setRemoteNewRunOpen(false)
+            setRemoteNewRunDraft(null)
             if (remoteProject) setOpenRun({ projectPath: remoteProject, runId, runtimeId: jobsRuntime })
           }}
         />
@@ -9037,6 +11130,23 @@ export default function App(): React.JSX.Element {
             // A line that matched: the editor at the match, an SVG too, since its text is what matched
             openFile(path, at)
           }}
+          {...(workspaceServerRoot !== null && workspaceServerSource !== null
+            ? {
+                // A server project as the workspace root: its Runtime finds and searches, and a row opens a server tab
+                server: {
+                  label: `${workspaceServerRoot.projectName} · ${workspaceServerRoot.runtimeName}`,
+                  source: workspaceServerSource,
+                  onOpen: (rel: string) => {
+                    setPaletteOpen(null)
+                    openServerFile(workspaceServerRoot, rel)
+                  },
+                  onOpenAt: (rel: string, at: { line: number; col: number }) => {
+                    setPaletteOpen(null)
+                    openServerFile(workspaceServerRoot, rel, at)
+                  }
+                }
+              }
+            : {})}
           onClose={() => setPaletteOpen(null)}
         />
       )}
@@ -9086,6 +11196,15 @@ export default function App(): React.JSX.Element {
         />
       )}
       <ConfirmHost />
+      {serverConflict && (
+        <ServerConflictDialog
+          name={serverConflict.name}
+          onChoose={(c) => {
+            serverConflict.resolve(c)
+            setServerConflict(null)
+          }}
+        />
+      )}
       <PanelAsks onEditorSave={answerEditorSave} />
       {/* The first-run question. Two things gate it, and the second was measured rather than guessed:
           it sits below the CLI-missing branch above, which returns early, and it waits for an account

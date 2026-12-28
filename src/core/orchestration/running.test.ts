@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { runningCount, isStoppedWorker, runningRunCount, outcomeOfTasks, holdsAgentProfile, runEndOf } from './running'
+import { runningCount, isStoppedWorker, runningRunCount, runIsRunning, outcomeOfTasks, holdsAgentProfile, runEndOf } from './running'
 import { snapshotFor } from './view'
 import { createJob, createTask, emptyState, openDispatch, startJobRun, applyWorkerDone } from './state'
 import type { OrchState } from './state'
@@ -277,5 +277,38 @@ describe('runEndOf', () => {
       const x = stateWith(v)
       expect(runEndOf(x.s, x.run)).toBe(last)
     }
+  })
+})
+
+// A Runtime's overview lists the runs that `runningRunCount` counts, one row each, so the two must be one rule.
+describe('runIsRunning', () => {
+  const stateOf = (tasks: Task[], dispatches: Dispatch[], patch: Record<string, unknown> = {}): OrchState => {
+    const s = stateFromLegacy({ runs: [run('r1')], tasks, dispatches })
+    return { ...s, runs: s.runs.map((r) => ({ ...r, ...patch })) }
+  }
+  const only = (s: OrchState): boolean => runIsRunning(s, s.runs[0])
+
+  it('a run with an open dispatch is running, and one whose worker was stopped is not', () => {
+    expect(only(stateOf([task('t1', 'dispatched')], [open('d1', 't1')]))).toBe(true)
+    expect(only(stateOf([task('t1', 'dispatched')], [stopped(open('d1', 't1'))]))).toBe(false)
+  })
+
+  it('a run with its coordinator attached and work left is running, and not once it is paused', () => {
+    expect(only(stateOf([task('t1', 'pending')], [], { coordinatorSessionId: 'coord-1' }))).toBe(true)
+    expect(only(stateOf([task('t1', 'pending')], [], { coordinatorSessionId: 'coord-1', paused: true }))).toBe(false)
+  })
+
+  it('a plan that has not started is not running', () => {
+    expect(only(stateOf([task('t1', 'pending'), task('t2', 'ready')], []))).toBe(false)
+  })
+
+  it('the count is the number of runs it says are running', () => {
+    for (const s of [
+      stateOf([task('t1', 'dispatched')], [open('d1', 't1')]),
+      stateOf([task('t1', 'validating')], []),
+      stateOf([task('t1', 'completed')], []),
+      stateOf([task('t1', 'pending')], [], { coordinatorSessionId: 'coord-1' })
+    ])
+      expect(runningRunCount(s)).toBe(s.runs.filter((r) => runIsRunning(s, r)).length)
   })
 })

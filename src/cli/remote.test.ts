@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { answerRemote, trailingRuntimeError, type RemoteDeps } from './remote'
+import { answerRemote, cliReachesRuntime, trailingRuntimeError, type RemoteDeps } from './remote'
+import { USAGE } from '../core/orchestration/cliUsage'
 import { nextStepsFor } from '../core/orchestration/cliOutput'
 import { controllerRegistry } from './runtimes'
 import { RemoteError } from '../core/remote/client'
@@ -23,7 +24,7 @@ afterEach(async () => fs.rm(dir, { recursive: true, force: true }))
 
 /** A link that records what it was asked and answers through `answer`. */
 function deps(answer: (cmd: string, args: Record<string, unknown>, o?: { request?: string }) => Awaited<ReturnType<RemoteLink['call']>> = () => ({ status: 200, body: [] })) {
-  const calls: Array<{ cmd: string; args: Record<string, unknown>; o?: { request?: string; timeoutMs?: number } }> = []
+  const calls: Array<{ cmd: string; args: Record<string, unknown>; o?: { request?: string; retry?: true; timeoutMs?: number } }> = []
   const targets: RemoteTarget[] = []
   let registryReads = 0
   const d: RemoteDeps = {
@@ -58,6 +59,13 @@ describe('answerRemote (remote runtime design §2.8, X1-14)', () => {
     }
     expect(h.registryReads()).toBe(0)
     expect(h.calls).toEqual([])
+  })
+
+  // Headless runtime design §6: `astera --runtime r tasks result` reaches the Runtime
+  it('sends tasks result to the Runtime', async () => {
+    const h = deps(() => ({ status: 200, body: { task: 'tA' } }))
+    expect(await ask('tasks-result', { task: 'tA' }, h.d)).not.toMatchObject({ error: expect.anything() })
+    expect(h.calls.map((c) => c.cmd)).toEqual(['tasks-result'])
   })
 
   it('a remote jobs create needs --cwd, and sends it as typed', async () => {
@@ -157,6 +165,33 @@ describe('answerRemote (remote runtime design §2.8, X1-14)', () => {
     expect(linked).toBe(0)
     expect(h.calls).toEqual([])
   })
+  // Remote files design: a sandboxed session reads no Runtime file either; its sandbox decides what it reaches
+  it("a sandboxed session's files read to a Runtime is refused before the registry is read", async () => {
+    const h = deps()
+    let registry = 0
+    const d: RemoteDeps = { ...h.d, registry: () => (registry++, h.d.registry()), callerSandboxed: async () => true }
+    const r = await ask('files-read', { root: 'web', path: 'a.ts' }, d, 'rt_a', true)
+    expect(r).toMatchObject({ error: { code: 'PERMISSION_DENIED' } })
+    expect((r as { error: { message: string } }).error.message).toContain('files read')
+    expect(registry).toBe(0)
+    expect(h.calls).toEqual([])
+  })
+  it('an unsandboxed files read is sent with no request id, and a files write with one', async () => {
+    const h = deps(() => ({ status: 200, body: {} }))
+    const d: RemoteDeps = { ...h.d, callerSandboxed: async () => false }
+    await ask('files-read', { root: 'web', path: 'a.ts' }, d, 'rt_a', false)
+    await ask('files-write', { root: 'web', path: 'a.ts', text: 'x', create: true }, d, 'rt_a', false)
+    expect(h.calls.map((c) => [c.cmd, c.o?.request])).toEqual([
+      ['files-read', undefined],
+      ['files-write', 'req-1']
+    ])
+  })
+  // Remote files design ruling: a call too large for one frame is refused before it is written, as a bad argument
+  it('a call too large for one frame is INVALID_ARGUMENTS naming REMOTE_CALL_TOO_LARGE', async () => {
+    const h = deps(() => new RemoteError('REMOTE_CALL_TOO_LARGE', 'this call is larger than one frame', { unsent: true }))
+    const r = await ask('files-write', { root: 'web', path: 'a.ts', text: 'x', create: true }, h.d, 'rt_a', false)
+    expect(r).toMatchObject({ error: { code: 'INVALID_ARGUMENTS', details: { code: 'REMOTE_CALL_TOO_LARGE', runtime: 'rt_a' } } })
+  })
   it('its jobs list is sent', async () => {
     const h = deps()
     let asked = 0
@@ -221,7 +256,8 @@ describe('answerRemote (remote runtime design §2.8, X1-14)', () => {
     const h = deps(() => ({ status: 409, body: { error: 'no receipt for req-1; list what it changed', code: 'RUNTIME_OUTCOME_UNKNOWN', retry: 'outcome-unknown' } }))
     const r = (await ask('jobs-run', { id: 'job_1' }, h.d)) as { error: { code: string; message: string; details: Record<string, unknown> } }
     expect(r.error.code).toBe('RUNTIME_OUTCOME_UNKNOWN')
-    expect(r.error.details).toEqual({ runtime: 'rt_a', requestId: 'req-1' })
+    // and the command that asks that Runtime about the id (R3 final review I2)
+    expect(r.error.details).toEqual({ runtime: 'rt_a', requestId: 'req-1', queryCommand: 'astera --runtime rt_a requests show --id req-1' })
     expect(r.error.message).toMatch(/newest Jobs on this runtime/)
   })
   // Final review I5: run-create is jobs create under its old name, with the same Host-side default folder.
@@ -266,8 +302,120 @@ describe('the module graph', () => {
   it('run.ts refuses a local-only --runtime command before it reads stdin', async () => {
     const { readFileSync } = await import('node:fs')
     const src = readFileSync(new URL('./run.ts', import.meta.url), 'utf8')
-    const refusal = src.indexOf("remoteTarget(parsed.cmd) === 'no'")
+    const refusal = src.indexOf('!cliReachesRuntime(parsed.cmd)')
     expect(refusal).toBeGreaterThan(0)
     expect(refusal).toBeLessThan(src.indexOf('await readStdin()'))
+  })
+  // Headless runtime design §2: `settings` is a person's change on this machine's own profile, never another's.
+  it('run.ts refuses settings with --runtime before its branch reads the profile', async () => {
+    const { readFileSync } = await import('node:fs')
+    const src = readFileSync(new URL('./run.ts', import.meta.url), 'utf8')
+    const branch = src.indexOf("parsed.cmd.startsWith('settings-')")
+    expect(branch).toBeGreaterThan(0)
+    expect(src.indexOf('!cliReachesRuntime(parsed.cmd)')).toBeLessThan(branch)
+  })
+})
+
+// Remote logs and diagnosis, final review I1: the Host's own `runtime-logs`, `runtime-diagnose` and `runtime-update` are
+// offered to a controller, and the CLI's commands of the same names answer for this computer: with `--runtime box` they gave
+// this computer's logs as box's
+describe('cliReachesRuntime', () => {
+  it("is false for every `runtime` command, whatever the Host offers a controller by that name", () => {
+    const named = Object.keys(USAGE).filter((c) => c.startsWith('runtime-'))
+    expect(named).toEqual(expect.arrayContaining(['runtime-logs', 'runtime-diagnose', 'runtime-update', 'runtime-status', 'runtime-pair']))
+    for (const cmd of named) expect(cliReachesRuntime(cmd), cmd).toBe(false)
+  })
+  it('is true for what a Runtime answers, and false for what works here only', () => {
+    for (const cmd of ['jobs-list', 'runs-wait', 'files-read']) expect(cliReachesRuntime(cmd), cmd).toBe(true)
+    for (const cmd of ['host-status', 'settings-get', 'plugins-configure', 'plugins-dev', 'ext-list', 'mcp-status', 'agents-capabilities']) expect(cliReachesRuntime(cmd), cmd).toBe(false)
+  })
+  it('a call for one is refused before anything is read here', async () => {
+    const h = deps()
+    expect(await ask('runtime-logs', {}, h.d)).toMatchObject({ error: { code: 'RUNTIME_CAPABILITY_MISSING', message: 'runtime logs works on this machine only; it has no --runtime form' } })
+    expect(h.registryReads()).toBe(0)
+  })
+})
+
+describe('an SSH Runtime (managed SSH design §4)', () => {
+  it("--runtime opens an SSH profile's link with its route", async () => {
+    await (await controllerRegistry(dir)).add({ runtimeId: 'rt_s', name: 'build-box', address: '127.0.0.1', port: 47831, fingerprint: FP, permission: 'full-control', createdAt: 'x', lastSeenAt: null, ssh: { destination: 'build-box', remoteCommand: '/opt/a' } }, 'tok-s')
+    const h = deps()
+    await ask('jobs-list', {}, h.d, 'build-box')
+    expect(h.targets).toHaveLength(1)
+    expect(h.targets[0].ssh).toEqual({ destination: 'build-box', remoteCommand: '/opt/a', knownHostsFile: path.join(dir, 'runtimes', 'ssh_known_hosts') })
+  })
+})
+
+describe('an SSH failure through --runtime (managed SSH design §5)', () => {
+  it('an SSH failure reaches the envelope with its reason', async () => {
+    const h = deps(() => new RemoteError('RUNTIME_AUTH_FAILED', 'build-box refused the SSH login', { reason: 'ssh-auth' }))
+    const r = await ask('jobs-list', {}, h.d)
+    expect(r).toMatchObject({ error: { code: 'RUNTIME_AUTH_FAILED', details: { runtime: 'rt_a', reason: 'ssh-auth' } } })
+  })
+})
+
+describe('a sandboxed session and an SSH Runtime (managed SSH design §4a)', () => {
+  it('a sandboxed session reading an SSH Runtime is refused before ssh runs', async () => {
+    await (await controllerRegistry(dir)).add({ runtimeId: 'rt_s', name: 'build-box', address: '127.0.0.1', port: 47831, fingerprint: FP, permission: 'full-control', createdAt: 'x', lastSeenAt: null, ssh: { destination: 'build-box' } }, 'tok-s')
+    const h = deps()
+    let asked = 0
+    const r = await ask('jobs-list', {}, { ...h.d, callerSandboxed: async () => (asked++, true) }, 'build-box')
+    expect(r).toMatchObject({ error: { code: 'RUNTIME_PERMISSION_DENIED', details: { runtime: 'rt_s', reason: 'sandboxed' } } })
+    expect((r as { error: { message: string } }).error.message).toMatch(/SSH/)
+    expect(h.targets).toEqual([])
+    expect(asked).toBe(1)
+  })
+  it('a sandboxed session still reads a direct Runtime, and an unsandboxed one an SSH Runtime', async () => {
+    await (await controllerRegistry(dir)).add({ runtimeId: 'rt_s', name: 'build-box', address: '127.0.0.1', port: 47831, fingerprint: FP, permission: 'full-control', createdAt: 'x', lastSeenAt: null, ssh: { destination: 'build-box' } }, 'tok-s')
+    const h = deps()
+    expect(await ask('jobs-list', {}, { ...h.d, callerSandboxed: async () => true })).not.toHaveProperty('error')
+    expect(await ask('jobs-list', {}, { ...h.d, callerSandboxed: async () => false }, 'build-box')).not.toHaveProperty('error')
+    expect(h.targets.map((t) => t.runtimeId)).toEqual(['rt_a', 'rt_s'])
+  })
+})
+
+// R3 gap 3: `--retry` on a change to a paired Runtime rides the link as a retry
+describe('answerRemote and --retry', () => {
+  it('a change marked as a retry is sent as one', async () => {
+    const h = deps(() => ({ status: 200, body: { id: 'job_1' } }))
+    await answerRemote({ cmd: 'jobs-create', args: { objective: 'x', cwd: '/srv/p' }, runtime: 'rt_a', request: 'req-1', retry: true, profileDir: dir, mode: 'json', write: () => {}, version: '1.4.8', agent: false, deps: h.d })
+    expect(h.calls.find((c) => c.cmd === 'jobs-create')?.o).toMatchObject({ request: 'req-1', retry: true })
+  })
+})
+
+// Remote status design §7.8: a Runtime this computer disconnected from is not dialled by a command either
+describe('--runtime and a disconnected Runtime', () => {
+  const MESSAGE = 'Office is disconnected on this computer. Reconnect it with "astera runtimes reconnect --id rt_a", or with Reconnect in the app\'s Settings.'
+  it('a read and a change are refused with the code and how to reconnect, before any link opens', async () => {
+    await (await controllerRegistry(dir)).setDisconnected('rt_a', true)
+    const h = deps()
+    for (const [cmd, args] of [['jobs-list', {}], ['jobs-run', { id: 'j1' }], ['runs-follow', { id: 'r1' }]] as const) {
+      const r = await ask(cmd, args, h.d, 'Office')
+      expect(r, cmd).toEqual({ error: { code: 'RUNTIME_DISCONNECTED', message: MESSAGE, details: { runtime: 'rt_a' } } })
+    }
+    expect(h.targets).toEqual([])
+    expect(h.calls).toEqual([])
+    // The step names the Runtime the refusal carries
+    expect(nextStepsFor({ code: 'RUNTIME_DISCONNECTED', cmd: 'jobs-list', details: { runtime: 'rt_a' } })).toEqual(['astera runtimes reconnect --id rt_a'])
+  })
+  // Final review M3: a command already running when the person disconnects (`jobs wait`, `runs follow`) loses its
+  // connection and would dial again; its link is given the check to ask before every dial
+  it('hands the link a check that refuses a dial once this computer has disconnected', async () => {
+    const h = deps()
+    let mayDial: (() => Promise<unknown>) | undefined
+    await ask('jobs-list', {}, { ...h.d, link: (t, o) => ((mayDial = o?.mayDial), h.d.link(t, o)) })
+    expect(await mayDial?.()).toBeNull()
+    await (await controllerRegistry(dir)).setDisconnected('rt_a', true)
+    expect(await mayDial?.()).toMatchObject({ code: 'RUNTIME_DISCONNECTED', message: MESSAGE })
+    await (await controllerRegistry(dir)).setDisconnected('rt_a', false)
+    expect(await mayDial?.()).toBeNull()
+  })
+  it('once reconnected the same command is sent', async () => {
+    const reg = await controllerRegistry(dir)
+    await reg.setDisconnected('rt_a', true)
+    await reg.setDisconnected('rt_a', false)
+    const h = deps()
+    expect(await ask('jobs-list', {}, h.d)).toMatchObject({ status: 200 })
+    expect(h.calls.map((c) => c.cmd)).toEqual(['jobs-list'])
   })
 })

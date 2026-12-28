@@ -18,19 +18,23 @@ import { providerOf } from '../../../core/providers/meta'
 import { chainOf } from '../../../core/orchestration/graph'
 import type { GraphBox } from '../../../core/orchestration/graphLayout'
 import { edgePath, layoutRows, NODE_H, NODE_W } from '../../../core/orchestration/graphLayout'
-import { canStopConvergence, nodeMetaOf, retryingCheckOf } from '../../../core/orchestration/nodeMeta'
+import { canAnswerGate, canStopConvergence, nodeMetaOf, retryingCheckOf } from '../../../core/orchestration/nodeMeta'
 import { DEFAULT_CONCURRENCY, isGitHubGateKind, type Dispatch } from '../../../core/orchestration/types'
 import type { DiffFinding } from '../../../core/review/types'
 import { runningCount } from '../../../core/orchestration/running'
 import { runIdToMerge } from '../../../core/orchestration/snapshot'
 import { useI18n } from '../i18n/I18nProvider'
-import { replyNote, type CheckPluginRow, type OrchDoor } from '../lib/orchDoor'
+import { mergeFailure, replyNote, type CheckPluginRow, type OrchDoor } from '../lib/orchDoor'
 import { confirmModal } from '../lib/confirm'
 import { ChangedFilesBlock } from './ChangedFilesBlock'
 import { CompletionBlock } from './CompletionBlock'
 import { GateAnswer } from './GateAnswer'
 import { PermissionAsk } from './PermissionAsk'
-import { GLYPH, checkChoicesOf, checkTooltip, nodeMetaText, taskTitleOf, eventTitleOf, type GlyphKind } from './checkText'
+import { GLYPH, checkChoicesOf, checkTooltip, nodeMetaText, taskTitleOf, eventTitleOf, type GlyphKind, type Translate } from './checkText'
+import { computersText, movedText, withComputer } from './computerText'
+import { LostTaskNotice, TaskComputerChips } from './LostTaskNotice'
+import { JobComputersDialog } from './JobComputersDialog'
+import { MoveTaskDialog } from './MoveTaskDialog'
 import { toast } from '../lib/toast'
 import { RunReportCard } from './RunReportCard'
 import { runReportViewOf, type RunReportView } from '../lib/runReportView'
@@ -114,6 +118,10 @@ const KIND_LABEL: Record<Exclude<JobEvent['kind'], 'message'>, MessageKey> = {
   resumed: 'jobs.event.resumed',
   'runtime-lost': 'jobs.event.runtimeLost',
   recovery: 'jobs.event.recovery',
+  'remote-lost': 'jobs.event.remoteLost',
+  'remote-back': 'jobs.event.remoteBack',
+  'remote-fetched': 'jobs.event.remoteFetched',
+  'remote-moved': 'jobs.event.remoteMoved',
   'github-pr-bound': 'jobs.event.github.prBound',
   'github-pr-created': 'jobs.event.github.prCreated',
   'github-pushed': 'jobs.event.github.pushed',
@@ -220,10 +228,21 @@ const RUN_START = 'run:start'
 const RUN_MERGE = 'run:merge'
 
 /** A `dispatch-started` line's summary: the model an external attempt ran on (model profiles design 3.7, JobEvent.model),
- *  or nothing, since the chip names the agent or provider already. */
-export function startedSummary(e: JobEvent): string {
-  return e.model ?? ''
+ *  or the other computer it runs on and the commits sent there with it (several-remotes design §17). Nothing else, since
+ *  the chip names the agent or provider already. */
+export function startedSummary(e: JobEvent, t: Translate): string {
+  return [e.computer, e.commits ? t('jobs.event.commitsSent', { count: e.commits }) : undefined, e.model].filter((x) => x !== undefined).join(' · ')
 }
+
+/** What an event line is called. */
+export const eventLabelOf = (e: JobEvent, t: Translate): string =>
+  e.kind === 'message'
+    ? t(MSG_LABEL[e.messageType ?? 'status'])
+    : e.kind === 'remote-moved'
+      ? movedText(e.moved ?? {}, t)
+      : e.kind === 'remote-fetched'
+        ? t(KIND_LABEL[e.kind], { count: e.commits ?? 0 })
+        : t(KIND_LABEL[e.kind])
 
 /** The name the New Task form follows for the Job's model profile (JobRow.modelProfileId, model profiles design 3.7): an
  *  archived profile's name too, since the Job still holds it, and its id when the list does not have it. */
@@ -239,6 +258,7 @@ export function RunDetail({
   runId,
   canOpenSession,
   onOpenSession,
+  onOpenRemote,
   onShowOlderJournal,
   onClose,
   runtimeId,
@@ -246,7 +266,8 @@ export function RunDetail({
   onOpenAuditLogs,
   onDraftRepair,
   reviewOn,
-  onFixFinding
+  onFixFinding,
+  paired = false
 }: {
   /** 스냅샷에 있는 그 Run. 노드의 제목·상태·세션은 전부 여기서 온다(detail 은 id 만 준다).
    *  스냅샷과 detail 은 서로 다른 호출이라 어긋날 수 있으므로, 한쪽에만 있는 Task 는 그리지 않는다. */
@@ -260,6 +281,9 @@ export function RunDetail({
   runId: string
   canOpenSession: (sessionId: string) => boolean
   onOpenSession: (sessionId: string) => void
+  /** Opens a session of a worker on another computer, in a tab of that Runtime. Absent for a paired Runtime's Run: the
+   *  computers it names are paired with it, not with this one. */
+  onOpenRemote?: (runtimeId: string, sessionId: string) => void
   /** "이전 저널 기록 더 보기" — 저널 줄을 한 쪽 더 읽게 한다(stage 3 T1). 쪽 수는 App.tsx 가 든다 */
   onShowOlderJournal: () => void
   onClose: () => void
@@ -279,6 +303,8 @@ export function RunDetail({
   /** A review finding's fix button on the diff (Phase 3 Part 4), with the Job and Task named for the confirmation. This
    *  computer's Runs only, with sending to an agent on. */
   onFixFinding?: (f: DiffFinding, path: string, names: { job: string; task: string }) => void
+  /** A computer is paired with this one, so the Job can be given others to run on (several-remotes design §17). */
+  paired?: boolean
 }): React.JSX.Element {
   const { t } = useI18n()
   /** The name the New Task form follows for the Job's model profile (jobModelProfileNameOf) */
@@ -299,6 +325,14 @@ export function RunDetail({
    *  자체는 잠깐 보이지 않지만, 상태는 그대로 있으므로 폼을 닫으면 원래 걸러 보던 화면이 다시
    *  나온다. */
   const [authoring, setAuthoring] = useState(false)
+  /** The Job of this Run, when its Tasks may run on other computers and are given them here: not a paired Runtime's, whose
+   *  computers are paired with it. The two windows over this one: the Job's computers, and one Task started over elsewhere. */
+  const jobId = run?.jobId ?? run?.id ?? runId
+  const spread = door.runtimeId === undefined && run?.computers !== undefined
+  const [choosing, setChoosing] = useState(false)
+  const [moving, setMoving] = useState<string | null>(null)
+  /** A form that offers this computer's accounts and checks is open. */
+  const offering = authoring || moving !== null
   /** Task 짓기 폼의 검증 구성 목록. null 은 아직 안 온 것 — NewTaskModal 의 prop 문서와 같은 뜻이다.
    *
    *  **run.list 로 받는다. orch.command(..., 'run-configs', ...) 가 아니다.** run-configs 명령은
@@ -322,7 +356,7 @@ export function RunDetail({
    *  띄우는 순간 accountToDispatchOn 이 본다 — 지금 로그아웃돼 있어도 나중에 로그인하면 되는
    *  것이라, 여기서 숨기면 고를 수 없는 이유가 화면에 남지 않는다. */
   const [accounts, setAccounts] = useState<Account[] | null>(null)
-  // 계정 목록은 창이 열려 있는 동안 들고 있고 폼을 열 때 다시 받는다(authoring 이 의존성에 있는
+  // 계정 목록은 창이 열려 있는 동안 들고 있고 폼을 열 때 다시 받는다(offering 이 의존성에 있는
   // 이유). 실행 구성과 **따로 둔 이유**: 그쪽은 폼이 닫히면 비우고 이쪽은 비우지 않는다 — 두
   // 수명을 한 effect 에 넣으면 정리 함수가 갈래마다 생겨 읽을 수 없게 된다.
   useEffect(() => {
@@ -340,9 +374,9 @@ export function RunDetail({
     return () => {
       cancelled = true
     }
-  }, [authoring, door])
+  }, [offering, door])
   useEffect(() => {
-    if (!authoring) {
+    if (!offering) {
       setRunConfigs(null) // 다음에 지을 때 다시 받도록 비운다 — 그 사이 설정이 바뀌었을 수 있다
       return
     }
@@ -365,13 +399,13 @@ export function RunDetail({
     return () => {
       cancelled = true
     }
-  }, [authoring, door, runId])
+  }, [offering, door, runId])
   /** This computer's completion check plugins for the form (plugin Phase 5 C6), read beside the run configurations and
    *  apart from them: the Host may be slow or down, and the run configurations are offered without waiting for it. A
    *  Runtime's door offers none (C14). null = not read yet. */
   const [checkPlugins, setCheckPlugins] = useState<CheckPluginRow[] | null>(null)
   useEffect(() => {
-    if (!authoring) {
+    if (!offering) {
       setCheckPlugins(null)
       return
     }
@@ -387,7 +421,7 @@ export function RunDetail({
     return () => {
       cancelled = true
     }
-  }, [authoring, door])
+  }, [offering, door])
   /** The tokens the Run's Tasks and its coordinator spent (observe mode design §10), and how many of its calls the rules
    *  would deny. Read when the window opens on a Run, then only when its outcome or progress moved, and at most every
    *  30 seconds (observeReadDue): every event of a running Run re-reads the detail, and each count has the Host read the
@@ -624,6 +658,15 @@ export function RunDetail({
   const selectedTokens = taskSpent !== null && taskSpent.taskId === selectedId ? taskSpent.tokens : undefined
   const denyLine = denyCounts !== null ? wouldDenyLine(denyCounts, t) : null
 
+  /** For what is said in minutes: how long the Run is under way, how long ago a computer was last heard of. */
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  const counting = run?.computers !== undefined && run.outcome === 'running'
+  useEffect(() => {
+    if (!counting) return
+    setNowMs(Date.now())
+    const id = setInterval(() => setNowMs(Date.now()), 10_000)
+    return () => clearInterval(id)
+  }, [counting])
   const running = runningCount(tasks)
   const counts = HEAD_STATES.map(
     (status) => [status, tasks.filter((tk) => tk.status === status).length] as const
@@ -725,11 +768,7 @@ export function RunDetail({
       // A Job row's id is the Job's; run-merge needs the Run whose worktrees the button counted.
       const reply = await door.command('run-merge', { run: runIdToMerge(run, runId) })
       if (reply.status >= 400) {
-        const reason =
-          typeof reply.body === 'object' && reply.body !== null && 'error' in reply.body
-            ? String((reply.body as { error: unknown }).error)
-            : String(reply.status)
-        toast.error(replyNote(reply, t as never, t('jobs.run.mergeFailed', { reason })))
+        toast.error(mergeFailure(reply, t as never))
         return
       }
       const merged =
@@ -982,7 +1021,9 @@ export function RunDetail({
     setAnswer('')
   }
 
+  const movingTask = tasks.find((tk) => tk.id === moving)
   return (
+    <>
     <div className="modal-backdrop" {...backdropProps(() => !formOpen && onClose())}>
       <div className="modal run-detail" onClick={(e) => e.stopPropagation()}>
         {/* 머리말이 없다 — Job 의 이름(jobName: 티켓에서 만든 Job 은 티켓 제목, 아니면 목표)이 제목이고, 그 옆의 아이콘과 숫자가 상태를 말한다 */}
@@ -1002,6 +1043,7 @@ export function RunDetail({
               <span>{n}</span>
             </span>
           ))}
+          {run?.computers !== undefined && <span className="detail-computers">{computersText(run, events, nowMs, t as Translate)}</span>}
           {/* 창을 닫는다. **폼이 열려 있는 동안은 숨는다** — 노드 버튼들과 같은 규칙이고(node() 의
               `!formOpen &&`) 이유가 하나 더 있다: 폼 자신도 오른쪽 위에 ✕ 를 갖고 있어서
               (NewTaskModal 의 .detail-clear) 둘이 함께 보이면 어느 ✕ 가 무엇을 닫는지 알 수 없다.
@@ -1113,6 +1155,11 @@ export function RunDetail({
                       {t('jobs.run.merge')}
                     </button>
                   )}
+                {door.runtimeId === undefined && run !== undefined && run.placed !== true && (paired || spread) && (
+                  <button className="jobs-new" disabled={lockedReason !== undefined} title={lockedReason} onClick={() => setChoosing(true)}>
+                    {t('jobs.computers.title')}
+                  </button>
+                )}
               </div>
             )}
             <Graph
@@ -1124,6 +1171,7 @@ export function RunDetail({
               onSelect={onNodeClick}
               canOpenSession={canOpenSession}
               onOpenSession={onOpenSession}
+              onOpenRemote={onOpenRemote}
               canManualStart={canManualStart}
               formOpen={formOpen}
               lockedReason={lockedReason}
@@ -1156,6 +1204,7 @@ export function RunDetail({
                 runConfigs={runConfigs === null ? null : checkChoicesOf(runConfigs, checkPlugins, t)}
                 {...(run?.agentProfileId !== undefined ? { jobAgentProfileId: run.agentProfileId } : {})}
                 {...(jobModelProfileName !== undefined ? { jobModelProfileName } : {})}
+                {...(spread ? { jobId } : {})}
                 onClose={() => setAuthoring(false)}
                 onCreated={() => setAuthoring(false)}
               />
@@ -1164,11 +1213,13 @@ export function RunDetail({
                 // 답할 Gate 는 스냅숏에서 다시 찾는다 — 폼을 연 뒤에 그 Gate 가 풀렸을 수 있고
                 // (코디네이터나 CLI 가 답할 수 있다), 그때 열어 둔 id 로 보내면 이미 끝난 것을
                 // 다시 푼다. 사라졌으면 폼을 그리지 않고 원래 화면으로 돌아간다.
-                const gate = tasks.find((tk) => tk.id === answering)?.gate
+                const asked = tasks.find((tk) => tk.id === answering)
+                const gate = asked?.gate
                 if (!gate) return <></>
                 return (
                   <GateAnswer
                     gate={gate}
+                    {...(asked.computer?.name !== undefined ? { from: `${asked.title} · ${asked.computer.name}` } : {})}
                     answer={answer}
                     busy={busy !== null}
                     error={gateError}
@@ -1225,6 +1276,7 @@ export function RunDetail({
                   <div className="detail-filter">
                     <TaskGlyph task={selectedTask} />
                     <b>{taskTitleOf(selectedTask, t as never)}</b>
+                    <TaskComputerChips task={selectedTask} />
                     {/* 지정된 계정. **지정이 있을 때만 그린다** — 없는 것이 보통이라 "기본 계정"을
                         늘 적으면 이 줄이 그 낱말로 채워지고, 정작 지정된 Task 가 눈에 안 띈다.
                         그래서 이 칩이 있다는 것 자체가 "이 Task 는 계정이 못박혀 있다"는 뜻이다.
@@ -1265,6 +1317,14 @@ export function RunDetail({
                 {run?.github && (
                   <GitHubBlock github={run.github} noLocalCheck={run.githubNoLocalCheck === true} onOpen={(url) => void window.api.system.openExternal(url)} />
                 )}
+                {selectedTask && (
+                  <LostTaskNotice
+                    task={selectedTask}
+                    nowMs={nowMs}
+                    {...(spread && (run.computers ?? 0) > 1 ? { onMove: () => setMoving(selectedTask.id) } : {})}
+                    disabledReason={lockedReason}
+                  />
+                )}
                 {/* An external agent's permission request (Phase 5 A1), answered here by the person: every Task of the Run
                     that waits on one, so it is seen without choosing the Task first */}
                 {tasks
@@ -1299,7 +1359,7 @@ export function RunDetail({
                     const recoveryKey = e.kind === 'recovery' ? RECOVERY_LABEL[e.summary] : undefined
                     const summary =
                       e.kind === 'dispatch-started'
-                        ? startedSummary(e)
+                        ? startedSummary(e, t as Translate)
                         : // A Task added line's summary is the Task's title, the lifecycle Task's translated (final review I2)
                           e.kind === 'task-created'
                           ? eventTitleOf(e, run?.tasks ?? [], t as never)
@@ -1321,11 +1381,7 @@ export function RunDetail({
                           <span className="detail-mark">{markOf(e)}</span>
                           <div className="detail-ev-main">
                             <div className="detail-eh">
-                              <b>
-                                {e.kind === 'message'
-                                  ? t(MSG_LABEL[e.messageType ?? 'status'])
-                                  : t(KIND_LABEL[e.kind])}
-                              </b>
+                              <b className={e.kind === 'remote-lost' ? 'is-lost' : undefined}>{eventLabelOf(e, t as Translate)}</b>
                               {externalNameOf(e) !== undefined ? (
                                 <span className="detail-chip" title={externalNameOf(e)}>
                                   {reviewerChipName(externalNameOf(e) ?? '')}
@@ -1406,6 +1462,18 @@ export function RunDetail({
         </div>
       </div>
     </div>
+    {choosing && <JobComputersDialog door={door} jobId={jobId} onClose={() => setChoosing(false)} />}
+    {movingTask && (
+      <MoveTaskDialog
+        door={door}
+        jobId={jobId}
+        task={movingTask}
+        accounts={accounts}
+        runConfigs={runConfigs === null ? null : checkChoicesOf(runConfigs, checkPlugins, t)}
+        onClose={() => setMoving(null)}
+      />
+    )}
+    </>
   )
 }
 
@@ -1425,6 +1493,7 @@ function Graph({
   onSelect,
   canOpenSession,
   onOpenSession,
+  onOpenRemote,
   canManualStart,
   formOpen,
   onStart,
@@ -1446,6 +1515,7 @@ function Graph({
   onSelect: (taskId: string) => void
   canOpenSession: (sessionId: string) => boolean
   onOpenSession: (sessionId: string) => void
+  onOpenRemote?: (runtimeId: string, sessionId: string) => void
   /** 띄우기 버튼을 보일지 — 이 Run 의 동시 실행 한도가 1 이하이고 **그리고** provider 가 있을
    *  때만이다(RunDetail.canManualStart 의 주석에 둘 다, 각각 왜인지 적혀 있다). 판단은
    *  RunDetail 이 하고 여기는 결과만 받는다 — 이 컴포넌트는 판단하지 않는다는 파일 머리말의
@@ -1489,6 +1559,12 @@ function Graph({
 
   const node = (task: JobTask, pos?: GraphBox): React.JSX.Element => {
     const sessionId = task.sessionId && canOpenSession(task.sessionId) ? task.sessionId : undefined
+    const { runtimeId, sessionId: there, lost } = task.computer ?? {}
+    const openWorker = sessionId
+      ? () => onOpenSession(sessionId)
+      : onOpenRemote && runtimeId !== undefined && there !== undefined
+        ? () => onOpenRemote(runtimeId, there)
+        : undefined
     // 열린 Dispatch 가 있는지는 provider(그리고 startedAt)의 유무로만 안다 — 스냅샷에 Dispatch
     // 배열 자체가 없으므로 이것이 유일한 신호다(view.ts 의 jobTaskOf 주석과 brief 의 Step 2).
     const dispatchOpen = task.provider !== undefined
@@ -1505,20 +1581,21 @@ function Graph({
     // 열린 Gate 가 있어야 답할 것이 있다. blocked 인데 gate 가 없는 조합은 만들어지지 않지만
     // (blocked 로 가는 길이 createGate 뿐이다) 판정이 그 사실에 기대지 않는다 — 기대면 그
     // 불변식이 깨지는 날 답할 것 없는 버튼이 뜬다
-    const showAnswer = task.status === 'blocked' && task.gate !== undefined
+    const showAnswer = canAnswerGate(task)
     // 제목 아래 한 줄. **없으면 줄을 그리지 않는다** — 스냅숏이 이 값을 주지 않는 Task 가 더
     // 많고(끝난 것, 아직 안 뜬 것), 빈 줄을 두면 그 카드들의 제목이 가운데에서 위로 밀려 한
     // 그래프 안에서 제목의 높이가 두 가지가 된다. 무엇을 쓰는지는 core 의 nodeMetaOf 가 정한다 —
     // Gate 질문 → 막힌 검사 → 도는 검사 → 검토 라운드 → provider. 여기서는 kind 를 문장으로 바꾸기만
     // 한다(렌더러에는 테스트가 없다).
-    const meta = nodeMetaText(nodeMetaOf(task), t)
+    // A Job with other computers has the computer first (several-remotes design §17)
+    const meta = withComputer(task.computer, nodeMetaText(nodeMetaOf(task), t), t as Translate)
     // validating 이면 지금 다시 도는 검사 하나를 ● 로 그린다 — 지난 라운드에 막힌 것, 지난 라운드가 다 통과했으면
     // (검토 실패로 되돌아온 라운드) 첫 검사(checkTooltip 의 주석). nodeMetaOf 의 checking.retrying 과 같은 함수를
     // 써서 meta 문구와 이 칩이 서로 다른 검사를 가리키는 일이 없게 한다.
     const retrying = retryingCheckOf(task)
     // 고른 Task 와 의존으로 닿지 않는 것. 이 Task 를 멈춰도 저것은 멈추지 않는다는 뜻이다
     const away = chain !== undefined && !chain.has(task.id)
-    const cls = ['detail-node', `detail-node--${task.status}`, away ? 'away' : '']
+    const cls = ['detail-node', `detail-node--${task.status}`, away ? 'away' : '', lost ? 'is-lost' : '']
       .filter(Boolean)
       .join(' ')
     return (
@@ -1528,7 +1605,7 @@ function Graph({
         style={{
           width: NODE_W,
           height: NODE_H,
-          borderColor: borderOf(task.status),
+          borderColor: lost ? 'var(--warn-line)' : borderOf(task.status),
           // 고른 표시. **borderOf 가 아니라 STATUS_COLOR 다** — 시작 전 둘과 끝난 것은 테두리를
           // 세우지 않으므로(borderOf 가 --line-soft 를 준다) 그 색으로 링을 그리면 그 셋은 골라도
           // 아무 일도 일어나지 않는다. 자기 상태색이라 어느 노드에서도 색이 겹쳐 싸우지 않는다.
@@ -1574,14 +1651,14 @@ function Graph({
             새지 않게 한다. */}
         {!formOpen && (
           <span className="detail-node-acts">
-            {sessionId && (
+            {openWorker && (
               <button
                 className="detail-node-jump"
                 title={t('jobs.timeline.openSession')}
                 aria-label={t('jobs.timeline.openSession')}
                 onClick={(ev) => {
                   ev.stopPropagation()
-                  onOpenSession(sessionId)
+                  openWorker()
                 }}
               >
                 <ArrowUpRight size={12} />

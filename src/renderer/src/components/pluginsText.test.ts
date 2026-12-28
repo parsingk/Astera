@@ -1,8 +1,9 @@
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, it, expect } from 'vitest'
+import { declaredAgentsOf, setDeclaredAgents } from '../../../core/agents/declared'
 import { t as translate, type MessageKey, type MessageParams } from '../../../core/i18n'
 import { PLUGIN_TRUST_WARNING } from '../../../core/plugins/manifest'
 import type { SettingField } from '../../../core/plugins/settings'
-import { autoUpdateConfirm, autoUpdateLines, cancelRefusal, changelogOf, checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, keptLine, noticeLines, npmNotice, permissionLabel, progressLine, reasonLine, removeDoneLines, rolledBackLine, safeModeLine, splitChoices, statusLabel, trustLabel, unusableLine, updateConfirm } from './pluginsText'
+import { autoUpdateConfirm, autoUpdateLines, cancelRefusal, inUseAsk, inUseOf, removeBody, changelogOf, checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, keptLine, noticeLines, npmNotice, permissionLabel, progressLine, reasonLine, removeDoneLines, rolledBackLine, safeModeLine, splitChoices, statusLabel, trustLabel, unusableLine, updateConfirm } from './pluginsText'
 
 const en = (key: MessageKey, params?: MessageParams): string => translate('en', key, params)
 const ko = (key: MessageKey, params?: MessageParams): string => translate('ko', key, params)
@@ -185,17 +186,134 @@ describe('installPrompt and a source change', () => {
   })
 })
 
-describe('installPrompt (spec §31)', () => {
-  // 2d final review M7: spec §31 lists the permissions, then the trust sentence, then the buttons.
-  it('asks for each permission, all checked, and puts the trust sentence after them', () => {
-    const p = installPrompt(INSPECTION, 'D:/work/jira 플러그인', en)
-    expect(p.title).toBe('Jira plugin requests:')
-    expect(p.choices).toEqual([
-      { id: 'jobs.read', label: 'Read Jobs', hint: 'jobs.read', defaultChecked: true },
-      { id: 'jobs.create', label: 'Create Jobs', hint: 'jobs.create', defaultChecked: true }
+// Provider plugin SDK §6, the approved consent mockup: an install lists each agent it adds with the line each side runs,
+// whatever is checked, and an update shows what it changes of that in a warning box, the old line struck through
+describe('installPrompt and the agents a plugin adds', () => {
+  const HEX = { viewBox: '0 0 24 24', d: 'M12 2 21 7v10l-9 5-9-5V7z' }
+  const MOCK = {
+    id: 'mock',
+    name: 'Mock Agent',
+    publisher: 'Acme',
+    icon: HEX,
+    command: 'mock-agent',
+    roles: ['interactive'],
+    acp: { args: ['acp'] },
+    terminal: { args: [], prompt: { mode: 'stdin' } },
+    account: { homeEnv: 'MOCK_HOME', secretFiles: [], secretDirs: [], signIn: { in: 'session' } }
+  }
+  const ECHO = { id: 'echo', name: 'Echo Adapter', publisher: 'Acme', script: 'dist/echo.mjs', roles: ['interactive'], acp: { args: [] } }
+  const AGENTS = { ...INSPECTION, apiVersion: '2', trust: 'trusted', permissions: ['agents.register'], contributes: { commands: [], panels: [], agents: [MOCK, ECHO] } }
+
+  it('lists each agent with what each side runs, a script on Astera’s Node and each account’s folder, and names the permission', () => {
+    const p = installPrompt(AGENTS, 'C:\\work\\mock-agents', ko)
+    expect(p.notice).toEqual({
+      tone: 'plain',
+      title: '추가하는 에이전트',
+      items: [
+        {
+          label: 'Mock Agent',
+          meta: '대화 · 터미널',
+          mark: HEX,
+          rows: [
+            { label: '대화', value: 'mock-agent acp', code: true },
+            { label: '터미널', value: 'mock-agent', code: true },
+            { label: '계정 폴더', value: 'MOCK_HOME', code: true }
+          ]
+        },
+        { label: 'Echo Adapter', meta: '대화', mark: null, rows: [{ label: '대화', value: 'dist/echo.mjs', code: true, note: '(Astera 의 Node 로 실행)' }] }
+      ]
+    })
+    expect(p.choices).toEqual([{ id: 'agents.register', label: '에이전트 추가', defaultChecked: true }])
+    // The approved mockup: the version and where it comes from under the title, the choices under a heading, and the trust
+    // sentence shortened beside the buttons with the whole of it on hover
+    expect(p.consent).toEqual({
+      meta: '버전 1.0.0 · C:\\work\\mock-agents',
+      choicesTitle: '권한',
+      trust: { short: '이 컴퓨터에서 사용자 권한으로 실행됩니다', full: ko('settings.plugins.install.trust') }
+    })
+    for (const t of [en, ja, es]) expect(permissionLabel('agents.register', t)).not.toBe('agents.register')
+    expect(installPrompt(INSPECTION, 'D:/work', ko).notice).toBeUndefined()
+  })
+
+  it('shows what an update changes of what an agent runs, the line before struck through and the line after', () => {
+    const change = { newPermissions: [], removedPermissions: [], newOrigins: [], removedOrigins: [], carried: ['agents.register'] }
+    const agentChanges = { added: [], removed: [], changed: [{ id: 'mock', before: ['acp: mock-agent acp'], after: ['acp: npx @acme/mock-agent@2 acp'] }] }
+    const update = { ...AGENTS, version: '1.1.0', installed: { version: '1.0.0', enabled: true, source: { kind: 'folder', path: '/a' }, sourceChange: false, change: { ...change, agentChanges } } }
+    expect(installPrompt(update, 'C:/work/mock-agents', ko).notice).toEqual({
+      tone: 'warn',
+      title: '이 업데이트는 실행할 프로그램을 바꿉니다',
+      items: [
+        {
+          label: 'Mock Agent',
+          mark: HEX,
+          rows: [
+            { label: '대화', value: 'mock-agent acp', code: true, gone: true },
+            { label: '', value: 'npx @acme/mock-agent@2 acp', code: true }
+          ]
+        }
+      ]
+    })
+    // An agent it adds is listed as an install lists it, and one it no longer adds by its id
+    const more = { ...update, installed: { ...update.installed, change: { ...change, agentChanges: { added: ['echo'], removed: ['old'], changed: [] } } } }
+    expect(installPrompt(more, 'C:/work/mock-agents', ko).notice?.items).toEqual([
+      { label: 'Echo Adapter', meta: '대화 · 새 에이전트', mark: null, rows: [{ label: '대화', value: 'dist/echo.mjs', code: true, note: '(Astera 의 Node 로 실행)' }] },
+      { label: 'old', meta: '더 이상 추가하지 않음', mark: null, rows: [] }
     ])
-    expect(p.body.split(lf)).toEqual(['@acme/astera-jira, version 1.0.0', 'From D:/work/jira 플러그인'])
-    expect(p.footer.split(lf)).toEqual(['A permission you uncheck is not granted.', '', PLUGIN_TRUST_WARNING])
+    // An update that changes nothing an agent runs shows no box
+    expect(installPrompt({ ...update, installed: { ...update.installed, change } }, 'C:/work/mock-agents', ko).notice).toBeUndefined()
+  })
+
+  // What an update asks again about, an install shows first: the arguments each permission mode adds, and a terminal sign in
+  it('shows the arguments of each permission mode and a terminal sign in, and names every key an update changes', () => {
+    const term = {
+      ...MOCK,
+      acp: undefined,
+      terminal: { args: [], prompt: { args: ['{prompt}'] }, ask: { args: ['--ask'] }, skip: { args: ['--yolo'] }, status: 'none' },
+      account: { homeEnv: 'MOCK_HOME', secretFiles: [], secretDirs: [], signIn: { in: 'terminal', args: ['login'] } }
+    }
+    const p = installPrompt({ ...AGENTS, contributes: { commands: [], panels: [], agents: [term] } }, 'C:/work/mock-agents', ko)
+    expect(p.notice?.items[0].rows).toEqual([
+      { label: '터미널', value: 'mock-agent', code: true },
+      { label: '묻고 실행', value: '--ask', code: true },
+      { label: '권한 확인 없이 실행', value: '--yolo', code: true },
+      { label: '계정 폴더', value: 'MOCK_HOME', code: true },
+      { label: '로그인', value: 'mock-agent login', code: true }
+    ])
+    const change = { newPermissions: [], removedPermissions: [], newOrigins: [], removedOrigins: [], carried: ['agents.register'] }
+    const lines = (skip: string) => [`terminal.prompt: {prompt}`, `terminal.sessionId: --id {id}`, `terminal.resume: -r {id}`, `terminal.ask: --ask`, `terminal.skip: ${skip}`, 'account.secretFiles: a.json', 'account.secretDirs: keys', `account.signIn: mock-agent ${skip}`]
+    const agentChanges = { added: [], removed: [], changed: [{ id: 'mock', before: lines('--yolo'), after: lines('--yolo-more') }] }
+    const update = { ...AGENTS, version: '1.1.0', installed: { version: '1.0.0', enabled: true, source: { kind: 'folder', path: '/a' }, sourceChange: false, change: { ...change, agentChanges } } }
+    const labels = installPrompt(update, 'C:/work/mock-agents', ko).notice!.items[0].rows.map((r) => r.label).filter((l) => l !== '')
+    expect(labels).toEqual(['프롬프트 넘기기', '세션 ID 넘기기', '이어 열기', '묻고 실행', '권한 확인 없이 실행', '세션이 못 읽는 파일', '세션이 못 읽는 폴더', '로그인'])
+  })
+
+  // An install refused because another installed plugin already adds the same program says it as the Host does
+  it('says a refusal for a program another plugin already adds in the app\u2019s words, naming both', () => {
+    const message = 'astera.contributes.agents: mock runs mock-agent, which Other Agents already adds'
+    expect(installFailureLine({ ok: false, code: 'PLUGIN_AGENT_TAKEN', message, taken: { program: 'mock-agent', plugin: 'Other Agents' } }, ko)).toBe(
+      '이 플러그인의 에이전트가 쓰는 mock-agent 프로그램은 Other Agents 플러그인의 에이전트가 이미 씁니다. 한 프로그램에는 에이전트 하나만 둘 수 있습니다.'
+    )
+    for (const t of [en, ja, es]) expect(installFailureLine({ ok: false, code: 'PLUGIN_AGENT_TAKEN', message, taken: { program: 'mock-agent', plugin: 'Other Agents' } }, t)).toContain('mock-agent')
+    expect(installFailureLine({ ok: false, code: 'PLUGIN_AGENT_TAKEN', message }, ko)).toBe(message)
+  })
+})
+
+describe('installPrompt (spec §31)', () => {
+  // 2d final review M7: spec §31 lists the permissions, then the trust sentence, then the buttons. The approved consent
+  // mockup (12-20) keeps that order with the sentence shortened beside the buttons, the whole of it on hover.
+  it('asks for each permission, all checked, and puts the trust sentence after them, shortened beside the buttons', () => {
+    const p = installPrompt(INSPECTION, 'D:/work/jira 플러그인', en)
+    expect(p.title).toBe('Install Jira')
+    expect(p.choices).toEqual([
+      { id: 'jobs.read', label: 'Read Jobs', defaultChecked: true },
+      { id: 'jobs.create', label: 'Create Jobs', defaultChecked: true }
+    ])
+    expect(p.body).toBe('')
+    expect(p.consent).toEqual({
+      meta: 'Version 1.0.0 · D:/work/jira 플러그인',
+      choicesTitle: 'Permissions',
+      trust: { short: en('settings.plugins.install.trustShort'), full: PLUGIN_TRUST_WARNING }
+    })
     expect(p.confirmLabel).toBe('Install')
   })
 
@@ -210,13 +328,14 @@ describe('installPrompt (spec §31)', () => {
       { permissions: ['jobs.read'], requested: ['jobs.read', 'jobs.create'] }
     )
     expect(p.choices).toEqual([
-      { id: 'jobs.read', label: 'Read Jobs', hint: 'jobs.read', defaultChecked: true },
-      { id: 'jobs.create', label: 'Create Jobs', hint: 'jobs.create · not granted before', defaultChecked: false },
-      { id: 'events.subscribe', label: 'Subscribe to events', hint: 'events.subscribe · new in this version', defaultChecked: false }
+      { id: 'jobs.read', label: 'Read Jobs', defaultChecked: true },
+      { id: 'jobs.create', label: 'Create Jobs', hint: 'not granted before', defaultChecked: false },
+      { id: 'events.subscribe', label: 'Subscribe to events', hint: 'new in this version', defaultChecked: false }
     ])
   })
 
-  it('says what it replaces, what it does, why it will not run, what it serves, and that it asks for nothing', () => {
+  // The approved consent mockup (12-20) leaves out the plugin's own description: the Plugins tab shows it
+  it('says what it replaces, why it will not run, what it serves, and that it asks for nothing, without its description', () => {
     const p = installPrompt(
       {
         ...INSPECTION,
@@ -232,29 +351,26 @@ describe('installPrompt (spec §31)', () => {
     )
     expect(p.choices).toEqual([])
     expect(p.body.split(lf)).toEqual([
-      '@acme/astera-jira, version 1.0.0',
-      'From D:/work/jira',
       'It replaces the installed version 0.9.0.',
-      'Turns Jira issues into Jobs',
       'Capabilities: job-source',
       'It will not run on this Astera: this Astera does not serve job-source plugins yet'
     ])
-    expect(p.footer.split(lf)).toEqual(['It asks for no permissions.', '', PLUGIN_TRUST_WARNING])
+    expect(p.consent).toMatchObject({ meta: 'Version 1.0.0 · D:/work/jira', empty: 'It asks for no permissions.' })
   })
 
   // Plugins 2e: a package from npm says so where a folder would be named.
   it('names the npm package it comes from', () => {
     // The words the user chose on 2026-10-13: the package, where it comes from.
-    expect(installPrompt({ ...INSPECTION, source: { npm: '@acme/astera-jira@^1.0.0', version: '1.0.0' } }, { npm: '@acme/astera-jira@^1.0.0' }, en).body.split(lf)[1]).toBe(
-      'From the npm package @acme/astera-jira@^1.0.0'
+    expect(installPrompt({ ...INSPECTION, source: { npm: '@acme/astera-jira@^1.0.0', version: '1.0.0' } }, { npm: '@acme/astera-jira@^1.0.0' }, en).consent.meta).toBe(
+      'Version 1.0.0 · From the npm package @acme/astera-jira@^1.0.0'
     )
-    expect(installPrompt(INSPECTION, { npm: '@acme/astera-jira' }, ko).body.split(lf)[1]).toBe('출처: npm 패키지 @acme/astera-jira')
+    expect(installPrompt(INSPECTION, { npm: '@acme/astera-jira' }, ko).consent.meta).toBe('버전 1.0.0 · 출처: npm 패키지 @acme/astera-jira')
     expect(ko('settings.plugins.installNpm')).toBe('패키지 이름으로 설치')
     expect(ko('settings.plugins.npmPlaceholder')).toBe('패키지 이름 (예: @acme/astera-jira)')
   })
 
   it('reads in Korean too', () => {
-    expect(installPrompt(INSPECTION, 'D:/x', ko).footer).toContain('신뢰된 코드')
+    expect(installPrompt(INSPECTION, 'D:/x', ko).consent.trust.full).toContain('신뢰된 코드')
   })
 })
 
@@ -273,9 +389,9 @@ describe('an update’s dialog', () => {
   it('a new permission starts unchecked, a withheld one says it was not granted before', () => {
     const p = installPrompt(update({ newPermissions: ['network.request'] }), 'D:/work/jira', en, PREVIOUS)
     expect(p.choices).toEqual([
-      { id: 'jobs.read', label: 'Read Jobs', hint: 'jobs.read', defaultChecked: true },
-      { id: 'jobs.create', label: 'Create Jobs', hint: 'jobs.create · not granted before', defaultChecked: false },
-      { id: 'network.request', label: expect.any(String), hint: 'network.request · new in this version', defaultChecked: false }
+      { id: 'jobs.read', label: 'Read Jobs', defaultChecked: true },
+      { id: 'jobs.create', label: 'Create Jobs', hint: 'not granted before', defaultChecked: false },
+      { id: 'network.request', label: expect.any(String), hint: 'new in this version', defaultChecked: false }
     ])
   })
 
@@ -292,8 +408,8 @@ describe('an update’s dialog', () => {
     )
     const origins = p.choices.filter((c) => c.id.startsWith('origin:'))
     expect(origins.map((c) => [c.id, c.defaultChecked, c.hint])).toEqual([
-      ['origin:https://a.example', false, 'https://a.example · new in this version'],
-      ['origin:https://b.example', false, 'https://b.example · new in this version']
+      ['origin:https://a.example', false, 'new in this version'],
+      ['origin:https://b.example', false, 'new in this version']
     ])
   })
 
@@ -545,6 +661,88 @@ describe('reasonLine', () => {
   })
 })
 
+// Provider plugin SDK §8, the approved removal mockup: a change that would take a plugin from under its agents lists the
+// chats and terminals it would end and says the button ends them first; an agent working on a Task makes it wait
+describe('a plugin whose agents are in use', () => {
+  // The Host names each session as its tab does (agentsInUse.ts): its title, else its folder's name
+  const USE = {
+    sessions: [
+      { id: 'acp_1', title: 'proj', kind: 'chat' as const, agent: '@acme/mock:mock' },
+      { id: 'agt_1', title: 'proj', kind: 'terminal' as const, agent: '@acme/mock:mock' }
+    ],
+    busy: []
+  }
+  const declare = (): void =>
+    setDeclaredAgents(declaredAgentsOf({ plugins: [{ id: '@acme/mock', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', permissions: ['agents.register'],
+      contributes: { agents: [{ id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive'], acp: { args: ['acp'] }, icon: { viewBox: '0 0 24 24', d: 'M2 2h20v20H2z' } }] } }] }))
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+
+  // The approved mockup: the agent and the kind of session, then its tab's name, quieter (the app check of Task 14 found
+  // the id where the agent's name was)
+  it('lists the sessions it would end, each by its agent and kind and its tab\u2019s name, and names the button that ends them first', () => {
+    declare()
+    expect(inUseAsk(USE, 'remove', ko)).toEqual({
+      notice: {
+        title: '이 플러그인의 에이전트로 세션 2개가 돌고 있습니다',
+        items: [
+          { label: 'Mock Agent 대화', meta: 'proj', agent: '@acme/mock:mock' },
+          { label: 'Mock Agent 터미널', meta: 'proj', agent: '@acme/mock:mock' }
+        ],
+        note: '제거하려면 먼저 끝내야 합니다. 끝내면 대화 기록은 남습니다.'
+      },
+      confirmLabel: '세션 끝내고 제거'
+    })
+    expect(inUseAsk(USE, 'remove', en)).toMatchObject({ notice: { items: [{ label: 'Mock Agent chat' }, { label: 'Mock Agent terminal' }] } })
+    expect(inUseAsk(USE, 'remove', es)).toMatchObject({ notice: { items: [{ label: 'Conversación de Mock Agent' }, { label: 'Terminal de Mock Agent' }] } })
+    expect(inUseAsk(USE, 'remove', ja)).toMatchObject({ notice: { items: [{ label: 'Mock Agent の会話' }, { label: 'Mock Agent のターミナル' }] } })
+  })
+
+  it('says only the kind of session where the window no longer knows the agent', () => {
+    expect(inUseAsk(USE, 'remove', ko)).toMatchObject({ notice: { items: [{ label: '대화', meta: 'proj' }, { label: '터미널', meta: 'proj' }] } })
+  })
+
+  it('names the button that ends the sessions first for each change', () => {
+    const off = inUseAsk(USE, 'disable', ko)
+    expect('notice' in off && [off.notice.note, off.confirmLabel]).toEqual(['끄려면 먼저 끝내야 합니다. 끝내면 대화 기록은 남습니다.', '세션 끝내고 끄기'])
+    const up = inUseAsk(USE, 'update', ko)
+    expect('notice' in up && [up.notice.note, up.confirmLabel]).toEqual(['업데이트하려면 먼저 끝내야 합니다. 끝내면 대화 기록은 남습니다.', '세션 끝내고 업데이트'])
+  })
+
+  // What a plugin's own answer says uses its agents, read before its removal asks; anything else is nothing
+  it('reads what uses its agents from a plugin’s answer, and nothing from what is not that', () => {
+    expect(inUseOf(USE)).toEqual(USE)
+    expect(inUseOf(undefined)).toBeNull()
+    expect(inUseOf({ sessions: 'x', busy: [] })).toBeNull()
+    expect(inUseOf({ sessions: [], busy: [] })).toBeNull()
+  })
+
+  it('asks nothing while an agent of it works on a Task: it says to wait, naming the Tasks', () => {
+    expect(inUseAsk({ ...USE, busy: ['Fix the login'] }, 'remove', ko)).toEqual({ wait: '이 플러그인의 에이전트가 작업을 하고 있습니다(Fix the login). 작업이 끝난 뒤에 다시 하세요.' })
+  })
+
+  it('says the refusal in the app’s words: the Tasks to wait for, or the sessions to end', () => {
+    declare()
+    const refused = (inUse: { sessions: typeof USE.sessions; busy: string[] }) => ({ ok: false as const, code: 'PLUGIN_AGENT_IN_USE', message: 'x', inUse })
+    expect(failureLine(refused({ ...USE, busy: ['Fix the login'] }), ko)).toBe('이 플러그인의 에이전트가 작업을 하고 있습니다(Fix the login). 작업이 끝난 뒤에 다시 하세요.')
+    expect(failureLine(refused(USE), ko)).toBe('이 플러그인의 에이전트로 도는 세션이 있습니다(Mock Agent 대화, Mock Agent 터미널). 세션을 끝낸 뒤에 다시 하세요.')
+    // A Host that sent no list is said as it said it
+    expect(failureLine({ ok: false, code: 'PLUGIN_AGENT_IN_USE', message: 'in use by Mock chat' }, ko)).toBe('in use by Mock chat')
+  })
+
+  it('says why auto-update waits while its agents are in use', () => {
+    expect(autoUpdateLines({ autoUpdate: true, autoUpdateWaits: { version: '0.2.0', why: 'in-use', detail: 'Mock chat' } }, ko)[0].text).toBe(
+      '0.2.0 업데이트 대기 중: 이 플러그인의 에이전트를 쓰는 중입니다(Mock chat).'
+    )
+  })
+
+  it('says, removing a plugin that adds agents, that their registrations and accounts stay', () => {
+    expect(removeBody(['Mock Agent', 'Echo Adapter'], ko)).toBe(
+      ko('settings.plugins.remove.body') + lf + lf + '이 플러그인이 더한 에이전트(Mock Agent, Echo Adapter)의 등록과 계정은 남고 "플러그인 없음"으로 보입니다. 다시 설치하면 그대로 씁니다.'
+    )
+    expect(removeBody([], ko)).toBe(ko('settings.plugins.remove.body'))
+  })
+})
+
 describe('failureLine', () => {
   it('says in the app’s words that no Host is there, that it runs no plugins, or that it did not answer', () => {
     expect(failureLine({ ok: false, code: 'HOST_NOT_RUNNING', message: 'x' }, en)).toBe('The app is not connected to the Host.')
@@ -646,23 +844,20 @@ describe('the trust level in Settings', () => {
 
   it('ends a UI-only plugin’s install prompt with the restricted UI notice, never the trusted code warning', () => {
     const ui = installPrompt({ ...INSPECTION, trust: 'restricted-ui', permissions: ['panels.register'] }, 'D:/work/hello', en)
-    expect(ui.footer).toContain(en('settings.plugins.install.restrictedUi'))
-    expect(ui.footer).not.toContain(en('settings.plugins.install.trust'))
+    expect(ui.consent.trust).toEqual({ short: en('settings.plugins.install.restrictedUiShort'), full: en('settings.plugins.install.restrictedUi') })
     const both = installPrompt({ ...INSPECTION, trust: 'trusted' }, 'D:/work/both', en)
-    expect(both.footer).toContain(en('settings.plugins.install.trust'))
+    expect(both.consent.trust).toEqual({ short: en('settings.plugins.install.trustShort'), full: en('settings.plugins.install.trust') })
   })
 
   // Phase 4: a catalog install says who published it and the sha256 of the bytes that will install
   it('says a catalog install is from the catalog, by its publisher and sha256', () => {
     const ui = installPrompt(INSPECTION, { catalog: { publisher: 'example', sha256: 'a'.repeat(64) } }, en)
-    expect(ui.body).toContain(en('settings.plugins.install.fromCatalog', { publisher: 'example', sha256: 'a'.repeat(64) }))
+    expect(ui.consent.meta).toContain(en('settings.plugins.install.fromCatalog', { publisher: 'example', sha256: 'a'.repeat(64) }))
   })
 
   it('ends a themes-only plugin’s install prompt with the declarative notice', () => {
     const themes = installPrompt({ ...INSPECTION, trust: 'declarative', permissions: ['themes.register'] }, 'D:/work/dusk', en)
-    expect(themes.footer).toContain(en('settings.plugins.install.declarative'))
-    expect(themes.footer).not.toContain(en('settings.plugins.install.trust'))
-    expect(themes.footer).not.toContain(en('settings.plugins.install.restrictedUi'))
+    expect(themes.consent.trust).toEqual({ short: en('settings.plugins.install.declarativeShort'), full: en('settings.plugins.install.declarative') })
   })
 })
 
@@ -685,8 +880,8 @@ describe('installPrompt and declared origins', () => {
   it('an install shows a choice per declared origin', () => {
     const p = installPrompt({ ...UI, network: [{ origin: 'https://api.example.com', access: 'send' }, { origin: 'http://localhost:3000', access: 'read' }] }, 'D:/work/http', en)
     expect(p.choices.slice(2)).toEqual([
-      { id: 'origin:https://api.example.com', label: 'Connect to https://api.example.com (read and send)', hint: 'https://api.example.com', defaultChecked: true },
-      { id: 'origin:http://localhost:3000', label: 'Connect to http://localhost:3000 (read)', hint: 'http://localhost:3000', defaultChecked: true }
+      { id: 'origin:https://api.example.com', label: 'Connect to https://api.example.com (read and send)', defaultChecked: true },
+      { id: 'origin:http://localhost:3000', label: 'Connect to http://localhost:3000 (read)', defaultChecked: true }
     ])
     expect(p.choices[1]).toMatchObject({ id: 'network.request', label: 'Make network requests you allow' })
   })

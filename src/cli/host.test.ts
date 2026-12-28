@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
@@ -10,6 +10,7 @@ import {
   hostStartTargets,
   otherProtocolHost,
   preparedRuntime,
+  retireHost,
   runHostCommand,
   startHostNotice, workloadTokenFor } from './host'
 import { userDataDir } from '../core/orchestration/cliDiscovery'
@@ -20,6 +21,9 @@ import { HOST_PROTOCOL } from '../core/host/protocol'
 import { ensureHostKey, hostProof } from '../core/host/hostKey'
 import { HOST_STOP_WAIT_MS, HOST_UNRESPONSIVE_MS, SPAWN_DEADLINE_MS } from '../core/host/unresponsive'
 import { encodeLine } from '../host/framing'
+import { AFTER_WAIT_MS, waitForExit } from './host'
+import { writeProfileVersion } from '../core/profile/versionFile'
+import { IN_FLIGHT_MAX_MS } from '../host/update/updater'
 import { exitCodeFor } from '../core/orchestration/cliOutput'
 import { hostRuntimePaths } from '../core/host/runtime'
 import { errEnvelope, type CliError } from '../core/orchestration/cliOutput'
@@ -298,6 +302,65 @@ describe('runHostCommand — host stop against a real Host', () => {
   })
 })
 
+// Remote status design §7.10: `astera runtime shutdown` asks the Host to leave for a shutdown, which is never refused;
+// `host stop` asks as a person and still is.
+describe('retireHost', () => {
+  const withHost = async (liveCounts: HostServerDeps['liveCounts'], run: (a: { address: string; profileDir: string; env: NodeJS.ProcessEnv; home: string }) => Promise<void>): Promise<void> => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-cli-home-'))
+    try {
+      const env = {} as NodeJS.ProcessEnv
+      const profileDir = userDataDir({ platform: process.platform, env, home })
+      await fs.mkdir(profileDir, { recursive: true })
+      const addr = hostAddress({ profileDir, platform: process.platform, tmpDir: os.tmpdir(), protocol: HOST_PROTOCOL })
+      const server = await startHostServer({
+        address: addr.address,
+        dirToPrepare: addr.dirToPrepare,
+        version: '9.9.9',
+        idleMs: 60_000,
+        onIdle: () => void server.close(),
+        liveCounts,
+        hostKey: await ensureHostKey(profileDir),
+        log: { write: () => {}, close: () => {} }
+      })
+      try {
+        await run({ address: addr.address, profileDir, env, home })
+      } finally {
+        await server.close().catch(() => {})
+      }
+    } finally {
+      await fs.rm(home, { recursive: true, force: true })
+    }
+  }
+
+  it('a shutdown is not refused while sessions and runs are live, and the Host leaves', async () => {
+    await withHost(
+      () => ({ sessions: 2, runs: 1 }),
+      async ({ address, profileDir, env, home }) => {
+        expect(await retireHost({ address, profileDir, reason: 'shutdown', timeoutMs: 5_000 })).toEqual({ outcome: 'stopped' })
+        expect(failed(await runHostCommand({ cmd: 'host-status', env, platform: process.platform, home }), 'host-status')).toMatchObject({ code: 'HOST_NOT_RUNNING' })
+      }
+    )
+  })
+  it('a person’s stop is still refused with the counts', async () => {
+    await withHost(
+      () => ({ sessions: 2, runs: 1 }),
+      async ({ address, profileDir }) => {
+        expect(await retireHost({ address, profileDir, reason: 'user', timeoutMs: 5_000 })).toEqual({ outcome: 'refused', sessions: 2, runs: 1 })
+      }
+    )
+  })
+  it('no Host answering is absent', async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-cli-home-'))
+    try {
+      const profileDir = userDataDir({ platform: process.platform, env: {}, home })
+      const addr = hostAddress({ profileDir, platform: process.platform, tmpDir: os.tmpdir(), protocol: HOST_PROTOCOL })
+      expect(await retireHost({ address: addr.address, profileDir, reason: 'shutdown', timeoutMs: 1_000 })).toEqual({ outcome: 'absent' })
+    } finally {
+      await fs.rm(home, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('runHostCommand — host stop against a Host whose event loop is wedged', () => {
   // 진짜 Host 는 손대지 않는다: handshake 만 답하고 그 뒤로는 아무 말도 하지 않는 raw 소켓 서버로,
   // docs/2026-09-22-host-unresponsive-recovery-design.md 가 적어 둔 동기 호출에 묶여 이벤트 루프가
@@ -336,6 +399,8 @@ describe('runHostCommand — host stop against a Host whose event loop is wedged
         stopTimeoutMs: 50
       })
       expect(failed(result, 'host-stop')).toMatchObject({ code: 'TIMEOUT' })
+      // A shutdown waits no longer for a wedged Host than a stop does
+      expect(await retireHost({ address: addr.address, profileDir, reason: 'shutdown', timeoutMs: 50 })).toEqual({ outcome: 'timeout', waitedMs: 50 })
     } finally {
       server.close()
       await fs.rm(home, { recursive: true, force: true })
@@ -584,6 +649,56 @@ describe('cliHostTarget', () => {
       const withBackslash = `/home/me/dir${String.fromCharCode(92)}`
       expect(of(withBackslash, 'linux').profileDir).toBe(withBackslash)
     })
+  })
+})
+
+// Remote update design §5.6: an older package on a newer version's records says so and starts nothing.
+describe('host start on records a newer version wrote', () => {
+  let dir: string
+  const argv = process.argv[1]
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-start-'))
+    await fs.mkdir(path.join(dir, 'pkg', 'app', 'out', 'main'), { recursive: true })
+    await fs.writeFile(path.join(dir, 'pkg', 'host-manifest.json'), JSON.stringify({ kind: 'host-package', version: '1.5.12' }))
+    process.argv[1] = path.join(dir, 'pkg', 'app', 'out', 'main', 'cli.js')
+  })
+  afterEach(async () => {
+    process.argv[1] = argv
+    await fs.rm(dir, { recursive: true, force: true })
+  })
+
+  it('is refused with both versions, and a source build is not', async () => {
+    const profile = path.join(dir, 'profile')
+    await writeProfileVersion(profile, '1.6.0')
+    const start = () => runHostCommand({ cmd: 'host-start', env: { ASTERA_PROFILE_DIR: profile }, platform: process.platform, home: dir, noKeepalive: true })
+    expect(await start()).toMatchObject({ ok: false, error: { code: 'CONFLICT', details: { code: 'RECORDS_NEWER', installed: '1.5.12', writtenBy: '1.6.0' } } })
+    await fs.rm(path.join(dir, 'pkg', 'host-manifest.json'))
+    // No host.js beside this cli.js: past the check, that is what stops it
+    expect(await start()).toMatchObject({ ok: false, error: { code: 'HOST_NOT_RUNNING' } })
+  })
+})
+
+// `astera host start --after <pid>` (remote update design §5.5): the program a Host with no service leaves behind.
+describe('waitForExit', () => {
+  const clock = (livesFor: number) => {
+    let at = 0
+    return { lives: () => at < livesFor, sleep: async (ms: number) => void (at += ms), now: () => at }
+  }
+  it('answers once the process is gone', async () => {
+    const c = clock(1_000)
+    expect(await waitForExit({ pid: 7, maxMs: 120_000, ...c })).toBe(true)
+    expect(c.now()).toBeLessThan(1_500)
+  })
+  it('gives up on one that stays, and does not wait for one that is gone already', async () => {
+    const c = clock(Infinity)
+    expect(await waitForExit({ pid: 7, maxMs: 120_000, ...c })).toBe(false)
+    expect(c.now()).toBeGreaterThanOrEqual(120_000)
+    const gone = clock(0)
+    expect(await waitForExit({ pid: 7, maxMs: 120_000, ...gone })).toBe(true)
+    expect(gone.now()).toBe(0)
+  })
+  it('waits longer than a Host takes on its way out: its commands, then its spawns', () => {
+    expect(AFTER_WAIT_MS).toBeGreaterThan(IN_FLIGHT_MAX_MS + HOST_STOP_WAIT_MS)
   })
 })
 

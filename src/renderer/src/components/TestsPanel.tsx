@@ -35,12 +35,16 @@ const duration = (ms: number): string => (ms < 1000 ? `${Math.round(ms)}ms` : `$
 export function TestsPanel({
   results,
   onOpen,
-  onRerun
+  onRerun,
+  rerunOff
 }: {
   /** The project's results; undefined while they are asked for. */
   results: TestRunResult[] | undefined
   onOpen: (path: string, line?: number) => void
   onRerun: (configId: string, failuresOnly: boolean) => void
+  /** Why reruns are off now (a server project paired read-only, or out of reach): both buttons off with it as their
+   *  title, the results still listed. */
+  rerunOff?: string | null
 }): React.JSX.Element {
   const { t } = useI18n()
   /** The configurations whose tree is open, and the cases whose failure is open. */
@@ -111,12 +115,24 @@ export function TestsPanel({
                 <span className="tests-counts">{t('tests.counts', { passed: r.counts.passed, failed: r.counts.failed + r.counts.errored, skipped: r.counts.skipped })}</span>
                 {took > 0 && <span className="tests-time">{duration(took)}</span>}
                 <span className="tests-time">{localTime(r.endedAt)}</span>
-                <button type="button" className="problems-action" onClick={() => onRerun(r.configId, false)}>
+                <button
+                  type="button"
+                  className="problems-action"
+                  disabled={rerunOff != null}
+                  {...(rerunOff != null ? { title: rerunOff } : {})}
+                  onClick={() => onRerun(r.configId, false)}
+                >
                   {t('tests.rerun')}
                 </button>
                 {/* Only this run's own failures: a report an earlier run left, or one not read, offers none */}
                 {!r.stale && r.outcome === 'failed' && r.counts.failed + r.counts.errored > 0 && (
-                  <button type="button" className="problems-action" onClick={() => onRerun(r.configId, true)}>
+                  <button
+                    type="button"
+                    className="problems-action"
+                    disabled={rerunOff != null}
+                    {...(rerunOff != null ? { title: rerunOff } : {})}
+                    onClick={() => onRerun(r.configId, true)}
+                  >
                     {t('tests.rerunFailures')}
                   </button>
                 )}

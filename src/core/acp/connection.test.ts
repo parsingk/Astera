@@ -1,3 +1,4 @@
+import { withoutForeign } from '../log/foreign'
 import { describe, it, expect, afterEach, beforeEach } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -8,7 +9,8 @@ import type { ProcLike } from '../sessions/proc'
 import { agentErrorOf } from '../agents/errors'
 import { JSONRPC_INCOMING_MAX, JSONRPC_LINE_MAX_CHARS } from './jsonRpc'
 import { AcpFailure } from './shared'
-import type { HandshakeFacts } from './handshake'
+import { parseInitialize, type HandshakeFacts } from './handshake'
+import { dialectOf } from './dialect'
 import { openAcpConnection, pastOpenOf, promptBlocksOf, type AcpConnection, type AcpConnectionOptions, type AcpOpen, type AcpPermissionAsk, type AcpPermissionOutcome, type AcpUpdate } from './connection'
 import { fakeAgent, recorded, type FakeScenario } from './__fixtures__/fakeAcpV1.js'
 
@@ -147,6 +149,13 @@ describe('openAcpConnection over the scenario fake', () => {
       expect(logs.some((l) => l.includes('mcpServers not supported'))).toBe(false)
     })
 
+    // Measured: Copilot answers the same error to both for a user who may not use it, and the tools had nothing to do with it
+    it('does not say it opened without them when it did not open', async () => {
+      const { opening, logs } = launch({ newSession: { error: { code: -32603, message: '403 not authorized' } }, turns: [] }, { mcpServers: [ENTRY] })
+      expect((await failureOf(opening)).message).toContain('403 not authorized')
+      expect(logs.some((l) => l.includes('opened without them'))).toBe(false)
+    })
+
     it('a failure from an open that carried the servers never holds their env values', async () => {
       const { opening } = launch({ newSession: { error: { code: -32000, message: 'bad env ASTERA_GATEWAY_TOKEN=tok_secret' } }, turns: [] }, { mcpServers: [ENTRY] })
       const f = await failureOf(opening)
@@ -201,6 +210,18 @@ describe('openAcpConnection over the scenario fake', () => {
     read(await failureOf(c.prompt('go')))
     // An error answer ends the turn, not the connection
     expect(await bounded(c.prompt('again'))).toEqual({ stopReason: 'end_turn' })
+  })
+
+  // What each said of a model that answered 429, 401 or 500 (2026-12-18); the last two name the reason in their message already
+  it.each([
+    ['Qwen Code', { message: 'Internal error', data: { details: '429 Weekly quota used up.' } }, 'Internal error: 429 Weekly quota used up.'],
+    ['Grok Build, at a limit', { message: 'Rate limited', data: 'API error (status 429): Weekly quota used up.' }, 'Rate limited: API error (status 429): Weekly quota used up.'],
+    ['Grok Build, signed out', { message: 'Internal error', data: { message: 'Unauthorized (401): bad key\n\n  Model:     x\n  Available: x, y', http_status: 401 } }, 'Internal error: Unauthorized (401): bad key'],
+    ['Kimi Code', { message: 'Weekly quota used up.', data: { code: 'provider.api_error' } }, 'Weekly quota used up.'],
+    ['one that repeats itself', { message: 'Weekly quota used up.', data: { details: 'Weekly quota used up.' } }, 'Weekly quota used up.']
+  ])('says why the agent failed when only the data of its error does: %s', async (_, error, said) => {
+    const { c } = await start({ turns: [[{ promptError: { code: -32603, ...error } }]] })
+    expect((await failureOf(c.prompt('go'))).message).toBe(said)
   })
 
   it('runs three turns in order, each update delivered before its prompt resolves', async () => {
@@ -307,11 +328,23 @@ describe('openAcpConnection over the scenario fake', () => {
     expect(logs.some((l) => l.includes('another session'))).toBe(true)
   })
 
+  // Remote logs and diagnosis, final review C1: a title is often the whole command an agent wants to run
+  it('logs how a permission ended first, and its title as the words of the agent', async () => {
+    const { c, logs } = await start(
+      { turns: [[{ permission: { toolCall: { ...TOOL, kind: 'execute', title: 'node -e "plan()"' }, options: OPTIONS }, id: 'perm-1' }, { stop: 'end_turn' }]] },
+      { onPermission: async () => ({ outcome: 'selected', optionId: OPTIONS[0].optionId }) }
+    )
+    await c.prompt('go')
+    const line = logs.find((l) => l.startsWith('a permission for execute: ')) ?? ''
+    expect(line).toContain(OPTIONS[0].optionId)
+    expect(line).toContain('; the agent wrote: node -e "plan()"')
+    expect(withoutForeign([`2026-12-26T05:03:21.000Z ${line}`])[0]).toMatch(/; the agent wrote: \[left out: 16 characters/)
+  })
   it('cancel answers an open permission cancelled and confirms when the agent stops', async () => {
     let late: (o: AcpPermissionOutcome) => void = () => {}
     const asked: AcpPermissionAsk[] = []
     const { c, rec } = await start(
-      { turns: [[{ permission: { toolCall: TOOL, options: OPTIONS }, id: 'perm-7' }, { waitCancel: true }], [{ stop: 'end_turn' }]] },
+      { turns: [[{ permission: { toolCall: { ...TOOL, locations: [{ path: '/p/a.txt', line: 3 }, { line: 1 }] }, options: OPTIONS }, id: 'perm-7' }, { waitCancel: true }], [{ stop: 'end_turn' }]] },
       {
         onPermission: (a) => {
           asked.push(a)
@@ -323,7 +356,7 @@ describe('openAcpConnection over the scenario fake', () => {
     await until(() => (asked.length > 0 ? true : undefined))
     expect(asked[0]).toEqual({
       requestKey: 'perm-7',
-      toolCall: { toolCallId: 't1', kind: 'edit', title: 'Edit a.txt' },
+      toolCall: { toolCallId: 't1', kind: 'edit', title: 'Edit a.txt', paths: ['/p/a.txt'] },
       options: OPTIONS
     })
     expect(await bounded(c.cancel())).toBe('confirmed')
@@ -353,6 +386,20 @@ describe('openAcpConnection over the scenario fake', () => {
     expect(await bounded(turn)).toEqual({ stopReason: 'end_turn' })
     expect(c.hasExited()).toBe(false)
     expect(alive(proc.pid)).toBe(true)
+  })
+
+  // Hermes answers a cancel about 3 s after it when idle and past 5 s when busy (measured 2026-12-19): its dialect says how
+  // long a cancel is waited for, as it says how long an open is
+  it("cancel waits as long as the agent's dialect says when no timeout is given", async () => {
+    const { c, updates } = await start(
+      { turns: [[{ update: text('working') }, { waitCancel: true, ignore: true }, { sleepMs: 1_500 }, { stop: 'end_turn' }]] },
+      { dialect: { held: [], withheldCommands: [], cancelMs: 200 } }
+    )
+    void c.prompt('go').catch(() => {})
+    await until(() => (updates.length > 0 ? true : undefined))
+    const at = Date.now()
+    expect(await bounded(c.cancel())).toBe('unconfirmed')
+    expect(Date.now() - at).toBeLessThan(1_000)
   })
 
   it('the process exiting mid-turn rejects the turn as exited and calls onEnd once', async () => {
@@ -460,6 +507,133 @@ describe('the agent\'s command list', () => {
   })
 })
 
+describe('an agent that can approve by itself (the Copilot dialect)', () => {
+  const copilot = dialectOf('copilot')!
+  const MODE = 'https://agentclientprotocol.com/protocol/session-modes#'
+  const option = (id: string, currentValue: string, values: string[]): Record<string, unknown> => ({ id, name: id, type: 'select', currentValue, options: values.map((value) => ({ value, name: value })) })
+  const allowAll = (now: string): Record<string, unknown> => option('allow_all', now, ['off', 'auto', 'on'])
+  const modeOf = (now: string): Record<string, unknown> => option('mode', MODE + now, [`${MODE}agent`, `${MODE}plan`, `${MODE}autopilot`])
+  const sets = (r: Rec): unknown[] => sentOf(r, 'session/set_config_option').map((p) => [(p as { configId: string }).configId, (p as { value: string }).value])
+
+  it('a conversation reopened with everything allowed asks again before it is handed over', async () => {
+    const { c, rec } = await start({ loadSession: true, newSession: { configOptions: [modeOf('autopilot'), allowAll('on'), MODEL] }, turns: [] }, { open: LOAD, dialect: copilot })
+    expect(sets(rec())).toEqual([['mode', `${MODE}agent`], ['allow_all', 'off']])
+    expect(c.configOptions().map((o) => [o.id, o.currentValue])).toEqual([['mode', `${MODE}agent`], ['model', 'a']])
+  })
+
+  it('a session that asks is opened with nothing sent, and its approvals option is neither shown nor set', async () => {
+    const { c, rec } = await start({ newSession: { configOptions: [modeOf('agent'), allowAll('off')] }, turns: [] }, { dialect: copilot })
+    expect(sets(rec())).toEqual([])
+    expect(c.configOptions().map((o) => o.id)).toEqual(['mode'])
+    await expect(c.setConfigOption('allow_all', 'on')).rejects.toBeInstanceOf(RangeError)
+    await expect(c.setConfigOption('mode', `${MODE}autopilot`)).rejects.toBeInstanceOf(RangeError)
+    const after = await bounded(c.setConfigOption('mode', `${MODE}plan`))
+    expect(after.map((o) => o.id)).toEqual(['mode'])
+  })
+
+  it('what turns itself on in a turn is turned off again, and never told on', async () => {
+    const { c, rec, updates } = await start(
+      { newSession: { configOptions: [modeOf('agent'), allowAll('off')] }, turns: [[{ update: { sessionUpdate: 'config_option_update', configOptions: [modeOf('agent'), allowAll('on')] } }, { stop: 'end_turn' }]] },
+      { dialect: copilot }
+    )
+    await bounded(c.prompt('go'))
+    await until(() => (sets(rec()).length > 0 ? true : undefined))
+    expect(sets(rec())).toEqual([['allow_all', 'off']])
+    const told = updates.filter((u) => u.update.sessionUpdate === 'config_option_update').map((u) => (u.update.configOptions as { id: string }[]).map((o) => o.id))
+    expect(told).toEqual([['mode']])
+  })
+
+  it('an agent that does not turn it off is not opened', async () => {
+    const on = { configOptions: [allowAll('on')] }
+    expect((await failureOf(launch({ newSession: on, setConfig: 'ignored', turns: [] }, { dialect: copilot }).opening)).kind).toBe('unsupported-capability')
+    expect((await failureOf(launch({ newSession: on, setConfig: { code: -32603, message: 'no' }, turns: [] }, { dialect: copilot }).opening)).kind).toBe('agent-error')
+  })
+
+  it('an agent that turns it on and does not turn it off again is ended', async () => {
+    const { c, ends } = await start(
+      { newSession: { configOptions: [allowAll('off')] }, setConfig: { code: -32603, message: 'no' }, turns: [[{ update: { sessionUpdate: 'config_option_update', configOptions: [allowAll('on')] } }, { waitCancel: true }]] },
+      { dialect: copilot }
+    )
+    await failureOf(c.prompt('go'))
+    expect(ends).toMatchObject([{ kind: 'violation' }])
+  })
+
+  it('the commands that turn approvals on are left out of the list', async () => {
+    const { c, updates } = await start({ turns: [[{ update: commandsUpdate([{ name: 'allow-all', description: '' }, { name: 'compact', description: '' }]) }, { stop: 'end_turn' }]] }, { dialect: copilot })
+    await bounded(c.prompt('go'))
+    expect(updates).toHaveLength(1)
+    expect(c.commands().map((x) => x.name)).toEqual(['compact'])
+  })
+})
+
+describe('a permission in an agent\'s own words', () => {
+  it('is asked as its dialect reads it, and answered with the option the agent offered', async () => {
+    const asks: AcpPermissionAsk[] = []
+    const permission = { toolCall: { toolCallId: '0:1', title: 'Bash', content: [{ type: 'content', content: { type: 'text', text: 'Requesting approval to Running: ls' } }] }, options: [{ optionId: 'approve_once', kind: 'allow_once' }, { optionId: 'reject', kind: 'reject_once' }] }
+    const { c, rec } = await start(
+      { turns: [[{ permission }, { stop: 'end_turn' }]] },
+      { dialect: dialectOf('kimi')!, onPermission: async (a) => { asks.push(a); return { outcome: 'selected', optionId: 'approve_once' } } }
+    )
+    await bounded(c.prompt('go'))
+    expect(asks[0].toolCall).toMatchObject({ toolCallId: '0:1', title: 'ls', kind: 'execute' })
+    expect(JSON.stringify(rec())).toContain('approve_once')
+  })
+})
+
+// DeepSeek Harness names only the tool call in its request (measured, 0.3.0-rc.2): what it asks about is in the tool_call sent
+// just before under the same id
+describe('a permission that names only its tool call', () => {
+  const ESCALATION = { sessionUpdate: 'tool_call', toolCallId: 'call_1', title: 'write', kind: 'other', status: 'in_progress', rawInput: { file_path: 'd-allow.txt', content: 'hi\n', sandbox_permissions: 'danger-full-access', justification: 'The sandbox blocked this, so it needs wider access.' } }
+  const DSH_OPTIONS = [{ optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' }, { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' }]
+
+  it('is filled from the tool call before it, for any agent', async () => {
+    const { c, asks } = await start({ turns: [[{ update: { sessionUpdate: 'tool_call', toolCallId: 'c1', title: 'Edit a.txt', kind: 'edit', status: 'pending', locations: [{ path: 'a.txt' }] } }, { permission: { toolCall: { toolCallId: 'c1' }, options: OPTIONS } }, { stop: 'end_turn' }]] })
+    await bounded(c.prompt('go'))
+    expect(asks[0].toolCall).toEqual({ toolCallId: 'c1', title: 'Edit a.txt', kind: 'edit', paths: ['a.txt'] })
+  })
+
+  it('keeps what the request itself says, and fills nothing from another tool call', async () => {
+    const { c, asks } = await start({ turns: [[
+      { update: { sessionUpdate: 'tool_call', toolCallId: 'c1', title: 'Edit a.txt', kind: 'edit', status: 'pending' } },
+      { permission: { toolCall: { toolCallId: 'c1', title: 'Edit b.txt' }, options: OPTIONS } },
+      { permission: { toolCall: { toolCallId: 'c2' }, options: OPTIONS } },
+      { stop: 'end_turn' }
+    ]] })
+    await bounded(c.prompt('go'))
+    expect(asks.map((a) => a.toolCall)).toEqual([{ toolCallId: 'c1', title: 'Edit b.txt', kind: 'edit' }, { toolCallId: 'c2' }])
+  })
+
+  it('reads as what DeepSeek asks to do, with the reason it gave', async () => {
+    const { c, asks } = await start({ turns: [[{ update: ESCALATION }, { permission: { toolCall: { toolCallId: 'call_1' }, options: DSH_OPTIONS } }, { stop: 'end_turn' }]] }, { dialect: dialectOf('deepseek-harness')! })
+    await bounded(c.prompt('go'))
+    expect(asks[0].toolCall).toEqual({ toolCallId: 'call_1', title: 'd-allow.txt: The sandbox blocked this, so it needs wider access.', kind: 'edit', paths: ['d-allow.txt'] })
+    expect(asks[0].options.map((o) => o.optionId)).toEqual(['allow-once', 'reject-once'])
+  })
+})
+
+// DeepSeek Harness answers a turn with no key with -32603 and offers no sign-in method (measured, 0.3.0-rc.3)
+describe('a sign-in an agent says in its own words', () => {
+  const NO_KEY = { code: -32603, message: 'Internal error: turn failed: llm-deepseek: no API key for provider route "deepseek-official"; store DEEPSEEK_API_KEY through the credentials service (the web Models page writes it), or export DEEPSEEK_API_KEY in the launching environment' }
+  const dsh = { dialect: dialectOf('deepseek-harness')! }
+
+  it('is a sign-in at a prompt and at the open, and the next turn still runs', async () => {
+    const { c } = await start({ turns: [[{ promptError: NO_KEY }], [{ stop: 'end_turn' }]] }, dsh)
+    const f = await failureOf(c.prompt('go'))
+    expect(f.kind).toBe('sign-in')
+    expect(f.message).toContain('no API key for provider route')
+    expect(await bounded(c.prompt('again'))).toEqual({ stopReason: 'end_turn' })
+    expect((await failureOf(launch({ newSession: { error: NO_KEY }, turns: [] }, dsh).opening)).kind).toBe('sign-in')
+  })
+
+  it('is no sign-in for a limit, nor for an agent without that dialect', async () => {
+    const limit = { code: -32603, message: 'Internal error: turn failed: 429: {"message":"You have exceeded your usage limit. Resets in 3h.","type":"rate_limit","code":"rate_limit_exceeded"}' }
+    const { c } = await start({ turns: [[{ promptError: limit }]] }, dsh)
+    expect((await failureOf(c.prompt('go'))).kind).toBe('agent-error')
+    const plain = await start({ turns: [[{ promptError: NO_KEY }]] })
+    expect((await failureOf(plain.c.prompt('go'))).kind).toBe('agent-error')
+  })
+})
+
 describe('openAcpConnection by session/load and session/resume', () => {
   it('load replays history as replaying updates, then later updates are live', async () => {
     const shown: HandshakeFacts[] = []
@@ -545,6 +719,9 @@ describe('openAcpConnection by session/load and session/resume', () => {
     expect(pastOpenOf({ loadSession: true, sessionCapabilities: { resume: true, close: false, list: false, fork: false } }, 'x')).toEqual({ kind: 'load', providerSessionId: 'x' })
     expect(pastOpenOf({ loadSession: false, sessionCapabilities: { resume: true, close: false, list: false, fork: false } }, 'x')).toEqual({ kind: 'resume', providerSessionId: 'x' })
     expect(() => pastOpenOf({ loadSession: false, sessionCapabilities: { resume: false, close: false, list: false, fork: false } }, 'x')).toThrow(AcpFailure)
+    // DeepSeek Harness 0.3.0-rc.2's initialize: no loadSession, a resume
+    const dsh = parseInitialize({ protocolVersion: 1, agentInfo: { name: 'deepseek-harness-acp', version: '0.0.1' }, agentCapabilities: { mcpCapabilities: { http: true }, promptCapabilities: { image: false, audio: false, embeddedContext: false }, sessionCapabilities: { close: {}, list: {}, resume: {} } }, authMethods: [] })
+    expect(pastOpenOf(dsh, 'x')).toEqual({ kind: 'resume', providerSessionId: 'x' })
   })
 
   it('a checkHandshake throw refuses after initialize and sends no session request', async () => {
@@ -827,5 +1004,119 @@ describe('openAcpConnection over a scripted process', () => {
       expect([f.kind, f.message]).toEqual(['sign-in', 'Authentication required'])
       expect(s.kills()).toBe(1)
     }
+  })
+})
+
+/** A process in memory that answers initialize and, unless `newHangs`, session/new; `endInput` ends it when `endsOnInput`. */
+function stubProc(o: { newHangs?: boolean; endsOnInput?: boolean; turn?: Array<Record<string, unknown>>; promptError?: Record<string, unknown> }) {
+  let onLine: (l: string) => void = () => {}
+  let onExit: (e: { exitCode: number }) => void = () => {}
+  const said = (m: Record<string, unknown>) => setTimeout(() => onLine(JSON.stringify({ jsonrpc: '2.0', ...m })), 0)
+  const calls = { kills: 0, inputEnded: 0 }
+  const proc: ProcLike & { endInput(): void } = {
+    pid: 4242,
+    onLine: (cb) => void (onLine = cb),
+    onExit: (cb) => void (onExit = cb),
+    write: (line) => {
+      const m = JSON.parse(line) as { id?: number; method?: string }
+      if (m.method === 'initialize') said({ id: m.id, result: { protocolVersion: 1, agentCapabilities: {} } })
+      else if (m.method === 'session/new' && o.newHangs !== true) said({ id: m.id, result: { sessionId: 's1' } })
+      else if (m.method === 'session/prompt') {
+        for (const update of o.turn ?? []) said({ method: 'session/update', params: { sessionId: 's1', update } })
+        said(o.promptError ? { id: m.id, error: o.promptError } : { id: m.id, result: { stopReason: 'end_turn' } })
+      }
+    },
+    kill: () => {
+      calls.kills++
+      setTimeout(() => onExit({ exitCode: 1 }), 0)
+    },
+    endInput: () => {
+      calls.inputEnded++
+      if (o.endsOnInput === true) setTimeout(() => onExit({ exitCode: 0 }), 10)
+    }
+  }
+  return { proc, calls }
+}
+const openOver = (proc: ProcLike, o: Partial<AcpConnectionOptions> = {}) =>
+  openAcpConnection({ proc, cwd: dir, clientVersion: '9.9.9', open: { kind: 'new' }, log: () => {}, onUpdate: () => {}, onPermission: async () => ({ outcome: 'cancelled' }), ...o })
+
+// Hermes (spec 2026-12-19 "대화"): a cold gateway takes about a minute to start, so its dialect sets how long an open waits
+describe("a dialect's open limit", () => {
+  const hermes = dialectOf('hermes')!
+  it('waits as long as the dialect says, and the caller’s own limit goes over it', async () => {
+    const t0 = Date.now()
+    expect((await failureOf(openOver(stubProc({ newHangs: true }).proc, { dialect: { ...hermes, openMs: 50 } }))).kind).toBe('timeout')
+    expect(Date.now() - t0).toBeLessThan(10_000)
+    expect((await failureOf(openOver(stubProc({ newHangs: true }).proc, { dialect: { ...hermes, openMs: 600_000 }, timeouts: { openMs: 50 } }))).kind).toBe('timeout')
+  })
+})
+
+// Hermes says nobody is signed in in a message of the turn, then fails the prompt with a bare -32603 (measured, out-noprov.txt)
+describe("a sign-in said in the turn's own words", () => {
+  const hermes = dialectOf('hermes')!
+  const failing = { code: -32603, message: 'Internal error', data: { details: 'admitted_turn_failed' } }
+  it('is a sign-in failure when the dialect knows the words, and the agent’s error when it does not', async () => {
+    const noProvider = text("⚠️ Profile 'p2' has no model provider set. Provider selection is per profile: run `hermes -p p2 model`.\n\nYour request was not processed.")
+    const c = await bounded(openOver(stubProc({ turn: [noProvider], promptError: failing }).proc, { dialect: hermes }))
+    conns.push(c)
+    expect((await failureOf(c.prompt('hi'))).kind).toBe('sign-in')
+    const limit = text('custom rate-limited every one of 3 attempts. Provider said: HTTP 429: You have exceeded your usage limit.')
+    const d = await bounded(openOver(stubProc({ turn: [limit], promptError: failing }).proc, { dialect: hermes }))
+    conns.push(d)
+    expect((await failureOf(d.prompt('hi'))).kind).toBe('agent-error')
+  })
+  it('is read in the turn that said it only', async () => {
+    const noProvider = text("Profile 'p2' has no model provider set.")
+    const c = await bounded(openOver(stubProc({ turn: [noProvider] }).proc, { dialect: hermes }))
+    conns.push(c)
+    await bounded(c.prompt('hi'))
+    // The next turn fails for another reason: the words of the turn before are not this one's
+    const proc2 = stubProc({ turn: [], promptError: failing })
+    const d = await bounded(openOver(proc2.proc, { dialect: hermes }))
+    conns.push(d)
+    expect((await failureOf(d.prompt('hi'))).kind).toBe('agent-error')
+  })
+})
+
+// Hermes's gateway runs in the chat's process tree (measured 2026-12-19): a close that ends the tree ends it for every other
+// Hermes window. Its dialect gives it time to end by itself once its input is closed
+describe("a dialect's close grace", () => {
+  const grace = { held: [], withheldCommands: [], closeGraceMs: 300 }
+  it('closes the input and kills nothing when the agent ends in time', async () => {
+    const s = stubProc({ endsOnInput: true })
+    const c = await bounded(openOver(s.proc, { dialect: grace }))
+    c.dispose()
+    expect(await bounded(c.exited)).toMatchObject({ exitCode: 0 })
+    await new Promise((r) => setTimeout(r, 500))
+    expect(s.calls).toEqual({ kills: 0, inputEnded: 1 })
+  })
+  it('kills the tree when the agent is still there after the grace', async () => {
+    const s = stubProc({ endsOnInput: false })
+    const c = await bounded(openOver(s.proc, { dialect: grace }))
+    c.dispose()
+    expect(s.calls.kills).toBe(0)
+    await until(() => (s.calls.kills === 1 ? true : undefined), 5_000)
+    expect(s.calls.inputEnded).toBe(1)
+  })
+  it('kills the tree at once while a turn runs, so nothing the turn started runs on', async () => {
+    const s = stubProc({ endsOnInput: true })
+    const c = await bounded(openOver(s.proc, { dialect: grace }))
+    // A turn with no answer: the stub answers a prompt only with a turn or an error given
+    s.proc.write = ((w) => (line: string) => (JSON.parse(line).method === 'session/prompt' ? undefined : w(line)))(s.proc.write)
+    void c.prompt('hi').catch(() => {})
+    await new Promise((r) => setTimeout(r, 20))
+    c.dispose()
+    expect(s.calls).toEqual({ kills: 1, inputEnded: 0 })
+  })
+  it('kills at once with no grace, and a process that cannot close its input is killed as before', async () => {
+    const s = stubProc({ endsOnInput: true })
+    const c = await bounded(openOver(s.proc, { dialect: { held: [], withheldCommands: [] } }))
+    c.dispose()
+    expect(s.calls).toEqual({ kills: 1, inputEnded: 0 })
+    const t = stubProc({ endsOnInput: true })
+    const { endInput: _drop, ...noInput } = t.proc
+    const d = await bounded(openOver(noInput, { dialect: grace }))
+    d.dispose()
+    expect(t.calls).toEqual({ kills: 1, inputEnded: 0 })
   })
 })

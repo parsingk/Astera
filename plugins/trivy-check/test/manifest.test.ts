@@ -22,7 +22,7 @@ describe('Trivy Security Scanner’s manifest', () => {
     const m = parsed()
     expect(m).toMatchObject({
       name: '@astera-app/trivy-check',
-      version: '0.1.1',
+      version: '0.2.0',
       apiVersion: '2',
       trust: 'trusted',
       entry: 'index.mjs',
@@ -59,6 +59,6 @@ describe('Trivy Security Scanner’s manifest', () => {
   it('has no dependency, so its folder installs as it is, and a lock file for npm ci', () => {
     const pkg = json('package.json')
     expect([pkg.dependencies, pkg.devDependencies, pkg.scripts]).toEqual([undefined, undefined, undefined])
-    expect(json('package-lock.json').packages[''].version).toBe('0.1.1')
+    expect(json('package-lock.json').packages[''].version).toBe('0.2.0')
   })
 })

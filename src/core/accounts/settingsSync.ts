@@ -1,6 +1,8 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import type { HomePreset } from '../agents/homeAgents'
 import { comparablePath } from '../files/tree'
+import { parseJsonc } from '../jsonc'
 import { patchTomlFile, readTomlObject } from '../providers/configWrite'
 
 type JsonObject = Record<string, unknown>
@@ -41,9 +43,9 @@ function isPlainObject(v: unknown): v is JsonObject {
 }
 
 /** Reads a JSON object file — absent, corrupt or not an object gives null (skip that part when it is the source, treat it as {} when it is the target) */
-async function readObjectOrNull(file: string): Promise<JsonObject | null> {
+async function readObjectOrNull(file: string, parse: (text: string) => unknown = JSON.parse): Promise<JsonObject | null> {
   try {
-    const parsed = JSON.parse(await fs.readFile(file, 'utf8'))
+    const parsed = parse(await fs.readFile(file, 'utf8'))
     return isPlainObject(parsed) ? parsed : null
   } catch {
     return null
@@ -191,35 +193,72 @@ export async function syncCodexSettings(srcConfigDir: string, targetConfigDir: s
   return result
 }
 
-/** Antigravity's settings files, below its data folder (~/.gemini). `keep`: the top-level keys the target account keeps. */
-const AGY_JSON: ReadonlyArray<{ file: string; keep: readonly string[] }> = [
-  { file: 'antigravity-cli/settings.json', keep: ['trustedWorkspaces'] }, // the folders an account trusts are its own
-  { file: 'config/config.json', keep: [] },
-  { file: 'config/mcp_config.json', keep: [] },
-  { file: 'config/hooks.json', keep: [] }
-]
-const AGY_TEXT = ['GEMINI.md', 'AGENTS.md'] as const
-const AGY_DIRS = ['skills', 'config/skills', 'config/rules', 'config/plugins'] as const
+/** An agent's settings below its folder. `json`: merged by top-level key and MCP servers by name; `keep`: the keys the target
+ *  account keeps, `a.b` for one below another. `text` and `dirs`: whole, over the same path. */
+interface AgentSettingsFiles {
+  json: ReadonlyArray<{ file: string; keep?: readonly string[] }>
+  text: readonly string[]
+  dirs: readonly string[]
+}
 
-/** Copies the PC's Antigravity settings into an account's own folder (main/agyAccounts.ts), as the two imports above do:
- *  JSON by top-level key and MCP servers by name, the source winning; whole files and folders over the same path. Its
- *  sign-in, conversations and project list are never touched. False when the source had nothing to copy. */
-export async function syncAgySettings(srcDir: string, targetDir: string): Promise<boolean> {
+const AGY_SETTINGS: AgentSettingsFiles = {
+  json: [
+    { file: 'antigravity-cli/settings.json', keep: ['trustedWorkspaces'] }, // the folders an account trusts are its own
+    { file: 'config/config.json' },
+    { file: 'config/mcp_config.json' },
+    { file: 'config/hooks.json' }
+  ],
+  text: ['GEMINI.md', 'AGENTS.md'],
+  dirs: ['skills', 'config/skills', 'config/rules', 'config/plugins']
+}
+
+/** Not the file that holds a sign-in, a key or the folders an account trusts, nor the approvals given in one: Copilot's
+ *  config.json and permissions-config.json, Grok's and Kimi's config.toml, Pi's models.json, DeepSeek Harness's profiles (their
+ *  cordis.patch.yml names the person's own providers, a key among them), Hermes's config.yaml. Qwen keeps all in one file. Nor where
+ *  the PC has its conversations kept: an account's are in its own folder. */
+const HOME_SETTINGS: Record<HomePreset, AgentSettingsFiles> = {
+  copilot: {
+    json: [{ file: 'settings.json' }, { file: 'mcp-config.json' }, { file: 'lsp-config.json' }],
+    text: ['copilot-instructions.md'],
+    dirs: ['skills', 'agents', 'instructions', 'hooks']
+  },
+  grok: { json: [{ file: 'lsp.json' }], text: ['AGENTS.md', 'pager.toml', 'keybindings.toml'], dirs: ['skills', 'agents', 'commands', 'rules', 'hooks'] },
+  kimi: { json: [{ file: 'mcp.json' }], text: ['AGENTS.md', 'tui.toml'], dirs: ['skills'] },
+  qwen: { json: [{ file: 'settings.json', keep: ['security', 'env', 'modelProviders', 'model', 'channels', 'experimental', 'advanced.runtimeOutputDir'] }], text: ['QWEN.md'], dirs: ['skills', 'agents', 'commands'] },
+  pi: { json: [{ file: 'settings.json', keep: ['sessionDir'] }, { file: 'mcp.json' }, { file: 'keybindings.json' }], text: ['AGENTS.md'], dirs: ['skills', 'extensions', 'prompts', 'themes'] },
+  // Its instructions and skills (dsh-agent-instructions and dsh-skill-filesystem READMEs)
+  'deepseek-harness': { json: [], text: ['AGENTS.md'], dirs: ['skills'] },
+  // Its personality, its two memory files and its skills (Hermes 1.0.7); config.yaml names the provider signed in to
+  hermes: { json: [], text: ['SOUL.md', 'memories/MEMORY.md', 'memories/USER.md'], dirs: ['skills'] }
+}
+
+/** Copies the PC's settings of an agent into an account's own folder (main/agentAccounts.ts), as the two imports above do:
+ *  the source wins. Its sign-in, conversations and project list are never touched. False when the source had nothing to
+ *  copy. */
+async function syncAgentSettings(files: AgentSettingsFiles, srcDir: string, targetDir: string): Promise<boolean> {
   let copied = false
-  for (const { file, keep } of AGY_JSON) {
-    const source = await readObjectOrNull(path.join(srcDir, file))
+  for (const { file, keep = [] } of files.json) {
+    const source = await readObjectOrNull(path.join(srcDir, file), parseJsonc)
     if (source === null) continue
     const targetFile = path.join(targetDir, file)
-    const target = (await readObjectOrNull(targetFile)) ?? {}
+    const target = (await readObjectOrNull(targetFile, parseJsonc)) ?? {}
     const incoming = { ...source }
-    for (const key of keep) delete incoming[key]
+    for (const key of keep) {
+      const [top, below] = key.split('.')
+      if (below === undefined) delete incoming[top]
+      else if (isPlainObject(incoming[top])) {
+        const { [below]: _pc, ...rest } = incoming[top]
+        const own = isPlainObject(target[top]) ? target[top][below] : undefined
+        incoming[top] = own === undefined ? rest : { ...rest, [below]: own }
+      }
+    }
     if (Object.keys(incoming).length === 0) continue
     if (isPlainObject(incoming.mcpServers) && isPlainObject(target.mcpServers)) incoming.mcpServers = { ...target.mcpServers, ...incoming.mcpServers }
     await fs.mkdir(path.dirname(targetFile), { recursive: true })
     await writeJsonBackedUp(targetFile, { ...target, ...incoming })
     copied = true
   }
-  for (const file of AGY_TEXT) {
+  for (const file of files.text) {
     let text: string
     try {
       text = await fs.readFile(path.join(srcDir, file), 'utf8')
@@ -228,9 +267,13 @@ export async function syncAgySettings(srcDir: string, targetDir: string): Promis
     }
     const targetFile = path.join(targetDir, file)
     await fs.copyFile(targetFile, targetFile + '.bak').catch(() => {}) // ignored when the target is absent
+    await fs.mkdir(path.dirname(targetFile), { recursive: true })
     await fs.writeFile(targetFile, text, 'utf8')
     copied = true
   }
-  for (const dir of AGY_DIRS) if (await mergeDirTree(path.join(srcDir, dir), path.join(targetDir, dir))) copied = true
+  for (const dir of files.dirs) if (await mergeDirTree(path.join(srcDir, dir), path.join(targetDir, dir))) copied = true
   return copied
 }
+
+export const syncAgySettings = (srcDir: string, targetDir: string): Promise<boolean> => syncAgentSettings(AGY_SETTINGS, srcDir, targetDir)
+export const syncHomeSettings = (preset: HomePreset, srcDir: string, targetDir: string): Promise<boolean> => syncAgentSettings(HOME_SETTINGS[preset], srcDir, targetDir)

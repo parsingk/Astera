@@ -113,6 +113,36 @@ describe('the Gateway supervisor (remote runtime design §2.3)', () => {
     expect(r.sup.status()).toMatchObject({ state: 'disabled' })
     expect(r.children).toHaveLength(0)
   })
+  // Remote status design §7.10: a Host that starts on a shut-down Runtime (its own app opened later, an MCP server,
+  // `astera host start`) comes up with its Gateway closed, as with Remote off
+  it('is disabled and spawns nothing while the Runtime is shut down', async () => {
+    const r = rig({ settings: on({ shutDown: true }) })
+    await r.sup.reload()
+    expect(r.sup.status()).toMatchObject({ state: 'disabled' })
+    expect(r.children).toHaveLength(0)
+  })
+  it('starts the Gateway on the reload after the mark is cleared', async () => {
+    const r = rig({ settings: on({ shutDown: true }) })
+    await r.sup.reload()
+    expect(r.children).toHaveLength(0)
+    r.set(on())
+    await r.sup.reload()
+    expect(r.children).toHaveLength(1)
+    expect(r.sup.status()).toMatchObject({ state: 'starting' })
+  })
+  it('a running Gateway is stopped by the reload that finds the mark', async () => {
+    const r = rig()
+    await r.sup.reload()
+    r.last().frame({ t: 'gateway-ready', port: 47831, address: '100.64.0.5', fingerprint: 'fp' })
+    await settle()
+    r.set(on({ shutDown: true }))
+    const reloaded = r.sup.reload()
+    await settle()
+    r.last().exit(0)
+    await reloaded
+    expect(r.sup.status()).toMatchObject({ state: 'disabled' })
+    expect(r.children).toHaveLength(1)
+  })
   it('spawns `runtime gateway` with the listen settings, and is ready on its frame', async () => {
     const r = rig()
     await r.sup.reload()

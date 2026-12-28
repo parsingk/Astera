@@ -17,7 +17,14 @@ vi.mock('../core/acp/connection', async (importOriginal) => {
   return { ...actual, openAcpConnection: vi.fn(actual.openAcpConnection) }
 })
 
+// The command is watched as well: what a chat starts DeepSeek Harness in rides on it (DSH_PERMISSION_MODE)
+vi.mock('../core/acp/spawn', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../core/acp/spawn')>()
+  return { ...actual, resolveAgentCommand: vi.fn(actual.resolveAgentCommand), decidesAskingAtStart: vi.fn(actual.decidesAskingAtStart) }
+})
+
 import { readJournal } from '../core/acpSessions/journal'
+import { decidesAskingAtStart, resolveAgentCommand } from '../core/acp/spawn'
 import { openAcpConnection, type AcpConnection } from '../core/acp/connection'
 import { GROUP_KILL_GRACE_MS, nodeProcFactory } from '../core/sessions/nodeProcFactory'
 import type { ProcFactory, ProcLike, ProcSpawnOptions } from '../core/sessions/proc'
@@ -25,9 +32,11 @@ import { JSONRPC_LINE_MAX_CHARS } from '../core/acp/jsonRpc'
 import { readAcpRegistry, writeAcpRegistry, type AcpSessionRecord } from '../core/acpSessions/registry'
 import type { AcpLifecycle } from '../core/acpSessions/lifecycle'
 import { TOOL_TEXT_MAX, type ProviderEventEnvelope } from '../core/acpSessions/envelope'
+import { declaredAgentsOf, setDeclaredAgents } from '../core/agents/declared'
 import type { ExternalReviewer } from '../core/settings/externalReviewers'
 import { profilePaths } from '../core/profile/paths'
 import { fakeAgent, recorded, type FakeScenario } from '../core/acp/__fixtures__/fakeAcpV1.js'
+import { usePiAdapter } from '../core/acp/piAdapter'
 import { createAcpSessionManager, type AcpSessionDeps, type AcpSessionManager, type AcpSessionSignal } from './acpSessions'
 import { attachAcpSessionPush } from './acpSessionPush'
 import type { HostMessage } from '../core/host/protocol'
@@ -35,6 +44,8 @@ import type { ModelProfile, ModelProfilesPort } from '../core/modelProfiles/type
 import type { OllamaFailure } from '../core/modelProfiles/ollama'
 import { bindingOf } from '../core/modelProfiles/store'
 import { opencodeProfileConfig } from '../core/modelProfiles/opencodeConfig'
+import { accountFields } from '../core/agents/agentAccount'
+import { plainEnvOf } from '../core/agents/registrationEnv'
 import { createLaunchGate, type LaunchContext, type LaunchGate } from '../core/agents/launchGate'
 import { agentTrust } from '../core/agents/trust'
 import { agentSecrets } from '../core/agents/agentSecrets'
@@ -441,6 +452,28 @@ describe('createAcpSessionManager', () => {
     expect(err.message).toContain('Authentication required')
     expect(JSON.stringify(journal(row.id))).not.toContain('sk-abc123')
     expect(states(row.id)).toEqual(['created>starting', 'starting>failed'])
+    // The chat says it needs a sign-in, for what to do about it (DeepSeek's 로그인 button)
+    expect(m.facts(row.id)).toMatchObject({ signInNeeded: true })
+  })
+
+  it('a turn DeepSeek fails for a sign-in says so in the facts, until the next turn starts', async () => {
+    // dsh's own words for a missing key are a sign-in in DeepSeek's dialect only: the registration is a dsh one
+    const { f } = registered({ turns: [[{ promptError: { code: -32603, message: 'no api key for provider route deepseek' } }], [{ update: text('fine') }, { stop: 'end_turn' }]] })
+    const program = path.join(fakes, 'dsh.exe')
+    fs.writeFileSync(program, '')
+    const reg: ExternalReviewer = { id: AGENT_ID, name: 'DeepSeek', command: program, args: ['--profile', 'acp'], preset: 'deepseek-harness' }
+    const spawn: ProcFactory = (file, args, opts) => (file.endsWith('dsh.exe') ? nodeProcFactory(f.command, f.args, opts) : nodeProcFactory(file, args, opts))
+    const { m } = managerOf([reg], { spawn })
+    const row = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    expect(m.facts(row.id)).not.toHaveProperty('signInNeeded')
+    await m.send(row.id, 'hi')
+    await until(() => ofKind(row.id, 'error').length === 1)
+    expect(ofKind<{ code: string }>(row.id, 'error')[0].code).toBe('AUTH_REQUIRED')
+    await until(() => m.facts(row.id)?.lifecycle === 'ready')
+    expect(m.facts(row.id)).toMatchObject({ signInNeeded: true })
+    await m.send(row.id, 'again')
+    await until(() => ofKind(row.id, 'turn.finished').length === 2)
+    expect(m.facts(row.id)).not.toHaveProperty('signInNeeded')
   })
 
   it('an oversize frame fails the session with PROTOCOL_ERROR and kills the process', async () => {
@@ -558,6 +591,17 @@ describe('createAcpSessionManager', () => {
     await m.stop(id)
     await until(() => !pidAlive(spawns[0].proc.pid))
     expect(m.live()).toEqual([])
+  })
+
+  it('pidOf() is the agent process of a live session, and nothing for one that ended or is not known', async () => {
+    const { reg } = registered({ turns: [] })
+    const { m, spawns } = managerOf([reg])
+    const { id } = await m.create({ agentId: AGENT_ID, cwd, title: 'Pid one' }, { callerBoxed: false })
+    expect(m.pidOf(id)).toBe(spawns[0].proc.pid)
+    expect(m.pidOf('acp_nope')).toBeNull()
+    await m.stop(id)
+    await until(() => !pidAlive(spawns[0].proc.pid))
+    await until(() => m.pidOf(id) === null)
   })
 
   it('live() names an untitled session by its folder, as its tab is named', async () => {
@@ -693,6 +737,29 @@ describe('createAcpSessionManager', () => {
     expect((await onDisk(ticked.id))?.bypass).toBe(true)
   })
 
+  it('a chat is started asking unless it, or Astera when it has no choice of its own, does not ask', async () => {
+    const { reg } = registered({ turns: [] })
+    const startedWith = async (over: Partial<AcpSessionDeps>, bypassPermissions?: boolean): Promise<unknown> => {
+      vi.mocked(resolveAgentCommand).mockClear()
+      await managerOf([reg], over).m.create({ agentId: AGENT_ID, cwd, ...(bypassPermissions !== undefined ? { bypassPermissions } : {}) }, { callerBoxed: false })
+      return vi.mocked(resolveAgentCommand).mock.calls.at(-1)?.[2]
+    }
+    const manual = { permissionMode: async () => 'manual' as const }
+    // Any other agent: nothing to say at its start
+    expect(await startedWith(manual, true)).toEqual({})
+    const real = vi.mocked(decidesAskingAtStart).getMockImplementation()!
+    vi.mocked(decidesAskingAtStart).mockImplementation(() => true)
+    try {
+      expect(await startedWith(manual)).toEqual({ permission: 'ask' })
+      expect(await startedWith({})).toEqual({ permission: 'skip' })
+      expect(await startedWith({}, false)).toEqual({ permission: 'ask' })
+      expect(await startedWith(manual, true)).toEqual({ permission: 'skip' })
+      expect(await startedWith({ permissionMode: async () => Promise.reject(new Error('damaged')) })).toEqual({ permission: 'ask' })
+    } finally {
+      vi.mocked(decidesAskingAtStart).mockImplementation(real)
+    }
+  })
+
   it('a journal marked incomplete stays marked after a Host restart', async () => {
     // Review Focus 4: the turn goes on, the failure is logged once, the record says so
     const { reg } = registered({ turns: [[{ update: text('still here') }, { stop: 'end_turn' }]] })
@@ -789,6 +856,33 @@ describe('createAcpSessionManager', () => {
     expect(spawns).toHaveLength(0)
     expect(m.rows()).toEqual([])
     expect(await readAcpRegistry(profileDir)).toEqual([])
+  })
+
+  // Provider plugin SDK §7: a declared agent whose plugin cannot run it now is refused in the list's words, spawning nothing
+  it('a declared agent asleep, gone or unread is refused PLUGIN_AGENT_UNAVAILABLE before spawn', async () => {
+    const declared: ExternalReviewer = { id: 'ext_0000d0d0', name: 'Mock (work)', command: '', args: [], plugin: '@acme/mock-agents:mock' }
+    const { m, spawns } = managerOf([declared])
+    const plugin = (enabled: boolean) => ({
+      id: '@acme/mock-agents', displayName: 'Mock Agents', enabled, status: 'ready', dir: cwd, permissions: ['agents.register'],
+      contributes: { agents: [{ id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive'], acp: { args: ['acp'] } }] }
+    })
+    try {
+      const cases: [Parameters<typeof setDeclaredAgents>[0], string][] = [
+        [{ agents: [], plugins: [], read: false }, "has not read the plugins' list yet"],
+        [declaredAgentsOf({ plugins: [] }), 'comes from the plugin @acme/mock-agents, which is not installed'],
+        [declaredAgentsOf({ plugins: [plugin(false)] }), 'cannot start: Mock Agents is turned off']
+      ]
+      for (const [list, words] of cases) {
+        setDeclaredAgents(list)
+        const e = await errorOf(m.create({ agentId: declared.id, cwd }, { callerBoxed: false }))
+        expect(e.code).toBe('PLUGIN_AGENT_UNAVAILABLE')
+        expect(e.message).toContain(words)
+      }
+      expect(spawns).toHaveLength(0)
+      expect(m.rows()).toEqual([])
+    } finally {
+      setDeclaredAgents({ agents: [], plugins: [], read: false })
+    }
   })
 
   it('what the agent says with its session/new answer is journaled after session.started', async () => {
@@ -1086,7 +1180,7 @@ describe('createAcpSessionManager', () => {
       const { id } = await two.m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
       await two.m.send(id, 'go')
       await until(() => two.m.record(id)!.lifecycle === 'disconnected')
-      const words = two.logs.find((l) => l.includes('last words'))
+      const words = two.logs.find((l) => l.startsWith(`acp session ${id} wrote: `))
       expect(words).toContain('THE REAL CAUSE')
       expect(words).not.toContain('sk-abc123')
     })
@@ -1563,6 +1657,22 @@ describe('the launch gate', () => {
     await m.stop(row.id)
   })
 
+  it('opens a chat with Pi through the adapter, the fake agent in its place', async () => {
+    const { f, rec } = registered({ turns: [] })
+    usePiAdapter({ script: f.args[0], dir: path.join(profileDir, 'agent-terminals') })
+    try {
+      const command = path.join(profileDir, 'pi')
+      const reg: ExternalReviewer = { id: AGENT_ID, name: 'Pi', command, args: ['acp'], preset: 'pi' }
+      const { m, spawns } = managerOf([reg], { spawn: (file, args, o) => nodeProcFactory(file, [...args, ...f.args.slice(1)], o), checkVersion: async () => null })
+      const row = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+      expect(spawns[0]).toMatchObject({ file: process.execPath, args: [f.args[0]], opts: { env: { ELECTRON_RUN_AS_NODE: '1', PI_ACP_PI_COMMAND: command, ASTERA_PI_ASK: 'acp' } } })
+      expect(methods(rec())).toContain('session/new')
+      await m.stop(row.id)
+    } finally {
+      usePiAdapter(null)
+    }
+  })
+
   it('keeps env and secret values out of the binding and the journal', async () => {
     let given = ''
     const a = scriptedAgent({
@@ -1707,6 +1817,61 @@ describe('resume and checkpoint restart', () => {
       ['user', 'second'],
       ['assistant', 'reply']
     ])
+  })
+
+  it('options are on disk redacted, and after a Host restart and a resume they are set by the values the agent offers', async () => {
+    const said = (n: string): string => `OPENAI_API_KEY: sk-abc${n}`
+    const set: unknown[] = []
+    const optionsNow = (v: string) => [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: v, options: [{ value: said('1'), name: 'One' }, { value: said('2'), name: 'Two' }] }]
+    const { factory, reg } = scriptedAgent({
+      on: (msg, say) => {
+        const answer = (result: object): true => {
+          setImmediate(() => say({ id: msg.id, result }))
+          return true
+        }
+        if (msg.method === 'initialize') return answer({ protocolVersion: 1, agentCapabilities: RESUMING, agentInfo: { name: 'scripted', version: '0.1.0' } })
+        if (msg.method === 'session/new') return answer({ sessionId: 's1', configOptions: optionsNow(said('1')) })
+        if (msg.method === 'session/resume') return answer({ configOptions: optionsNow(said('1')) })
+        if (msg.method === 'session/set_config_option') {
+          set.push(msg.params!.value)
+          return answer({ configOptions: optionsNow(String(msg.params!.value)) })
+        }
+        return undefined
+      }
+    })
+    const first = managerOf([reg], { spawn: factory })
+    const { id } = await first.m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    const text = (): string => fs.readFileSync(path.join(profilePaths(profileDir).acpSessions, 'registry.json'), 'utf8')
+    expect(first.m.facts(id)!.configOptions[0].currentValue).toBe(said('1'))
+    expect((await onDisk(id))!.configOptions[0]).toMatchObject({ id: 'model', currentValue: 'OPENAI_API_KEY: [redacted]' })
+    await first.m.dispose()
+    expect(text()).not.toContain('sk-abc')
+
+    const next = managerOf([reg], { spawn: factory })
+    await next.m.start()
+    await next.m.resume(id, { checkpoint: false }, { callerBoxed: false })
+    expect(next.m.facts(id)!.configOptions[0].currentValue).toBe(said('1'))
+    await next.m.setOption(id, 'model', said('2'))
+    expect(set).toEqual([said('2')])
+    expect(next.m.facts(id)!.configOptions[0].currentValue).toBe(said('2'))
+    await next.m.dispose()
+    expect(text()).not.toContain('sk-abc')
+  })
+
+  it('a Host start redacts the options an older version left on disk, of a session it changes in no other way', async () => {
+    const { reg } = registered({ turns: [] })
+    const first = managerOf([reg])
+    const { id } = await first.m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await first.m.stop(id)
+    await first.m.dispose()
+    const at = path.join(profilePaths(profileDir).acpSessions, 'registry.json')
+    const kept = JSON.parse(fs.readFileSync(at, 'utf8')) as { sessions: AcpSessionRecord[] }
+    kept.sessions[0].configOptions = [{ id: 'model', name: 'Model', type: 'select', currentValue: 'OPENAI_API_KEY: sk-abc123', options: [] }]
+    fs.writeFileSync(at, JSON.stringify(kept))
+    const next = managerOf([reg])
+    await next.m.start()
+    expect(fs.readFileSync(at, 'utf8')).not.toContain('sk-abc123')
+    expect(await onDisk(id)).toMatchObject({ lifecycle: 'closed', configOptions: [{ id: 'model', currentValue: 'OPENAI_API_KEY: [redacted]' }] })
   })
 
   it('a session a Host restart left disconnected is resumed by the next Host, its journal going on at generation 2', async () => {
@@ -2619,6 +2784,179 @@ describe('a new chat session on a past conversation', () => {
     expect(row).toMatchObject({ lifecycle: 'ready', alive: true })
     expect(methods(a.rec())).toEqual(['initialize', 'session/resume'])
     expect(m.record(row.id)!.binding.providerSessionId).toBe(CONV)
+  })
+
+  // DeepSeek Harness offers session/resume only, which replays nothing: what was said before is read from DeepSeek's own
+  // record of the conversation in the account's folder (DSH_HOME), and journaled as a replay would have been
+  // Hermes (spec 2026-12-19 "묻고 실행하기"): a profile whose approvals are off runs a dangerous command without asking, so a
+  // chat that asks is not opened on it
+  describe('a Hermes chat on a profile that never asks', () => {
+    function hermesRegistered(config: string, turns: FakeScenario['turns'] = []) {
+      const f = fakeAgent({ turns }, fakes)
+      const program = path.join(fakes, 'hermes.exe')
+      fs.writeFileSync(program, '')
+      const home = path.join(fakes, `hermes-home-${Math.random().toString(16).slice(2)}`)
+      fs.mkdirSync(home, { recursive: true })
+      fs.writeFileSync(path.join(home, 'config.yaml'), config)
+      const reg: ExternalReviewer = { id: AGENT_ID, name: 'Hermes Agent', command: program, args: ['acp'], preset: 'hermes' }
+      const spawn: ProcFactory = (file, args, opts) => (file.endsWith('hermes.exe') ? nodeProcFactory(f.command, f.args, opts) : nodeProcFactory(file, args, opts))
+      const launch: LaunchGate = { check: async () => ({ ok: true, env: { HERMES_HOME: home }, secretNames: [] }) }
+      return { f, reg, launch, spawn }
+    }
+
+    it('is refused when the chat asks, by its own choice or Astera’s mode', async () => {
+      const h = hermesRegistered('approvals:\n  mode: off\n')
+      const asked = managerOf([h.reg], { checkVersion: async () => null, spawn: h.spawn, launch: h.launch, permissionMode: async () => 'manual' })
+      // With its catalog id, as every refusal of a start says whose it is (the app words it for that agent)
+      await expect(asked.m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })).rejects.toMatchObject({ code: 'HERMES_ASKS_NEVER', agent: 'Hermes Agent', agentId: 'hermes-agent' })
+      const own = managerOf([h.reg], { checkVersion: async () => null, spawn: h.spawn, launch: h.launch })
+      await expect(own.m.create({ agentId: AGENT_ID, cwd, bypassPermissions: false }, { callerBoxed: false })).rejects.toMatchObject({ code: 'HERMES_ASKS_NEVER' })
+      expect(asked.spawns.length + own.spawns.length).toBe(0)
+    })
+    it('opens when the chat does not ask, and on a profile that asks', async () => {
+      const off = hermesRegistered('approvals:\n  mode: off\n')
+      const ticked = managerOf([off.reg], { checkVersion: async () => null, spawn: off.spawn, launch: off.launch, permissionMode: async () => 'manual' })
+      const row = await ticked.m.create({ agentId: AGENT_ID, cwd, bypassPermissions: true }, { callerBoxed: false })
+      await until(() => kinds(row.id).includes('session.ready'))
+      const smart = hermesRegistered('approvals:\n  mode: smart\n')
+      const asking = managerOf([smart.reg], { checkVersion: async () => null, spawn: smart.spawn, launch: smart.launch, permissionMode: async () => 'manual' })
+      const other = await asking.m.create({ agentId: AGENT_ID, cwd, bypassPermissions: false }, { callerBoxed: false })
+      await until(() => kinds(other.id).includes('session.ready'))
+    })
+    // Its gateway is in its tree and every Hermes window of the root shares it (measured 2026-12-19): a stop between turns
+    // closes its input and lets it end, as its dialect says, instead of ending the tree. The app check found the Host's
+    // own handle dropped the way to close the input, so every close ended the gateway
+    it('a stop between turns closes its input and lets it end, without ending its tree', async () => {
+      const h = hermesRegistered('approvals:\n  mode: smart\n')
+      const calls: string[] = []
+      const spawn: ProcFactory = (file, args, opts) => {
+        const p = h.spawn(file, args, opts)
+        return {
+          get pid() {
+            return p.pid
+          },
+          onLine: (cb) => p.onLine(cb),
+          onExit: (cb) => p.onExit(cb),
+          write: (line, by) => p.write(line, by),
+          kill: () => {
+            calls.push('kill')
+            p.kill()
+          },
+          endInput: () => {
+            calls.push('endInput')
+            p.endInput?.()
+          }
+        }
+      }
+      const { m } = managerOf([h.reg], { checkVersion: async () => null, spawn, launch: h.launch })
+      const row = await m.create({ agentId: AGENT_ID, cwd, bypassPermissions: false }, { callerBoxed: false })
+      await until(() => kinds(row.id).includes('session.ready'))
+      await m.stop(row.id)
+      // Past the dialect's grace: a tree still there would be killed by now
+      await new Promise((r) => setTimeout(r, 2_500))
+      expect(calls).toEqual(['endInput'])
+    })
+    // It gives a chat's MCP servers 5 s to answer, and the Astera tools' first start took longer while it started on the same
+    // disk (measured 2026-12-19): they are warmed as it starts, and not for an agent that waits for them
+    it('warms the Astera tools as it starts, and another agent does not', async () => {
+      const ENTRY = { name: 'astera' as const, command: 'astera', args: ['mcp', 'serve'], env: [] }
+      const warmed: string[] = []
+      const tools = { hand: () => [ENTRY], drop: () => {}, warm: () => void warmed.push('warm') }
+      const h = hermesRegistered('approvals:\n  mode: smart\n')
+      const { m } = managerOf([h.reg], { checkVersion: async () => null, spawn: h.spawn, launch: h.launch, chatTools: tools })
+      const row = await m.create({ agentId: AGENT_ID, cwd, bypassPermissions: false }, { callerBoxed: false })
+      await until(() => kinds(row.id).includes('session.ready'))
+      expect(warmed).toEqual(['warm'])
+      const { reg } = registered({ turns: [] })
+      const other = managerOf([reg], { chatTools: tools })
+      const o = await other.m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+      await until(() => kinds(o.id).includes('session.ready'))
+      expect(warmed).toEqual(['warm'])
+    })
+    // Hermes with no provider says so in its turn's own words and then fails the turn (measured on 1.0.7, dialect.ts): the
+    // chat says it needs the account's sign-in tab, until the next turn starts
+    it('a turn Hermes fails for having no provider says so in the facts, until the next turn starts', async () => {
+      const h = hermesRegistered('approvals:\n  mode: smart\n', [
+        [{ update: text('⚠️ Hermes is not connected to any AI provider yet. Run `hermes model` to choose one.') }, { promptError: { code: -32603, message: 'Internal error' } }],
+        [{ update: text('fine') }, { stop: 'end_turn' }]
+      ])
+      const { m } = managerOf([h.reg], { checkVersion: async () => null, spawn: h.spawn, launch: h.launch })
+      const row = await m.create({ agentId: AGENT_ID, cwd, bypassPermissions: false }, { callerBoxed: false })
+      await until(() => kinds(row.id).includes('session.ready'))
+      await m.send(row.id, 'hi')
+      await until(() => ofKind(row.id, 'error').length === 1)
+      expect(ofKind<{ code: string }>(row.id, 'error')[0].code).toBe('AUTH_REQUIRED')
+      await until(() => m.facts(row.id)?.lifecycle === 'ready')
+      expect(m.facts(row.id)).toMatchObject({ signInNeeded: true })
+      await m.send(row.id, 'again')
+      await until(() => ofKind(row.id, 'turn.finished').length === 2)
+      expect(m.facts(row.id)).not.toHaveProperty('signInNeeded')
+    })
+  })
+
+  describe('a DeepSeek conversation, opened by session/resume', () => {
+    const at = Date.parse('2026-12-18T08:47:00Z')
+    const said = (seq: number, role: 'user' | 'assistant', text: string): unknown =>
+      role === 'user'
+        ? { type: 'user/message', seq, time: at, data: { content: [{ type: 'text', text }], source: { kind: 'user' } } }
+        : { type: 'assistant/message', seq, time: at, data: { message: { role: 'assistant', content: [{ type: 'text', text }] } } }
+    function dshRegistered(s: FakeScenario, record: unknown[] | null) {
+      const f = fakeAgent(s, fakes)
+      const program = path.join(fakes, 'dsh.exe')
+      fs.writeFileSync(program, '')
+      const home = path.join(fakes, 'dsh-home')
+      if (record !== null) {
+        const file = path.join(home, 'sessions', '--work--', CONV, 'session.v4.jsonl')
+        fs.mkdirSync(path.dirname(file), { recursive: true })
+        fs.writeFileSync(file, [{ type: 'session', version: 4, id: CONV, createdAt: at, cwd, delegationDepth: 0 }, ...record].map((e) => JSON.stringify(e) + '\n').join(''))
+      }
+      const reg: ExternalReviewer = { id: AGENT_ID, name: 'DeepSeek', command: program, args: ['--profile', 'acp'], preset: 'deepseek-harness' }
+      const spawn: ProcFactory = (file, args, opts) => (file.endsWith('dsh.exe') ? nodeProcFactory(f.command, f.args, opts) : nodeProcFactory(file, args, opts))
+      const launch: LaunchGate = { check: async () => ({ ok: true, env: { DSH_HOME: home }, secretNames: [] }) }
+      return { reg, spawn, launch, rec: () => recorded(f.record) }
+    }
+    const onDsh = { id: CONV, store: 'dsh' as const }
+
+    it('shows what its record says was said, two asks in a row as two turns, and goes on after it', async () => {
+      const d = dshRegistered({ sessionCapabilities: { resume: true }, turns: [[{ update: text('more') }, { stop: 'end_turn' }]] }, [
+        said(1, 'user', 'fix the coupon'),
+        said(2, 'user', 'fix the coupon'),
+        said(3, 'assistant', 'done')
+      ])
+      const { m } = managerOf([d.reg], { spawn: d.spawn, launch: d.launch })
+      const row = await m.create({ agentId: AGENT_ID, cwd, conversation: onDsh }, { callerBoxed: false })
+      expect(methods(d.rec())).toEqual(['initialize', 'session/resume'])
+      expect(await turnsOf(m, row.id)).toEqual([
+        ['user', 'fix the coupon'],
+        ['user', 'fix the coupon'],
+        ['assistant', 'done']
+      ])
+      await m.send(row.id, 'and the tests')
+      await until(() => m.record(row.id)!.lifecycle === 'ready' && ofKind(row.id, 'turn.finished').length === 1)
+      expect((await turnsOf(m, row.id)).slice(-2)).toEqual([
+        ['user', 'and the tests'],
+        ['assistant', 'more']
+      ])
+    })
+
+    it('opens all the same, with nothing before, when its record is not there', async () => {
+      const d = dshRegistered({ sessionCapabilities: { resume: true }, turns: [] }, null)
+      const { m } = managerOf([d.reg], { spawn: d.spawn, launch: d.launch })
+      const row = await m.create({ agentId: AGENT_ID, cwd, conversation: onDsh }, { callerBoxed: false })
+      expect(row).toMatchObject({ lifecycle: 'ready', alive: true })
+      expect(await turnsOf(m, row.id)).toEqual([])
+    })
+
+    it('reads nothing of it when the agent opens it by session/load, whose replay is the conversation', async () => {
+      const d = dshRegistered({ loadSession: true, history: HISTORY, turns: [] }, [said(1, 'user', 'from the record')])
+      const { m } = managerOf([d.reg], { spawn: d.spawn, launch: d.launch })
+      const row = await m.create({ agentId: AGENT_ID, cwd, conversation: onDsh }, { callerBoxed: false })
+      expect(methods(d.rec())).toEqual(['initialize', 'session/load'])
+      expect(await turnsOf(m, row.id)).toEqual([
+        ['user', 'fix the coupon'],
+        ['assistant', 'done']
+      ])
+    })
   })
 
   it('an agent that offers neither is UNSUPPORTED_CAPABILITY, its process ended, and nothing is left', async () => {
@@ -3679,5 +4017,52 @@ describe('the Astera tools of a chat session', () => {
     expect(row.id).not.toBe(old.id)
     expect(c.calls).toContainEqual(['hand', row.id, cwd])
     expect(c.calls).toContainEqual(['drop', old.id])
+  })
+})
+
+// Copilot's own way to approve by itself is kept shut in a chat (core/acp/dialect.ts): Astera asks in its place
+describe('a Copilot chat', () => {
+  const ALLOW_ALL = { id: 'allow_all', name: 'Allow all', category: 'permissions', type: 'select', currentValue: 'on', options: ['off', 'auto', 'on'].map((value) => ({ value, name: value })) }
+
+  /** The fake as a registration of Copilot's preset, on an account folder of its own that nobody signed in to. */
+  function copilotRegistered(s: FakeScenario) {
+    const f = fakeAgent(s, fakes)
+    const program = path.join(fakes, 'copilot.exe')
+    fs.writeFileSync(program, '')
+    const reg: ExternalReviewer = { id: AGENT_ID, name: 'work', command: program, preset: 'copilot', ...accountFields('copilot', path.join(root, 'copilot-home')) }
+    const started: { args: string[]; env: Record<string, string | undefined> }[] = []
+    const spawn: ProcFactory = (file, args, opts) => {
+      if (!file.endsWith('copilot.exe')) return nodeProcFactory(file, args, opts)
+      started.push({ args, env: opts.env as Record<string, string | undefined> })
+      return nodeProcFactory(f.command, f.args, opts)
+    }
+    const launch: LaunchGate = { check: async () => ({ ok: true, env: plainEnvOf(reg), secretNames: [] }) }
+    return { reg, spawn, launch, started, rec: () => recorded(f.record) }
+  }
+  const VERSION = async () => ({ version: '1.0.128', min: null, refusal: null })
+
+  it('asks again before it is handed over, on its own folder, and without the PC\'s GitHub user', async () => {
+    const a = copilotRegistered({ newSession: { configOptions: [ALLOW_ALL, MODEL] }, turns: [[{ stop: 'end_turn' }]] })
+    const { m } = managerOf([a.reg], { spawn: a.spawn, launch: a.launch, checkVersion: VERSION, env: () => ({ ...process.env, GH_TOKEN: 'pc', COPILOT_ALLOW_ALL: 'true' }) })
+    const row = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    expect(a.started.map((x) => x.args)).toEqual([['--acp', '--no-auto-login']])
+    expect(a.started[0].env).toMatchObject({ COPILOT_HOME: path.join(root, 'copilot-home') })
+    expect(a.started[0].env).not.toHaveProperty('GH_TOKEN')
+    expect(a.started[0].env).not.toHaveProperty('COPILOT_ALLOW_ALL')
+    expect(ins(a.rec()).filter((x) => x.method === 'session/set_config_option').map((x) => x.params)).toEqual([{ sessionId: 'p1', configId: 'allow_all', value: 'off' }])
+    expect(m.facts(row.id)!.configOptions.map((o) => o.id)).toEqual(['model'])
+  })
+
+  it('refuses the commands that would have it approve by itself, with nothing sent', async () => {
+    const a = copilotRegistered({ turns: [[{ stop: 'end_turn' }]] })
+    const { m } = managerOf([a.reg], { spawn: a.spawn, launch: a.launch, checkVersion: VERSION })
+    const row = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    const e = await errorOf(m.send(row.id, ' /YOLO on'))
+    expect(e).toMatchObject({ code: 'COMMAND_WITHHELD', agent: 'work' })
+    expect(e.message).toContain('/yolo')
+    expect(m.record(row.id)!.lifecycle).toBe('ready')
+    await m.send(row.id, 'what does /yolo do?')
+    await until(() => m.record(row.id)!.lifecycle === 'ready' && promptsOf(a.rec()).length === 1)
+    expect(promptsOf(a.rec())).toEqual(['what does /yolo do?'])
   })
 })

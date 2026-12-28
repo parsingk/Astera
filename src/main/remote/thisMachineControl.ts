@@ -26,6 +26,10 @@ export function createThisMachineControl(d: ThisMachineDeps) {
   const deps: RuntimeCommandDeps = {
     readSettings: d.readSettings,
     writeSettings: d.writeSettings,
+    // Settings turns this computer on and off and pairs it; the limits are changed with `astera runtime limits`
+    writeLimits: async () => {
+      throw new Error('the limits of this computer are changed with astera runtime limits')
+    },
     ensureIdentity: d.ensureIdentity,
     loadIdentity: d.loadIdentity,
     // The app keeps its own Host running, so there is no Host to start here: one that does not answer is down.
@@ -39,7 +43,10 @@ export function createThisMachineControl(d: ThisMachineDeps) {
     sleep: d.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
     privateAddress: () => privateIPv4s(d.interfaces())[0]?.address ?? null,
     hostname: d.hostname,
-    agentSession: false
+    agentSession: false,
+    // The app owns app-settings.json (headless runtime design §1 is for a profile no app runs): its store's next write
+    // would replace a file written beside it.
+    ensureHeadlessSettings: async () => false
   }
   /** One command at a time: a second click waits for the first rather than racing it (review focus 5). */
   let queue: Promise<unknown> = Promise.resolve()
@@ -52,7 +59,8 @@ export function createThisMachineControl(d: ThisMachineDeps) {
         const before = cmd === 'runtime-start' ? await d.readSettings().catch(() => null) : null
         const r = await runRuntimeCommand(cmd, args, deps)
         if (!r.ok && r.error.code === 'HOST_NOT_RUNNING' && before)
-          await d.writeSettings({ enabled: before.enabled, listen: before.listen }).catch(() => undefined)
+          // The shut-down mark with them (remote status design §7.10): the start cleared it before it asked
+          await d.writeSettings({ enabled: before.enabled, listen: before.listen, shutDown: before.shutDown === true }).catch(() => undefined)
         return r.ok ? { ok: true, body: r.body } : refused(r.error.code, r.error.message)
       } catch (err) {
         return refused('FAILED', err instanceof Error ? err.message : String(err))

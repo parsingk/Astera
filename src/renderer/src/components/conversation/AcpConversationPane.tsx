@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { SessionStateBanners, stateBannerHeight } from "../SessionStateBanners";
 import type { SchedStateEvent } from "../../../../core/types";
-import { RemoteConversationPane, REMOTE_CHAT_POLL_MS } from "./RemoteConversationPane";
+import { RemoteConversationPane } from "./RemoteConversationPane";
 import { useI18n } from "../../i18n/I18nProvider";
 import { toast } from "../../lib/toast";
 import * as sessionBus from "../../lib/sessionBus";
@@ -16,7 +16,8 @@ import { draftOf, forgetDraft } from "./drafts";
 import { confirmModal } from "../../lib/confirm";
 import { confirmModelChange, sendAcceptingModelChange } from "../../lib/modelProfileChange";
 import type { Message } from "../../../../core/i18n";
-import { callErrorText, pollEvery, sameOrNext, type RemoteSessionRef } from "../../lib/remoteSessions";
+import { chatSignInOf } from "../../lib/agentAccounts";
+import { callErrorText, sameOrNext, type RemoteSessionRef } from "../../lib/remoteSessions";
 import { headShowsModel } from "../../lib/acpModelControl";
 import {
   acpFactsProblem,
@@ -41,10 +42,13 @@ export function AcpConversationPane({
   remote = false,
   sessionKey,
   agentName,
+  agentId,
   onOpen,
   onRow,
   schedState = null,
-  route
+  route,
+  onSignIn,
+  onOpenRemoteUrl
 }: {
   sessionId: string;
   call: AcpCall;
@@ -56,6 +60,8 @@ export function AcpConversationPane({
   sessionKey?: string;
   /** The agent's name as the tab knows it, until the facts say. */
   agentName?: string | null;
+  /** The agent's catalog id as the tab knows it, for its logo on a request card. Absent until it is read. */
+  agentId?: string | undefined;
   /** A session restarted from this one's record, to open beside it. */
   onOpen?: (row: AcpSessionRow) => void;
   /** This session's row, as its native resume answered it: the tab takes it at once (the profile the resume put on). */
@@ -65,6 +71,11 @@ export function AcpConversationPane({
   /** The folder this computer's Host's session was opened through (`call`'s route): its `@` list searches it. A paired
    *  Runtime's chat has none, and no `@` or `/` list. */
   route?: string;
+  /** A DeepSeek or Hermes account's sign-in tab, or a plugin's agent's that signs in from one, offered when the chat failed
+   *  for a sign-in (the Host's `signInNeeded`). */
+  onSignIn?: () => void;
+  /** Where a link to the Runtime's own address goes; used only for a session on a paired Runtime (`remote`). */
+  onOpenRemoteUrl?: (url: string) => void;
 }): ReactNode {
   const { t, tm } = useI18n();
   const callRef = useRef(call);
@@ -128,23 +139,13 @@ export function AcpConversationPane({
     };
   }, [remote, readOnly, takeHeldDraft]);
 
-  // The header's own read of the facts: the pane reads them too, through the same shared reader (one read serves both).
-  useEffect(() => {
-    let stopped = false;
-    const tick = async (): Promise<void> => {
-      const r = await callRef.current("sessions-facts", { id: sessionId });
-      if (stopped) return;
-      if (r.status === 200) {
-        setFacts((held) => sameOrNext(held, r.body as AcpFactsReply));
-        setUnreachable(null);
-      } else setUnreachable(acpFactsProblem(r, remoteRef.current));
-    };
-    const stop = pollEvery(tick, REMOTE_CHAT_POLL_MS, { paused: () => document.hidden });
-    return () => {
-      stopped = true;
-      stop();
-    };
-  }, [sessionId]);
+  // The header shows what the pane below read: one read serves both, so the two never say different states.
+  const onFacts = useCallback((r: { status: number; body: unknown }): void => {
+    if (r.status === 200) {
+      setFacts((held) => sameOrNext(held, r.body as AcpFactsReply));
+      setUnreachable(null);
+    } else setUnreachable(acpFactsProblem(r, remoteRef.current));
+  }, []);
 
   const acp = facts?.acp ?? null;
   const name = acp?.agentName || agentName || "";
@@ -243,12 +244,22 @@ export function AcpConversationPane({
       )}
     </>
   );
+  // The agent whose account signs in from a tab of its own, which the sign-in note below names (a plugin's agent's too)
+  const signInTab = chatSignInOf(agentId);
   const notices = acp && (
     <>
       {acp.uncertain && <div className="remote-chat-note is-block">{t("acp.session.uncertain")}</div>}
       {acp.trimmed && <div className="remote-chat-note is-block">{t("acp.session.trimmed")}</div>}
       {acp.incomplete && <div className="remote-chat-note is-block">{t("acp.session.incomplete")}</div>}
       {acp.restartOf && <div className="remote-chat-note is-block">{t("acp.session.restartOf", { id: acp.restartOf })}</div>}
+      {acp.signInNeeded === true && signInTab !== null && onSignIn !== undefined && (
+        <div className="remote-chat-note is-block">
+          {tm(signInTab.chat)}{" "}
+          <button type="button" className="remote-chat-button" onClick={onSignIn}>
+            {tm(signInTab.button)}
+          </button>
+        </div>
+      )}
     </>
   );
 
@@ -277,7 +288,11 @@ export function AcpConversationPane({
           canInterrupt={actions.cancel}
           canSend={actions.send}
           agentName={name || undefined}
+          agentId={agentId}
           completionRoute={remote || readOnly ? undefined : route}
+          live={!remote}
+          onFacts={onFacts}
+          onOpenRemoteUrl={remote ? onOpenRemoteUrl : undefined}
         />
       </div>
     </div>

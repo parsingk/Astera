@@ -71,7 +71,8 @@ describe('nodeProcSpawn', () => {
     const exit = await new Promise<{ exitCode: number; stderrTail?: string }>((r) => p.onExit(r))
     expect(exit.exitCode).toBe(8)
     expect(exit.stderrTail).toContain('could not parse manifest')
-    expect(logs.some((l) => l.includes('could not parse manifest'))).toBe(true)
+    // Marked as the program's words, so a diagnostic file can leave them out (remote logs and diagnosis design §5.1)
+    expect(logs.some((l) => /^proc pid \d+ wrote: volta: could not parse manifest$/.test(l))).toBe(true)
   })
 
   it('stderr 에 아무것도 안 찍으면 칸 자체가 없다', async () => {

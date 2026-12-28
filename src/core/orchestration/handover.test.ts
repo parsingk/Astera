@@ -101,6 +101,15 @@ describe('buildHandoverPrompt', () => {
     expect(prompt({ concurrency: 1 })).toContain('CONCURRENCY IS 1')
   })
 
+  // A person laid the Tasks out, so the brief also says "do not create Tasks": the one it may make is said as an exception
+  it('a parallel Run is told what a worker starts from, and the one Task to make when that conflicts', () => {
+    const par = prompt({ concurrency: 2 })
+    expect(par).toContain('starts from the work its Task depends on')
+    expect(par).toContain('START_CONFLICT')
+    expect(par).toContain('even when the Tasks were laid out before you')
+    expect(prompt({ concurrency: 1 })).not.toContain('START_CONFLICT')
+  })
+
   // 가이드가 "the placement rule" 을 이름만 부르고 정의를 두지 않았던 자리다
   it('배치 규칙이 한도에 따라 갈리고, 이유까지 적는다', () => {
     const seq = prompt({ concurrency: 1 })
@@ -120,6 +129,39 @@ describe('buildHandoverPrompt', () => {
     for (const concurrency of [0, -1]) {
       expect(prompt({ concurrency })).toContain('omit `--worktree`')
     }
+  })
+
+  // Several-remotes design §16: only a Job whose Tasks may run elsewhere says so, and every other brief stays as it was
+  describe('with other computers', () => {
+    const computers = {
+      here: true,
+      remotes: [
+        { runtimeId: 'rt_box', name: 'build-box', os: 'linux', state: 'ready' as const, accounts: [{ id: 'acc_9', label: 'Work', provider: 'claude' as const, signedIn: true }, { id: 'acc_8', label: 'Old', provider: 'codex' as const, signedIn: false }], checks: [{ id: 'chk_9', name: 'test', type: 'npm' }] },
+        { runtimeId: 'rt_mac', name: 'mac-mini', state: 'offline' as const, accounts: [], checks: [] }
+      ]
+    }
+    it('names each with what it offers, and says how a Task is put on one', () => {
+      const p = prompt({ taskCount: 0, jobId: 'job_1', computers })
+      expect(p).toContain('THE COMPUTERS OF THIS JOB')
+      expect(p).toContain('- build-box (linux): accounts acc_9 (Work, claude); run configurations chk_9 (test)')
+      expect(p).not.toContain('acc_8')
+      expect(p).toContain('- mac-mini: does not answer now')
+      expect(p).toContain('`--on <name>`')
+      expect(p).toContain('astera jobs computers --job job_1 --json')
+      expect(p).toContain('never make the same Task again elsewhere')
+    })
+
+    it('does not teach placing where the plan is already made, and says when this computer is not one', () => {
+      const p = prompt({ taskCount: 2, computers: { ...computers, here: false } })
+      expect(p).toContain('THE COMPUTERS OF THIS JOB')
+      expect(p).not.toContain('--on')
+      expect(p).toContain('Astera starts a Task')
+      expect(prompt({ taskCount: 0, computers: { ...computers, here: false } })).toContain('This computer is not one of them')
+    })
+
+    it('says nothing of them for a Job on this computer alone', () => {
+      expect(prompt()).not.toContain('COMPUTERS')
+    })
   })
 
   it('네가 받은편지함이고, 턴을 끝내면 아무것도 안 온다고 말한다', () => {
@@ -213,14 +255,15 @@ describe('buildHandoverPrompt for an agent coordinator', () => {
     expect(buildHandoverPrompt({ ...planning, taskCount: 2, coordinator: 'agent', workerAccountId: 'acc_w' })).toBe(buildHandoverPrompt({ ...planning, taskCount: 2 }))
   })
 
-  // The hashes of today's output for these inputs, taken at 2e4cbe09 before the agent coordinator existed
+  // The hashes of the output for these inputs: the second taken at 2e4cbe09, before the agent coordinator existed, the
+  // other two when a parallel Run's brief began to say what a worker starts from
   it("a Claude coordinator's brief is unchanged", () => {
     const withAccount = { ...planning, accountId: 'acc_me' }
     const noAccount = { runId: 'run_abc', objective: 'refactor the auth module', concurrency: 1, taskCount: 0 }
     const planMade = { ...planning, concurrency: 2, taskCount: 4, accountId: 'acc_me', convergence: true, githubLifecycle: true }
-    expect(sha256(buildHandoverPrompt(withAccount))).toBe('b587e97de42fe83d0d31f85d70cfa6de8e853cc55cb0554d89cc370ea93736ba')
+    expect(sha256(buildHandoverPrompt(withAccount))).toBe('1a81d478b91d4be93d311e91c4b49d48b2da99ee81b3d0ea53db702e3adf514a')
     expect(sha256(buildHandoverPrompt(noAccount))).toBe('7d748216cccc56c3d8474a099f01e4ad17c70ed80fd34af7d4e7ce56f02d1d6d')
-    expect(sha256(buildHandoverPrompt(planMade))).toBe('4bb37175b35df6acc0b56342b4da1e0d99b5986c70d152e60bd4d8e7464a68c0')
+    expect(sha256(buildHandoverPrompt(planMade))).toBe('f31c4d43ab7b8d64fda336a485ffcd3b4732b6d332df5b8c22a7b472bce2b6a7')
     for (const input of [withAccount, noAccount, planMade]) {
       expect(buildHandoverPrompt({ ...input, coordinator: 'account' })).toBe(buildHandoverPrompt(input))
       // A worker account means nothing to an account coordinator's brief

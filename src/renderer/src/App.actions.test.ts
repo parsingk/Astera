@@ -152,11 +152,25 @@ describe('App.tsx runs shortcuts through the action registry', () => {
   it('opens a plugin panel in its tab, recorded with the project it was opened in', () => {
     expect(src).toMatch(/const openPluginPanel = \(c: \{ pluginId: string; panelId: string; panelTitle: string; pluginName: string; projectRoot\?: string \}\): void => \{\s*const id = pluginTab\(c\.pluginId, c\.panelId\)\s*releaseTab\(id\)/)
     // Screen check: the tab took the command's title; it is the panel's. A waiting agent call opens it in the call's
-    // project (plugin agent tools screen check)
-    expect(src).toMatch(/\{ id, pluginId: c\.pluginId, panelId: c\.panelId, title: c\.panelTitle, pluginName: c\.pluginName, projectRoot: c\.projectRoot \?\? currentProject \?\? '' \}/)
+    // project (plugin agent tools screen check), by the one rule for a tab's project (lib/pluginRemote.ts tabProject)
+    expect(src).toMatch(/\{ id, pluginId: c\.pluginId, panelId: c\.panelId, title: c\.panelTitle, pluginName: c\.pluginName, projectRoot: tabProject\(undefined, c\.projectRoot, inView\) \}/)
     expect(src).toMatch(/placePluginTab\(layoutRef\.current, c\.pluginId, c\.panelId, \{ activePaneId: activePaneIdRef\.current \}\)/)
-    expect(src).toMatch(/projectRoot: c\.projectRoot \?\? currentProject \?\? ''/)
+    expect(src).toMatch(/const inView = panelProject\(currentProject, pluginRemoteView\)/)
     expect(src).toMatch(/openPluginPanelRef\.current = openPluginPanel/)
+  })
+
+  // Plugin results in tabs: what a person picks in a plugin's sidebar view opens as a tab its panel asked for
+  it('opens the tab a panel asks for, without asking one whose page is loaded to load again', () => {
+    const open = src.slice(src.indexOf('const openPanelTab = '), src.indexOf('openPanelTabRef.current = openPanelTab'))
+    expect(open).toMatch(/const id = pluginTab\(m\.pluginId, m\.panelId, m\.key\)\s*releaseTab\(id\)\s*setPluginTabs\(\(prev\) => openedPanelTab\(prev, m\)\)\s*if \(!m\.live\) setPluginNonces\(/)
+    expect(open).toMatch(/placePluginTab\(layoutRef\.current, m\.pluginId, m\.panelId, \{ activePaneId: activePaneIdRef\.current \}, m\.key\)/)
+    expect(src).toContain("window.api.on('plugins:panel-open', (m) => openPanelTabRef.current(m))")
+    expect(src).toContain("window.api.on('plugins:panel-update', (m) => setPluginTabs((prev) => changedPanelTab(prev, m)))")
+  })
+
+  it('draws a plugin’s sidebar view as the sidebar’s, with a button for its tab', () => {
+    expect(src).toMatch(/<SidebarPluginHead[\s\S]*?onOpenTab=\{\(\) => openPluginPanel\(\{ \.\.\.shownPluginView, panelTitle:/)
+    expect(src).toContain('place={IN_SIDEBAR}')
   })
 })
 
@@ -166,7 +180,7 @@ describe('plugin commands and tabs, final review', () => {
   it('bumps the tab’s retry nonce and refreshes its record when the command runs again', () => {
     const open = src.slice(src.indexOf('const openPluginPanel = '), src.indexOf('openPluginPanelRef.current = openPluginPanel'))
     expect(open).toMatch(/setPluginNonces\(\(prev\) => \(\{ \.\.\.prev, \[id\]: \(prev\[id\] \?\? 0\) \+ 1 \}\)\)/)
-    expect(open).toMatch(/\{ \.\.\.x, title: c\.panelTitle, pluginName: c\.pluginName, projectRoot: x\.projectRoot \|\| \(currentProject \?\? ''\) \}/)
+    expect(open).toMatch(/\{ \.\.\.x, title: c\.panelTitle, pluginName: c\.pluginName, projectRoot: tabProject\(x\.projectRoot, c\.projectRoot, inView\) \}/)
     const close = src.slice(src.indexOf("if (ref.kind === 'plugin') {"), src.indexOf('if (isRemoteSessionKey(ref.id)) {'))
     expect(close).toMatch(/setPluginNonces\(\(\{ \[tabId\]: _n, \.\.\.rest \}\) => rest\)/)
     expect(src).toMatch(/pluginNonces=\{pluginNonces\}/)

@@ -16,7 +16,7 @@ describe('Playwright Testing’s manifest', () => {
     const m = parsed.manifest
     expect(m).toMatchObject({
       name: '@astera-app/playwright-testing',
-      version: '0.1.1',
+      version: '0.2.0',
       apiVersion: '2',
       entry: 'index.mjs',
       ui: 'ui/index.html',

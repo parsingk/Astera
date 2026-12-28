@@ -1,4 +1,5 @@
-import { taskTitleOf } from './checkText'
+import { taskTitleOf, type Translate } from './checkText'
+import { lostFor, lostText, stepText, withComputer } from './computerText'
 import { githubChipOf } from './githubText'
 import { memo, useCallback, useEffect, useState } from 'react'
 import { clockFor } from '../lib/runClock'
@@ -8,11 +9,13 @@ import { formatElapsed, formatRemaining } from '../../../core/orchestration/elap
 import { isStoppedWorker, runningCount } from '../../../core/orchestration/running'
 import { jobsViewScreen, type JobsStall } from '../../../core/orchestration/jobsView'
 import { schedRuleSummary } from '../../../core/scheduler/summary'
-import { convergenceChipOf, type ConvergenceChip } from '../../../core/orchestration/nodeMeta'
+import { canAnswerGate, convergenceChipOf, type ConvergenceChip } from '../../../core/orchestration/nodeMeta'
+import type { Hold } from '../../../core/remote/limits'
+import { holdFigureText, holdIsShort, holdReason } from '../lib/remoteNow'
 import { useI18n } from '../i18n/I18nProvider'
 import { PauseIcon, PlayIcon, RunIcon, STATE_KEY, STATUS_COLOR, TaskGlyph, TaskIcon, TrashIcon } from './JobIcons'
 import type { RunIconKind } from './JobIcons'
-import { ArrowUpRight, ChevronDown, ChevronRight } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, ChevronRight, CircleAlert, Clock } from 'lucide-react'
 import { SourceChip } from './SourceChip'
 import { AgentProfileChip } from './AgentProfileField'
 import { jobName } from '../lib/jobName'
@@ -72,7 +75,7 @@ const ROUNDS_PAGE = 5
  *  뜨지 않은 Run(모든 Task 가 pending)에는 도는 것도 실패한 것도 없어서 done 으로 떨어지고, 시작도
  *  하지 않은 Run 에 체크 표시가 붙는다. */
 function runKind(run: JobRow): RunIconKind {
-  if (run.tasks.some((t) => t.status === 'blocked')) return 'blocked'
+  if (run.tasks.some((t) => t.status === 'blocked' || canAnswerGate(t))) return 'blocked'
   if (run.outcome === 'running') return 'running'
   return run.outcome === 'failed' ? 'failed' : 'done'
 }
@@ -80,9 +83,16 @@ function runKind(run: JobRow): RunIconKind {
 /** 지금 도는 Task — 열린 Dispatch 가 있는 것들(view.ts 의 jobTaskOf 가 그때만 이 둘을 넣는다).
  *  술어로 좁히는 이유는 타입이다: 둘은 항상 함께 오지만 JobTask 는 각각을 optional 로 적고 있어서,
  *  filter 만으로는 아래에서 startedAt 과 provider 를 다시 검사해야 한다. */
-type RunningTask = JobTask & { provider: Provider; startedAt: string }
+export type RunningTask = JobTask & { provider: Provider; startedAt: string }
 const isRunning = (t: JobTask): t is RunningTask =>
   t.provider !== undefined && t.startedAt !== undefined
+
+/** The running rows a Run card draws, at most `max`: those whose worker waits on a person first (R3 gap 1), so the row
+ *  limit never hides the one a person has to answer. */
+export function runRows(tasks: JobTask[], max: number): RunningTask[] {
+  const running = tasks.filter(isRunning)
+  return [...running.filter((t) => t.needsPerson), ...running.filter((t) => !t.needsPerson)].slice(0, max)
+}
 
 /** provider 뒤에 오는 문구. **리셋을 기다리는 중이면 경과 대신 이것을 적는다** — `startedAt` 이
  *  있어도 그 경과는 지금 벌어지는 일(한도에 걸려 멈춰 있다)을 말해 주지 않는다. `waiting`·`resumes`
@@ -112,6 +122,23 @@ function taskMeta(
       : t('jobs.task.waitingNoTime')
     : formatElapsed(task.startedAt, nowMs)
   return task.resumes ? `${base} · ${t('jobs.task.resumedCount', { n: task.resumes })}` : base
+}
+
+/** A running Task's second line. Of a Job with other computers its computer comes first, and what that computer does with it,
+ *  or since when it does not answer, stands in place of the agent (several-remotes design §17). */
+function rowMeta(task: RunningTask, nowMs: number, t: Translate, whole = false): string {
+  const { lost, step } = task.computer ?? {}
+  const external = externalNameOf(task)
+  const rest = lost
+    ? `${lostText(lost, t)} · ${lostFor(lost.at, nowMs, t)}`
+    : step
+      ? stepText(step, t, nowMs)
+      : [
+          ...(task.needsPerson && !whole ? [t(`jobs.needsPerson.${task.needsPerson.kind}`)] : []),
+          external !== undefined ? (whole ? external : reviewerChipName(external)) : task.provider,
+          taskMeta(task, nowMs, t)
+        ].join(' · ')
+  return withComputer(task.computer, rest, t) ?? rest
 }
 
 /** 도는 줄과 Gate 줄의 자동 수정 칩. 무엇을 그릴지는 core 의 convergenceChipOf 가 정한다 — 여기는 문장과 색만.
@@ -148,7 +175,12 @@ function RunCardImpl({
   onOpenRun,
   onDeleteRun,
   onRestartCoordinator,
-  disabledReason
+  disabledReason,
+  held = 0,
+  heldWhy,
+  heldShort = false,
+  away = false,
+  onOpenRemote
 }: {
   run: JobRow
   open: boolean
@@ -167,21 +199,33 @@ function RunCardImpl({
   onRestartCoordinator?: (runId: string) => void
   /** Why the controls are off (a read-only pairing, Phase 7): drawn disabled with this as their title. */
   disabledReason?: string
+  /** How many of this Run's work agents wait to start because the Runtime holds new work back (short resources design
+   *  §6), why in a few words, and whether that is a shortage of disk or memory. Plain values, so the card stays memoized. */
+  held?: number
+  heldWhy?: string
+  heldShort?: boolean
+  /** This Run waits for the computer that handed it over, which has not asked for it for a day. */
+  away?: boolean
+  onOpenRemote?: (runtimeId: string, sessionId: string) => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const kind = runKind(run)
   // 줄은 열린 Dispatch 기반이다 — 줄에는 provider 배지와 경과 시간이 있고 둘 다 열린
   // Dispatch 에서만 온다. 숫자는 그것과 다른 질문이라 core 의 runningCount 가 답한다
   // (running.ts — 상태와 열린 Dispatch 중 어느 하나로도 답이 안 되는 이유가 거기 있다).
-  const rows = run.tasks.filter(isRunning).slice(0, MAX_ROWS)
+  const rows = runRows(run.tasks, MAX_ROWS)
+  const needsPerson = run.tasks.filter((tk) => tk.needsPerson).length
   const running = runningCount(run.tasks)
   // 줄을 세우지 못한 것도 여기 접힌다 — 넷째부터 넘친 것뿐 아니라, validating 처럼 애초에 줄로
   // 세울 수 없는 것도 folded 로만 나타난다.
   const folded = running - rows.length
-  const gates = run.tasks.filter((tk) => tk.status === 'blocked' && tk.gate)
-  const counts = FOOT_STATES.map(
-    (status) => [status, run.tasks.filter((tk) => tk.status === status).length] as const
-  ).filter(([, n]) => n > 0)
+  const gates = run.tasks.filter(canAnswerGate)
+  // The ready count is of what can start now: the ones the Runtime holds back are said by the chip in the head, so
+  // they are not counted here a second time as if they were about to start.
+  const counts = FOOT_STATES.map((status) => {
+    const n = run.tasks.filter((tk) => tk.status === status).length
+    return [status, status === 'ready' ? Math.max(0, n - held) : n] as const
+  }).filter(([, n]) => n > 0)
   return (
     <div
       key={run.id}
@@ -225,6 +269,9 @@ function RunCardImpl({
             {t('jobs.run.roundStopped')}
           </span>
         )}
+        {run.placed && <span className="jobs-ordinal">{t('jobs.placed')}</span>}
+        {away && <span className="jobs-ordinal">{t('jobs.held.why.away')}</span>}
+        <HeldChip n={held} why={heldWhy} short={heldShort} />
         {run.sharesProjectFolder && (
           <span className="jobs-shared" title={t('jobs.run.sharedFolderHint')}>
             {t('jobs.run.sharedFolder')}
@@ -295,25 +342,31 @@ function RunCardImpl({
             // decided by the same value, or it looks clickable and silently does nothing.
             const sessionId =
               task.sessionId && canOpenSession(task.sessionId) ? task.sessionId : undefined
+            const { runtimeId, sessionId: there } = task.computer ?? {}
+            const open = sessionId
+              ? () => onOpenSession(sessionId)
+              : onOpenRemote && runtimeId !== undefined && there !== undefined
+                ? () => onOpenRemote(runtimeId, there)
+                : undefined
             const chip = convergenceChipOf(task)
             return (
               <div
                 key={task.id}
-                className={`jobs-task jobs-task--${task.status}${sessionId ? '' : ' no-session'}`}
-                onClick={sessionId ? () => onOpenSession(sessionId) : undefined}
+                className={`jobs-task jobs-task--${task.status}${open ? '' : ' no-session'}`}
+                onClick={open}
               >
                 <span className="jobs-av">{externalNameOf(task) !== undefined ? Array.from(externalNameOf(task) ?? '')[0]?.toUpperCase() : PROVIDER_ABBR[task.provider]}</span>
                 <span className="jobs-task-body">
                   <span className="jobs-task-title" title={taskTitleOf(task, t as never)}>
                     {taskTitleOf(task, t as never)}
                   </span>
-                  <span className="jobs-task-meta" title={`${externalNameOf(task) ?? task.provider} · ${taskMeta(task, nowMs, t)}`}>
-                    {externalNameOf(task) !== undefined ? reviewerChipName(externalNameOf(task) ?? '') : task.provider} · {taskMeta(task, nowMs, t)}
+                  <span className={`jobs-task-meta${task.computer?.lost ? ' is-lost' : ''}`} title={rowMeta(task, nowMs, t as Translate, true)}>
+                    {rowMeta(task, nowMs, t as Translate)}
                   </span>
                 </span>
                 {chip && <ConvergenceChipView chip={chip} t={t} />}
                 <TaskGlyph task={task} />
-                {sessionId ? (
+                {open ? (
                   <span className="jobs-jump" aria-hidden="true">
                     <ArrowUpRight size={12} />
                   </span>
@@ -343,7 +396,7 @@ function RunCardImpl({
             <TaskIcon status="blocked" label={t(STATE_KEY.blocked)} />
             {chip && <ConvergenceChipView chip={chip} t={t} />}
             <span>
-              {task.gate?.question}
+              {withComputer(task.computer, task.gate?.question, t as Translate)}
               {task.openGates > 1
                 ? ` ${t('jobs.gates.more', { count: task.openGates - 1 })}`
                 : ''}
@@ -359,6 +412,12 @@ function RunCardImpl({
               <span>{n}</span>
             </span>
           ))}
+          {needsPerson > 0 && (
+            <span className="jobs-count">
+              <TaskIcon status="blocked" />
+              <span>{t('jobs.needsPerson.count', { n: needsPerson })}</span>
+            </span>
+          )}
           {/* 물러나게 하기. **자동 정리가 손대지 못하는 것을 위해 있다** — store.ts 의 TTL 은
               모든 Task 가 끝난 Run 만, 그것도 30일 뒤에 버리므로 중단한 작업이나 워커가 죽어
               dispatched 에 멈춘 Task 를 가진 Run 은 영원히 남는다.
@@ -405,7 +464,23 @@ const fmtNext = (ms: number): string =>
 /** Drawn again only when what it shows changed (audit UI-11): the sidebar's once-a-second tick drew every card. */
 const RunCard = memo(RunCardImpl)
 
-function ScheduleCard({
+/** Work agents that wait to start because the Runtime holds new work back: of a Run, or of every round of a Job that is
+ *  folded. In the danger tone with its mark for a shortage of disk or memory; a plain chip when the Runtime runs as many
+ *  as it is set to. The reason is the pointer's title, and the same words after the count for a screen reader: the chip
+ *  is no stop for the keyboard. */
+function HeldChip({ n, why, short }: { n: number; why?: string; short: boolean }): React.JSX.Element | null {
+  const { t } = useI18n()
+  if (n <= 0) return null
+  return (
+    <span className={short ? 'jobs-ordinal jobs-held is-short' : 'jobs-ordinal jobs-held'} title={why}>
+      {short && <CircleAlert size={10} aria-hidden />}
+      {t('jobs.held', { n })}
+      {why !== undefined && <span className="sr-only"> {why}</span>}
+    </span>
+  )
+}
+
+export function ScheduleCard({
   run,
   open,
   onToggle,
@@ -419,7 +494,12 @@ function ScheduleCard({
   onResumeRun,
   onDeleteRun,
   onRestartCoordinator,
-  disabledReason
+  disabledReason,
+  heldOf,
+  heldWhy,
+  heldShort,
+  isAway,
+  onOpenRemote
 }: {
   run: JobRow
   open: boolean
@@ -436,6 +516,12 @@ function ScheduleCard({
   onRestartCoordinator?: (runId: string) => void
   /** Why the controls are off (a read-only pairing, Phase 7): drawn disabled with this as their title. */
   disabledReason?: string
+  /** How many work agents of a round wait to start, and why (as on a Run's own card). */
+  heldOf: (row: JobRow) => number
+  heldWhy?: string
+  heldShort: boolean
+  isAway: (row: JobRow) => boolean
+  onOpenRemote?: (runtimeId: string, sessionId: string) => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const children = run.children ?? []
@@ -459,6 +545,9 @@ function ScheduleCard({
             {t('jobs.run.scheduled')}
           </span>
         )}
+        {/* Folded, the rounds and their chips are away: this line says how many of their work agents wait. Open, the
+            rounds say it themselves */}
+        {!open && <HeldChip n={children.reduce((sum, kid) => sum + heldOf(kid), 0)} why={heldWhy} short={heldShort} />}
         {/* **멈추고 싶어지는 순간은 이 줄에서 온다** — 회차가 쌓이는 것도, 워커가 계정 한도를 먹는
             것도 여기서 보인다. 상세 창을 열어야 멈출 수 있다면 정확히 급한 순간에 마찰이 생긴다.
             휴지통이 이미 이 줄에 있으므로(그보다 파괴적이다) 밀도의 문제는 아니고, 오클릭은 확인
@@ -552,6 +641,11 @@ function ScheduleCard({
                 onDeleteRun={onDeleteRun}
                 onRestartCoordinator={onRestartCoordinator}
                 disabledReason={disabledReason}
+                held={heldOf(kid)}
+                heldWhy={heldWhy}
+                heldShort={heldShort}
+                away={isAway(kid)}
+                onOpenRemote={onOpenRemote}
               />
             ))}
             {/* **누르면 늘어나는 수를 그대로 적는다.** "+12개 더" 라고 쓰고 5개만 늘리면 그 줄이
@@ -632,7 +726,13 @@ export function JobsView({
   onDeleteRun,
   onRestartCoordinator,
   remote = false,
-  disabledReason
+  disabledReason,
+  hold = null,
+  held,
+  awayRuns,
+  onOpenRemote,
+  holdName,
+  onHoldDetails
 }: {
   snapshot: OrchSnapshot | null
   /** Why there is nothing to draw, when the Host is the reason — null in the ordinary case.
@@ -686,9 +786,32 @@ export function JobsView({
   /** Why the controls are off (a read-only pairing, Phase 7): every control is drawn disabled with this as its title.
    *  The sentence itself is said once, by the runtime selector above the list. Absent: the controls act. */
   disabledReason?: string
+  /** Why the Runtime whose Jobs these are starts no new work now (short resources design §6), or null. A shortage of
+   *  disk or memory is said in a line at the top; the count of work agents it runs at once is not, and shows on the
+   *  chips alone. */
+  hold?: Hold | null
+  /** How many work agents wait to start, by Run id. A row's Run is its `foldedRunId`, else its own id. */
+  held?: Readonly<Record<string, number>>
+  /** The Runs that wait for the computer that handed them over, by Run id. */
+  awayRuns?: readonly string[]
+  /** Opens a session of a worker on another computer, in a tab of that Runtime. Absent for a paired Runtime's own Jobs:
+   *  the computers they name are paired with it, not with this one. */
+  onOpenRemote?: (runtimeId: string, sessionId: string) => void
+  /** The paired Runtime's name, for the line at the top. Absent on the remote's own app, which says "this computer". */
+  holdName?: string
+  /** Opens that Runtime's detail in Settings. Absent: the line has no button (the remote's own app). */
+  onHoldDetails?: () => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const acts = { onPauseRun, onResumeRun, onDeleteRun, onRestartCoordinator }
+  const say = t as unknown as (key: MessageKey, params?: Record<string, string | number>) => string
+  const heldShort = holdIsShort(hold)
+  const heldWhy = hold ? holdReason(hold, say) : undefined
+  const heldOf = (r: JobRow): number => {
+    const n = held?.[r.foldedRunId ?? r.id]
+    return typeof n === 'number' && n > 0 ? n : 0
+  }
+  const isAway = (r: JobRow): boolean => awayRuns?.includes(r.foldedRunId ?? r.id) ?? false
   // "+ From a source" (plugin Phase 4 J20) under "+ New job", in both places it stands: this machine's projects only
   const newFromSource =
     onNewFromSource !== undefined && !remote ? (
@@ -763,6 +886,32 @@ export function JobsView({
   // empty state, which would otherwise flash "no jobs" for a frame on every project switch).
   if (screen === 'blank' || snapshot === null) return <></>
 
+  // The Runtime is short of disk or memory and starts no new work (short resources design §6). At the top of the list
+  // and of the empty view alike: a Job made now would wait too. The sentence is what a reader is told when it appears;
+  // the button stands outside it.
+  const holdLine = hold?.why === 'update' ? (
+    // A paired Runtime about to change its version: news, in its own tone. Its own app never sees this, since a change
+    // is refused while that is open
+    holdName !== undefined && (
+      <div className="jobs-hold is-info">
+        <Clock size={14} aria-hidden />
+        <span role="status">{t('jobs.hold.update', { name: holdName })}</span>
+        {onHoldDetails && <button onClick={onHoldDetails}>{t('jobs.hold.details')}</button>}
+      </div>
+    )
+  ) : hold && heldShort && (
+    <div className="jobs-hold">
+      <CircleAlert size={14} aria-hidden />
+      <span role="status">
+        {holdName !== undefined
+          ? t(hold.why === 'disk' ? 'jobs.hold.disk' : 'jobs.hold.memory', { name: holdName })
+          : t(hold.why === 'disk' ? 'jobs.hold.disk.here' : 'jobs.hold.memory.here')}
+        <span className="jobs-hold-figure">{` · ${holdFigureText(hold, say) ?? ''}`}</span>
+      </span>
+      {onHoldDetails && <button onClick={onHoldDetails}>{t('jobs.hold.details')}</button>}
+    </div>
+  )
+
   // 아무것도 움직이지 않는 까닭(한도 L3). 목록과 빈 화면 둘 다의 맨 위에 한 줄로 선다 — Run 이 있든
   // 없든 새로 만든 Job 도 움직이지 않으니 두 화면 모두 이것을 알아야 한다.
   const stallLine = stall && (
@@ -783,6 +932,7 @@ export function JobsView({
     // 함께 갈라, 무엇을 하면 되는지 그 자리에서 말한다.
     return (
       <div className="jobs-empty">
+        {holdLine}
         {stallLine}
         {/* A paired Runtime's empty view says the Runtime has no Jobs here, not "create one here". */}
         <p>{remote ? t('jobs.runtime.empty') : hasProject ? t('jobs.empty') : t('jobs.noProject')}</p>
@@ -806,6 +956,7 @@ export function JobsView({
 
   return (
     <section className="jobs-view">
+      {holdLine}
       {stallLine}
       {/* 목록 위, 첫 자식 — 아이콘을 새로 만들지 않는다: '+' 글자로 충분하다 */}
       <button className="jobs-new" disabled={disabledReason !== undefined} title={disabledReason} onClick={onNewRun}>
@@ -833,6 +984,11 @@ export function JobsView({
             onDeleteRun={acts.onDeleteRun}
             onRestartCoordinator={acts.onRestartCoordinator}
             disabledReason={disabledReason}
+            heldOf={heldOf}
+            heldWhy={heldWhy}
+            heldShort={heldShort}
+            isAway={isAway}
+            onOpenRemote={onOpenRemote}
           />
         ) : (
           <RunCard
@@ -847,6 +1003,11 @@ export function JobsView({
             onDeleteRun={acts.onDeleteRun}
             onRestartCoordinator={acts.onRestartCoordinator}
             disabledReason={disabledReason}
+            held={heldOf(run)}
+            heldWhy={heldWhy}
+            heldShort={heldShort}
+            away={isAway(run)}
+            onOpenRemote={onOpenRemote}
           />
         )
       )}

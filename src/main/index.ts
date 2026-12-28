@@ -12,7 +12,8 @@ import {
   // Squirrel.Mac itself, not electron-updater's wrapper around it. Only listened to — see the
   // staging block below for why its verdict has to be read separately from electron-updater's.
   autoUpdater as squirrel,
-  clipboard
+  clipboard,
+  dialog
 } from 'electron'
 import { clearUpdateHold, UPDATE_HOLD_MS, writeUpdateHold } from '../core/remote/updateHold'
 import path from 'node:path'
@@ -29,17 +30,21 @@ import { clearAppRunning, markAppRunning } from '../core/host/pidFile'
 import { flushAllLogsSync, lineLog } from '../core/log/logWriter'
 import { createHeldNotifications } from './heldNotifications'
 import { watchLeaving } from './leaving'
+import { quitGuard } from './quitGuard'
+import { cancelAllServerDownloads } from './remote/serverDownloads'
 import { applyLoginPath } from './loginPath'
 import { startUp, startingPageUrl, loadInto, storedTheme } from './startup'
 import type { Theme } from '../core/theme/themes'
 import { pickInitialLang } from '../core/i18n/locale'
 import { shouldForceWaylandOzone } from './ozone'
 import { registerIpc, parseAllowedExternalUrl, type OrchHandle } from './ipc'
-import { handleMediaRequest } from './media/protocol'
+import { handleMediaRequest, routeMediaRequest } from './media/protocol'
+import { remoteMediaHandler } from './media/remoteProtocol'
 import { mediaAllowlist } from './media/allowlist'
 import { MEDIA_SCHEME } from '../core/files/media'
 import { PLUGIN_SCHEME } from '../core/plugins/panelGuest'
 import { createPanelGuests } from './plugins/panelGuests'
+import { createRemoteGuests } from './preview/remoteGuests'
 import { panelFontsDir } from './plugins/panelFonts'
 import { pageKeys } from './pageKeys'
 import { AUDIT_APP_FILE, createPluginAudit } from '../core/plugins/pluginAudit'
@@ -204,8 +209,13 @@ const resumeTextDep = (
       ? (tabResumeTextRef?.(sessionId, form) ?? Promise.resolve(null))
       : Promise.resolve(null)
 let tray: Tray | null = null
+// Asked first, before every other before-quit listener: a quit with files not saved is stopped while the person is asked
+// (quitGuard.ts), the listeners below stand aside, and a yes quits again.
+app.prependListener('before-quit', (e) => {
+  if (!quitGuard.pass(() => app.quit())) e.preventDefault()
+})
 // On its way out: a quit, or an update's install, which on macOS closes the windows before before-quit (leaving.ts)
-const isLeaving = watchLeaving(app, squirrel)
+const isLeaving = watchLeaving(app, squirrel, quitGuard.held)
 let mainWindow: BrowserWindow | null = null // focus target for the single-instance second-instance event
 // Notifications currently on screen, held so a collected one does not lose its click (heldNotifications.ts).
 const liveNotifications = createHeldNotifications()
@@ -274,6 +284,9 @@ const pluginAudit = createPluginAudit({
   onError: (m) => pluginPanelsLog(`plugins audit: ${m}`)
 })
 
+/** Remote preview guests (remote preview design §7.5), built here for the same reason as agentGuests: createWindow's
+ *  navigation guard asks which Runtime a guest belongs to; ipc.ts fills it. */
+const remoteGuests = createRemoteGuests()
 /** Plugin panel guests (ADR-008), built here for the same reason as agentGuests: createWindow's attach guard asks it, and
  *  registerIpc gives it the Host's plugin list and answers its bridge. */
 const panelGuests = createPanelGuests({
@@ -380,6 +393,11 @@ function createWindow(startingText: string | null = null, theme?: Theme): Browse
     return { action: 'deny' }
   })
   const indexFileUrl = pathToFileURL(path.join(__dirname, '../renderer/index.html')).toString()
+  // A renderer that died took its unsaved files with it: the quit guard has nothing left to ask about
+  win.webContents.on('render-process-gone', () => {
+    quitGuard.setUnsaved(0)
+    quitGuard.setEditing(false)
+  })
   win.webContents.on('will-navigate', (e, url) => {
     // a reload of the app's own document (dev server or the production file://) — let it through
     if (isOwnDocument(url, process.env['ELECTRON_RENDERER_URL'], indexFileUrl)) return
@@ -394,7 +412,7 @@ function createWindow(startingText: string | null = null, theme?: Theme): Browse
   // BrowserPane reports through preview.registerAgentGuest — so the agent's tab, and only it, is held
   // to the loopback rule.
   // A page in any of the window's <webview>s gives the app its keys (main/pageKeys.ts)
-  installPreviewGuards(win, (id) => agentGuests.isAgentGuest(id), panelGuests, pageKeys)
+  installPreviewGuards(win, (id) => agentGuests.isAgentGuest(id), panelGuests, pageKeys, remoteGuests)
   // Hosts the preview's DevTools in a window this app creates, so it carries the app icon and a
   // title naming the page — Electron's own DevTools window carries neither.
   registerPreviewDevTools(APP_ICON)
@@ -418,7 +436,16 @@ function createWindow(startingText: string | null = null, theme?: Theme): Browse
   // cleanup still runs. The cost is deliberate — rolling and the scheduler stop when the window
   // closes on Linux, so minimizing is what keeps them alive.
   win.on('close', (e) => {
-    if (process.platform === 'linux') return
+    // Linux's close is the quit itself, so its question is asked here, before the window is gone
+    if (process.platform === 'linux') {
+      if (
+        !quitGuard.pass(() => {
+          if (!win.isDestroyed()) win.close()
+        })
+      )
+        e.preventDefault()
+      return
+    }
     if (!isLeaving()) {
       e.preventDefault()
       win.hide()
@@ -441,6 +468,8 @@ function trayMenuTemplate(win: BrowserWindow): Electron.MenuItemConstructorOptio
       label: t(core!.lang, 'common.trayQuitEnding'),
       click: () => {
         void (async () => {
+          // Asked before the Host's sessions end: a quit refused afterwards would have ended them for nothing
+          if (!(await quitGuard.confirm())) return
           try {
             await hostClientRetireRef?.()
           } catch {
@@ -487,6 +516,26 @@ function focusMainWindow(): void {
   mainWindow.focus()
 }
 
+// How the quit guard asks: the window comes forward (a tray quit finds it hidden) and a native box asks without holding
+// the main process (quitGuard.ts). Cancel is the default: Enter or Esc keeps the files.
+quitGuard.setAsk(async (count) => {
+  focusMainWindow()
+  const lang = core?.lang ?? 'en'
+  const options: Electron.MessageBoxOptions = {
+    type: 'warning',
+    title: t(lang, 'files.unsaved.title'),
+    buttons: [t(lang, 'common.quitUnsaved.quit'), t(lang, 'common.cancel')],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+    message: t(lang, 'common.quitUnsaved.message', { count }),
+    detail: t(lang, 'common.quitUnsaved.detail')
+  }
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null
+  const { response } = await (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options))
+  return response === 0
+})
+
 app.on('second-instance', () => {
   focusMainWindow()
 })
@@ -513,7 +562,14 @@ app.whenReady().then(async () => {
   // defence-in-depth allowlist, not a boundary against the renderer (main/media/allowlist.ts says
   // what it does and does not bind). On the default session, which is the main
   // window's; the preview webviews run in their own partitions and never see this scheme.
-  protocol.handle(MEDIA_SCHEME, (req) => handleMediaRequest(req, { allowed: (p) => mediaAllowlist.has(p) }))
+  // One handler, on the default session only: a file of this computer is read from disk behind the allowlist, a file of
+  // a paired Runtime over its link (remote render and outputs design §7.3). No guest session gets either.
+  protocol.handle(MEDIA_SCHEME, (req) =>
+    routeMediaRequest(req, {
+      local: (r) => handleMediaRequest(r, { allowed: (p) => mediaAllowlist.has(p) }),
+      remote: remoteMediaHandler()
+    })
+  )
   // The app's own session asks for permissions as before, except openExternal: main opens links itself (shell.openExternal
   // after its own checks), so a page or frame never hands a scheme to the operating system (plugin panels review M1)
   session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => callback(permission !== 'openExternal'))
@@ -554,7 +610,7 @@ app.whenReady().then(async () => {
       mainWindow = w
       return w
     },
-    createCore: () => createCore(app.getPath('userData'), app.getLocale(), { sandboxCheck: path.join(__dirname, 'sandbox-check.js') }),
+    createCore: () => createCore(app.getPath('userData'), app.getLocale(), { sandboxCheck: path.join(__dirname, 'sandbox-check.js'), piAcp: path.join(__dirname, 'pi-acp.js') }),
     log: (m) => console.log(m)
   })
   core = started.core
@@ -1381,7 +1437,8 @@ app.whenReady().then(async () => {
         hostSurvivesUpdateRef = survivesUpdate
       }
     },
-    panelGuests
+    panelGuests,
+    remoteGuests
   )
   // No tray on Linux. With close quitting for real there is nothing to hide, so the menu's
   // Open/Quit would only repeat what the window and its close button already do — while tying the
@@ -1421,7 +1478,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('update:copyLocation', () => runningCopy)
   // Installs the copy and arranges the relaunch from /Applications; the renderer then quits, as on the manual install
   // path, and the relaunch happens when this process has exited (so the single-instance lock is free by then).
-  ipcMain.handle('update:installCopy', async (): Promise<{ ok: true } | { ok: false; message: string }> => {
+  ipcMain.handle('update:installCopy', async (): Promise<{ ok: true } | { ok: false; message: string } | { ok: false; cancelled: true }> => {
     const ulog = lineLog(path.join(app.getPath('userData'), 'updater.log'))
     if (runningCopy === null) return { ok: false, message: 'not running from a manual-install copy' }
     try {
@@ -1433,6 +1490,9 @@ app.whenReady().then(async () => {
           run: async (file, args) => void (await promisify(execFile)(file, args))
         }
       })
+      // The renderer quits next: asked here, before the relaunch is arranged (it starts its helper at once), and the
+      // agreement then covers that quit. Kept, the copy stays installed and this app goes on running.
+      if (!(await quitGuard.confirm())) return { ok: false, cancelled: true }
       app.relaunch({ execPath: path.join(installed, 'Contents', 'MacOS', path.basename(app.getPath('exe'))) })
       ulog(`manual-install copy installed: ${runningCopy} -> ${installed}`)
       return { ok: true }
@@ -1631,6 +1691,9 @@ app.whenReady().then(async () => {
             }
           }
 
+          // The app quits from here on: files not saved are asked about first, and a refusal touches nothing
+          if (!(await quitGuard.confirm())) return { mode: 'cancelled' }
+
           // **The Host is left running wherever it can be.** That is the point of having one: its
           // sessions carry on through the install and the new version takes them back. macOS and
           // Linux replace a running binary without complaint, so this was always true there.
@@ -1701,6 +1764,9 @@ app.whenReady().then(async () => {
 })
 
 app.on('before-quit', () => {
+  if (quitGuard.held()) return
+  // Server file downloads stop and leave no part file (server file operations design): nothing of the person's is lost
+  cancelAllServerDownloads()
   slackOwnershipRef?.dispose() // no hand-back may open a socket while quitting
   slackOwnershipRef = null
   void slackInboxControllerRef?.stop() // Slack inbound socket cleanup — a failure must not block quit

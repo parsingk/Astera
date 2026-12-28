@@ -8,7 +8,7 @@
 // - `session:data { sessionId, data }`: output after it, each byte once.
 // - `session:remote-size { sessionId, cols, rows }`: the pty was resized on the Runtime.
 // - `session:remote-exit { sessionId, code }`: the pty ended.
-// - `session:remote-gone { sessionId, code, message }`: the stream was given up (no such pty, a Runtime that cannot
+// - `session:remote-gone { sessionId, code, message, reason? }`: the stream was given up (no such pty, a Runtime that cannot
 //   stream, a pairing that is gone).
 // - `session:remote-link { sessionId, state }`: its connection dropped (`down`, the link is reconnecting) or is back
 //   (`up`), for the tab to say it is reconnecting meanwhile.
@@ -99,11 +99,11 @@ export function createRemoteStreams(a: {
         }
         flush()
       },
-      onGone: (code, message) => {
+      onGone: (code, message, reason) => {
         if (!live()) return
         // Given up: forgotten here too (performance audit M10), so a rebind does not subscribe it again for nothing.
         drop(key)
-        a.send('session:remote-gone', { sessionId: key, code, message })
+        a.send('session:remote-gone', { sessionId: key, code, message, ...(reason !== undefined ? { reason } : {}) })
       },
       onLinkState: (state) => {
         if (!live()) return

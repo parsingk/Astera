@@ -365,3 +365,16 @@ describe('ProcRegistry — stop with a reason', () => {
     expect(tails).toHaveLength(1)
   })
 })
+
+describe('ProcRegistry: when an entry was opened', () => {
+  it('keeps the clock of its opening, and knows nothing of an id it does not hold', () => {
+    let clock = 1_000
+    const h = harness({ now: () => clock })
+    h.open('a')
+    clock = 5_000
+    h.open('b')
+    expect(h.registry.openedAt('a')).toBe(1_000)
+    expect(h.registry.openedAt('b')).toBe(5_000)
+    expect(h.registry.openedAt('nope')).toBeNull()
+  })
+})

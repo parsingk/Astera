@@ -18,15 +18,26 @@ describe('agent accounts wiring', () => {
   it('preload exposes state, peek, refresh and usage', () => {
     expect(preload).toMatch(/agentAccounts: \{\s*state: invoke\('agentAccounts\.state'\),\s*peek: invoke\('agentAccounts\.peek'\),\s*refresh: invoke\('agentAccounts\.refresh'\),\s*usage: invoke\('agentAccounts\.usage'\)/)
   })
-  it('preload and ipc carry what adds, finds, asks, removes and fills an Antigravity account', () => {
+  it('preload and ipc carry what adds, finds, asks, removes and fills an agent’s account', () => {
     for (const name of ['add', 'candidates', 'signIn', 'remove', 'syncSettings']) {
       expect(preload).toContain(`${name}: invoke('agentAccounts.${name}')`)
-      expect(ipc).toMatch(new RegExp(`ipcMain\\.handle\\('agentAccounts\\.${name}', .*core\\.agyAccounts\\.${name}\\(`))
+      expect(ipc).toMatch(new RegExp(`ipcMain\\.handle\\('agentAccounts\\.${name}', .*core\\.agentAccountStore\\.${name}\\(`))
     }
   })
+  // A DeepSeek or Hermes account signs in with its command (dsh web, hermes model) in a tab of the project's terminals, on
+  // what the store says, in the shell it got
+  it('opens an account\u2019s sign-in terminal on a project folder the app allows, with what the store gave', () => {
+    expect(preload).toContain("signInTerminal: invoke('agentAccounts.signInTerminal')")
+    const at = ipc.indexOf("ipcMain.handle('agentAccounts.signInTerminal'")
+    expect(at).toBeGreaterThan(-1)
+    const handler = ipc.slice(at, ipc.indexOf('\n  })\n', at))
+    expect(handler).toContain('await assertTerminalPath(projectPath)')
+    expect(handler).toContain('core.agentAccountStore.signInTerminal(agentIdOf(id))')
+    expect(handler).toContain("core.terminal.open(projectPath, cols, rows, { env: s.env, label: s.label, badge: s.badge, input: (shell) => programLine(shell, s.program, s.args) + '\\r' })")
+  })
   it('an account is added by what the attached Host says it can start', () => {
-    expect(core).toContain('hostIgnoresFolders: () => hostIgnoresAgyFolders()')
-    expect(ipc).toMatch(/core\.agentAccountUsers\.use\([\s\S]{0,900}\}, \(\) => hostIgnoresAgyAccounts\(hostClient\?\.status\(\) \?\? \{ connected: false, features: \[\] \}\)\)/)
+    expect(core.split('hostCannot: (preset, ownFolder, before) => hostCannotRun(preset, ownFolder, before)')).toHaveLength(3)
+    expect(ipc).toMatch(/core\.agentAccountUsers\.use\([\s\S]{0,900}\}, \(preset, ownFolder, before\) => hostCannotRunAccount\(preset, ownFolder, hostClient\?\.status\(\) \?\? \{ connected: false, features: \[\] \}, before\)\)/)
   })
   // Final review M10: the S5c handlers had gone in between the S5b comment and the handler it describes
   it('each comment sits above its own handlers', () => {

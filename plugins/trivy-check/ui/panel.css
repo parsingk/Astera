@@ -898,3 +898,12 @@ ol.steps {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ---- Where the page is drawn (plugin results in tabs): the sidebar's button to the results, whose tab takes its width */
+.show-results {
+  justify-content: center;
+  width: 100%;
+}
+.page.in-tab {
+  max-width: none;
+}

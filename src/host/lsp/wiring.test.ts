@@ -14,20 +14,38 @@ describe('the language servers in the Host', () => {
   // Final review C2 and I3: a settings change refreshes after the sync; a deletion on disk rides with the saves
   it('takes the open set and the saves from a greeted app only', () => {
     expect(index).toMatch(
-      /if \(m\.t === 'lsp-sync'\) \{\s*if \(from\.greeted && from\.role === 'app'\) \{\s*lspSyncSocket = from\.socket\s*lspManager\.sync\(m\.open, m\.interpreters\)\s*if \(m\.refresh\) lspManager\.refresh\(\)\s*\}\s*return true\s*\}/
+      /if \(m\.t === 'lsp-sync'\) \{\s*if \(from\.greeted && from\.role === 'app'\) \{\s*lspSyncSocket = from\.socket\s*lspOpenSets\.app\(m\.open, m\.interpreters\)\s*if \(m\.refresh\) lspManager\.refresh\(\)\s*\}\s*return true\s*\}/
     )
     expect(index).toMatch(/if \(m\.t === 'lsp-saved'\) \{\s*if \(from\.greeted && from\.role === 'app'\) lspManager\.saved\(m\.paths, m\.deleted\)\s*return true\s*\}/)
   })
 
   // Final review M6: only the connection that sent the open set takes it away when it goes
   it('closes everything when the app’s syncing connection goes, and stops every server when the Host leaves', () => {
-    expect(index).toMatch(/if \(from\.role === 'app' && from\.socket === lspSyncSocket\) \{\s*lspSyncSocket = null\s*lspManager\.appGone\(\)\s*\}/)
+    expect(index).toMatch(/if \(from\.role === 'app' && from\.socket === lspSyncSocket\) \{\s*lspSyncSocket = null\s*lspOpenSets\.appGone\(\)\s*\}/)
     expect(index).toMatch(/disposeWithin\(lspManager\.stopAll\(\), LSP_STOP_CAP_MS,/)
   })
 
+  // Server language servers (design §5.1): the app's set and each paired computer's reach the manager joined
+  it('gives the manager the app’s open files joined with each paired computer’s', () => {
+    expect(index).toMatch(/createLspOpenSets\(\{\s*sync: \(open, interpreters\) => lspManager\.sync\(open, interpreters\),/)
+    expect(index).toMatch(/lspOpenSets\.dispose\(\)\s*lspRootWatch\.close\(\)\s*const lspStopped = disposeWithin/)
+  })
+
+  // Server language servers (design §5.1): the Host's own writes, and a paired computer's running roots watched
+  it('tells the servers about its own writes and watches a paired computer’s running roots only', () => {
+    expect(index).toMatch(/lspChanged: \(c\) => \{\s*const again = c\.all \? lspOpenSets\.all\(\)\.filter\(\(f\) => isPathWithin\(c\.root, f\.path\)\)\.map\(\(f\) => f\.path\) : \[\]\s*lspManager\.saved\(\[\.\.\.new Set\(\[\.\.\.c\.paths, \.\.\.again\]\)\], c\.deleted\)/)
+    // Which of them: rootFollower.test.ts
+    expect(index).toMatch(/lspStore\.servers\(withWatchNotes\(servers, lspRootWatch\.unwatched\(\)\)\)\s*lspRoots\.follow\(\)/)
+    expect(index).toMatch(/createRootFollower\(\{\s*watch: lspRootWatch,\s*theirs: \(\) => lspOpenSets\.controllerRoots\(\),/)
+    expect(index).toMatch(/const ready = watchTree\(root, LSP_WATCH_SKIP, on, failed\)/)
+    // More changes at once than the system can tell of: watched anew first, then the servers read the disk again
+    expect(index).toMatch(/watchTurn\.onLost\(\(\) => \{\s*void lspRoots\.lost\(\)\.then/)
+    expect(index).toMatch(/saved: \(paths, deleted\) => lspManager\.saved\(paths, deleted\)/)
+  })
+
   it('pushes problems and server states to the apps', () => {
-    expect(index).toMatch(/emit: \(files\) => server\.broadcast\(\{ t: 'lsp-diagnostics', files \}\)/)
-    expect(index).toMatch(/state: \(servers\) => server\.broadcast\(\{ t: 'lsp-state', servers \}\)/)
+    expect(index).toMatch(/emit: \(files\) => \{\s*server\.broadcast\(\{ t: 'lsp-diagnostics', files \}\)\s*lspStore\.files\(files\)\s*\}/)
+    expect(index).toMatch(/state: \(servers\) => \{\s*server\.broadcast\(\{ t: 'lsp-state', servers \}\)\s*lspStates = servers\s*lspStore\.servers\(withWatchNotes\(servers, lspRootWatch\.unwatched\(\)\)\)/)
     expect(server).toMatch(/'lsp-diagnostics': 'app'/)
     expect(server).toMatch(/'lsp-state': 'app'/)
   })

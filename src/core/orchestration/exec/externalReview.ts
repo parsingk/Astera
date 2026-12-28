@@ -22,9 +22,11 @@ import { randomBytes } from 'node:crypto'
 import { codeSuffix } from '../../agents/errors'
 import { launchRefusalWords } from '../../agents/launchGate'
 import { AcpFailure, killOnce, openAcpSession, watchExit, type AcpSession } from '../../acp/client'
+import { agentDialectOf } from '../../acp/dialect'
 import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
 import { redactAgentText } from '../../acp/shared'
-import { signInStep } from '../../agents/agyAccount'
+import { signInStep } from '../../agents/agentAccount'
+import { declaredStopOf } from '../../agents/declared'
 import { applyRegistrationEnv } from '../../agents/registrationEnv'
 import { agentChildEnv, resolveAgentCommand } from '../../acp/spawn'
 import { checkAgentVersion } from '../../acp/version'
@@ -128,6 +130,10 @@ const agentWords = (text: string): string => oneLine(redactAgentText(text, Numbe
 export const reviewLogsDir = (specsDir: string): string => path.join(path.dirname(specsDir), 'review-logs')
 /** The transcript of one external attempt or review: written by its driver, read back by `tasks-output`. One place names it. */
 export const transcriptFileOf = (specsDir: string, taskId: string, dispatchId: string): string => path.join(reviewLogsDir(specsDir), `${taskId}-${dispatchId}.log`)
+/** The file names of the transcripts that are being written, or will be: an open Dispatch's (remote logs and diagnosis
+ *  design §5.10). */
+export const openTranscripts = (s: OrchState): Set<string> =>
+  new Set(s.dispatches.filter((d) => !d.outcome && !d.endedAt).map((d) => path.basename(transcriptFileOf('', d.taskId, d.id))))
 
 /** The summary, then one line per finding: `- [severity] title (file:line): description`, each part only when present. */
 function bodyWithIssues(summary: string, issues: ExternalVerdict['issues']): string {
@@ -140,6 +146,10 @@ function bodyWithIssues(summary: string, issues: ExternalVerdict['issues']): str
   if (issues.length > BODY_ISSUES_MAX) lines.push(`and ${issues.length - BODY_ISSUES_MAX} more`)
   return `${summary}\n\n${lines.join('\n')}`
 }
+
+/** Said to a reviewer whose turn ended because the read-only policy declined a request (AcpTurn.declined). */
+const goOnReading = (what: string): string =>
+  `Your request was declined: ${what}\n\nYou have read-only access and run no command. Go on with the review by reading the files, and end with your verdict as you were asked.`
 
 const errorText = (body: unknown): string => {
   if (typeof body === 'string') return body
@@ -198,6 +208,8 @@ export function createExternalReviews(c: {
     let poll: ReturnType<typeof setInterval> | undefined
     let stopped = false
     let timedOut = false
+    /** Why its plugin ended the review under it (a revocation, Safe Mode: provider plugin SDK §8) */
+    let stoppedFor: string | undefined
     /** Set by the poll when it ends the run because the Task left `reviewing` while this Dispatch was open. */
     let movedAway = false
 
@@ -277,6 +289,7 @@ export function createExternalReviews(c: {
     }
     const reasonOf = (e: unknown): string => {
       if (timedOut) return `the external reviewer ${name} did not finish in ${Math.max(1, Math.round(timeoutMs / 60_000))} minutes.`
+      if (stoppedFor !== undefined) return `the external reviewer ${name} was stopped: ${stoppedFor}`
       if (e instanceof AcpFailure) {
         return acpReason(e) + codeSuffix(e.kind === 'exited' && proc !== undefined && proc.pid === 0 ? { kind: 'not-found' } : e)
       }
@@ -312,7 +325,7 @@ export function createExternalReviews(c: {
       // Nothing of the run's own is going yet, so a closed Dispatch is simply not started
       if (!isOpenIn(c.getState(), d.id)) return
       try {
-        ext.pruneReviewLogs(reviewLogsDir(c.specsDir))
+        ext.pruneReviewLogs(reviewLogsDir(c.specsDir), openTranscripts(c.getState()))
       } catch (e) {
         c.log(`external review transcripts could not be pruned: ${String(e)}`)
       }
@@ -349,7 +362,8 @@ export function createExternalReviews(c: {
       } catch (e) {
         return await fail(`the external reviewer ${name} could not be started: ${agentWords(e instanceof Error ? e.message : String(e))}`)
       }
-      const resolved = await (ext.resolve ?? resolveAgentCommand)(reviewer, ext.platform)
+      // A reviewer changes nothing (Ruling E5): one that decides at its start whether it asks starts only reading
+      const resolved = await (ext.resolve ?? resolveAgentCommand)(reviewer, ext.platform, { permission: 'read-only' })
       if (dropped()) return
       if (!resolved.ok) return await fail(`the external reviewer ${name} could not be started: ${resolved.error}`)
       const baseEnv = await ext.env(cwd)
@@ -360,7 +374,7 @@ export function createExternalReviews(c: {
       if (dropped()) return
       if (gate?.refusal) return await fail(`the external reviewer ${name} could not be started: ${gate.refusal}${codeSuffix({ kind: 'too-old' })}`)
       if (gate) log(`version: ${gate.version ?? 'unknown (none could be read, so the start goes on)'}`)
-      let env = applyRegistrationEnv(agentChildEnv(baseEnv, ext.platform), registrationEnv, ext.platform)
+      let env = { ...applyRegistrationEnv(agentChildEnv(baseEnv, ext.platform), registrationEnv, ext.platform), ...resolved.env }
       // The review's model profile (model profiles design 3.7), as for a worker's attempt (externalProfile.ts): read as
       // it is now and checked after the version gate, recorded before the spawn, and a refusal fails the review
       let binding: ModelIdentity | null = null
@@ -411,13 +425,19 @@ export function createExternalReviews(c: {
       // refused and then gate the Task they moved: that ends the review as silently as a closed Dispatch (final fix wave A4)
       poll = setInterval(() => {
         const s = c.getState()
-        if (live(s)) return
+        if (live(s)) {
+          // A declared reviewer's plugin revoked or put to sleep by Safe Mode ends the review at once (provider plugin SDK §8)
+          const why = declaredStopOf(reviewer.plugin)
+          if (why === null) return
+          stoppedFor = why
+          return stop()
+        }
         // Open but its Task moved: the end closes the Dispatch (follow-up R1). Closed: nothing is recorded.
         if (isOpenIn(s, d.id)) movedAway = true
         abort(d.id, false)
       }, ext.pollMs ?? EXTERNAL_OPEN_POLL_MS)
 
-      session = await openAcpSession({ proc, cwd, clientVersion: ext.clientVersion, log })
+      session = await openAcpSession({ proc, cwd, clientVersion: ext.clientVersion, log, dialect: agentDialectOf(reviewer), carryOn: goOnReading })
       checkpoint()
       log(`agent: ${session.agent.title ?? session.agent.name ?? 'unknown'} ${session.agent.version ?? ''}`.trimEnd())
 

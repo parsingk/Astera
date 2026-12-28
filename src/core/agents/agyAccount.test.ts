@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { agyAccountDirOf, agyAccountFields, agyEmailOf, agyNameOfEmail, isPcLogin, namedByEmail, signInStep } from './agyAccount'
+import { isPcLogin, nameOfSignIn, namedBySignIn, signInStep } from './agentAccount'
+import { agyAccountDirOf, agyAccountFields, agyEmailOf } from './agyAccount'
 import { canonicalOf } from './trustView'
 import { presetOf, reviewerSettingsOf, type ExternalReviewer } from '../settings/externalReviewers'
 
@@ -44,10 +45,10 @@ describe('the email agy login --status prints', () => {
     expect(agyEmailOf('')).toBeNull()
   })
   it('a name takes 40 characters at most, which the settings keep', () => {
-    expect(agyNameOfEmail('me@example.com')).toBe('me@example.com')
+    expect(nameOfSignIn('me@example.com')).toBe('me@example.com')
     const long = `${'a'.repeat(39)}@example.com`
-    expect(agyNameOfEmail(long)).toBe('a'.repeat(39))
-    expect(agyNameOfEmail(`${'b'.repeat(60)}@example.com`)).toHaveLength(40)
+    expect(nameOfSignIn(long)).toBe('a'.repeat(39))
+    expect(nameOfSignIn(`${'b'.repeat(60)}@example.com`)).toHaveLength(40)
   })
 })
 
@@ -55,9 +56,9 @@ describe('the name Astera gave the PC login', () => {
   it('becomes its email; a name a person gave stays, and so does every other registration', () => {
     const named = { ...pc, id: 'ext_00000003', name: '내 계정' }
     const s = { reviewers: [pc, named, own('C:\\x')], reviewBy: null }
-    const next = namedByEmail(s, new Map([[pc.id, 'me@example.com'], [named.id, 'b@example.com'], ['ext_00000002', 'c@example.com']]))
+    const next = namedBySignIn(s, new Map([[pc.id, 'me@example.com'], [named.id, 'b@example.com'], ['ext_00000002', 'c@example.com']]))
     expect(next.reviewers.map((r) => r.name)).toEqual(['me@example.com', '내 계정', '회사'])
-    expect(namedByEmail(next, new Map([[pc.id, 'other@example.com']]))).toBe(next)
-    expect(namedByEmail(s, new Map())).toBe(s)
+    expect(namedBySignIn(next, new Map([[pc.id, 'other@example.com']]))).toBe(next)
+    expect(namedBySignIn(s, new Map())).toBe(s)
   })
 })

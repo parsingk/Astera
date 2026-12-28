@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest'
 import { CATALOGS, LANGS } from './index'
 
-const PREFIXES = ['settings.remote.revoke.', 'jobs.run.pausedRevoked', 'settings.remote.detail.', 'settings.remote.surface.', 'settings.remote.thisMachine.clientSeen', 'settings.remote.link.']
+const PREFIXES = ['settings.remote.revoke.', 'jobs.run.pausedRevoked', 'settings.remote.detail.', 'settings.remote.surface.', 'settings.remote.thisMachine.clientSeen', 'settings.remote.link.', 'settings.remote.now.']
 const keysOf = (): string[] => Object.keys(CATALOGS.ko.messages).filter((k) => PREFIXES.some((p) => k.startsWith(p)))
 
 describe('the remote governance catalog', () => {
@@ -19,7 +19,11 @@ describe('the remote governance catalog', () => {
         'settings.remote.link.protocolMismatch',
         'settings.remote.detail.thereNotRead',
         'settings.remote.detail.noExtensions',
-        'settings.remote.detail.loading'
+        'settings.remote.detail.loading',
+        // Remote status design §9: the status section, its checks and its three actions
+        'settings.remote.now.title',
+        'settings.remote.now.case.disk.low.line',
+        'settings.remote.now.turnOff.appOpen'
       ])
     )
     for (const lang of LANGS) {
@@ -69,13 +73,13 @@ describe('the remote governance catalog', () => {
     const en = CATALOGS.en.messages as Record<string, string>
     const ko = CATALOGS.ko.messages as Record<string, string>
     const copy: Record<string, [string, string]> = {
-      'settings.remote.detail.state.missing': ['Not there', '그 컴퓨터에 없음'],
-      'settings.remote.detail.state.different': ['Different there', '그 컴퓨터와 다름'],
-      'settings.remote.detail.state.off': ['Off there', '그 컴퓨터에서 꺼짐'],
-      'settings.remote.detail.state.secretMissing': ['Secret missing there', '그 컴퓨터에 비밀값 없음'],
+      'settings.remote.detail.state.missing': ['Not there', '원격 컴퓨터에 없음'],
+      'settings.remote.detail.state.different': ['Different there', '원격 컴퓨터와 다름'],
+      'settings.remote.detail.state.off': ['Off there', '원격 컴퓨터에서 꺼짐'],
+      'settings.remote.detail.state.secretMissing': ['Secret missing there', '원격 컴퓨터에 비밀값 없음'],
       'settings.remote.detail.state.same': ['Same', '같음'],
-      'settings.remote.detail.state.onlyThere': ['Only there', '그 컴퓨터에만 있음'],
-      'settings.remote.detail.updateThere': ['Update Astera on that computer.', '그 컴퓨터의 Astera를 업데이트하세요.']
+      'settings.remote.detail.state.onlyThere': ['Only there', '원격 컴퓨터에만 있음'],
+      'settings.remote.detail.updateThere': ['Update Astera on that computer.', '원격 컴퓨터의 Astera를 업데이트하세요.']
     }
     for (const [key, [english, korean]] of Object.entries(copy)) {
       expect(en[key], key).toBe(english)
@@ -98,10 +102,10 @@ describe('the remote governance catalog', () => {
       'settings.remote.detail.health': ['Health', '상태'],
       'settings.remote.detail.answers': ['Answers now', '지금 응답합니다'],
       'settings.remote.detail.os': ['OS {platform}', 'OS {platform}'],
-      'settings.remote.detail.expected': ['Expected there', '그 컴퓨터에도 있어야 함'],
+      'settings.remote.detail.expected': ['Expected there', '원격 컴퓨터에도 필요'],
       'settings.remote.detail.installThere': [
         'Install, update, turn on or add the secret on that computer, in its Settings › MCP & Skills.',
-        '그 컴퓨터의 설정 › MCP & Skills에서 설치, 업데이트, 켜기 또는 비밀값 추가를 하세요.'
+        '원격 컴퓨터의 설정 › MCP & Skills에서 설치하거나 업데이트하고, 켜거나 비밀값을 추가하세요.'
       ],
       'settings.remote.detail.refresh': ['Refresh', '새로 고침'],
       'settings.remote.surface.desktop': ['app', '앱'],

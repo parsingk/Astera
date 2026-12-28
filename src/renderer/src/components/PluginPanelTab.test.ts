@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { PluginPanelView, focusIsFree } from './PluginPanelTab'
+import { PluginPanelView, PluginRemoteBand, bandShown, focusIsFree } from './PluginPanelTab'
 
 vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'en', t: (key: string) => key, tm: (m: unknown) => String(m) })
@@ -53,7 +53,7 @@ describe('PluginPanelView', () => {
 describe('PluginPanelTab wiring', () => {
   // React.StrictMode runs the effect twice: the first answer must not mount a guest (review focus 5)
   it('prepares on mount and on each reopen, dropping an answer it no longer waits for', () => {
-    expect(src).toMatch(/window\.api\.plugins\s*\.preparePanel\(pluginId, panelId, projectRoot \|\| null\)/)
+    expect(src).toMatch(/window\.api\.plugins\s*\.preparePanel\(pluginId, panelId, projectRoot \|\| null, placeRef\.current\)/)
     expect(src).toMatch(/if \(!current\) return/)
     expect(src).toMatch(/setState\(\{ phase: 'refused', code: r\.code \}\)/)
     expect(src).toMatch(/setState\(\{ phase: 'shown', url: r\.url, partition: r\.partition \}\)/)
@@ -180,5 +180,53 @@ describe('the focus a page takes once ready', () => {
   // Finding 2: focus the palette gives back as it closes is not the person moving into the panel
   it('switches the pane on the guest’s focus only when the app did not give it', () => {
     expect(src).toMatch(/const focus = \(\): void => \{\s*if \(!focusGivenByApp\(view\)\) latest\.current\.onFocus\(\)\s*\}/)
+  })
+})
+
+// Plugin "remote unsupported" marks (design 2026-12-23): the app's own band above a plugin's page, never part of the page
+describe('the remote band', () => {
+  const read = (rel: string): string => readFileSync(path.join(here, rel), 'utf8')
+
+  it('says the plugin does not work with remote projects, as a note', () => {
+    const html = renderToStaticMarkup(createElement(PluginRemoteBand))
+    expect(html).toBe('<div class="plugin-remote-band" role="note">plugin.panel.remoteBand</div>')
+  })
+
+  // The band is a sibling before the view, so the view keeps its place and its page is not loaded again when the band
+  // comes or goes (a no-project tab seen in a remote view, then in a local one)
+  it('sits before the view in one fragment, so the page stays loaded when it comes and goes', () => {
+    expect(src).toMatch(/<>\s*\{bandShown\(remoteBand, state\.phase\) && <PluginRemoteBand \/>\}\s*<PluginPanelView/)
+    expect(src).toMatch(/remoteBand\?: boolean/)
+  })
+
+  // A panel that is not shown says why in a note of its own (turned off, Safe Mode, its page gone): two notes, one of
+  // them about remote projects, would bury the reason (final review M8)
+  it('gives way to the note of a panel that is not shown', () => {
+    expect(bandShown(true, 'shown')).toBe(true)
+    expect(bandShown(true, 'preparing')).toBe(true)
+    expect(bandShown(true, 'refused')).toBe(false)
+    expect(bandShown(true, 'gone')).toBe(false)
+    for (const phase of ['shown', 'preparing', 'refused', 'gone'] as const) {
+      expect(bandShown(false, phase)).toBe(false)
+      expect(bandShown(undefined, phase)).toBe(false)
+    }
+  })
+
+  it('a plugin tab’s slot stacks the band over the page and is told whether to show it', () => {
+    const grid = read('PaneGrid.tsx')
+    expect(grid).toMatch(/className="terminal-slot plugin-slot"/)
+    expect(grid).toMatch(/remoteBand=\{info\.remoteBand === true\}/)
+    expect(read('WorkbenchTabs.tsx')).toMatch(/remoteBand\?: boolean/)
+  })
+
+  // Every pane's slot is a column already (.panes.pane-grid .terminal-slot), so the plugin slot adds no direction of its
+  // own (final review M6): what it adds is that the page gives the band its height
+  it('the slot is the pane’s column, whose page takes what the band leaves', () => {
+    const css = read('../styles.css')
+    expect(css).toMatch(/\.panes\.pane-grid \.terminal-slot \{[^}]*flex-direction: column;/)
+    expect(read('PaneGrid.tsx')).toContain('className="panes pane-grid"')
+    expect(css).not.toContain('.plugin-slot { flex-direction: column; }')
+    expect(css).toContain('.plugin-slot > .plugin-view, .plugin-slot > .plugin-panel-note { flex: 1; min-height: 0; height: auto; }')
+    expect(css).toMatch(/\.plugin-remote-band \{ flex: none;/)
   })
 })

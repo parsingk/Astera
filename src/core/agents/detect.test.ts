@@ -1,9 +1,12 @@
 import { describe, it, expect } from 'vitest'
-import { agyDefaultPath, commandExistsOf, detectedCommandOf, withDetectedRegistrations, withRepointedRegistrations } from './detect'
+import { commandExistsOf, defaultPathOf, DETECTED_NAME, TERMINAL_PRESET_ORDER, detectedCommandOf, withDetectedRegistrations, withRepointedRegistrations } from './detect'
 import type { ExternalReviewer } from '../settings/externalReviewers'
+import { NONE_FOUND } from './detect'
+import { accountFields } from './agentAccount'
 
 const AGY = 'C:\\Users\\me\\AppData\\Local\\agy\\bin\\agy.exe'
 const OC = 'C:\\Users\\me\\AppData\\Roaming\\npm\\opencode.cmd'
+const COPILOT = 'C:\\Users\\me\\AppData\\Roaming\\npm\\copilot.cmd'
 const seq = (): (() => string) => {
   let n = 0
   return () => `ext_${String(++n).padStart(8, '0')}`
@@ -12,8 +15,13 @@ const seq = (): (() => string) => {
 describe('agent detection', () => {
   // The person's decision (2026-12-16): Antigravity is an account, added as Claude's is (a nickname, then a sign-in), so the
   // search never registers it; OpenCode needs no account and is registered as before
-  it('registers OpenCode with its absolute path, the preset args and source detected, and never Antigravity', () => {
-    expect(withDetectedRegistrations({ reviewers: [], reviewBy: null }, { antigravity: AGY, opencode: OC }, seq())).toEqual({ reviewBy: null, reviewers: [
+  it('orders and names the agents that open in a terminal, DeepSeek Harness and Hermes Agent among them', () => {
+    expect(TERMINAL_PRESET_ORDER).toEqual(['antigravity', 'copilot', 'grok', 'kimi', 'qwen', 'pi', 'deepseek-harness', 'hermes', 'opencode'])
+    expect(DETECTED_NAME['deepseek-harness']).toBe('DeepSeek Harness')
+    expect(DETECTED_NAME.hermes).toBe('Hermes Agent')
+  })
+  it('registers OpenCode with its absolute path, the preset args and source detected, and never an agent that is an account', () => {
+    expect(withDetectedRegistrations({ reviewers: [], reviewBy: null }, { antigravity: AGY, copilot: COPILOT, grok: '/g', kimi: '/k', qwen: '/q', pi: '/p', 'deepseek-harness': '/d', opencode: OC }, seq())).toEqual({ reviewBy: null, reviewers: [
       { id: 'ext_00000001', name: 'OpenCode', command: OC, args: ['acp'], preset: 'opencode', source: 'detected' }] })
   })
   it('a profile that already registers OpenCode by hand gets no second one', () => {
@@ -23,7 +31,7 @@ describe('agent detection', () => {
   it('a hidden registration of the preset, a full list and nothing found each add nothing', () => {
     const s = { reviewers: [{ id: 'ext_0000000c', name: 'OpenCode', command: OC, args: ['acp'], preset: 'opencode' as const, hidden: true }], reviewBy: null }
     expect(withDetectedRegistrations(s, { opencode: OC }, seq())).toBe(s)
-    const full = { reviewers: Array.from({ length: 10 }, (_, i) => ({ id: `ext_1000000${i}`, name: `C${i}`, command: 'copilot', args: ['--acp'] })), reviewBy: null }
+    const full = { reviewers: Array.from({ length: 50 }, (_, i) => ({ id: `ext_100000${String(i).padStart(2, '0')}`, name: `C${i}`, command: 'copilot', args: ['--acp'] })), reviewBy: null }
     expect(withDetectedRegistrations(full, { opencode: OC }, seq())).toBe(full)
     expect(withDetectedRegistrations({ reviewers: [], reviewBy: null }, {}, seq()).reviewers).toEqual([])
   })
@@ -37,20 +45,36 @@ describe('agent detection', () => {
     expect(detectedCommandOf(null, 'win32', () => true)).toBeNull()
   })
   it('agy’s default place is under LOCALAPPDATA on Windows only', () => {
-    expect(agyDefaultPath('win32', { LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' })).toBe(AGY)
-    expect(agyDefaultPath('win32', {})).toBeNull()
-    expect(agyDefaultPath('darwin', { LOCALAPPDATA: 'C:\\x' })).toBeNull()
+    expect(defaultPathOf('agy', 'win32', { LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' })).toBe(AGY)
+    expect(defaultPathOf('agy', 'win32', {})).toBeNull()
+    expect(defaultPathOf('agy', 'darwin', { LOCALAPPDATA: 'C:\\x', HOME: '/h' })).toBeNull()
+  })
+  it('Grok Build and Kimi Code install themselves in their own folder on every OS; nobody else has a default place', () => {
+    const win = { USERPROFILE: 'C:\\Users\\me' }
+    expect(defaultPathOf('grok', 'win32', win)).toBe('C:\\Users\\me\\.grok\\bin\\grok.exe')
+    expect(defaultPathOf('kimi', 'win32', win)).toBe('C:\\Users\\me\\.kimi-code\\bin\\kimi.exe')
+    expect(defaultPathOf('grok', 'darwin', { HOME: '/Users/me' })).toBe('/Users/me/.grok/bin/grok')
+    expect(defaultPathOf('kimi', 'linux', { HOME: '/home/me/' })).toBe('/home/me/.kimi-code/bin/kimi')
+    expect(defaultPathOf('kimi', 'linux', {})).toBeNull()
+    for (const p of ['qwen', 'pi', 'opencode', 'copilot'] as const) expect(defaultPathOf(p, 'win32', { ...win, LOCALAPPDATA: 'C:\\x' }), p).toBeNull()
+  })
+  it('Hermes Agent is where its installer puts it: under LOCALAPPDATA on Windows, ~/.local/bin elsewhere', () => {
+    expect(defaultPathOf('hermes', 'win32', { LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local', USERPROFILE: 'C:\\Users\\me' })).toBe('C:\\Users\\me\\AppData\\Local\\hermes\\bin\\hermes.exe')
+    expect(defaultPathOf('hermes', 'win32', { USERPROFILE: 'C:\\Users\\me' })).toBeNull()
+    expect(defaultPathOf('hermes', 'linux', { HOME: '/home/me' })).toBe('/home/me/.local/bin/hermes')
+    expect(defaultPathOf('hermes', 'darwin', { HOME: '/Users/me/' })).toBe('/Users/me/.local/bin/hermes')
   })
   it('commandExistsOf: a path by the file, a preset program by its search, any other name as there', () => {
-    const presets = { antigravity: { found: false, path: null }, opencode: { found: true, path: OC } }
+    const presets = { ...NONE_FOUND, opencode: { found: true, path: OC } }
     expect(commandExistsOf({ id: 'ext_0000000a', name: 'A', command: AGY, args: ['acp'] }, presets, (p) => p !== AGY, 'win32')).toBe(false)
     expect(commandExistsOf({ id: 'ext_0000000b', name: 'B', command: 'agy', args: ['acp'] }, presets, () => true, 'win32')).toBe(false)
     expect(commandExistsOf({ id: 'ext_0000000c', name: 'C', command: 'opencode', args: ['acp'] }, presets, () => false, 'win32')).toBe(true)
-    expect(commandExistsOf({ id: 'ext_0000000d', name: 'D', command: 'copilot', args: ['--acp'] }, presets, () => false, 'win32')).toBe(true)
+    expect(commandExistsOf({ id: 'ext_0000000d', name: 'D', command: 'copilot', args: ['--acp'] }, presets, () => true, 'win32')).toBe(false)
+    expect(commandExistsOf({ id: 'ext_0000000e', name: 'E', command: 'gemini', args: ['--acp'] }, presets, () => false, 'win32')).toBe(true)
   })
   // Final review M4: resolveAgentCommand starts `C:\tools\agy` through the first of `.com .exe .bat .cmd` beside it
   it('commandExistsOf on Windows: a path without a launcher extension is there when a launcher beside it is', () => {
-    const presets = { antigravity: { found: false, path: null }, opencode: { found: false, path: null } }
+    const presets = NONE_FOUND
     const reg = (command: string): { id: string; name: string; command: string; args: string[] } => ({ id: 'ext_0000000a', name: 'A', command, args: ['acp'] })
     for (const ext of ['.com', '.exe', '.bat', '.cmd']) {
       expect(commandExistsOf(reg('C:\\tools\\agy'), presets, (p) => p === `C:\\tools\\agy${ext}`, 'win32')).toBe(true)
@@ -81,6 +105,12 @@ describe('repointing a registration whose program moved', () => {
       { id: 'ext_00000001', name: 'Antigravity', from: AGY, to: AGY_NEW },
       { id: 'ext_00000002', name: 'OpenCode', from: OC, to: OC_NEW }
     ])
+  })
+
+  it('follows a Copilot that moved, its account folder kept', () => {
+    const work: ExternalReviewer = { id: 'ext_00000004', name: 'work', command: COPILOT, preset: 'copilot', source: 'detected', ...accountFields('copilot', 'C:\\Users\\me\\.copilot-accounts\\work') }
+    const to = 'D:\\tools\\copilot.exe'
+    expect(withRepointedRegistrations(s(work), { copilot: to }, () => false, 'win32').settings.reviewers).toEqual([{ ...work, command: to }])
   })
 
   it('keeps a hidden one hidden', () => {

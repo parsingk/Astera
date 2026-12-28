@@ -5,6 +5,8 @@ import { REMOTE_SESSION_CHANGES, REMOTE_SESSION_READS, type RemoteSessionCaller,
 import { PLUGIN_COMMANDS, pluginsCommand } from './plugins/commands'
 import { EXTENSION_COMMANDS, type HostExtensions } from './extensions/commands'
 import { LSP_COMMANDS, lspCommand } from './lsp/commands'
+import { SERVER_LSP_COMMANDS, serverLspCommand } from './lsp/serverCommands'
+import { SERVER_RUN_COMMANDS, SERVER_RUN_CONTROL_COMMANDS, serverRunCommand } from './runs/serverCommands'
 import { AGENT_PROFILE_COMMANDS, type HostAgentProfiles } from './agentProfiles/commands'
 import { MODEL_PROFILE_COMMANDS, type HostModelProfiles } from './modelProfiles/commands'
 import { POLICY_COMMANDS, type HostPolicies } from './audit/policyCommands'
@@ -18,7 +20,7 @@ import type { PluginManager } from './plugins/manager'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { readFile, stat } from 'node:fs/promises'
-import { jobsViewOf, runsTimelineOf, type RuntimeFacts } from './remoteReads'
+import { jobsViewOf, needsPersonFromTurn, runsTimelineOf, type RuntimeFacts } from './remoteReads'
 import { archivedProfilesOfJob, profileIdsOfJob } from '../core/orchestration/archivedProfiles'
 import { createPresence } from './presence'
 import { agentCaller, handleCommand, handleExit, outsideSandbox, PENDING_START_WINDOW_MS, sandboxedCaller, withUnsaidNote, type OrchServerDeps } from '../core/orchestration/command'
@@ -28,6 +30,7 @@ import { applyPendingReports, readPendingReports, type QueuedReport } from '../c
 import { dispatchesHeldOnlyByReport, pendingReportsDirIn, reportedDispatchIdsOf } from '../core/orchestration/pendingReports'
 import { markCoordinatorNoTools, rekeyCoordinator, rekeyExternalCoordinator, writeOffDispatch, type OrchState } from '../core/orchestration/state'
 import { chatCoordinatorBriefOf } from '../core/orchestration/chatBrief'
+import { briefComputers } from '../core/orchestration/jobComputers'
 import { runningRunCount } from '../core/orchestration/running'
 import { isAcpSessionId } from '../core/acpSessions/ids'
 import { CHECK_TIMEOUT_MS, isExternalReviewSessionId, isPlaceholderSessionId } from '../core/orchestration/types'
@@ -46,6 +49,11 @@ import type { PluginCalls } from '../core/plugins/pluginCalls'
 import { sanitizeForController } from '../core/remote/sanitize'
 import { t } from '../core/i18n'
 import type { GatewayState } from '../core/remote/gatewayState'
+import type { ToolLookup } from '../core/runtime/statusChecks'
+import type { OverviewCounts, RuntimeOverview } from '../core/remote/overview'
+import type { OverviewAsk } from './overview/answer'
+import type { DiagnosticsService } from './diagnostics/service'
+import type { StopAllResult, StopAllTally } from './overview/stopAll'
 import type { ControllerRegistry } from './controllers'
 import { readMcpAccess } from '../core/settings/mcpAccess'
 import { readMcpSessions } from '../core/settings/mcpSessions'
@@ -56,7 +64,8 @@ import { createCheckWaits } from '../core/orchestration/checkWaits'
 import { readAccountsFile } from '../core/accounts/accountsFile'
 import { isLoggedIn } from '../core/accounts/loginCheck'
 import { makeDescriptors } from '../core/providers/descriptor'
-import type { Account } from '../core/types'
+import type { Account, JobRow, NeedsPersonKind, OrchSnapshot } from '../core/types'
+import { LIMIT_KEYS, limitsProblem, type Hold, type RuntimeLimits } from '../core/remote/limits'
 import { readRunConfigsFile } from '../core/run/runConfigsFile'
 import type { HostChecks } from './checks'
 import type { HostSessions } from './sessions'
@@ -82,11 +91,21 @@ import { stampFindings } from '../core/problems/findingStates'
 import { stampRunReports } from '../core/runReport/stamp'
 import { actorGroupOf, stampActedBy } from '../core/orchestration/actedBy'
 import { stampResultMessages } from '../core/orchestration/inbox'
+import { stampRemoteWork } from '../core/orchestration/remotePlacement'
 import type { WorkspaceManager } from './workspace/manager'
+import { createPlacements, PLACEMENT_COMMANDS } from './placements/commands'
+import { createPlacementFiles } from './placements/store'
 import { DESKTOP_ACTOR, HOST_ACTOR, actorOf, type JournalActor } from '../core/continuity/actor'
 import { recordingGhRunner, recordingGitRunner, workOfSession, type UseCaller, type UseRecorder } from './credentials/recordUses'
 import { defaultPrGit } from '../core/github/prCreate'
 import { parseJournalOps } from '../core/continuity/journalOps'
+import { createFilesPort } from '../core/files/filesPort'
+import { createServerGit } from './serverGit'
+import { createFileIndex } from '../core/files/fileIndex'
+import { LocalHistoryStore } from '../core/localHistory/store'
+import { HostRetiring } from '../core/host/hostRetiring'
+import type { HostUpdater } from './update/updater'
+import type { RuntimeUpdate } from '../core/remote/update'
 
 /** One reply — today's HTTP status and body, the shape `OrchCall.call` already answers with. Named
  *  only because the receipt store below holds one. */
@@ -278,17 +297,50 @@ const isUnitShaped = (u: unknown): u is SessionWorkUnit => {
 }
 
 /** The app's calls into the Host's session work units (E2 §5), answered above the receipt line. */
-/** A CLI run inside an agent session Astera started (security audit SEC-10): `ASTERA_SESSION` is set. Opening this
- *  machine to the network and handing out a pairing are for a person at their own shell or in the app, so an agent
- *  talked into it is refused. A speed bump, not a wall: an agent that clears the variable reads as a shell, as with every
- *  role check in this CLI. */
-const agentShell = (from: OrchCaller | undefined, sessionId: string): boolean => from?.role === 'cli' && sessionId !== ''
+/** A CLI run inside an agent session Astera started (security audit SEC-10): `ASTERA_SESSION` is set; or in the shell of an
+ *  agent Astera hands no session, which says so (`agentShell`, Hermes). Opening this machine to the network and handing out
+ *  a pairing are for a person at their own shell or in the app, so an agent talked into it is refused. A speed bump, not a
+ *  wall: an agent that clears the variable reads as a shell, as with every role check in this CLI. */
+/** What a leaving Host answers a command that would change something (`settle`). */
+const LEAVING = 'this Host is leaving so that a new version can start; send the same command again once it runs (astera host status shows when)'
+
+const agentShell = (from: OrchCaller | undefined, sessionId: string): boolean => from?.role === 'cli' && (sessionId !== '' || from.agentShell === true)
 const AGENT_REFUSAL = (cmd: string): string =>
-  `${cmd} is for a person at their own shell or in the Astera app, not an agent session (ASTERA_SESSION is set)`
+  `${cmd} is for a person at their own shell or in the Astera app, not an agent session (an Astera agent session or agent shell)`
 
 /** Why a controller that is not a person is refused the Runtime report (remote governance design §5.1). */
 const REPORT_AGENT_REFUSAL =
   "control-plane-report answers a person on another computer: the Astera app or a person's own shell, not an MCP client or an agent session"
+/** And the overview (remote status design §7.1), for the same reason. */
+const OVERVIEW_AGENT_REFUSAL =
+  "runtime-overview answers a person on another computer: the Astera app or a person's own shell, not an MCP client or an agent session"
+/** And stop-all (§7.9): ending everything on a Runtime is a person's decision. */
+const STOP_ALL_AGENT_REFUSAL =
+  "runtime-stop-all is a person's on another computer: the Astera app or a person's own shell, not an MCP client or an agent session"
+
+/** And a change of its limits (remote short resources design §5.5). */
+const LIMITS_AGENT_REFUSAL =
+  "runtime-limits-set is a person's on another computer: the Astera app or a person's own shell, not an MCP client or an agent session"
+
+/** And a change to the version installed there (remote update design §5.3): it can end what others work in. */
+const UPDATE_AGENT_REFUSAL =
+  "runtime-update is a person's: the Astera app or a person's own shell, not an MCP client or an agent session"
+
+/** And the logs, the diagnostic file and the internet check (remote logs and diagnosis design §5.3): a log names what
+ *  other people run here. */
+const DIAGNOSTIC_READS: ReadonlySet<string> = new Set(['runtime-logs', 'runtime-log', 'runtime-diagnose', 'runtime-network'])
+const DIAGNOSTICS_AGENT_REFUSAL = (cmd: string): string =>
+  `${cmd} answers a person: the Astera app or a person's own shell, not an MCP client or an agent session`
+
+/** Limits in the log's words: `jobWorkers=4, freeDiskGb=5`. */
+const limitsText = (l: Partial<RuntimeLimits>): string =>
+  LIMIT_KEYS.filter((k) => l[k] !== undefined)
+    .map((k) => `${k}=${l[k]}`)
+    .join(', ')
+
+/** A tally in the log's words: `1 job, 2 sessions, 0 runs, 3 terminals`. */
+const tallyText = (t: StopAllTally): string =>
+  (['job', 'session', 'run', 'terminal'] as const).map((k) => `${t[k]} ${k}${t[k] === 1 ? '' : 's'}`).join(', ')
 
 const WORK_UNITS_CALLS: ReadonlySet<string> = new Set([
   'work-units-fork',
@@ -303,6 +355,32 @@ export const NOT_WORK_UNITS_WRITER = 'an attached Astera app is tracking session
 
 /** A reply body as a bag of fields, for the two predicates below. Anything that is not an object
  *  reads as empty, which makes every question asked of it answer "no". */
+/** Of the counts per Run a Runtime holds back, those of the Runs these rows show (a row's Run is its `foldedRunId`, else
+ *  its own id; a Job row's Runs are its children), or null when none of them waits. */
+const heldAmong = (rows: readonly JobRow[], held: Record<string, number>): Record<string, number> | null => {
+  const out = Object.fromEntries(runsOf(rows).flatMap((id) => (held[id] > 0 ? [[id, held[id]]] : [])))
+  return Object.keys(out).length > 0 ? out : null
+}
+const runsOf = (rows: readonly JobRow[]): string[] => rows.flatMap((row) => [row.foldedRunId ?? row.id, ...runsOf(row.children ?? [])])
+
+/** The left-behind worktrees after one more try at each. A retry that fails costs nothing: the list is read as it is. */
+const leftoverListed = (l: { list(): string[] }): string[] | null => {
+  try {
+    return l.list()
+  } catch {
+    return null
+  }
+}
+
+const leftoverNow = async (l: { retry(): Promise<void>; list(): string[] }): Promise<string[] | null> => {
+  try {
+    await l.retry().catch(() => {})
+    return l.list()
+  } catch {
+    return null
+  }
+}
+
 const bodyOf = (reply: Reply): Record<string, unknown> =>
   typeof reply.body === 'object' && reply.body !== null ? (reply.body as Record<string, unknown>) : {}
 
@@ -398,6 +476,9 @@ export interface HostOrch extends OrchCall {
   /** Cancels the timers this orch owns (a revoke's retried pause, remote governance R7-2): the Host is leaving. Never
    *  throws. */
   dispose(): void
+  /** This Host leaves for a new version (remote update design §5.2): from here on a command that changes something is
+   *  answered as a leaving Host answers, and those already taken are waited for, for at most `ms`. Never rejects. */
+  settle(ms: number): Promise<void>
   /** Loads with no app attached (GitHub lifecycle G6, host/earlyLoad.ts): the Host drives and runs the resume sweep itself
    *  at the load's handover, so the load's findings are spent here — an app attaching later does not act on them
    *  again, and the Host's own journal already recorded the load. */
@@ -447,6 +528,9 @@ export interface HostOrch extends OrchCall {
    *  arrives as 409 with `retry` (B1). No request id, so no receipt: the Host is not a caller that
    *  retries a lost answer, it reads the state again. */
   handle(cmd: string, args: Record<string, unknown>): Promise<{ status: number; body: unknown }>
+  /** Once, at the Host's start: what paired computers' work orders left behind (placements/commands.ts). Reads the state only
+   *  when there is anything. */
+  sweepPlacements(): Promise<void>
   /** The Host's deps for its own doors: routed like a command's, marks read by nobody (R9). */
   internalDeps(): OrchServerDeps
   /** Whether the state is in memory: the load finished, or the app pushed a whole one. */
@@ -466,11 +550,11 @@ const REVOKE_PAUSE_RETRY_MARGIN_MS = 5_000
 /** The records only the Host itself writes: its git ranges and what it read of a Run's pull request (GitHub lifecycle),
  *  and the drivers' own lifecycle steps (G3a: starting a lifecycle Task, keeping its handed-off round). A socket that
  *  names itself the Host's caller is refused them. */
-const HOST_OWN_RECORDS: ReadonlySet<string> = new Set(['runs-git-record', 'tasks-anchors-record', 'runs-github-record', 'lifecycle-start', 'lifecycle-ci-begin', 'lifecycle-ci-wait', 'lifecycle-gate', 'external-work-start'])
+const HOST_OWN_RECORDS: ReadonlySet<string> = new Set(['runs-git-record', 'tasks-anchors-record', 'runs-github-record', 'lifecycle-start', 'lifecycle-ci-begin', 'lifecycle-ci-wait', 'lifecycle-gate', 'external-work-start', 'remote-work-start'])
 /** Under the app's caller id, taken only from the app's connection: the app's own dispatch-loop step, and a send, which
  *  from the app is a person's prompt and ends what a finished Run's or an ended attempt's session still holds (observe
  *  final review). */
-const APP_OWN_STEPS: ReadonlySet<string> = new Set(['lifecycle-start', 'sessions-send', 'external-work-start'])
+const APP_OWN_STEPS: ReadonlySet<string> = new Set(['lifecycle-start', 'sessions-send', 'external-work-start', 'remote-work-start'])
 
 export function createHostOrch(a: {
   profileDir: string
@@ -538,6 +622,30 @@ export function createHostOrch(a: {
   /** The Remote Gateway's supervisor (remote runtime design §2.3): `runtime-reload` and `runtime-status`. Absent on a
    *  Host built without one; both then answer 501. */
   gateway?: { reload(o?: { now?: boolean }): Promise<void>; status(): GatewayState }
+  /** Where claude, codex and git sit on the Host's own PATH, for `runtime-status` (headless Host package design §4, the
+   *  agents check). Absent (a Windows Host): the answer carries no `tools`. */
+  lookupTools?(): Promise<ToolLookup>
+  /** The tightest disk among the ones the projects and Astera's own folders are on, and whether ffprobe is on the Host's
+   *  PATH, for `runtime-status` (remote status design §7.4, the disk and media checks). Absent: the answer carries
+   *  neither, and `astera runtime status` reads what it can itself. */
+  statusFacts?(): Promise<{
+    disk: { free: number; total: number; where: 'projects' | 'astera' } | null
+    ffprobe: boolean
+    /** The memory, for the status's own memory check (remote short resources design §5.10); null or absent: not read. */
+    memory?: { total: number; available: number } | null
+  }>
+  /** What this Runtime holds back now and why (remote short resources design §5.3): per Run, the work agents that wait
+   *  to start. `jobs-view` and `runtime-status` carry it. Absent, or a read that fails: neither says anything. */
+  holdNow?(): Promise<{ hold: Hold | null; held: Record<string, number>; n: number; away?: string[] }>
+  /** Work orders of paired computers (several-remotes design §8): this Runtime's id, for the evidence of what came of one.
+   *  `pollMs`: how often a waiting read looks, for a test. Absent: the `placements-*` commands answer 501. */
+  placements?: { runtimeId(): string | undefined; pollMs?: number }
+  /** The limits in force, or null on a computer that is not used as a remote, for `runtime-status`. */
+  runtimeLimits?(): Promise<RuntimeLimits | null>
+  /** The Job worktrees the Runtime gave up removing (remote short resources design §5.8), for `runtime-status` and its
+   *  `worktrees` check: `retry` gives each one more removal (bounded by its maker), then `list` says what is still
+   *  there. Absent: the answer carries no `leftover`. */
+  leftover?: { retry(): Promise<void>; list(): string[] }
   /** The Host's own checks and whether it drives now (orchDeps' HOST_DRIVES), passed through to
    *  `hostOrchDeps`. Absent: validation, review and repair take their pre-S5 routes. */
   drive?: { owns(): boolean; checks: HostChecks } | null
@@ -594,12 +702,30 @@ export function createHostOrch(a: {
   /** The Host's dispatch loop placing one ready Task (`tasks dispatch`), passed through to
    *  `hostOrchDeps`. Absent: the command answers 409. */
   dispatchTask?(taskId: string): Promise<{ status: number; body: unknown }>
+  /** This Host's driver for the Tasks other computers work, passed through to `hostOrchDeps`. Absent: the command
+   *  answers 409. */
+  startRemoteWork?: OrchServerDeps['startRemoteWork']
+  /** The paired computers, passed through to `hostOrchDeps`. */
+  computers?: OrchServerDeps['computers']
+  /** The Runtime's gate for a Job's work agent (remote short resources design §5.2), passed through to
+   *  `hostOrchDeps`: the limits and the two figures, or null while this computer is not used as a remote. Absent:
+   *  nothing is held back. */
+  gateFigures?: OrchServerDeps['gateFigures']
+  /** What this Runtime is short of right now, for the record of a work agent that just ended (design §5.7), passed
+   *  through to `hostOrchDeps`. Absent: nothing is added to a record. */
+  shortNote?: OrchServerDeps['shortNote']
   /** `sessions create` (sessionCreate.ts), passed through to `hostOrchDeps`. Absent: the command
    *  answers 409. */
   createSession?: OrchServerDeps['createSession']
+  /** Told where each session `sessions create` started was asked from, for a Runtime's overview (remote status design
+   *  §7.3.1). */
+  noteSessionStarter?: OrchServerDeps['noteSessionStarter']
   /** Whether a session this Host holds runs in its CLI's sandbox (sandboxedSession.ts), passed through to `hostOrchDeps`:
    *  what such a session starts starts in the sandbox too (final fix pass, C3). Absent: no caller reads as sandboxed. */
   sessionSandboxed?: OrchServerDeps['sessionSandboxed']
+  /** The sessions whose screen waits on a person now (blockedSessions.ts), passed through to `hostOrchDeps` for
+   *  `runs get`, `runs wait` and `runs follow` (headless runtime design §4). Absent: no Run reads as blocked. */
+  blockedSessions?: OrchServerDeps['blockedSessions']
   /** Whether a live terminal or chat of this Host is the session (sandboxedSession.ts sessionHeldIn), for
    *  `caller-sandboxed` only (remote governance design §7.4). Absent: no session reads as held, so every one counts as
    *  sandboxed there. */
@@ -631,6 +757,12 @@ export function createHostOrch(a: {
   /** This Host's agent terminal sessions (S5b Task 7, host/agentTerminals.ts), passed through to `hostOrchDeps`. Absent:
    *  `sessions create --agent --kind terminal` answers 409. */
   agentTerminals?: OrchServerDeps['agentTerminals']
+  /** This Host's server shells (server terminal design 1.1, host/serverShells.ts), passed through to `hostOrchDeps`; a
+   *  revoked client's are ended. Absent: every `terminals-*` answers 501. */
+  serverShells?: OrchServerDeps['serverShells']
+  /** This Host's language servers hear its own writes (server language servers design §5.1), passed through to
+   *  `hostOrchDeps`. Absent: nothing is told. */
+  lspChanged?: OrchServerDeps['lspChanged']
   /** This Host's ACP session manager, a chat coordinator's start and close (chat coordinator, Task 8), passed through to
    *  `hostOrchDeps` with `chatCoordinators` and `mcpAccess`. Absent: no chat coordinator is started. */
   acpSessionManager?: Parameters<typeof hostOrchDeps>[0]['acpSessionManager']
@@ -684,7 +816,14 @@ export function createHostOrch(a: {
   extensions?: Pick<HostExtensions, 'command'>
   /** The language servers (Phase 3 Part 3): every `lsp-*` command, for this machine's app and CLI, routed like the
    *  extensions. Absent: all of them answer 501. */
-  lsp?: Pick<Parameters<typeof lspCommand>[0], 'installer' | 'manager'>
+  lsp?: Pick<Parameters<typeof lspCommand>[0], 'installer' | 'manager'> & {
+    /** What a paired computer's `lsp-*` reach (server language servers design §5.2): its open set, the problems it waits
+     *  for, and the Python interpreter and virtual environment a project would get. Absent: a controller's answer 501. */
+    server?: Pick<Parameters<typeof serverLspCommand>[0], 'openSets' | 'store' | 'interpreterFor' | 'venvFound'>
+  }
+  /** Server runs (server runs design §5.3): what a paired computer's `run-configs-*` and `consoles-*` reach, the
+   *  server's runs and the login shell PATH their helpers are found on. Absent: a controller's answer 501. */
+  serverRuns?: Pick<Parameters<typeof serverRunCommand>[0], 'runs' | 'tests' | 'loginPath' | 'probe'>
   /** The agent profiles (Agent Profiles design §4): every `agent-profiles-*` command, for this machine's app and CLI,
    *  routed like the extensions. Absent: all of them answer 501. */
   agentProfiles?: Pick<HostAgentProfiles, 'command'>
@@ -708,6 +847,28 @@ export function createHostOrch(a: {
   /** The Runtime report (remote governance design §5.1, §5.2): `control-plane-report`, above the receipt line, for this
    *  machine's app and CLI and for a controller that counts as a person. Absent: it answers 501. */
   controlPlaneReport?: () => Promise<ControlPlaneReport>
+  /** A Runtime's overview (remote status design §7.1): `runtime-overview`, above the receipt line, for this machine's
+   *  app and CLI and for a controller that counts as a person. Absent: `runtime-overview` answers 501. */
+  overview?: (ask: OverviewAsk) => Promise<RuntimeOverview>
+  /** What runs here, for the local `runtime-status` (design §7.9): counted from the registries, with no reading of the
+   *  machine, so a status asked of a Runtime whose disk stopped answering still says it. Absent: `runtime-status`
+   *  says nothing of what runs. */
+  running?: () => Promise<OverviewCounts>
+  /** The logs, the diagnostic file and the internet check (remote logs and diagnosis design §5.3, §5.9), above the receipt
+   *  line. Reading a log writes none. Absent: the four commands answer 501. */
+  diagnostics?: Pick<DiagnosticsService, 'logs' | 'log' | 'diagnose' | 'network'>
+  /** Stop-all on this Runtime (remote status design §7.9): `runtime-stop-all`, below the receipt line, for a person on a
+   *  paired computer with full control. Absent: it answers 501. */
+  stopAll?: () => Promise<StopAllResult>
+  /** A change of this Runtime's limits (remote short resources design §5.5): `runtime-limits-set`, below the receipt
+   *  line, for a person on a paired computer with full control. It writes the settings file, puts the limits in force
+   *  at once, wakes the dispatch loop and answers all three as they now are. Absent: it answers 501. */
+  setLimits?: (patch: Partial<RuntimeLimits>) => Promise<RuntimeLimits>
+  /** Changing to the version installed on this computer (remote update design §5.3): `runtime-update`, below the receipt
+   *  line, for a person here or on a paired computer with full control. Absent, on a Host that is no Host package: 501. */
+  updater?: Pick<HostUpdater, 'ask'>
+  /** What `runtime-status` says of a newer version installed here (§5.9). Absent, null, or a read that fails: nothing. */
+  updateNow?: () => Promise<RuntimeUpdate | null>
   /** Session work units in the Host (E2 §5), asked per call: `index.ts` builds them after this orch (their
    *  in-Run test reads its state). Passed through to `hostOrchDeps` (HOST_TRACKS), and the app only
    *  `work-units-fork`, `-reload`, `-complete`, `-cancel` and `-git-op`. Absent, or null (no spawner, so no
@@ -729,6 +890,21 @@ export function createHostOrch(a: {
   // Built at the first ask: only a call that marks the default needs the descriptors.
   let descriptors: ReturnType<typeof makeDescriptors> | undefined
   const loggedIn = a.isLoggedIn ?? ((x: Account) => isLoggedIn(x, (descriptors ??= makeDescriptors(process.platform))))
+  const placementFiles = createPlacementFiles(path.join(a.profileDir, 'placements'))
+  const drive = a.drive
+  // Only a Host that drives Jobs can carry one out
+  const placements = a.placements && drive
+    ? createPlacements({
+        files: placementFiles,
+        state: () => store.get(),
+        runtimeId: a.placements.runtimeId,
+        loggedIn: (id) => drive.checks.loginStatus(id),
+        holdNow: async () => (await a.holdNow?.()) ?? null,
+        log: a.log,
+        now: a.now,
+        ...(a.placements.pollMs !== undefined ? { pollMs: a.placements.pollMs } : {})
+      })
+    : null
 
   /** The journal, isolated (R3): hostJournal.ts never throws, and a journal that does anyway must not
    *  turn a landed commit into a failed command. */
@@ -932,6 +1108,28 @@ export function createHostOrch(a: {
     if (role !== 'plugin' && sessionId !== '') return { caller: { actor: 'session', sessionId, ...workOfSession(store.get(), sessionId) }, background: false }
     return { caller: { actor: 'outside' }, background: false }
   }
+  // The files commands (remote files design) read and write this machine's project folders and git, so the Host answers
+  // them with no app. Built once, not per call: its file index keeps each project's walk between searches
+  // Server file operations design: what a delete keeps, in this profile, read once when a delete or a history first needs
+  // it. A read that failed is tried again by the next call
+  let fileHistory: Promise<LocalHistoryStore> | null = null
+  const fileHistoryOf = (): Promise<LocalHistoryStore> => {
+    if (!fileHistory) {
+      const store = new LocalHistoryStore(path.join(a.profileDir, 'host', 'file-history'))
+      fileHistory = store.load().then(
+        () => store,
+        (e: unknown) => {
+          fileHistory = null
+          throw e
+        }
+      )
+    }
+    return fileHistory
+  }
+  const filesPort = createFilesPort(createFileIndex(), { history: fileHistoryOf })
+  // Server Git writes (design Part 2): a project's Git for a paired computer's Git view; a discard keeps its copy in the
+  // same deleted-items store `files history` lists
+  const serverGitPort = createServerGit({ history: fileHistoryOf })
   const depsFor = (marks: CallMarks, actor: JournalActor, use?: { caller: UseCaller; background: boolean }, controllerKind?: ControllerKind): OrchServerDeps => {
     // Who answered a Gate or forced a completion in this commit, as a group (run report design §4.4).
     const group = actorGroupOf(actor, controllerKind)
@@ -946,7 +1144,9 @@ export function createHostOrch(a: {
         const found = stampFindings(prev, stampActedBy(prev, sent, group), group, a.now())
         // A delegated Task's outcome this commit reached is told to its Run's coordinator, once (universal agents Task 15)
         const told = stampResultMessages(prev, found, a.now())
-        const next = stampRunReports(prev, stampRunEnds(prev, told, a.now()), { spent: a.spentTokens })
+        // A remote whose attempt this commit ends still has to be told (several-remotes design §12)
+        const owed = stampRemoteWork(prev, told, a.now())
+        const next = stampRunReports(prev, stampRunEnds(prev, owed, a.now()), { spent: a.spentTokens })
         // Reserved before the write, for `reserveVersion`'s reason and for one that is this path's
         // own: a `state-put` arriving while this commit is still writing would otherwise read the
         // pre-commit number, pass the check, and land a whole state that does not contain this
@@ -996,8 +1196,14 @@ export function createHostOrch(a: {
       chats: a.chats ?? null,
       chatAppAnswers: a.chatAppAnswers,
       ...(a.dispatchTask ? { dispatchTask: a.dispatchTask } : {}),
+      ...(a.startRemoteWork ? { startRemoteWork: a.startRemoteWork } : {}),
+      ...(a.computers ? { computers: a.computers } : {}),
+      ...(a.gateFigures ? { gateFigures: a.gateFigures } : {}),
+      ...(a.shortNote ? { shortNote: a.shortNote } : {}),
       ...(a.createSession ? { createSession: a.createSession } : {}),
+      ...(a.noteSessionStarter ? { noteSessionStarter: a.noteSessionStarter } : {}),
       ...(a.sessionSandboxed ? { sessionSandboxed: a.sessionSandboxed } : {}),
+      ...(a.blockedSessions ? { blockedSessions: a.blockedSessions } : {}),
       ...(a.github ? { github: githubFor(use) } : {}),
       ...(a.readUnderstanding ? { readUnderstanding: a.readUnderstanding } : {}),
       // The agent profiles this Host owns (Agent Profiles design §6), read when a Job or Task is made from one
@@ -1008,6 +1214,8 @@ export function createHostOrch(a: {
       // Settings › 검토자 from the same file, for `tasks review` to say whether its review will be refused for its model
       reviewerSettings: () => readReviewerSettings(path.join(a.profileDir, 'app-settings.json')),
       ...(a.changes ? { changes: a.changes } : {}),
+      files: filesPort,
+      serverGit: serverGitPort,
       // An external agent's turn log is a file this Host's driver writes in its own profile (exec/externalWork.ts), so
       // `tasks-output` reads it here, with no app. A log that is not there is null; any other failure throws.
       readExternalLog: async ({ taskId, dispatchId }) => {
@@ -1022,6 +1230,8 @@ export function createHostOrch(a: {
       ...(a.agents ? { agents: a.agents } : {}),
       ...(a.acpSessions ? { acpSessions: a.acpSessions } : {}),
       ...(a.agentTerminals ? { agentTerminals: a.agentTerminals } : {}),
+      ...(a.serverShells ? { serverShells: a.serverShells } : {}),
+      ...(a.lspChanged ? { lspChanged: a.lspChanged } : {}),
       ...(a.acpSessionManager ? { acpSessionManager: a.acpSessionManager } : {}),
       ...(a.chatCoordinators !== undefined ? { chatCoordinators: a.chatCoordinators } : {}),
       ...(a.chatToolsAvailable ? { chatToolsAvailable: a.chatToolsAvailable } : {}),
@@ -1217,7 +1427,9 @@ export function createHostOrch(a: {
     // A delegated Task's outcome the put reached is told to its coordinator once (universal agents Task 15): what the Host
     // told before is kept over a mirror that lacks it, and a put that stands in for the load keeps what it carries.
     const told = stampResultMessages(prev, found, a.now())
-    const ended = stampRunEnds(prev, told, a.now(), { standsInForLoad: !hadState })
+    // The remotes to be told of an end, and the orders placed here, are the Host's own: a mirror changes neither
+    const owed = hadState ? stampRemoteWork(prev, told, a.now(), { fromApp: true }) : told
+    const ended = stampRunEnds(prev, owed, a.now(), { standsInForLoad: !hadState })
     // The report of a Run this put finishes is built here, in the same commit; one the Host stored is kept over the mirror.
     const landed = stampRunReports(prev, ended, { spent: a.spentTokens, standsInForLoad: !hadState })
     // Taken here, not after the write lands — the whole of `reserveVersion`'s note.
@@ -1332,6 +1544,21 @@ export function createHostOrch(a: {
    */
   /** Which folders still exist, for jobs-view (review I5): asked off this thread and remembered. */
   const folders = createPresence()
+
+  /** Which open attempts' workers wait on a person (R3 gap 1), read before the synchronous fold: each open attempt's turn,
+   *  at once. A read that fails leaves that Task unmarked; a Host that reads no turns marks none. */
+  const needsPersonOfOpen = async (st: OrchState): Promise<(sessionId: string) => NeedsPersonKind | null> => {
+    const turnOf = a.sessions.sessionTurn
+    if (!turnOf) return () => null
+    const ids = [...new Set(st.dispatches.filter((d) => !d.outcome && !d.endedAt).map((d) => d.sessionId))]
+    const read = await Promise.allSettled(ids.map((id) => turnOf(id)))
+    const kinds = new Map<string, NeedsPersonKind>()
+    read.forEach((r, i) => {
+      const kind = r.status === 'fulfilled' ? needsPersonFromTurn(r.value) : null
+      if (kind !== null) kinds.set(ids[i], kind)
+    })
+    return (id) => kinds.get(id) ?? null
+  }
 
   const stateGet = async (
     args: Record<string, unknown>,
@@ -1474,7 +1701,8 @@ export function createHostOrch(a: {
         answer: {
           status: 409,
           body: {
-            error: `request ${requestId} may or may not have run: this Runtime no longer holds its receipt; list what it changed before sending it again`,
+            // R3 gap 3: what to look at, and what to do if it did not happen
+            error: `request ${requestId} may or may not have run: this Runtime no longer holds its receipt. List what it changed (astera jobs list, astera runs get); if it did not happen, send the command again without --request-id`,
             code: 'RUNTIME_OUTCOME_UNKNOWN',
             retry: 'outcome-unknown',
             requestId
@@ -1572,9 +1800,15 @@ export function createHostOrch(a: {
   }
 
   /** Who asks a remote session read or change, as the agent rules read it (S5 Task 9): the role, a controller's principal,
-   *  the session (dropped for a controller and a plugin above), and whether that session runs in the sandbox. */
+   *  the session (dropped for a controller and a plugin above), an agent shell's mark, and whether that session runs in
+   *  the sandbox. */
   const remoteCallerOf = async (sessionId: string, from: OrchCaller | undefined): Promise<RemoteSessionCaller> => ({
-    rule: { sessionId, ...(from?.role !== undefined ? { role: from.role } : {}), ...(from?.role === 'controller' && from.principal ? { principal: from.principal } : {}) },
+    rule: {
+      sessionId,
+      ...(from?.role !== undefined ? { role: from.role } : {}),
+      ...(from?.role === 'controller' && from.principal ? { principal: from.principal } : {}),
+      ...(from?.role === 'cli' && from.agentShell === true ? { agentShell: true as const } : {})
+    },
     boxed: await sandboxedCaller({ sessionSandboxed: a.sessionSandboxed }, { sessionId })
   })
 
@@ -1738,6 +1972,11 @@ export function createHostOrch(a: {
       return () => clearTimeout(t)
     })
 
+  /** Set once this Host leaves for a new version, and the commands under way that change something (`settle`). */
+  let settling = false
+  let inFlight = 0
+  const settledBy: Array<() => void> = []
+
   /** HostOrch.handle: a command the Host issues for itself. Here so that `clients-revoke` issues its pauses the same way. */
   const hostHandle = async (cmd: string, args: Record<string, unknown>): Promise<{ status: number; body: unknown }> => {
     const marks: CallMarks = { appRefused: false, commits: 0, effects: 0 }
@@ -1880,7 +2119,7 @@ export function createHostOrch(a: {
     },
     coordinatorBriefOf: async (sessionId) => {
       await ready()
-      return chatCoordinatorBriefOf(store.get(), sessionId)
+      return chatCoordinatorBriefOf(store.get(), sessionId, (job) => briefComputers(a.computers, job))
     },
     rekeyCoordinatorSession: async (r) => {
       await ready()
@@ -1895,6 +2134,22 @@ export function createHostOrch(a: {
       return true
     },
     handle: hostHandle,
+    sweepPlacements: async () => {
+      if (!placements || (await placementFiles.keys()).length === 0) return
+      await ready()
+      await placements.sweep()
+    },
+    settle: (ms) => {
+      settling = true
+      if (inFlight === 0) return Promise.resolve()
+      return new Promise((resolve) => {
+        const off = setTimer(() => resolve(), ms)
+        settledBy.push(() => {
+          off()
+          resolve()
+        })
+      })
+    },
     internalDeps: () => depsFor(throwaway(), HOST_ACTOR),
     loaded: () => loaded,
     drainOnce: async () => {
@@ -1921,6 +2176,10 @@ export function createHostOrch(a: {
       // only `clients-revoke` sends it, through `hostHandle`.
       if (sessionId === HOST_CALLER && cmd === 'run-pause' && args.revokedBy !== undefined)
         return { status: 403, body: { error: `${HOST_CALLER} is the Host's own caller id; a connection cannot use it for revokedBy` } }
+      // Nor a stop over a worker's hold (remote status design §7.9): the hold is a person's word that a session stays, and
+      // only stop-all clears it, through `hostHandle`.
+      if (sessionId === HOST_CALLER && cmd === 'runs-stop' && args.force !== undefined)
+        return { status: 403, body: { error: `${HOST_CALLER} is the Host's own caller id; a connection cannot use it for force` } }
       if (sessionId === APP_CALLER && from?.role !== 'app' && APP_OWN_STEPS.has(cmd))
         return { status: 403, body: { error: `${APP_CALLER} is the app's own caller id; only the app's connection can use it for ${cmd}` } }
       // **Everything is inside the try, including `state-put` and `ready()`.** `server.ts` answers
@@ -1931,6 +2190,11 @@ export function createHostOrch(a: {
       // is the app's first message after it connects. The HTTP shell has always turned a throw into
       // a 500 the same way.
       const marks: CallMarks = { appRefused: false, commits: 0, effects: 0 }
+      // Whatever changes something carries a request id; one that then waits on a person (OBSERVED) is not waited for
+      // The change's own ask is answered: its first answer may have been lost with the link (updater.ts says `leaving`)
+      if (settling && request !== undefined && cmd !== 'runtime-update') return { status: 409, body: { error: LEAVING, retry: HostRetiring.RETRY } }
+      const changing = request !== undefined && !Object.hasOwn(OBSERVED, cmd)
+      if (changing) inFlight += 1
       /** The claim this call took, released on **every** way out below — including the catch, which
        *  is why it is declared out here. A claim nobody releases is a request that answers `pending`
        *  forever. */
@@ -2025,11 +2289,28 @@ export function createHostOrch(a: {
             cmd === 'clients-list' ||
             cmd === 'clients-revoke' ||
             cmd === 'control-plane-report' ||
+            cmd === 'runtime-overview' ||
+            DIAGNOSTIC_READS.has(cmd) ||
             cmd === 'caller-sandboxed' ||
+            PLACEMENT_COMMANDS.has(cmd) ||
             WORKTREE_CALLS.has(cmd)) &&
           request !== undefined
         )
           return { status: 400, body: { error: `${cmd} does not take a request id` } }
+        // **A paired computer's work orders** (several-remotes design §8). Above the receipt line: each asked twice does the
+        // same once, by the key it names, also after this Host started again, which no receipt outlives.
+        if (PLACEMENT_COMMANDS.has(cmd)) {
+          if (from?.role !== 'controller' || !from.principal) return { status: 400, body: { error: `${cmd} is for a paired computer` } }
+          if (!placements) return { status: 501, body: { error: 'this Host takes no work from a paired computer' } }
+          await ready()
+          const { principal } = from
+          const deps = depsFor(marks, actorOf({ sessionId, role: from.role, principal, state: store.get() }), useOf(from, sessionId), principal.kind)
+          return await placements.answer(cmd, args, {
+            principal,
+            deps,
+            run: async (c, x) => answerOf(await handleCommand(deps, { sessionId, role: 'controller', principal }, c, x), marks)
+          })
+        }
         if (cmd === 'state-put') return await statePut(args, from)
         // Open to anyone: reading the state is something every CLI client can already do through
         // `jobs-list` and its neighbours, so a refusal here would be a new one nobody needs. The half
@@ -2065,14 +2346,28 @@ export function createHostOrch(a: {
             journalTimeline: (id, st, lang) => a.journal?.timeline(id, st, lang) ?? [],
             journalBusy: () => a.journal?.busy?.() ?? false,
             nowMs: Date.parse(a.now()),
-            archivedOf: (id) => archivedProfilesOfJob(store.get(), id, profiles).map((p) => p.name)
+            archivedOf: (id) => archivedProfilesOfJob(store.get(), id, profiles).map((p) => p.name),
+            ...(cmd === 'jobs-view' && { needsPersonOf: await needsPersonOfOpen(st) })
           }
           if (cmd === 'runs-timeline') return runsTimelineOf(store.get(), args, facts)
           // A controller's rows are folded from the state it is pushed (ruling R8-2): whose revoke paused a schedule is
           // this Runtime's own to show (remote governance design §5.3, R7-3), and the fold would carry it onto the row.
           const view = jobsViewOf(from?.role === 'controller' ? sanitizeForController(store.get()) : store.get(), args.project, facts)
+          if (view.status !== 200) return view
+          // What the Runtime holds back and why (remote short resources design §5.3), read after the fold: the counts of
+          // the Runs this view shows only, so another project's waiting does not redraw this one
+          const body = view.body as { snapshot: OrchSnapshot }
+          const waits = a.holdNow ? await a.holdNow().catch(() => null) : null
+          const held = waits ? heldAmong(body.snapshot.runs, waits.held) : null
+          const away = waits?.away ? runsOf(body.snapshot.runs).filter((id) => waits.away?.includes(id)) : []
+          const snapshot: OrchSnapshot = {
+            ...body.snapshot,
+            ...(waits?.hold ? { hold: waits.hold } : {}),
+            ...(held ? { held } : {}),
+            ...(away.length > 0 ? { away } : {})
+          }
           // The state version the view was folded from: the controller's view says the Runtime's own (review minor).
-          return view.status === 200 ? { status: 200, body: { ...(view.body as object), version } } : view
+          return { status: 200, body: { ...body, snapshot, version } }
         }
         // **The public event log's read (SDK 1d)**: answered here, not by the command layer, since it is not a CLI
         // command. Read only, and it needs no load: the log is fed by commits, not read from the state. MCP and a
@@ -2092,6 +2387,52 @@ export function createHostOrch(a: {
             return { status: 403, body: { error: "control-plane-report is for this machine's app and CLI, and for a person on a paired computer" } }
           if (!a.controlPlaneReport) return { status: 501, body: { error: 'this Host does not answer control-plane-report' } }
           return { status: 200, body: await a.controlPlaneReport() }
+        }
+        // **A Runtime's overview** (remote status design §7.1), a read beside the report and gated as it is: a person on
+        // a paired computer at either permission, and this machine's app and CLI. What a read-only pairing is told less
+        // of is decided where the rows are built, from the caller passed here. Above the receipt line: nothing changes.
+        if (cmd === 'runtime-overview') {
+          let who: OverviewAsk['caller']
+          if (from?.role === 'controller') {
+            const caller = { sessionId, role: from.role, principal: from.principal }
+            if (agentCaller(caller) || !from.principal)
+              return { status: 403, body: { error: withUnsaidNote(caller, OVERVIEW_AGENT_REFUSAL), code: 'RUNTIME_PERMISSION_DENIED' } }
+            who = { clientId: from.principal.clientId, permission: from.principal.permission }
+          } else if (from?.role === 'app' || from?.role === 'cli') who = { clientId: null, permission: 'full-control' }
+          else return { status: 403, body: { error: "runtime-overview is for this machine's app and CLI, and for a person on a paired computer" } }
+          if (!a.overview) return { status: 501, body: { error: 'this Host does not answer runtime-overview' } }
+          try {
+            // What the asker reads (remote short resources design §5.10): a whole number above one, else unsaid
+            const reads = typeof args.reads === 'number' && Number.isInteger(args.reads) && args.reads > 1 ? args.reads : null
+            return { status: 200, body: await a.overview({ rows: args.rows === true, checks: args.checks === true, ...(reads !== null ? { reads } : {}), caller: who }) }
+          } catch (e) {
+            return { status: 500, body: { error: `the overview could not be read: ${e instanceof Error ? e.message : String(e)}` } }
+          }
+        }
+        // **The logs, the diagnostic file and the internet check** (remote logs and diagnosis design §5.3, §5.9). The gate
+        // above let a controller through by its permission; who asks is judged here, as for the overview.
+        if (DIAGNOSTIC_READS.has(cmd)) {
+          if (from?.role === 'controller') {
+            const caller = { sessionId, role: from.role, principal: from.principal }
+            if (agentCaller(caller) || !from.principal)
+              return { status: 403, body: { error: withUnsaidNote(caller, DIAGNOSTICS_AGENT_REFUSAL(cmd)), code: 'RUNTIME_PERMISSION_DENIED' } }
+          } else if ((from?.role !== 'app' && from?.role !== 'cli') || agentShell(from, sessionId)) return { status: 403, body: { error: DIAGNOSTICS_AGENT_REFUSAL(cmd) } }
+          if (!a.diagnostics) return { status: 501, body: { error: `this Host does not answer ${cmd}` } }
+          try {
+            if (cmd === 'runtime-logs') return { status: 200, body: await a.diagnostics.logs() }
+            if (cmd === 'runtime-network') return { status: 200, body: await a.diagnostics.network() }
+            if (cmd === 'runtime-diagnose') return { status: 200, body: await a.diagnostics.diagnose({ allLogs: args.allLogs === true }) }
+            if (typeof args.name !== 'string') return { status: 400, body: { error: 'runtime-log needs the name of a log' } }
+            const page = await a.diagnostics.log({
+              name: args.name,
+              ...(typeof args.before === 'string' ? { before: args.before } : {}),
+              ...(typeof args.after === 'string' ? { after: args.after } : {}),
+              ...(typeof args.max === 'number' ? { max: args.max } : {})
+            })
+            return page ? { status: 200, body: page } : { status: 404, body: { error: `no log is named ${args.name.slice(0, 80)}, or nothing was written to it`, code: 'LOG_NOT_FOUND' } }
+          } catch (e) {
+            return { status: 500, body: { error: `${cmd} could not be answered: ${e instanceof Error ? e.message : String(e)}` } }
+          }
         }
         // **Whether the calling session runs in its CLI's sandbox** (remote governance design §7.4): this machine's CLI and
         // stdio MCP server ask it before they send a change to a paired Runtime, which a sandboxed session may only read.
@@ -2216,8 +2557,11 @@ export function createHostOrch(a: {
         }
         // **Beside slack-reload, for its reason (Host journal J3, P7).** The app's reconciler rows and its
         // settings changes. Never a command layer command, never a receipt.
+        // journal-reload is also a person's CLI's (headless runtime design §2): `astera settings set` on a profile the app
+        // does not run asks the Host to read Job Continuity again. Never an agent shell's.
         if (cmd === 'journal-append' || cmd === 'journal-reload') {
-          if (from?.role !== 'app') return { status: 403, body: { error: `${cmd} is the app’s to send` } }
+          const sender = from?.role === 'app' || (cmd === 'journal-reload' && from?.role === 'cli' && !agentShell(from, sessionId))
+          if (!sender) return { status: 403, body: { error: cmd === 'journal-reload' ? 'journal-reload is for this machine’s app and a person’s CLI' : `${cmd} is the app’s to send` } }
           if (!a.journal) return { status: 501, body: { error: 'this Host keeps no journal' } }
           if (cmd === 'journal-reload') {
             await ready()
@@ -2258,9 +2602,34 @@ export function createHostOrch(a: {
             // Remote off spends every pairing code: a string made before must not pair once it is on again.
             if (a.gateway.status().state === 'disabled') a.controllers?.dropPairings()
           }
+          const tools = cmd === 'runtime-status' && a.lookupTools ? await a.lookupTools() : undefined
+          // A read that fails says nothing, as a Host that cannot tell: the status itself still answers
+          const facts = cmd === 'runtime-status' && a.statusFacts ? await a.statusFacts().catch(() => null) : null
+          // What runs here, for `astera runtime shutdown` to say before it turns the Runtime off (remote status design
+          // §7.9). A read that fails says nothing, as above
+          const running = cmd === 'runtime-status' && a.running ? await a.running().catch(() => null) : null
+          // The limits and what waits now (remote short resources design §5.5), each left out when it cannot be told
+          const limits = cmd === 'runtime-status' && a.runtimeLimits ? await a.runtimeLimits().catch(() => null) : null
+          const waits = cmd === 'runtime-status' && a.holdNow ? await a.holdNow().catch(() => null) : null
+          // The worktrees the Runtime gave up on. Each gets one more removal first only when the ask says a person
+          // wants the checks (`astera runtime status`, §5.8, §5.10): this command is also asked by a pairing screen
+          // every few seconds, by a start's wait and by every SSH connect, and none of those is a person asking
+          const leftover =
+            cmd === 'runtime-status' && a.leftover ? (args.retryLeftover === true ? await leftoverNow(a.leftover) : leftoverListed(a.leftover)) : null
+          const update = cmd === 'runtime-status' && a.updateNow ? await a.updateNow().catch(() => null) : null
           return {
             status: 200,
             body: {
+              hostVersion: a.version,
+              ...(update ? { update } : {}),
+              ...(tools ? { tools } : {}),
+              ...(facts ? { disk: facts.disk, ffprobe: facts.ffprobe } : {}),
+              ...(facts?.memory ? { memory: facts.memory } : {}),
+              ...(running ? { running } : {}),
+              ...(limits ? { limits } : {}),
+              ...(waits ? { waiting: { n: waits.n, hold: waits.hold } } : {}),
+              ...(leftover ? { leftover } : {}),
+              appAttached: a.hasApp(),
               gateway: a.gateway.status(),
               clients: a.controllers?.list() ?? [],
               ...(a.controllers ? { health: a.controllers.health(), pairings: a.controllers.pendingPairings() } : {})
@@ -2290,6 +2659,8 @@ export function createHostOrch(a: {
           // Design §3.3's order: the record and its bindings are gone (inside `revoke`), then its connections close.
           a.closeControllerConns?.(out.conns)
           if (!out.revoked) return { status: 404, body: { error: `unknown client: ${id}` } }
+          // Its shells on this machine end with it (server terminal design 1.1), rather than run on unowned
+          a.serverShells?.endAllOf(id)
           // Then its scheduled Jobs pause (remote governance design §8.2), also when the file could not be written: the
           // client is refused for this Host's life either way.
           const paused = await pauseRevoked(id, name)
@@ -2355,6 +2726,76 @@ export function createHostOrch(a: {
         if (cmd === 'understanding-regenerate') {
           const answered = await understandingRegenerate(args, from, marks)
           return claimed === null ? answered : settleRequest(claimed, cmd, marks, answered)
+        }
+        // **Stop-all on this Runtime** (remote status design §7.9): below the receipt line, so the link's resend after a
+        // lost answer replays what the first call did instead of doing it again. A paired computer's alone, a person's,
+        // with full control (the gate above refused a read-only pairing). **Kept whenever it ran to its end**, also when
+        // it found nothing to end: a resend with no receipt is answered "outcome unknown", and this answer (what ended,
+        // what was left) is the thing the person reads. One that broke keeps nothing, so a resend is told just that.
+        if (cmd === 'runtime-stop-all') {
+          const settled = (answered: { status: number; body: unknown }): { status: number; body: unknown } =>
+            claimed === null ? answered : settleRequest(claimed, cmd, marks, answered)
+          if (from?.role !== 'controller' || !from.principal) return settled({ status: 400, body: { error: 'runtime-stop-all is for a paired computer' } })
+          const caller = { sessionId, role: from.role, principal: from.principal }
+          if (agentCaller(caller))
+            return settled({ status: 403, body: { error: withUnsaidNote(caller, STOP_ALL_AGENT_REFUSAL), code: 'RUNTIME_PERMISSION_DENIED' } })
+          if (!a.stopAll) return settled({ status: 501, body: { error: 'this Host does not answer runtime-stop-all' } })
+          try {
+            const result = await a.stopAll()
+            marks.effects += 1
+            a.log(`stop-all asked by ${from.principal.name}: ended ${tallyText(result.ended)}; left ${tallyText(result.left)}`)
+            return settled({ status: 200, body: result })
+          } catch (e) {
+            // What ended before it broke stays ended; the person reads the overview again to see what is left
+            a.log(`stop-all asked by ${from.principal.name} failed: ${e instanceof Error ? e.message : String(e)}`)
+            return settled({ status: 500, body: { error: `stop-all could not finish: ${e instanceof Error ? e.message : String(e)}` } })
+          }
+        }
+        // **A change of this Runtime's limits** (remote short resources design §5.5): gated and kept as stop-all is. A
+        // refusal marks nothing, so the same request id is free to carry the corrected value
+        if (cmd === 'runtime-limits-set') {
+          const settled = (answered: { status: number; body: unknown }): { status: number; body: unknown } =>
+            claimed === null ? answered : settleRequest(claimed, cmd, marks, answered)
+          if (from?.role !== 'controller' || !from.principal)
+            return settled({ status: 400, body: { error: 'runtime-limits-set is for a paired computer; on this computer use astera runtime limits' } })
+          const caller = { sessionId, role: from.role, principal: from.principal }
+          if (agentCaller(caller))
+            return settled({ status: 403, body: { error: withUnsaidNote(caller, LIMITS_AGENT_REFUSAL), code: 'RUNTIME_PERMISSION_DENIED' } })
+          // Only the three limits are read from the call; whatever else it carries is not a limit to refuse
+          const patch: Partial<RuntimeLimits> = {}
+          for (const key of LIMIT_KEYS) if (args[key] !== undefined) (patch as Record<string, unknown>)[key] = args[key]
+          const why = limitsProblem(patch)
+          if (why) return settled({ status: 400, body: { error: why } })
+          if (!a.setLimits) return settled({ status: 501, body: { error: 'this Host does not answer runtime-limits-set' } })
+          try {
+            const limits = await a.setLimits(patch)
+            marks.effects += 1
+            a.log(`limits set by ${from.principal.name}: ${limitsText(patch)}; now ${limitsText(limits)}`)
+            return settled({ status: 200, body: { limits } })
+          } catch (e) {
+            const said = e instanceof Error ? e.message : String(e)
+            a.log(`limits asked by ${from.principal.name} could not be saved: ${said}`)
+            return settled({ status: 500, body: { error: `could not save the limits: ${said}` } })
+          }
+        }
+        // **A change to the version installed here** (remote update design §5.3): gated and kept as the limits are, and a
+        // person at this computer's own shell asks it too. The answer goes out before the Host leaves (updater.ts)
+        if (cmd === 'runtime-update') {
+          const settled = (answered: { status: number; body: unknown }): { status: number; body: unknown } =>
+            claimed === null ? answered : settleRequest(claimed, cmd, marks, answered)
+          const refused = (error: string): { status: number; body: unknown } => settled({ status: 403, body: { error, code: 'RUNTIME_PERMISSION_DENIED' } })
+          if (from?.role === 'controller' && from.principal) {
+            const caller = { sessionId, role: from.role, principal: from.principal }
+            if (agentCaller(caller)) return refused(withUnsaidNote(caller, UPDATE_AGENT_REFUSAL))
+          } else if (from?.role !== 'app' && (from?.role !== 'cli' || agentShell(from, sessionId))) return refused(UPDATE_AGENT_REFUSAL)
+          const when = args.when
+          if (when !== 'idle' && when !== 'now' && when !== 'cancel') return settled({ status: 400, body: { error: 'runtime-update needs when: idle, now or cancel' } })
+          if (!a.updater) return settled({ status: 501, body: { error: 'this Host does not answer runtime-update: it was not installed from the Host package' } })
+          const answered = await a.updater.ask(when)
+          const who = from?.role === 'controller' ? (from.principal?.name ?? 'a paired computer') : 'this computer'
+          if (answered.status === 200) marks.effects += 1
+          a.log(`update asked by ${who}: ${when}; ${answered.status === 200 ? answered.body.state : `refused: ${answered.body.error}`}`)
+          return settled(answered)
         }
         // **A remote session's changes** (Phase 9a): below the receipt line, so a retried input, stop or answer replays
         // its answer instead of acting twice. Each marks an effect only when it acted.
@@ -2460,6 +2901,54 @@ export function createHostOrch(a: {
         }
         // **Language servers**, for this machine's app and CLI (Phase 3 Part 3), the same way: no gate lists them, and an
         // agent's shell may read their states but not install or remove one.
+        if (from?.role === 'controller' && SERVER_LSP_COMMANDS.has(cmd)) {
+          // A paired computer's (server language servers design §5.2): the gate above kept a read-only pairing to the
+          // reads; who may send any at all (a person) is serverLspCommand's to say
+          const answered =
+            a.lsp?.server && from.principal
+              ? await serverLspCommand({
+                  cmd,
+                  args,
+                  caller: { principal: from.principal, agent: agentCaller({ sessionId, role: from.role, principal: from.principal }) },
+                  state: store.get(),
+                  ...a.lsp.server,
+                  installer: a.lsp.installer,
+                  manager: a.lsp.manager,
+                  settingsFile: path.join(a.profileDir, 'app-settings.json'),
+                  appAttached: () => a.hasApp()
+                })
+              : { status: 501, body: { error: 'this Host does not run language servers for a paired computer' } }
+          return claimed === null ? answered : settleRequest(claimed, cmd, marks, answered)
+        }
+        // **Server runs** (server runs design §5.3), a paired computer's alone: the gate above kept a read-only pairing to
+        // the reads; who may send any at all (a person) is serverRunCommand's to say. This machine's app runs its own.
+        if (SERVER_RUN_COMMANDS.has(cmd)) {
+          const answered =
+            from?.role !== 'controller'
+              ? { status: 400, body: { error: `${cmd} is for a paired computer` } }
+              : a.serverRuns && from.principal
+                ? await serverRunCommand({
+                    cmd,
+                    args,
+                    caller: { principal: from.principal, agent: agentCaller({ sessionId, role: from.role, principal: from.principal }) },
+                    state: store.get(),
+                    ...a.serverRuns,
+                    configsFile: path.join(a.profileDir, 'run-configs.json'),
+                    platform: process.platform,
+                    appAttached: () => a.hasApp()
+                  })
+                : { status: 501, body: { error: 'this Host does not run configurations for a paired computer' } }
+          // A control that acted is an effect: the link's resend after a lost answer replays it instead of finding no
+          // receipt (a ▶ that started, a save that wrote). A refusal marks nothing and leaves no receipt
+          if (SERVER_RUN_CONTROL_COMMANDS.has(cmd) && answered.status >= 200 && answered.status < 300) marks.effects += 1
+          return claimed === null ? answered : settleRequest(claimed, cmd, marks, answered)
+        }
+        if (SERVER_LSP_COMMANDS.has(cmd) && !LSP_COMMANDS.has(cmd)) {
+          // lsp-open, lsp-problems, lsp-settings and lsp-settings-set: this machine's app tells its open files over its own
+          // link, and keeps its settings itself
+          const answered = { status: 400, body: { error: `${cmd} is for a paired computer` } }
+          return claimed === null ? answered : settleRequest(claimed, cmd, marks, answered)
+        }
         if (LSP_COMMANDS.has(cmd)) {
           const answered = a.lsp
             ? await lspCommand({
@@ -2557,7 +3046,7 @@ export function createHostOrch(a: {
         // P5: judged on the state the call found, so a worker's report that closes its own Dispatch is
         // still the agent's.
         const actor = actorOf({ sessionId, role: from?.role, client: from?.client, remote: from?.remote, principal: from?.principal, plugin: from?.plugin, state: store.get() })
-        const r = await handleCommand(depsFor(marks, actor, useOf(from, sessionId), from?.principal?.kind), { sessionId, role: from?.role, principal: from?.principal, ...(from?.byToken === true ? { byToken: true as const } : {}) }, cmd, runArgs)
+        const r = await handleCommand(depsFor(marks, actor, useOf(from, sessionId), from?.principal?.kind), { sessionId, role: from?.role, principal: from?.principal, ...(from?.byToken === true ? { byToken: true as const } : {}), ...(from?.role === 'cli' && from.agentShell === true ? { agentShell: true as const } : {}) }, cmd, runArgs)
         const answered = answerOf(r, marks)
         // **Who drives, on `status`, from the Host and not from `handleCommand`** (R6): the two fields
         // exist only on a Host that drives, and their absence tells a script this one does not.
@@ -2584,6 +3073,10 @@ export function createHostOrch(a: {
         // of a minute ago behind it (ruling R8-1). Effects only: a Run's commits come with every step it takes, and the
         // report would then never be kept at all (Review Focus 5).
         if (marks.effects > 0) a.findings?.forget()
+        if (changing) {
+          inFlight -= 1
+          if (inFlight === 0) for (const done of settledBy.splice(0)) done()
+        }
       }
     }
   }

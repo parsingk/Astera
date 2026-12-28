@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
-import { defineConfig } from 'vitest/config'
+import { configDefaults, defineConfig } from 'vitest/config'
 import os from 'node:os'
 import { workersFor } from './vitest.workers'
 import { enforceHookPlugin } from './electron.vite.enforceHook'
@@ -32,7 +32,7 @@ export default defineConfig({
       'src/renderer/**/*.test.ts',
       'src/cli/**/*.test.ts',
       'src/pluginHost/**/*.test.ts',
-      'src/sandboxCheck/**/*.test.ts',
+      'src/sandboxCheck/**/*.test.ts', 'src/piAcp/**/*.test.ts',
       'packages/*/src/**/*.test.ts',
       'examples/**/*.test.ts',
       // The official plugins (plugins/README.md): their DOM-free modules, tested in Node as the app is
@@ -42,8 +42,11 @@ export default defineConfig({
       'vitest.config.test.ts',
       'electron.vite.warnings.test.ts',
       'electron.vite.xtermPatch.test.ts',
-      'electron.vite.csp.test.ts'
+      'electron.vite.csp.test.ts',
+      'electron.vite.bundled.test.ts'
     ],
+    // The UA-49 soak runs for minutes on purpose: its own run (`npm run test:soak`, vitest.soak.config.ts, soak.yml)
+    exclude: [...configDefaults.exclude, '**/*.soak.test.ts'],
     environment: 'node',
     // 30 s, not 10: a test that spawns git, node or PowerShell takes up to 5 s alone here (integrateGit's merges: 4.6 s)
     // and two to three times that under the full suite, so 10 s failed tests that were only slow (load-sensitive

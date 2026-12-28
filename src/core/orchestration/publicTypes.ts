@@ -77,8 +77,9 @@ type JobReadOnly = 'archivedProfiles'
 type _job = Check<Fits<Pick<Job, Fields<typeof JOB_FIELDS>>, Omit<JobDto, Derived | JobReadOnly>>>
 type _jobKeys = Check<SameKeys<Omit<JobDto, Derived | JobReadOnly>, Fields<typeof JOB_FIELDS>>>
 type _jobArchived = Check<Fits<string[], NonNullable<JobDto['archivedProfiles']>>>
-/** What `runs get` adds beside the view (command.ts): how many Tasks wait on an approval, and the token totals. */
-type RunGetOnly = 'waitingForApproval' | 'tokens' | 'coordinatorTokens' | 'externalUsage'
+/** What `runs get` adds beside the view (command.ts): how many Tasks wait on an approval, its sessions waiting on a
+ *  person's screen, and the token totals. */
+type RunGetOnly = 'waitingForApproval' | 'blocked' | 'tokens' | 'coordinatorTokens' | 'externalUsage'
 type _run = Check<Fits<Pick<JobRun, Fields<typeof RUN_FIELDS>>, Omit<RunDto, Derived | RunGetOnly | 'github'>>>
 type _runKeys = Check<SameKeys<Omit<RunDto, Derived | RunGetOnly | 'github'>, Fields<typeof RUN_FIELDS>>>
 /** The derived github field (GitHub lifecycle) is the DTO the package promises. */
@@ -91,8 +92,8 @@ type _runTokens = Check<Fits<ReturnType<typeof runTokensOf>, Pick<RunDto, 'token
 type _externalUsage = Check<Fits<ExternalUsageTotal, ExternalAgentUsageDto>>
 type _runExternalUsage = Check<Fits<ReturnType<typeof externalUsageOf>, RunDto['externalUsage']>>
 type _taskTokens = Check<Fits<ReturnType<typeof taskTokensOf>, TaskDetailDto['tokens']>>
-type _task = Check<Fits<Pick<Task, Fields<typeof TASK_FIELDS>>, Omit<TaskDto, 'spec_truncated'>>>
-type _taskKeys = Check<SameKeys<Omit<TaskDto, 'spec_truncated'>, Fields<typeof TASK_FIELDS>>>
+type _task = Check<Fits<Pick<Task, Fields<typeof TASK_FIELDS>>, Omit<TaskDto, 'spec_truncated' | 'computer'>>>
+type _taskKeys = Check<SameKeys<Omit<TaskDto, 'spec_truncated' | 'computer'>, Fields<typeof TASK_FIELDS>>>
 type _checkResult = Check<Fits<CheckResult, CheckResultDto>>
 type _checkResultKeys = Check<SameKeys<CheckResultDto, Fields<typeof CHECK_FIELDS>>>
 type _reviewIssue = Check<Fits<ReviewIssue, ReviewIssueDto>>

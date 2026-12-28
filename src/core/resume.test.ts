@@ -3,6 +3,7 @@ import {
   resumeAccountOptions,
   restoreRollAccountIds,
   resumeRollAccountIds,
+  rollChainAfterPick,
   resumeChatAllowed,
   rollChainCandidates
 } from './resume'
@@ -103,6 +104,18 @@ describe('restoreRollAccountIds', () => {
 
   it('resume 대상이 저장 목록에 없으면 맨 앞에 추가한다', () => {
     expect(restoreRollAccountIds(['a', 'b'], 'c', ['a', 'b', 'c'])).toEqual(['c', 'a', 'b'])
+  })
+})
+
+describe('rollChainAfterPick', () => {
+  it('puts an account of the chain first, with the others after it in their order', () => {
+    expect(rollChainAfterPick(['a', 'b', 'c'], 'b')).toEqual(['b', 'c', 'a'])
+    expect(rollChainAfterPick(['a', 'b', 'c'], 'a')).toEqual(['a', 'b', 'c'])
+  })
+
+  it('gives an account that is not in it the first one’s place', () => {
+    expect(rollChainAfterPick(['a', 'b'], 'x')).toEqual(['x', 'b'])
+    expect(rollChainAfterPick(['a'], 'x')).toEqual(['x'])
   })
 })
 

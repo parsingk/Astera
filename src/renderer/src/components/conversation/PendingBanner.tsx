@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
-import { Button } from "../ui/button";
+import { useEffect, useState, type ReactNode } from "react";
+import { formatElapsed } from "../../../../core/orchestration/elapsed";
 import { useI18n } from "../../i18n/I18nProvider";
+import { RequestCardHead } from "./RequestCardHead";
 
 /** The mark that says the CLI is doing something.
  *
@@ -10,45 +11,58 @@ import { useI18n } from "../../i18n/I18nProvider";
  *  used to be. It goes where the answer itself is about to appear, which is where the person is
  *  already looking, and it leaves the slot above the input for the things that need an answer.
  *
- *  The same pulsing dot a running tool row shows on its right (ToolRow.tsx), on purpose: this view
- *  already says "still going" that way, and one shape for one meaning is worth more here than a
- *  second, wordier one. `working` no longer changes what is drawn — the dot is the same either way —
- *  but it still names the state for anything reading the page out loud: `working` means a tool is
- *  running, which only Claude reports (it has hooks; codex has none), and everything else is the
- *  wait before the first words arrive.
+ *  Three things, so that a long wait cannot be taken for a frozen window: the app's own three dots
+ *  (the explorer and the history wait with them), a word for what is going on, and the time since it
+ *  began. `tool` is the word's one choice: a tool of the last turn is still running, or the agent is
+ *  thinking. The time counts from when this pane first showed the mark, and is left out of what a
+ *  screen reader hears, which would otherwise be read a new line every second.
  *
- *  It carries the way to stop, which is the other half of the same report: the composer's own stop
+ *  `onStop` is given where it is needed: an agent chat's composer keeps its stop button for the whole
+ *  turn, and its head row has another. A Claude or Codex chat's mark carries the way to stop, which is the other half of the same report: the composer's own stop
  *  button belongs to assistant-ui's `isRunning`, and that is deliberately narrow — it also decides
  *  whether a message can be typed at all, and both CLIs take one while they work and queue it. So for
  *  most of a turn the button was simply not there, and Escape, which has always worked, is not
  *  something anyone can see. The control sits with the mark instead, up for exactly as long as it is.
  */
 export function RunningNotice({
-  working,
+  tool,
   onStop
 }: {
-  working: boolean;
-  onStop: () => void;
+  tool: boolean;
+  onStop?: () => void;
 }): ReactNode {
   const { t } = useI18n();
+  const [since] = useState(() => Date.now());
+  const [now, setNow] = useState(since);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, []);
 
   return (
     <div
       role="status"
       data-slot="conversation-running"
-      aria-label={t(working ? "conversation.running.working" : "conversation.running.thinking")}
-      className="text-muted-foreground flex items-center gap-2 py-0.5 text-sm"
+      className="text-muted-foreground flex items-center gap-2 px-2 py-0.5 text-sm"
     >
-      <span aria-hidden className="animate-pulse">
-        {"●"}
+      <span className="loading-dots" aria-hidden="true">
+        <i />
+        <i />
+        <i />
       </span>
-      <button
-        type="button"
-        onClick={onStop}
-        className="hover:text-foreground cursor-pointer text-xs underline-offset-2 hover:underline"
-      >
-        {t("conversation.running.interrupt")}
-      </button>
+      <span>{t(tool ? "conversation.running.working" : "conversation.running.thinking")}</span>
+      <span className="text-xs tabular-nums" aria-hidden="true">
+        {formatElapsed(new Date(since).toISOString(), now)}
+      </span>
+      {onStop && (
+        <button
+          type="button"
+          onClick={onStop}
+          className="hover:text-foreground ms-1 cursor-pointer text-xs underline-offset-2 hover:underline"
+        >
+          {t("conversation.running.interrupt")}
+        </button>
+      )}
     </div>
   );
 }
@@ -93,39 +107,31 @@ export function ExitedNotice({
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   return (
-    <div
-      role="status"
-      data-slot="conversation-exited"
-      className="flex flex-col gap-1.5 rounded-(--composer-radius) border border-[var(--warn-line)] bg-[var(--warn-bg)] px-4 py-2.5 text-sm text-[var(--warn-ink)]"
-    >
-      <div className="flex items-center justify-between gap-3">
-        <p className="font-medium">
-          {exitCode === null
-            ? t("conversation.exited.title")
-            : t("conversation.exited.withCode", { code: exitCode })}
-        </p>
-        <div className="flex shrink-0 items-center gap-2">
+    <div role="status" data-slot="conversation-exited" className="req-card">
+      <RequestCardHead
+        title={exitCode === null ? t("conversation.exited.title") : t("conversation.exited.withCode", { code: exitCode })}
+        dot={exitCode === null || exitCode === 0 ? "ended" : "failed"}
+      >
+        <div className="req-card-actions">
           {detail !== null && detail.trim() !== "" && (
-            <Button size="sm" variant="ghost" onClick={() => setOpen((v) => !v)}>
+            <button type="button" className="quiet" onClick={() => setOpen((v) => !v)}>
               {t("conversation.exited.detail")}
-            </Button>
+            </button>
           )}
           {onRestart !== null && (
-            <Button size="sm" variant="default" onClick={onRestart}>
+            <button type="button" className="primary" onClick={onRestart}>
               {t("conversation.exited.restart")}
-            </Button>
+            </button>
           )}
           {onGoTerminal !== null && onGoTerminal !== undefined && (
-            <Button size="sm" variant="default" onClick={onGoTerminal}>
+            <button type="button" className="primary" onClick={onGoTerminal}>
               {t("conversation.pending.terminal")}
-            </Button>
+            </button>
           )}
         </div>
-      </div>
-      {reason !== null && <p className="text-xs opacity-90">{reason}</p>}
-      {open && detail !== null && (
-        <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all text-xs opacity-80">{detail}</pre>
-      )}
+      </RequestCardHead>
+      {reason !== null && <p className="req-card-note">{reason}</p>}
+      {open && detail !== null && <pre className="req-card-detail">{detail}</pre>}
     </div>
   );
 }

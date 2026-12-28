@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { HOST_UNRESPONSIVE_MS } from '../host/unresponsive'
-import { HOST_WAIT_EVERY_MS, HOST_WAIT_NOTICE_MS, KEEPALIVE_MS, SLOW_ANSWER_NOTICE_MS, elapsedWord, hostWaitLine, keepaliveLine, slowAnswerLine, waitingCommand } from './cliKeepalive'
+import { HOST_WAIT_EVERY_MS, HOST_WAIT_NOTICE_MS, KEEPALIVE_MS, SLOW_ANSWER_NOTICE_MS, elapsedWord, hostWaitLine, keepaliveLine, mergeCommand, slowAnswerLine, waitingCommand } from './cliKeepalive'
 
 describe('cliKeepalive — 간격', () => {
   // 두 곳에 적으면 갈라진다. 이 CLI 와 앱이 같은 Host 를 두고 "언제부터 안 답하는 것인가" 를
@@ -34,6 +34,14 @@ describe('cliKeepalive — 기다리는 명령만', () => {
     expect(waitingCommand({ cmd: 'run-merge', args: { run: 'r' } })).toBe(true)
     expect(waitingCommand({ cmd: 'run-delete', args: { id: 'r', merge: true } })).toBe(true)
     expect(waitingCommand({ cmd: 'run-delete', args: { id: 'r' } })).toBe(false)
+  })
+
+  // 최종 검토: 사람이 쓰는 runs delete --merge 도 같은 병합이다. 짧은 시한으로 끊으면 Host 가 병합을 끝내고 Run 을 지운 뒤에
+  // "답을 잃었다" 고 말한다.
+  it('runs delete --merge 도 병합 명령이다 — 병합 없는 runs delete 는 아니다', () => {
+    expect(mergeCommand({ cmd: 'runs-delete', args: { id: 'r', merge: true } })).toBe(true)
+    expect(waitingCommand({ cmd: 'runs-delete', args: { id: 'r', merge: true } })).toBe(true)
+    expect(mergeCommand({ cmd: 'runs-delete', args: { id: 'r' } })).toBe(false)
   })
 
   it('목록과 조회와 브라우저 스크립트는 기다리는 것이 아니다', () => {

@@ -8,13 +8,21 @@ type Emits<E extends string> = { on(event: E, listener: () => void): unknown }
  * they are all closed (Electron's docs on both events). A guard that waited for `before-quit` hid the window instead,
  * so nothing quit and the update never went in (1.5.6 -> 1.5.7, 2026-12-08). electron-updater emits it on Windows and
  * Linux too, just before its own app.quit().
+ *
+ * `held` says the quit was just refused (quitGuard.ts: the person kept their unsaved files): that before-quit is not a
+ * way out, and the window still hides to the tray. An install's event is never held: its handler asked first.
  */
-export function watchLeaving(app: Emits<'before-quit'>, updater: Emits<'before-quit-for-update'>): () => boolean {
+export function watchLeaving(
+  app: Emits<'before-quit'>,
+  updater: Emits<'before-quit-for-update'>,
+  held: () => boolean = () => false
+): () => boolean {
   let leaving = false
-  const leave = (): void => {
+  app.on('before-quit', () => {
+    if (!held()) leaving = true
+  })
+  updater.on('before-quit-for-update', () => {
     leaving = true
-  }
-  app.on('before-quit', leave)
-  updater.on('before-quit-for-update', leave)
+  })
   return () => leaving
 }

@@ -25,7 +25,7 @@
   }
 
   /** The storage keys of a project; ids are short, so every key stays under 128 characters. */
-  const keys = (project) => ({ profiles: `p:${project}`, history: (profileId) => `h:${project}:${profileId}` })
+  const keys = (project) => ({ profiles: `p:${project}`, queries: `q:${project}`, history: (profileId) => `h:${project}:${profileId}` })
 
   /** A new profile's id: 16 hex digits. */
   const newId = (random) => Array.from(random(8), (b) => b.toString(16).padStart(2, '0')).join('')

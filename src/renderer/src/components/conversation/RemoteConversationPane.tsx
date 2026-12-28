@@ -7,18 +7,22 @@
 // An ACP agent session (S5 Task 11) draws with this pane too, on this computer's Host or a Runtime's: AcpConversationPane
 // hands it the session's route (`call`), its own header, and whether the session takes a prompt or a stop now. Its
 // refusals are then worded by the app from their codes (lib/acpSessions.ts), never with the Host's English sentence.
-import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { AssistantRuntimeProvider, useExternalStoreRuntime, type AppendMessage } from "@assistant-ui/react";
 import { Thread, type ThreadComponents } from "../assistant-ui/elements/thread.aui";
 import { SentFileOpenContext, ToolRow, ToolRowGroup } from "./ToolRow";
 import { ChatRequestCard } from "./ChatRequestCard";
 import { asThreadMessage, composerTextOf, toThreadMessages } from "./ConversationPane";
+import { RunningNotice } from "./PendingBanner";
+import type { Message } from "../../../../core/i18n";
 import { useI18n } from "../../i18n/I18nProvider";
+import { reconnectingKey, serverLinkOf, useServerLink } from "../../lib/serverLinks";
 import { toast } from "../../lib/toast";
 import { confirmModal } from "../../lib/confirm";
-import type { ChatRequest } from "../../../../core/chat/types";
+import type { ChatAnswer, ChatRequest } from "../../../../core/chat/types";
 import type { ConvTurn } from "../../../../core/history/convTypes";
-import { callErrorText, createRemoteAnswer, mergeTurns, pollEvery, remoteCall, remoteChatState, sameOrNext, type RemoteFacts, type RemoteSessionRef, readFacts } from "../../lib/remoteSessions";
+import { dropPending, echoSend, isToolRunning, leavesNoUserTurn, openEchoes, type SentEcho } from "../../../../core/history/pendingSends";
+import { callErrorText, createRemoteAnswer, mergeTurns, pollEvery, remoteCall, remoteChatState, sameOrNext, type PollStop, type RemoteFacts, type RemoteSessionRef, readFacts } from "../../lib/remoteSessions";
 import { acpRefusalMessage, createAcpAnswer, type AcpCall, type AcpFactsReply } from "../../lib/acpSessions";
 import { ModelControl, type ModelControlProps } from "./ModelControl";
 import { acpModelControlOf, acpPickOutcome, hasModelButton, headShowsModel, holdAcpOption, nextAcpPick, settledAcpPicks, type AcpConfigOptionFact } from "../../lib/acpModelControl";
@@ -26,10 +30,18 @@ import { useComposerCompletion } from "./useComposerCompletion";
 import { linksForSend, relativeToRoot } from "./agentCompletion";
 import { agentAttachmentOf, attachmentsForSend, composerPathText, type AgentAttachment } from "@/lib/agentAttach";
 import type { SlashRow } from "../../../../core/commands/slashFilter";
+import { remoteHrefOf } from "@/lib/remotePreview";
 
 const MemoThread = memo(Thread);
 /** How often an open remote chat reads its conversation and facts. */
 export const REMOTE_CHAT_POLL_MS = 2_000;
+/** How often one on this computer's Host is read while it is being answered: its words come in as they are written, and not
+ *  in lumps of two seconds. A paired Runtime's keeps the pace above, over its link. */
+export const LIVE_CHAT_POLL_MS = 500;
+/** How long the copy of a send whose turn the Host never wrote stays, and how often that is looked at (ConversationPane
+ *  PENDING_MAX_MS). */
+const ECHO_MAX_MS = 60_000;
+const ECHO_SWEEP_MS = 5_000;
 
 const errorOf = (r: { status: number; body: unknown }): string =>
   String((r.body as { error?: unknown } | null)?.error ?? `status ${r.status}`);
@@ -44,15 +56,12 @@ function ModelSlot(): ReactNode {
   const props = useContext(ModelSlotContext);
   return props === null ? null : <ModelControl {...props} />;
 }
-const RunningContext = createContext<boolean>(false);
-/** The working mark, without the local pane's stop: a remote chat's turn is not interrupted from here. */
+const RunningContext = createContext<{ show: boolean; tool: boolean }>({ show: false, tool: false });
+/** The working mark, without the local pane's stop: a remote chat's turn is not interrupted from here, and an agent chat's
+ *  composer keeps its own stop for the whole turn. */
 function RunningSlot(): ReactNode {
-  const { t } = useI18n();
-  return useContext(RunningContext) ? (
-    <div role="status" className="text-muted-foreground py-0.5 text-sm">
-      {t("conversation.running.working")}
-    </div>
-  ) : null;
+  const { show, tool } = useContext(RunningContext);
+  return show ? <RunningNotice tool={tool} /> : null;
 }
 
 export function RemoteConversationPane({
@@ -63,8 +72,13 @@ export function RemoteConversationPane({
   canInterrupt = false,
   canSend,
   agentName,
+  agentId,
   notices,
-  completionRoute
+  completionRoute,
+  live = false,
+  onFacts,
+  onOpenRemoteUrl,
+  onOpenSentFile
 }: {
   session: RemoteSessionRef;
   readOnly: boolean;
@@ -80,14 +94,30 @@ export function RemoteConversationPane({
   canSend?: boolean;
   /** The agent the card names (an ACP session's). */
   agentName?: string;
+  /** Its catalog id, for its logo on the card. */
+  agentId?: string | undefined;
   /** Lines under the head row, in place of a remote chat's "ended" note: an ACP session's notices. */
   notices?: ReactNode;
   /** The folder of an ACP session on this computer's Host, which the `@` list searches and the files it picks are named
    *  from. Absent (a paired Runtime's chat): no `@` and no `/` list. */
   completionRoute?: string;
+  /** The chat is on this computer's Host: read every LIVE_CHAT_POLL_MS while it is being answered. */
+  live?: boolean;
+  /** Each read's answer about the facts, for a header that shows them: it never says another state than the thread. */
+  onFacts?: (reply: { status: number; body: unknown }) => void;
+  /** Where a link to the Runtime's own address goes (remote preview design §7.2): its remote preview. Given only for a
+   *  session on a paired Runtime; a session of this computer keeps the ordinary path, where the address is its own. */
+  onOpenRemoteUrl?: (url: string) => void;
+  /** Opens a file the agent sent, by the path its row shows (remote render and outputs design §7.8): the path is the
+   *  Runtime's, so the opener asks the Runtime which file of the session's project it names. Given only for a chat a
+   *  registered project holds; without it a sent file's row cannot be pressed. */
+  onOpenSentFile?: (file: string) => void;
 }): ReactNode {
   const { t, tm } = useI18n();
   const { runtimeId, sessionId, key } = session;
+  // Whether the server's Astera is off, for the reconnecting note (R3 re-check)
+  const serverLink = useServerLink(runtimeId);
+  const provider = session.provider ?? null;
   const acp = call !== undefined;
   // Through a ref: a new route each render does not start the polling again.
   const callRef = useRef(call);
@@ -97,6 +127,8 @@ export function RemoteConversationPane({
     [runtimeId]
   );
   const [turns, setTurns] = useState<ConvTurn[]>([]);
+  const turnsRef = useRef(turns);
+  turnsRef.current = turns;
   const [paging, setPaging] = useState<{ from: number; more: boolean } | null>(null);
   const [available, setAvailable] = useState<boolean | null>(null);
   const [facts, setFacts] = useState<RemoteFacts | null>(null);
@@ -104,11 +136,34 @@ export function RemoteConversationPane({
   const [loadingMore, setLoadingMore] = useState(false);
   const pagingRef = useRef(paging);
   pagingRef.current = paging;
+  const onFactsRef = useRef(onFacts);
+  onFactsRef.current = onFacts;
+  // What the person sent shows at once, and so does the mark that it is being answered. The copy of the words goes when
+  // their turn is in the conversation. The mark stays by this pane's own word until a read that began after the Host took
+  // the send says what the session does: a read already on its way would still say ready, and the mark would blink.
+  const [echoes, setEchoes] = useState<readonly SentEcho[]>([]);
+  const [sending, setSending] = useState(false);
+  const sendsRef = useRef({ asked: 0, taken: 0 });
+  const pollRef = useRef<PollStop | null>(null);
+  const paceRef = useRef(REMOTE_CHAT_POLL_MS);
+  paceRef.current = live && (sending || facts?.status === "working") ? LIVE_CHAT_POLL_MS : REMOTE_CHAT_POLL_MS;
+  useEffect(() => {
+    if (echoes.length === 0) return;
+    const settle = (): void =>
+      setEchoes((held) => {
+        const open = openEchoes(held, turns, Date.now(), ECHO_MAX_MS);
+        return open.length === held.length ? held : open;
+      });
+    settle();
+    const timer = setInterval(settle, ECHO_SWEEP_MS);
+    return () => clearInterval(timer);
+  }, [echoes, turns]);
 
   // One read of each at a time; a slow Runtime is not asked again until it answered.
   useEffect(() => {
     let stopped = false;
     const tick = async (): Promise<void> => {
+      const taken = sendsRef.current.taken;
       const [conv, f] = await Promise.all([
         run("sessions-conversation", { id: sessionId }),
         // Shared with the tab watch (review M5): one read of the facts serves both. An ACP route shares its own.
@@ -124,15 +179,25 @@ export function RemoteConversationPane({
         if (pagingRef.current === null) setPaging({ from: b.from, more: b.more });
       }
       if (f.status === 200) setFacts((held) => sameOrNext(held, f.body as RemoteFacts));
+      if (taken === sendsRef.current.asked) setSending(false);
+      onFactsRef.current?.(f);
     };
     // A read that throws does not stop the polling (pollEvery), and nothing is read while the window is hidden: the tab
-    // watch is what notifies then (final review M7).
-    const stop = pollEvery(tick, REMOTE_CHAT_POLL_MS, { paused: () => document.hidden });
+    // watch is what notifies then (final review M7). Nor while this computer is disconnected from the Runtime (remote
+    // status design §7.8): it is asked nothing until the person reconnects.
+    const stop = pollEvery(tick, () => paceRef.current, { paused: () => document.hidden || serverLinkOf(runtimeId).disconnected });
+    pollRef.current = stop;
     return () => {
       stopped = true;
       stop();
     };
   }, [runtimeId, sessionId, run]);
+  // Reconnected: read now rather than at the poll's next turn
+  const wasDisconnected = useRef(serverLink.disconnected);
+  useEffect(() => {
+    if (wasDisconnected.current && !serverLink.disconnected) pollRef.current?.now();
+    wasDisconnected.current = serverLink.disconnected;
+  }, [serverLink.disconnected]);
 
   // What a refusal says: an ACP session's in the app's words, from its code and the lifecycle it is in; a remote chat's
   // as the Runtime said it.
@@ -352,10 +417,20 @@ export function RemoteConversationPane({
       if (text.trim() === "") return;
       // The files picked from `@` whose `@path` is still in the text go as links; a path only typed is text alone.
       const links = attachmentsForSend(text, attached.current, linksForSend(text, picked.current));
+      const echoId = crypto.randomUUID();
+      const nth = ++sendsRef.current.asked;
+      setEchoes((held) => echoSend(held, turnsRef.current, text, echoId, Date.now()));
+      setSending(true);
       const r = await run("sessions-send", { id: sessionId, text, ...(links.length > 0 ? { attachments: links } : {}) }).catch((err: unknown) => {
         toast.error(callErrorText(err));
         return null;
       });
+      // The read that follows says where the session stands, and takes the mark down if it is not working
+      sendsRef.current.taken = Math.max(sendsRef.current.taken, nth);
+      pollRef.current?.now();
+      // Not sent, or run without a turn of its own (a Codex built-in): nothing would settle its copy
+      if (r?.status !== 200 || leavesNoUserTurn(provider, text)) setEchoes((held) => dropPending(held, echoId));
+      if (r?.status !== 200 && nth === sendsRef.current.asked) setSending(false);
       // A send that threw or was refused keeps the picks
       if (r === null) return;
       if (r.status !== 200) return void toast.error(refused(r));
@@ -363,13 +438,18 @@ export function RemoteConversationPane({
       picked.current = new Map();
       attached.current = new Map();
     },
-    [run, sessionId, refused]
+    [run, sessionId, provider, refused]
   );
 
-  const answer = useMemo(
-    () => (acp ? createAcpAnswer(run, sessionId, (m) => tm(m) ?? "") : createRemoteAnswer(remoteCall, runtimeId, sessionId)),
-    [acp, run, runtimeId, sessionId, tm]
-  );
+  const answer = useMemo(() => {
+    const word = (m: Message): string => tm(m) ?? "";
+    const send = acp ? createAcpAnswer(run, sessionId, word) : createRemoteAnswer(remoteCall, runtimeId, sessionId, word);
+    // The card goes, and the mark comes back, with the read that follows the answer
+    return async (requestId: string, a: ChatAnswer): Promise<void> => {
+      await send(requestId, a);
+      pollRef.current?.now();
+    };
+  }, [acp, run, runtimeId, sessionId, tm]);
 
   /** The running turn's stop, from the composer (an ACP session's `sessions-cancel`). */
   const interrupt = useCallback(async () => {
@@ -391,14 +471,22 @@ export function RemoteConversationPane({
   const { alive, status } = view;
   // A turn that works can be stopped from the composer, which stays open for its stop button meanwhile: a send there
   // waits for the turn's end, as the thread does not send while it runs.
-  const running = canInterrupt && status === "working";
+  const running = acp && (sending || (canInterrupt && status === "working"));
   const request = view.request as ChatRequest | null;
-  const messages = useMemo(() => toThreadMessages(turns), [turns]);
+  const messages = useMemo(
+    () => [
+      ...toThreadMessages(turns),
+      ...openEchoes(echoes, turns, Date.now(), ECHO_MAX_MS).map((e) => ({ id: e.id, role: "user" as const, content: [{ type: "text" as const, text: e.text }] }))
+    ],
+    [turns, echoes]
+  );
+  const toolRunning = isToolRunning(turns);
+  const mark = useMemo(() => ({ show: sending || status === "working", tool: toolRunning }), [sending, status, toolRunning]);
   const banner = request ? (
     view.card === "note" ? (
       <div className="remote-chat-note">{t("remote.session.readOnlyAnswer")}</div>
     ) : (
-      <ChatRequestCard sessionId={key} request={request} provider={session.provider ?? "claude"} answer={answer} agentName={agentName} agentSession={acp} />
+      <ChatRequestCard sessionId={key} request={request} provider={session.provider ?? "claude"} answer={answer} agentName={agentName} agentId={agentId} agentSession={acp} />
     )
   ) : (
     completion.menu
@@ -423,16 +511,32 @@ export function RemoteConversationPane({
     // takes no prompt, apart from a running turn's stop.
     isDisabled: view.composerDisabled || (canSend === false && !running),
     isRunning: running,
-    ...(canInterrupt ? { onCancel: interrupt } : {}),
+    ...(canInterrupt || running ? { onCancel: interrupt } : {}),
     onNew
   });
 
+  // A link to the Runtime's own address, by a click or a middle click: taken here, in the capture phase, before the
+  // anchor or the window can open this computer's port of that number. Every other link is left alone.
+  const onRemoteAnchor = (e: ReactMouseEvent): void => {
+    if (!onOpenRemoteUrl) return;
+    if (e.type === "auxclick" && e.button !== 1) return;
+    const anchor = (e.target as Element | null)?.closest?.("a[href]");
+    const url = remoteHrefOf(anchor?.getAttribute("href"));
+    if (url === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    onOpenRemoteUrl(url);
+  };
+
   return (
-    // No file opening from a sent file's row: its path is the Runtime's (D8.2).
-    <SentFileOpenContext.Provider value={null}>
+    // A sent file's row opens only through an opener that resolves its path on the Runtime: the path is the Runtime's
+    // (D8.2), and with no opener the row cannot be pressed.
+    <SentFileOpenContext.Provider value={onOpenSentFile ?? null}>
       <div
         ref={rootRef}
         data-slot="remote-conversation-pane"
+        onClickCapture={onRemoteAnchor}
+        onAuxClickCapture={onRemoteAnchor}
         className="relative flex h-full min-h-0 flex-col"
         onDragOver={
           completionRoute === undefined
@@ -469,7 +573,7 @@ export function RemoteConversationPane({
             <>
               <span className={`remote-chat-status is-${status}`}>{t(`remote.session.status.${status}` as never)}</span>
               {headModel && facts?.model && <span className="remote-chat-model">{facts.model}</span>}
-              {offline && <span className="remote-chat-note">{t("remote.session.reconnecting")}</span>}
+              {(offline || serverLink.disconnected) && <span className="remote-chat-note">{t(reconnectingKey(serverLink))}</span>}
               {readOnly && <span className="remote-chat-note">{t("remote.session.readOnly")}</span>}
               <span className="remote-chat-spacer" />
             </>
@@ -489,7 +593,7 @@ export function RemoteConversationPane({
         {notices}
         <div className="min-h-0 flex-1">
           <BannerContext.Provider value={banner}>
-            <RunningContext.Provider value={status === "working"}>
+            <RunningContext.Provider value={mark}>
               <ModelSlotContext.Provider value={modelSlot}>
                 <AssistantRuntimeProvider runtime={runtime}>
                   <MemoThread components={components} composerPlaceholder={t(acp ? "conversation.composer.placeholder" : "remote.session.composer")} onAttachFiles={completionRoute === undefined ? undefined : onFiles} attachDisabled={view.composerDisabled || (canSend === false && !running)} />

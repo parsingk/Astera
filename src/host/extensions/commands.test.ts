@@ -138,7 +138,7 @@ describe('createHostExtensions', () => {
     expect(JSON.stringify(r.body)).not.toContain(SECRET)
     expect(JSON.stringify(r.body)).toContain('[redacted]')
     await ext.sync()
-    await vi.waitFor(() => expect(logs.length).toBeGreaterThan(0))
+    await waitLong(() => expect(logs.length).toBeGreaterThan(0))
     expect(logs.join(' ')).not.toContain(SECRET)
     expect(logs.join(' ')).toContain('[redacted]')
   })
@@ -830,7 +830,8 @@ describe('createHostExtensions, Codex accounts', () => {
     })
     expect(await h.call('extensions-plugin-set-enabled', { id: 'review@market', enabled: false })).toMatchObject({ status: 200 })
     await waitLong(() => expect(h.syncCount()).toBe(1))
-    expect(enabledAtSync).toEqual([false])
+    // The sync is counted when it is called; what it read lands after its read finishes (flaked under load)
+    await waitLong(() => expect(enabledAtSync).toEqual([false]))
 
     expect((await h.call('extensions-sync')).status).toBe(200)
     await waitLong(() => expect(h.syncCount()).toBe(2))
@@ -1053,7 +1054,7 @@ describe('createHostExtensions, Codex accounts', () => {
 
   it('every minute it asks for a sync only for a waiting account none of whose sessions is alive, and the stop stops both timers', async () => {
     const h = await pluginRig({ codex: true })
-    const ticks = new Map<number, () => void>()
+    const ticks = new Map<number, () => unknown>()
     const stopped: number[] = []
     const stop = h.ext.keepCheckingClaudePlugins({
       every: (ms, fn) => {
@@ -1066,7 +1067,10 @@ describe('createHostExtensions, Codex accounts', () => {
     await waitLong(() => expect(h.syncCount()).toBe(1))
     const minute = ticks.get(60_000)!
     const tick = async (): Promise<void> => {
-      minute()
+      // A tick's work is settled with its promise, so none of it lands after the next step changes the accounts
+      const work = minute()
+      expect(work).toBeInstanceOf(Promise)
+      await work
       await quiet()
     }
 

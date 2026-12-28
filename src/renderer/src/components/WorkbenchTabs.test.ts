@@ -132,6 +132,19 @@ describe('a plugin panel tab', () => {
     expect(html).toMatch(/lucide-puzzle/)
   })
 
+  // Plugin results in tabs: a table's tab says which database it is of, its plugin in the tooltip
+  it('draws what a panel said of the tab it opened in the plugin name’s place', () => {
+    const html = render([{ tabId: 'plugin:db:explorer:a', kind: 'plugin', title: 'orders', hint: 'shop', pluginName: 'Database Explorer' }])
+    expect(html).toContain('<span class="tab-hint">shop</span>')
+    expect(html).toContain('title="orders\nshop\nDatabase Explorer"')
+  })
+
+  // Layout is not checkable without a DOM, so the rule is read from styles.css, as shrinkCss.test.ts does
+  it('gives up the hint before the name when many tabs are open', () => {
+    const css = readFileSync(path.join(here, '../styles.css'), 'utf8')
+    expect(css).toMatch(/\.tab-hint \{ flex: 0 1000 auto;/)
+  })
+
   // Plugin rail icons (2026-12-08): the tab wears the icon its plugin's sidebar view names, as the rail button does
   it('draws the icon its plugin names, and the puzzle for none or one Astera does not draw', () => {
     expect(render([{ tabId: 'plugin:db:explorer', kind: 'plugin', title: 'Database', pluginName: 'Database Explorer', icon: 'database' }])).toMatch(/lucide-database/)

@@ -72,7 +72,7 @@ import { codexNoDaemonProbe, type CodexNoDaemonProbe } from '../core/sessions/co
 import { noteRolloutPath } from '../core/sessions/codexRolloutWatcher'
 import { findInstalledHostExe } from '../core/host/installedRuntime'
 import { hostRuntimeBase } from '../core/host/runtime'
-import { agentAccountFolders, agentLoginEntries, agyLoginEntries, ensureOwnFolders, installRootOf, localAsteraDir, nodeLinkLook, presentOrNull, publicShuttleFiles, sandboxReadOnly, updaterCacheDir, type DenyEntry, type LinkLook } from '../core/sandbox/locations'
+import { agentAccountFolders, agentLoginEntries, agyLoginEntries, homeLoginEntries, ensureOwnFolders, installRootOf, localAsteraDir, nodeLinkLook, presentOrNull, publicShuttleFiles, sandboxReadOnly, updaterCacheDir, type DenyEntry, type LinkLook } from '../core/sandbox/locations'
 import { claudeUsernsCheck, type SandboxWarnSink } from '../core/sandbox/startWarnings'
 import { hidingLog } from '../core/extensions/secrets'
 import { setBounded } from '../core/bounded'
@@ -123,7 +123,7 @@ export interface HostSpawnerDeps {
   log(m: string): void
   /** The Host's own worktree registry (Host S3, §3.1): the fork behind `--worktree new`, and the three
    *  `OrchServerDeps` names this file used to refuse. */
-  worktrees: Pick<HostWorktrees, 'fork' | 'makeRunWorktree' | 'mergeWorktrees' | 'removeWorktrees'> & Partial<Pick<HostWorktrees, 'list'>>
+  worktrees: Pick<HostWorktrees, 'fork' | 'mergeInto' | 'makeRunWorktree' | 'mergeWorktrees' | 'removeWorktrees'> & Partial<Pick<HostWorktrees, 'list'>>
   /** Whether an attached app still does worktree work itself (`server.appKeeps`, ruling R4). Asked
    *  fresh on every `owns` call — an app can attach or detach between two of them. */
   appKeepsWorktrees(): boolean
@@ -146,6 +146,9 @@ export interface HostSpawnerDeps {
    *  Task's check runs under srt through it on macOS and Linux, and a sandboxed Codex Task's check on Windows (fix round
    *  2), from the Host runtime's copy beside host.js. Absent or not built, such a check is refused (`no-check-runner`). */
   checkRunnerPath?: string
+  /** Refuses a start whose agent is not on this computer (core/sessions/requireCli.ts), given by the Host itself. Absent (a
+   *  test's spawner, whose terminals run nothing), no program is looked for. */
+  requireCli?(name: 'claude' | 'codex'): void
   /** Each prompt write of a worker this Host's coordinator starts (Host journal, A19 lifted). Isolated: a
    *  throw is logged and the start goes on. */
   onPromptWrite?(e: PromptWriteEvent): void
@@ -408,7 +411,7 @@ export function createHostSpawner(d: HostSpawnerDeps): HostSpawner | null {
       return lastAccounts
     }
   }
-  const agentLogins = (): DenyEntry[] => [...agentLoginEntries({ homeDir, accounts: [...registeredAccounts(), ...agentAccountFolders(homeDir)] }), ...agyLoginEntries(homeDir)]
+  const agentLogins = (): DenyEntry[] => [...agentLoginEntries({ homeDir, accounts: [...registeredAccounts(), ...agentAccountFolders(homeDir)] }), ...agyLoginEntries(homeDir), ...homeLoginEntries(homeDir)]
   // What a sandboxed session keeps read-only on every OS (Task E and its fix round 1): the profile folder and every place
   // Astera itself writes code or an installer to and runs unsandboxed — the Windows Host runtime it was handed from
   // (hostRuntimeBase, the same `cli/host.ts` rule this StatusLineManager's findRuntime uses), electron-updater's download
@@ -791,6 +794,7 @@ export function createHostSpawner(d: HostSpawnerDeps): HostSpawner | null {
     // Before prepare, which keys what it finds by the PATH it sees.
     await ensureOnWindowsPath([providerOf(account)])
     await ensureInstallDirOnPath([providerOf(account)]) // macOS and Linux: Claude Code installed since this process started (installDirPath.ts)
+    d.requireCli?.(providerOf(account))
     // The profile's sandbox switch (sandbox design §6): the prepare reads the folder for it, and the spawn starts in it.
     // What a sandboxed session asked for, or the work it made, starts in it whatever the profile says (final fix pass,
     // C3), and must have it (`sandboxRequired`): a Claude start on Windows whose shell has no route into Codex's sandbox is
@@ -869,6 +873,7 @@ export function createHostSpawner(d: HostSpawnerDeps): HostSpawner | null {
     // the synchronous rollSpawn below will use, so that spawn looks at nothing on disk.
     await ensureOnWindowsPath([providerOf(account)]) // before prepare, which keys what it finds by PATH
     await ensureInstallDirOnPath([providerOf(account)]) // macOS and Linux: Claude Code installed since this process started (installDirPath.ts)
+    d.requireCli?.(providerOf(account)) // before the kill: the old session lives on
     // The chain's profile id as the session holds it (already resolved when it was started): its capabilities, as at a spawn.
     // A chain started in the sandbox keeps it (the coordinator carries the flag): its folder is read for it before the kill,
     // into the layouts the Host's chat sessions read too; a chat's respawn is an app-server, which needs no --no-daemon. A
@@ -941,6 +946,7 @@ export function createHostSpawner(d: HostSpawnerDeps): HostSpawner | null {
         if (trace) trace.forked = forked
         return { path: forked }
       },
+      mergeInto: (root, ends) => d.worktrees.mergeInto(root, ends),
       accountProvider: (id) => {
         const a = accounts.find((x) => x.id === id)
         return a ? providerOf(a) : null
@@ -1197,8 +1203,8 @@ export function createHostSpawner(d: HostSpawnerDeps): HostSpawner | null {
     },
     // R4/§3.1: the same three names, the same registry `createWorktree` above forks into.
     makeRunWorktree: (a) => d.worktrees.makeRunWorktree(a),
-    mergeWorktrees: (runCwd, paths) => d.worktrees.mergeWorktrees(runCwd, paths),
-    removeWorktrees: (paths) => d.worktrees.removeWorktrees(paths),
+    mergeWorktrees: (runCwd, ends) => d.worktrees.mergeWorktrees(runCwd, ends),
+    removeWorktrees: (...a) => d.worktrees.removeWorktrees(...a),
     owns: (name, args) => {
       const a = (args[0] ?? {}) as { terminal?: string; worktree?: string; dispatchId?: string }
       // R4: worktree work is the Host's unless an attached app still does it itself.

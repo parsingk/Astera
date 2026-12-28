@@ -1,5 +1,7 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterEach } from 'vitest'
+import { declaredAgentsOf, setDeclaredAgents } from '../../../core/agents/declared'
 import { acpStartRefusalMessage, agentTerminalCodeMessage, sandboxSetupAccountOf, sandboxSetupOutcome, spawnErrorMessage } from './spawnErrors'
+import { t as translate } from '../../../core/i18n'
 
 describe('spawnErrorMessage', () => {
   // 2026-09-28 화면 검증: 고른 폴더가 시작 전에 사라지면 IPC 원문이 그대로 토스트에 떴다.
@@ -14,6 +16,11 @@ describe('spawnErrorMessage', () => {
       key: 'session.spawn.cwdMissing',
       params: { path: 'C:\\work\\gone' }
     })
+  })
+
+  // RW-25 (docs/remote-checks.md): the Host's refusal of an account whose agent is not on its computer
+  it('says in the app’s words that the account’s agent is not there', () => {
+    expect(spawnErrorMessage('CLI_MISSING: claude is not on the PATH the Astera Host runs with, so nothing was started.')).toEqual({ key: 'session.new.blocked.cliMissing' })
   })
 
   // Enforce (enforce design E5): a session that cannot be protected does not start, and says why
@@ -97,6 +104,15 @@ describe('spawnErrorMessage', () => {
 
   // S5 Task 11: an ACP agent session's start. Enforce and a sandboxed caller never start one (ACP is no OS sandbox), and
   // an agent that needs a sign-in is named, in the app's words rather than the Host's English sentence
+  // Hermes (spec 2026-12-19): a profile whose approvals are off is not opened in a chat that asks; the person is told why
+  it('words HERMES_ASKS_NEVER with the account, and what to do about it', () => {
+    const body = { error: "work's profile never asks before a dangerous command (approvals.mode: off), so it does not open in a chat that asks", code: 'HERMES_ASKS_NEVER', agent: '회사' }
+    expect(acpStartRefusalMessage({ status: 424, body })).toEqual({ key: 'session.spawn.hermesAsksNever', params: { agent: '회사' } })
+    expect(translate('ko', 'session.spawn.hermesAsksNever', { agent: '회사' })).toBe(
+      '회사의 Hermes 프로필은 위험한 명령도 묻지 않게 되어 있어(approvals.mode: off) 묻고 실행하는 대화로 열지 않습니다. 권한 확인 없이 실행으로 열거나, 그 프로필의 config.yaml 에서 approvals.mode 를 smart 나 manual 로 바꾸세요.'
+    )
+  })
+
   it('words ENFORCE_UNAVAILABLE: acp-agent, SANDBOX_UNAVAILABLE: acp-agent and AUTH_REQUIRED with the agent name', () => {
     expect(spawnErrorMessage('ENFORCE_UNAVAILABLE: acp-agent')).toEqual({ key: 'session.spawn.enforce.acpAgent' })
     expect(spawnErrorMessage('{"error":"ENFORCE_UNAVAILABLE: acp-agent"}')).toEqual({ key: 'session.spawn.enforce.acpAgent' })
@@ -112,8 +128,14 @@ describe('spawnErrorMessage', () => {
     const signIn = { error: 'Gemini CLI needs you to sign in. Run its command in a terminal, sign in, then try again.', code: 'AUTH_REQUIRED', agent: 'Gemini CLI' }
     expect(acpStartRefusalMessage({ status: 424, body: signIn })).toEqual({ key: 'session.spawn.signIn', params: { agent: 'Gemini CLI' } })
     // `agy` in a terminal signs in the PC's, so an Antigravity account is sent to a session of its own
-    expect(acpStartRefusalMessage({ status: 424, body: { ...signIn, agent: '회사', agentId: 'google-antigravity' } })).toEqual({ key: 'session.spawn.signInSession', params: { agent: '회사' } })
-    // Another start failure keeps its code and the agent's name; the agent's own words are not shown
+    for (const agentId of ['google-antigravity', 'github-copilot-cli']) expect(acpStartRefusalMessage({ status: 424, body: { ...signIn, agent: '회사', agentId } })).toEqual({ key: 'session.spawn.signInSession', params: { agent: '회사' } })
+    // A DeepSeek account signs in with dsh web, in the tab its row in Accounts opens
+    expect(acpStartRefusalMessage({ status: 424, body: { ...signIn, agent: '개인', agentId: 'deepseek-harness' } })).toEqual({ key: 'session.spawn.signInDeepSeek', params: { agent: '개인' } })
+    expect(translate('ko', 'session.spawn.signInDeepSeek', { agent: '개인' })).toBe('개인에 로그인해야 합니다. 설정 › 계정에서 이 계정의 dsh web 으로 로그인을 누르고, 열린 탭에서 로그인한 뒤 다시 시도하세요.')
+    // A Hermes account picks its provider and model with hermes model, in the tab its row in Accounts opens
+    expect(acpStartRefusalMessage({ status: 424, body: { ...signIn, agent: '업무', agentId: 'hermes-agent' } })).toEqual({ key: 'session.spawn.signInHermes', params: { agent: '업무' } })
+    expect(translate('ko', 'session.spawn.signInHermes', { agent: '업무' })).toBe('업무에 로그인해야 합니다. 설정 › 계정에서 이 계정의 hermes model 로 로그인을 누르고, 열린 탭에서 공급자와 모델을 고른 뒤 다시 시도하세요.')
+    // Another start failure keeps its code and the agent's name; the Host's own words are not shown
     expect(acpStartRefusalMessage({ status: 424, body: { error: 'spawn agy ENOENT', code: 'NOT_INSTALLED', agent: 'Google Antigravity' } })).toEqual({
       key: 'session.spawn.agentFailed',
       params: { agent: 'Google Antigravity', code: 'NOT_INSTALLED' }
@@ -122,6 +144,16 @@ describe('spawnErrorMessage', () => {
       key: 'session.spawn.cwdMissing',
       params: { path: 'D:\\gone' }
     })
+    // Measured (Copilot CLI 1.0.128, signed in as a user GitHub gives no Copilot): UNKNOWN says nothing, and the agent said why
+    expect(acpStartRefusalMessage({ status: 424, body: { error: '403 "unauthorized: not authorized to use this Copilot feature\\n"', code: 'UNKNOWN', agent: '회사' } })).toEqual({
+      key: 'session.spawn.agentFailedWhy',
+      params: { agent: '회사', reason: '403 "unauthorized: not authorized to use this Copilot feature"' }
+    })
+    const long = acpStartRefusalMessage({ status: 424, body: { error: `first\nsecond ${'x'.repeat(900)}`, code: 'UNKNOWN', agent: 'OpenCode' } })
+    expect(String(long?.params?.reason)).toMatch(/^first second x+…$/)
+    expect(String(long?.params?.reason).length).toBe(301)
+    for (const error of ['', ' \n', undefined])
+      expect(acpStartRefusalMessage({ status: 424, body: { error, code: 'UNKNOWN', agent: 'OpenCode' } })).toEqual({ key: 'session.spawn.agentFailed', params: { agent: 'OpenCode', code: 'UNKNOWN' } })
     // Anything else is not a start's refusal: the caller words it
     expect(acpStartRefusalMessage({ status: 409, body: { error: 'session acp_x is running' } })).toBeNull()
     expect(acpStartRefusalMessage({ status: 424, body: { error: 'x' } })).toBeNull()
@@ -143,10 +175,15 @@ describe('spawnErrorMessage', () => {
     expect(spawnErrorMessage('SANDBOX_UNAVAILABLE: acp-agent')).toEqual({ key: 'session.spawn.sandbox.acpAgent' })
   })
 
+  it('words why a DeepSeek terminal is not opened: no dsh-tui beside its dsh, or Windows, where it would not ask', () => {
+    expect(agentTerminalCodeMessage({ status: 400, body: { code: 'DSH_TUI_MISSING', agent: 'DeepSeek work' } }, 'x')).toEqual({ key: 'agentTerminal.dshTuiMissing' })
+    expect(agentTerminalCodeMessage({ status: 400, body: { code: 'DSH_TUI_ASKS_NEVER', agent: 'DeepSeek work' } }, 'x')).toEqual({ key: 'agentTerminal.dshTuiAsksNever' })
+  })
+
   it('words UNSUPPORTED_AGENT, NO_CONVERSATION and BUSY with the agent’s name, and nothing else', () => {
-    expect(agentTerminalCodeMessage({ status: 400, body: { error: 'Copilot does not open in a terminal', code: 'UNSUPPORTED_AGENT' } }, 'Copilot')).toEqual({
+    expect(agentTerminalCodeMessage({ status: 400, body: { error: 'Gemini CLI does not open in a terminal', code: 'UNSUPPORTED_AGENT' } }, 'Gemini CLI')).toEqual({
       key: 'agentTerminal.unsupportedAgent',
-      params: { agent: 'Copilot' }
+      params: { agent: 'Gemini CLI' }
     })
     expect(agentTerminalCodeMessage({ status: 409, body: { code: 'NO_CONVERSATION' } }, 'OpenCode')).toEqual({ key: 'agentTerminal.noConversation', params: { agent: 'OpenCode' } })
     expect(agentTerminalCodeMessage({ status: 409, body: { code: 'BUSY' } }, 'OpenCode')).toEqual({ key: 'agentTerminal.busy' })
@@ -208,5 +245,50 @@ describe('agentTerminalCodeMessage agent launch refusals', () => {
     expect(agentTerminalCodeMessage({ status: 409, body: { code: 'AGENT_UNTRUSTED' } }, 'Mine')).toEqual({ key: 'agents.refusal.untrusted', params: { agent: 'Mine' } })
     expect(agentTerminalCodeMessage({ status: 409, body: { code: 'AGENT_SECRET_MISSING', agent: 'A', details: { missing: ['K'] } } }, 'Mine')).toEqual({ key: 'agents.refusal.secretMissing', params: { agent: 'A', names: 'K' } })
     expect(agentTerminalCodeMessage({ status: 424, body: { code: 'AGENT_TRUST_UNAVAILABLE' } }, 'Mine')).toEqual({ key: 'agents.refusal.unavailable', params: { agent: 'Mine' } })
+  })
+})
+
+// Provider plugin SDK D2: a plugin's agent that wants a sign-in says so in its plugin's terms: the tab its account row
+// opens with the command it declares, a session of the account's own, or, with no accounts, the PC's own sign-in
+describe('acpStartRefusalMessage for a plugin\u2019s agent that wants a sign-in', () => {
+  const ACCOUNT_DECL = (signIn: Record<string, unknown>) => ({ homeEnv: 'MOCK_HOME', pcDir: '.mock', secretFiles: [], secretDirs: [], clearEnv: [], signIn })
+  const declare = (): void =>
+    setDeclaredAgents(declaredAgentsOf({ plugins: [{ id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', permissions: ['agents.register'], contributes: { agents: [
+      { id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive'], acp: { args: ['acp'] }, account: ACCOUNT_DECL({ in: 'terminal', args: ['login'] }) },
+      { id: 'web', name: 'Web Agent', publisher: 'Acme', command: 'web-agent', roles: ['interactive'], acp: { args: ['acp'] }, account: ACCOUNT_DECL({ in: 'session', hint: 'Sign in at the page it opens.' }) },
+      { id: 'echo', name: 'Echo Adapter', publisher: 'Acme', script: 'dist/echo.mjs', roles: ['interactive'], acp: { args: [] } }
+    ] } }] }))
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+
+  const signIn = (agentId: string) => ({ status: 424, body: { error: 'x', code: 'AUTH_REQUIRED', agent: '회사', agentId } })
+  it('names the agent and the way its plugin declares', () => {
+    declare()
+    expect(acpStartRefusalMessage(signIn('@acme/mock-agents:mock'))).toEqual({ key: 'session.spawn.signInPlugin', params: { agent: 'Mock Agent', command: 'mock-agent login' } })
+    expect(acpStartRefusalMessage(signIn('@acme/mock-agents:web'))).toEqual({ key: 'session.spawn.signInSession', params: { agent: 'Web Agent' } })
+    expect(acpStartRefusalMessage(signIn('@acme/mock-agents:echo'))).toEqual({ key: 'session.spawn.signIn', params: { agent: 'Echo Adapter' } })
+    expect(translate('ko', 'session.spawn.signInPlugin', { agent: 'Mock Agent', command: 'mock-agent login' })).toBe('Mock Agent에 로그인해야 합니다. 설정 › 계정에서 이 계정의 mock-agent login 명령으로 로그인을 누르고, 열린 탭에서 로그인한 뒤 다시 시도하세요.')
+  })
+})
+
+// The app check of the provider plugin SDK (Task 14): a chat of an agent whose plugin was removed, started again from its
+// history, said "Echo을(를) 시작하지 못했습니다(PLUGIN_AGENT_UNAVAILABLE)"
+describe('acpStartRefusalMessage for a plugin\u2019s agent its plugin cannot run now', () => {
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+  const unavailable = (agentId: string, status = 424) => ({ status, body: { error: 'Echo comes from the plugin astera-echo-adapter, which is not installed', code: 'PLUGIN_AGENT_UNAVAILABLE', agent: 'Echo', agentId } })
+
+  it('says why in the words of its row in Settings \u203a 에이전트 목록', () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [] }))
+    expect(acpStartRefusalMessage(unavailable('astera-echo-adapter:echo'))).toEqual({ key: 'agentList.orphan.not-installed', params: { plugin: 'astera-echo-adapter' } })
+    // A terminal's start is refused as a chat's is
+    expect(acpStartRefusalMessage(unavailable('astera-echo-adapter:echo', 409))).toEqual({ key: 'agentList.orphan.not-installed', params: { plugin: 'astera-echo-adapter' } })
+  })
+
+  it('says it cannot start now and where to look when this window sees no reason, never the code', () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [{ id: 'astera-echo-adapter', displayName: 'Echo adapter', enabled: true, status: 'ready', dir: '/p/e', permissions: ['agents.register'], contributes: { agents: [
+      { id: 'echo', name: 'Echo', publisher: 'Acme', script: 'dist/echo.mjs', roles: ['interactive'], acp: { args: [] } }
+    ] } }] }))
+    const m = acpStartRefusalMessage(unavailable('astera-echo-adapter:echo'))
+    expect(m).toEqual({ key: 'session.spawn.pluginAgentUnavailable', params: { agent: 'Echo' } })
+    expect(translate('ko', m!.key, m!.params)).toBe('플러그인이 지금 Echo 에이전트를 시작할 수 없습니다. 설정 › 에이전트 목록에서 이유를 확인하세요.')
   })
 })

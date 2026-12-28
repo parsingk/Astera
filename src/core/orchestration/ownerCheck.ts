@@ -26,6 +26,9 @@ export const RUN_ID_ARG: Record<string, string> = {
   'run-resume': 'run',
   'run-delete': 'id',
   // Phase 10: the renderer names the Run as `runId`; a file of another project's Run is not read through this door.
+  // Several-remotes design §15: the computers of a Job, read and chosen in its window
+  'jobs-computers': 'job',
+  'computers-list': 'job',
   'runs-changed-files': 'runId',
   'runs-diff': 'runId',
   // G7a final review M3: carrying a Run through GitHub again pushes its branch
@@ -41,7 +44,9 @@ export const TASK_ID_ARG: Record<string, string[]> = {
   // Phase 3 Part 1 (final review M4): a person's repair request and dismissals name their Task
   'tasks-repair': ['task'],
   'tasks-dismiss': ['task'],
-  'tasks-undismiss': ['task']
+  'tasks-undismiss': ['task'],
+  // Several-remotes design §12: a person starts a Task over on another computer
+  'tasks-move': ['task']
 }
 export const DISPATCH_ID_ARG: Record<string, string> = { 'worker-stop': 'dispatch' }
 /** G7a final review M3: an answer names its question, whose Task names the Run. A GitHub question's continue

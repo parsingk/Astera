@@ -9,7 +9,7 @@
 // **Which notes are sessions.** Five kinds reach the Host (core/host/protocol.ts `PtyMeta`):
 // - `session` — an agent CLI in a pty (core/sessions/manager.ts). Listed, as `terminal`.
 // - `chat` — a chat session's line process, in the other registry (core/chat/manager.ts). Listed.
-// - `agent` — an Antigravity or OpenCode terminal session the Host started (host/agentTerminals.ts). Listed as `terminal`,
+// - `agent` — a registered agent's terminal session the Host started (host/agentTerminals.ts). Listed as `terminal`,
 //   from that manager's own rows (`agentTerminals`), which know its agent and its sources; never from the note. Read and
 //   typed into through its note, as a `session` pty is; its screen is read redacted (redactedScreen), since its agent
 //   was handed its registration's secret values and can print them.
@@ -35,9 +35,10 @@
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import type { AgentTerminalsPort, HostSession, SessionScreen, SessionSources } from '../core/orchestration/command'
+import { TERMINAL_PRESETS } from '../core/agentTerminals/ids'
 import type { TerminalLaunch } from '../core/agentTerminals/launch'
 import type { PresetKey } from '../core/settings/externalReviewers'
-import { hookEventPrompt, hookEventsFileIn, latestEventLine, sessionStateOf, type SessionState } from '../core/hooks/sessionState'
+import { hookEventsFileIn, latestEventLine, latestEventPrompt, sessionStateOf, type SessionState } from '../core/hooks/sessionState'
 import { hookEventAt } from '../core/hooks/eventTime'
 import type { PtyEntry } from '../core/host/protocol'
 import type { Account } from '../core/types'
@@ -101,7 +102,7 @@ const NO_SOURCES: SessionSources = { status: 'none', prompt: 'none', usage: 'non
 export function sourcesOf(
   kind: HostSession['kind'],
   provider: 'claude' | 'codex' | undefined,
-  agent?: { preset: PresetKey; status: TerminalLaunch['status'] }
+  agent?: { preset: PresetKey | 'plugin'; status: TerminalLaunch['status'] }
 ): SessionSources {
   if (agent !== undefined) {
     const wired = agent.status !== 'none'
@@ -112,7 +113,8 @@ export function sourcesOf(
       const source = agent.status === 'osc7501' ? 'osc7501' : 'plugin'
       return { status: wired ? source : 'none', prompt: wired ? source : 'none', usage: 'none', conversation: 'none' }
     }
-    return { ...NO_SOURCES }
+    // Every other agent that opens in a terminal says its state there itself
+    return wired && (agent.preset === 'plugin' || TERMINAL_PRESETS.has(agent.preset)) ? { status: 'osc7501', prompt: 'osc7501', usage: 'none', conversation: 'none' } : { ...NO_SOURCES }
   }
   if (provider === undefined) return { ...NO_SOURCES }
   if (kind === 'chat') return { status: 'chat', prompt: 'chat', usage: provider === 'claude' ? 'chat' : 'none', conversation: 'chat' }
@@ -162,7 +164,7 @@ const TAIL_WINDOW = 16 * 1024
  *
  * Never rejects: a file that cannot be read is a session with no signal, not a failed `list`.
  */
-async function latestEvent(file: string): Promise<{ line: string; at: number } | null> {
+async function latestEvent(file: string): Promise<{ line: string; at: number; prompt: 'permission' | 'question' | null } | null> {
   let handle: Awaited<ReturnType<typeof fs.open>> | undefined
   try {
     handle = await fs.open(file, 'r')
@@ -179,7 +181,8 @@ async function latestEvent(file: string): Promise<{ line: string; at: number } |
       if (before !== -1 || start === 0) {
         const lines = buf.subarray(0, buf.length - 1).toString('utf8').split('\n')
         if (start !== 0) lines.shift()
-        return { line: latestEventLine(lines) ?? '', at: mtimeMs }
+        // The prompt from the window's lines, not the last one alone (R3 re-check: a question's permission notification)
+        return { line: latestEventLine(lines) ?? '', at: mtimeMs, prompt: latestEventPrompt(lines) }
       }
     }
   } catch {
@@ -357,7 +360,7 @@ export function registrySessions(a: {
       // before, even when it landed after the input (the async hooks land out of order).
       const at = hookEventAt(payload)
       if (since !== undefined && at !== null && at < since) state = 'unknown'
-      return { alive: true, state, prompt: state === 'waiting' ? hookEventPrompt(payload) : null }
+      return { alive: true, state, prompt: state === 'waiting' ? (last?.prompt ?? null) : null }
     },
     readChat: async (id, turns) => {
       const e = chatOf(id)

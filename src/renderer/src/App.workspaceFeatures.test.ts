@@ -40,14 +40,14 @@ describe('layout memory off (Phase 1 gate)', () => {
   it('restores nothing and deletes the saved layout while it is off', () => {
     expect(app).toMatch(/\.then\(\(\) => featuresAsked\)\s*\.then\(async \(features\) => \{\s*if \(!features\.layoutMemory\) clearLayout\(\)\s*const saved = features\.layoutMemory \? savedAtStart : null/)
     // Final review M1: turned off while the restore waited, nothing comes back
-    expect(app).toMatch(/\.then\(\(\{ saved: savedThen, checked, all \}\) => \{\s*if \(!restoreLive\) return\s*layoutRestoredRef\.current = true\s*(?:\/\/[^\n]*\n\s*)*const saved = workspaceFeaturesRef\.current\?\.layoutMemory === false \? null : savedThen/)
+    expect(app).toMatch(/\.then\(\(\{ saved: savedThen, checked, paired, all \}\) => \{\s*if \(!restoreLive\) return\s*layoutRestoredRef\.current = true\s*(?:\/\/[^\n]*\n\s*)*const saved = workspaceFeaturesRef\.current\?\.layoutMemory === false \? null : savedThen/)
     // Final review M2: a record left in storage while it is off does not keep the panels it opened at first paint
     expect(app).toMatch(/if \(savedAtStart && !saved\) \{\s*applyPanels\(presetPanels\('default'\)\)\s*setKubeHeld\(false\)\s*\}/)
   })
 
   it('saves only while it is on, and saves the screen as it is when it is turned on', () => {
     expect(app).toMatch(/if \(!layoutRestoredRef\.current \|\| workspaceFeaturesRef\.current\?\.layoutMemory !== true\) return\s*const timer = setTimeout\(\(\) => \{\s*if \(workspaceFeaturesRef\.current\?\.layoutMemory === true\) writeLayout\(layoutRecordRef\.current\(\)\)\s*\}, 300\)/)
-    expect(app).toMatch(/\}, \[workspaceFeatures\?\.layoutMemory, layout, activePaneId, sidebarOpen, explorerOpen, jobsOpen, hiwOpen, pluginSidebar, runPanelOpen, bottomTab, fileTabs, recordTabs, browserTabs, pluginTabs, savedAgentKey\]\)/)
+    expect(app).toMatch(/\}, \[workspaceFeatures\?\.layoutMemory, layout, activePaneId, sidebarOpen, explorerOpen, jobsOpen, hiwOpen, pluginSidebar, runPanelOpen, bottomTab, fileTabs, serverFileTabs, recordTabs, browserTabs, pluginTabs, savedAgentKey\]\)/)
     expect(app).toMatch(/const flush = \(\): void => \{\s*if \(layoutRestoredRef\.current && workspaceFeaturesRef\.current\?\.layoutMemory === true\) writeLayout\(layoutRecordRef\.current\(\)\)/)
   })
 
@@ -60,7 +60,7 @@ describe('the Problems tab off (Phase 1 gate)', () => {
   it('draws the tab only on an explicit on, and asks main for problems only then', () => {
     expect(app).toMatch(/problemsEnabled=\{problemsOn\}/)
     // Final review I1: the shown tab falls back to Run while the Problems tab is off, whoever asked for it
-    expect(app).toMatch(/shownBottomTab\(\{\s*wanted: bottomTab,\s*runAvailable,\s*kubeAvailable,\s*gitAvailable: gitInstalled,\s*problemsAvailable: workspaceFeatures\?\.problemsTab === true,\s*testsAvailable: workspaceFeatures\?\.testsTab === true,\s*terminalIds: terminals\.map\(\(x\) => x\.id\)\s*\}\)/)
+    expect(app).toMatch(/shownBottomTab\(\{\s*wanted: bottomTab,\s*runAvailable,\s*kubeAvailable,\s*gitAvailable: gitInstalled,\s*problemsAvailable: workspaceFeatures\?\.problemsTab === true,\s*serverProject: shellServerRoot !== null,\s*testsAvailable: workspaceFeatures\?\.testsTab === true && \(serverRunRoot === null \|\| serverTestsRoot !== null\),\s*terminalIds: terminals\.map\(\(x\) => x\.id\)\s*\}\)/)
     expect(app).toMatch(/const problemsOn = workspaceFeatures\?\.problemsTab === true/)
     expect(app).toMatch(/useEffect\(\(\) => \{\s*if \(!problemsOn\) return\s*if \(!currentProject\) \{\s*setProblems\(\[\]\)/)
   })
@@ -82,14 +82,17 @@ describe('the Problems tab off (Phase 1 gate)', () => {
     )
     expect(app.match(/window\.api\.lsp\.saved\(\[c\.path\]\)/g)).toHaveLength(1)
     expect(app).toMatch(/\['lsp', t\('settings\.tab\.lsp'\)\]/)
-    expect(app).toMatch(/\{settingsTab === 'lsp' && <LanguageServerSettings project=\{currentProject\} \/>\}/)
+    // Server language servers design §5.5: with the paired servers to choose from, the server project in view first
+    expect(app).toMatch(/\{settingsTab === 'lsp' && \(\s*<LanguageServerSettings\s*project=\{currentProject\}\s*serverProject=\{shellServerRoot \? \{ runtimeId: shellServerRoot\.runtimeId, projectId: shellServerRoot\.projectId \} : null\}\s*machines=\{pairedRuntimes\.map\(\(r\) => \(\{ id: r\.runtimeId, name: r\.name, permission: r\.permission, lsp: serverCaps\(r\)\.lsp \}\)\)\}/)
   })
 
   // Phase 3 Part 2: the Tests tab follows the Problems tab's rules
   it('asks main for test results only while the Tests tab is on, and moves the bottom panel off it while it is off', () => {
-    expect(app).toMatch(/testsEnabled=\{testsOn\}/)
+    // Server tests (design §5.10): a server project's Tests tab also needs its Runtime to keep results
+    expect(app).toMatch(/testsEnabled=\{testsOn && \(serverRunRoot === null \|\| serverTestsRoot !== null\)\}/)
     expect(app).toMatch(/const testsOn = workspaceFeatures\?\.testsTab === true/)
-    expect(app).toMatch(/useEffect\(\(\) => \{\s*if \(!testsOn\) return\s*if \(!currentProject\) \{\s*setTestResults\(\[\]\)/)
+    expect(app).toMatch(/const localTestsOn = testsOn && serverRunRoot === null/)
+    expect(app).toMatch(/useEffect\(\(\) => \{\s*if \(!localTestsOn\) return\s*if \(!currentProject\) \{\s*setTestResults\(\[\]\)/)
     expect(app).toMatch(/if \(workspaceFeatures\?\.testsTab === false\) setBottomTab\(\(cur\) => \(cur === 'tests' \? 'run' : cur\)\)\s*\}, \[workspaceFeatures\?\.testsTab\]\)/)
   })
 
@@ -118,7 +121,7 @@ describe('the plugin sidebar view in layouts', () => {
     expect(app).toMatch(/const applyPanels = \(p: SavedPanels\): void => \{\s*const s = sidebarStateOf\(p\.sidebar\.open, p\.sidebar\.view\)\s*setSidebarOpen\(s\.open\)\s*setExplorerOpen\(s\.explorer\)\s*setJobsOpen\(s\.jobs\)\s*setHiwOpen\(s\.understanding\)\s*setPluginSidebar\(s\.plugin \?\? null\)/)
   })
   it('saves the layout when only the plugin view changes', () => {
-    expect(app).toMatch(/\}, \[workspaceFeatures\?\.layoutMemory, layout, activePaneId, sidebarOpen, explorerOpen, jobsOpen, hiwOpen, pluginSidebar, runPanelOpen, bottomTab, fileTabs, recordTabs, browserTabs, pluginTabs, savedAgentKey\]\)/)
+    expect(app).toMatch(/\}, \[workspaceFeatures\?\.layoutMemory, layout, activePaneId, sidebarOpen, explorerOpen, jobsOpen, hiwOpen, pluginSidebar, runPanelOpen, bottomTab, fileTabs, serverFileTabs, recordTabs, browserTabs, pluginTabs, savedAgentKey\]\)/)
   })
   it('tells the sidebar rule whether the chosen plugin view is offered now', () => {
     expect(app).toMatch(/plugin: pluginSidebarRef\.current,\s*pluginOffered: pluginOfferedRef\.current/)

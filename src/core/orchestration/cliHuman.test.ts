@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { columns, displayWidth, humanFor, quietFor, shellOf, stateWord } from './cliHuman'
 import { dataFor } from './cliOutput'
+import { blockedAdvice } from './blockedScreen'
 import { ACTION_PHRASES, COVERAGE_NOTE_PHRASES } from '../audit/phrases'
 import type { AuditAction, CoverageNote } from '../audit/types'
 import { SANDBOX_COVERAGE } from '../sandbox/coverage'
@@ -26,6 +27,10 @@ describe('stateWord', () => {
 
   it('나머지는 Task 에서 나온 결과다', () => {
     expect(stateWord({ outcome: 'running' })).toBe('RUNNING')
+    // Headless runtime design call 3: a Run whose session waits on a person's screen; an open question still comes first
+    expect(stateWord({ outcome: 'running', blocked: [{ reason: 'consent' }] })).toBe('BLOCKED')
+    expect(stateWord({ outcome: 'running', questionsOpen: 1, blocked: [{ reason: 'consent' }] })).toBe('WAITING')
+    expect(stateWord({ outcome: 'running', blocked: [] })).toBe('RUNNING')
     // A Job with no Run (jobs get, jobs list): not started, whether or not pendingStart is still set
     expect(stateWord({ outcome: 'pending' })).toBe('PENDING')
     expect(stateWord({ outcome: 'completed' })).toBe('COMPLETE')
@@ -72,6 +77,200 @@ describe('columns', () => {
 })
 
 describe('humanFor', () => {
+  // Remote short resources design §5.5: the mockup's four lines
+  // Remote update design §6: the mockup's lines
+  // Remote logs and diagnosis design §5.8
+  describe('runtime-logs and runtime-diagnose', () => {
+    it('a log is its lines, and a list its columns', () => {
+      expect(humanFor('runtime-logs', { name: 'host', text: 'a\nb\n', lines: 2 })).toBe('a\nb')
+      expect(humanFor('runtime-logs', { name: 'host', text: '', lines: 0 })).toBe('nothing was written to it')
+      expect(humanFor('runtime-logs', { name: 'host', text: 'a\n', lines: 1, unchecked: ['Slack'] })).toBe('a\n(could not be read, so not looked for in these lines: the secrets of Slack)')
+      const list = { logs: [{ name: 'host', group: 'astera', label: null, size: 2_097_152, at: '2026-12-26T05:00:00.000Z' }, { name: 'lsp:typescript-0a1b2c3d', group: 'lsp', label: 'typescript · promo', size: 900, at: 'nonsense' }], total: 2_098_052 }
+      const lines = humanFor('runtime-logs', list)?.split('\n') ?? []
+      expect(lines[0]).toMatch(/^host {24}2\.0 MB {2,}\S/)
+      expect(lines[1]).toBe('lsp:typescript-0a1b2c3d     900 B       nonsense   typescript · promo')
+      expect(humanFor('runtime-logs', { logs: [], total: 0 })).toBe('no log yet')
+    })
+    it('a diagnostic file is where it is and what is not in it', () => {
+      expect(humanFor('runtime-diagnose', { file: '/home/u/a.zip', size: 421_888, leftOut: ['3 review transcripts, 1 MB: conversations and code'], madeBy: 'command line', why: 'no Host is running' })?.split('\n')).toEqual([
+        'wrote /home/u/a.zip (412 KB)',
+        'made by this command: no Host is running',
+        'not in it, or not all of it:',
+        '  3 review transcripts, 1 MB: conversations and code'
+      ])
+      expect(humanFor('runtime-diagnose', { file: 'a.zip', size: 900, leftOut: [], madeBy: 'host' })).toBe('wrote a.zip (900 B)')
+      // With --stdout the answer is the file itself: no text stands for it
+      expect(humanFor('runtime-diagnose', { name: 'a.zip', size: 1, sha256: 'x', base64: 'eA==', leftOut: [] })).toBeNull()
+    })
+  })
+
+  describe('runtime-update and runtime-restore', () => {
+    const waiting = { state: 'waiting', installed: '1.6.0', running: '1.5.12', working: [], counts: { job: 1, session: 0, run: 1 }, more: 0, ends: { sessions: 2, terminals: 1, coordinated: 0 } }
+
+    it('a wait says what it waits for and what ends', () => {
+      expect(humanFor('runtime-update', waiting)?.split('\n')).toEqual([
+        'installed     1.6.0',
+        'running       1.5.12',
+        'waiting for   1 job, 1 run',
+        'ends          2 idle sessions, 1 terminal',
+        'new Job work starts on 1.6.0'
+      ])
+      expect(humanFor('runtime-update', { ...waiting, ends: { sessions: 0, terminals: 0, coordinated: 2 } })).toContain('ends          2 coordinators (start them again after it)')
+      expect(humanFor('runtime-update', { ...waiting, ends: { sessions: 0, terminals: 0, coordinated: 0 } })).not.toContain('ends')
+    })
+
+    it('says that it changed, that nothing changes, and that no Host runs', () => {
+      expect(humanFor('runtime-update', { state: 'changed', installed: '1.6.0', running: '1.6.0' })).toBe('changed to 1.6.0')
+      expect(humanFor('runtime-update', { state: 'none', installed: '1.6.0', running: '1.5.12' })).toBe('not changing; 1.5.12 goes on running')
+      expect(humanFor('runtime-update', { state: 'none', installed: '1.6.0', host: 'not running' })).toBe('no Host is running; the next one is 1.6.0')
+    })
+
+    it('lists the copies in columns, and says what a restore did', () => {
+      const copies = [
+        { name: '2026-12-26-0410', writtenBy: '1.5.12', madeFor: 'before 1.6.0', at: 'x' },
+        { name: '2026-12-01-0900-2', writtenBy: null, madeFor: 'before a restore', at: 'x' }
+      ]
+      expect(humanFor('runtime-restore', { copies })?.split('\n')).toEqual([
+        '2026-12-26-0410     before 1.6.0       written by 1.5.12',
+        '2026-12-01-0900-2   before a restore   written by an earlier version'
+      ])
+      expect(humanFor('runtime-restore', { copies: [{ ...copies[0], without: ['orch/continuity.sqlite'] }] })).toMatch(/written by 1\.5\.12, without orch\/continuity\.sqlite$/)
+      expect(humanFor('runtime-restore', { restored: 'a', writtenBy: '1.5.12', keptAs: 'b', without: ['orch/continuity.sqlite'], notUndone: 'x' })).toContain('without       orch/continuity.sqlite, which stays as it is')
+      expect(humanFor('runtime-restore', { copies: [] })).toBe('no copy yet: one is made the first time a newer version starts')
+      expect(humanFor('runtime-restore', { restored: 'a', writtenBy: '1.5.12', keptAs: 'b', notUndone: 'work folders stay' })?.split('\n')).toEqual([
+        'put back      a, written by 1.5.12',
+        'kept          what was there, as b',
+        'not undone    work folders stay',
+        'start it with `astera runtime start`, or `systemctl --user start astera-runtime` for the service'
+      ])
+    })
+  })
+
+  describe('runtime-limits', () => {
+    const GIB = 1024 ** 3
+    const limits = { jobWorkers: 6, freeDiskGb: 5, freeMemoryPercent: 5 }
+
+    it('the three limits and what waits now, with the reason and its figure', () => {
+      const text = humanFor('runtime-limits', { limits, enabled: true, waiting: { n: 3, hold: { why: 'disk', free: 3 * GIB, keep: 5 * GIB } } })
+      expect(text?.split('\n')).toEqual(['job workers at once   6', 'free disk kept        5 GB', 'free memory kept      5%', 'waiting now           3 (disk: 3 GB free)'])
+    })
+
+    it('each reason in its own words, and a plain count with none', () => {
+      const last = (waiting: unknown): string | undefined => humanFor('runtime-limits', { limits, enabled: true, waiting })?.split('\n').at(-1)
+      expect(last({ n: 2, hold: { why: 'memory', total: 16 * GIB, available: 0.6 * GIB, keepPercent: 5 } })).toBe('waiting now           2 (memory: 15.4 of 16 GB in use)')
+      expect(last({ n: 4, hold: { why: 'limit', limit: 6, open: 6 } })).toBe('waiting now           4 (limit: 6 of 6)')
+      expect(last({ n: 0, hold: null })).toBe('waiting now           0')
+      expect(last({ n: 0, hold: { why: 'disk', free: 3 * GIB, keep: 5 * GIB } })).toBe('waiting now           0 (disk: 3 GB free)')
+      expect(last({ n: 1, hold: { why: 'weather' } })).toBe('waiting now           1')
+    })
+
+    it('no waiting line when no Host said, zero reads as never waiting, and a change says whether a Host took it', () => {
+      expect(humanFor('runtime-limits', { limits, enabled: true })?.split('\n')).toEqual(['job workers at once   6', 'free disk kept        5 GB', 'free memory kept      5%'])
+      expect(humanFor('runtime-limits', { limits: { jobWorkers: 4, freeDiskGb: 0, freeMemoryPercent: 0 }, enabled: true, host: 'running' })?.split('\n')).toEqual([
+        'job workers at once   4',
+        'free disk kept        0 GB (never waits for disk)',
+        'free memory kept      0% (never waits for memory)',
+        'the running Host read them'
+      ])
+      expect(humanFor('runtime-limits', { limits, enabled: true, host: 'not running' })?.split('\n').at(-1)).toBe('no Host is running; the next one reads them')
+    })
+
+    it('says the limits are not in force while Remote is off', () => {
+      expect(humanFor('runtime-limits', { limits, enabled: false })?.split('\n').at(-1)).toBe('Remote Runtime is off: the limits apply only while other computers may connect (astera runtime start)')
+    })
+
+    it('a body it cannot read keeps the envelope', () => {
+      expect(humanFor('runtime-limits', { limits: { jobWorkers: 'six' } })).toBeNull()
+      expect(humanFor('runtime-limits', {})).toBeNull()
+    })
+  })
+
+  it('runtime-status: the Runtime lines, then one line per check, with a fix: line under each warn and fail', () => {
+    const text = humanFor('runtime-status', {
+      enabled: true,
+      listen: '127.0.0.1',
+      port: 47831,
+      host: 'running',
+      gateway: { state: 'ready' },
+      clients: [],
+      install: { kind: 'host-package', version: '1.5.11', node: '24.15.0', arch: 'x64' },
+      checks: [
+        { id: 'terminal', status: 'ok', message: 'm1' },
+        { id: 'settings', status: 'warn', message: 'm2', fix: 'f2' },
+        { id: 'accounts', status: 'fail', message: 'm3', fix: 'f3' },
+        { id: 'desk', status: 'skipped', message: 'm4' }
+      ]
+    })
+    expect(text?.split('\n')).toEqual([
+      'remote: on, listening on 127.0.0.1:47831',
+      'host: running, gateway ready',
+      'clients: none paired',
+      'install: host-package 1.5.11 (node 24.15.0, x64)',
+      'ok       terminal  m1',
+      'warn     settings  m2',
+      '                   fix: f2',
+      'fail     accounts  m3',
+      '                   fix: f3',
+      'skipped  desk      m4'
+    ])
+  })
+
+  // Final review: the Runtime's own fields come before the checks (design §4, "after the existing fields"), so a Gateway
+  // that failed says why, and the fingerprint, the paired clients and the health counters stay in view.
+  it('runtime-status keeps the Runtime fields: identity, a failed Gateway with its reason, clients, health', () => {
+    const text = humanFor('runtime-status', {
+      enabled: true,
+      listen: '0.0.0.0',
+      port: 47831,
+      runtimeId: 'rt_1',
+      displayName: 'build-box',
+      fingerprint: 'FP1',
+      host: 'running',
+      gateway: { state: 'failed', code: 'BIND_IN_USE', message: '0.0.0.0:47831 is in use' },
+      clients: [{ id: 'c1', name: 'laptop' }, { id: 'c2' }],
+      health: { burnedCodes: 2, unsavedRevocations: ['c9'] },
+      pairings: [{ code: 'x' }],
+      install: { kind: 'host-package', version: '1.5.11', node: '24.15.0', arch: 'x64' },
+      checks: []
+    })
+    expect(text?.split('\n')).toEqual([
+      'remote: on, listening on 0.0.0.0:47831',
+      'runtime: build-box (rt_1), fingerprint FP1',
+      'host: running, gateway failed: BIND_IN_USE: 0.0.0.0:47831 is in use',
+      'clients: laptop, c2',
+      'pairing codes waiting: 1',
+      'health: 2 burned codes, 1 unsaved revocation',
+      'install: host-package 1.5.11 (node 24.15.0, x64)'
+    ])
+  })
+
+  it('runtime-status with Remote off says off alone, and an unreadable identity says so', () => {
+    const text = humanFor('runtime-status', {
+      enabled: false,
+      listen: '127.0.0.1',
+      port: 47831,
+      identityError: 'identity.json is not JSON',
+      host: 'not running',
+      checks: []
+    })
+    expect(text?.split('\n')).toEqual(['remote: off', 'runtime: the identity cannot be read: identity.json is not JSON', 'host: not running'])
+  })
+
+  // Remote status design §7.10
+  it('runtime-status of a Runtime that was shut down says so, and what turns it on', () => {
+    const text = humanFor('runtime-status', { enabled: true, shutDown: true, listen: '100.64.0.5', port: 47831, host: 'not running', checks: [] })
+    expect(text?.split('\n')).toEqual([
+      'remote: on, listening on 100.64.0.5:47831',
+      'shut down: nothing connects and the service starts no Host until `astera runtime start`',
+      'host: not running'
+    ])
+    expect(humanFor('runtime-status', { enabled: true, listen: '100.64.0.5', port: 47831, host: 'not running', checks: [] })).not.toContain('shut down')
+  })
+
+  it('runtime-status from an older body with no checks keeps the envelope', () => {
+    expect(humanFor('runtime-status', { enabled: false, host: 'not running' })).toBeNull()
+  })
+
   it('jobs list 는 상태를 맨 앞에 둔다', () => {
     const out = humanFor('jobs-list', {
       jobs: [
@@ -352,6 +551,9 @@ describe('humanFor', () => {
   it('tasks list 와 questions list 는 상태를 대문자로 앞에 둔다', () => {
     expect(humanFor('tasks-list', { tasks: [{ id: 't1', title: '제목', status: 'ready' }] }))
       .toBe('READY  t1  제목')
+    // 다른 컴퓨터의 Task 가 있으면 그 이름이 줄 끝에 붙는다
+    expect(humanFor('tasks-list', { tasks: [{ id: 't1', title: '제목', status: 'ready', computer: 'build-box' }, { id: 't2', title: 'b', status: 'ready' }] }))
+      .toBe('READY  t1  제목  on build-box\nREADY  t2  b')
     expect(
       humanFor('questions-list', {
         questions: [{ id: 'g1', taskId: 't1', question: '어느 쪽인가', status: 'open' }]
@@ -371,11 +573,43 @@ describe('humanFor', () => {
     )
   })
 
+  it('runs list says BLOCKED and the reason where the progress goes', () => {
+    const out = humanFor('runs-list', { runs: [{ id: 'run_1', jobId: 'job_1', ordinal: 1, outcome: 'running', progress: { done: 0, total: 1 }, blocked: [{ who: 'worker', taskId: 't1', reason: 'consent', since: 'x' }] }] })
+    expect(out).toBe('BLOCKED  run_1  job_1  #1  blocked: consent')
+  })
+
   // 진행은 사람이 가장 자주 읽는 값이다 — 목록과 같은 모양이어야 한다
   // 무엇을 내보낼지는 가림막이 이미 정했다 — 여기서 또 고르면 두 곳이 갈라진다
   it('단건은 가림막이 남긴 칸을 그대로 이름과 값으로 편다', () => {
     const out = humanFor('runs-get', { id: 'run_1', ordinal: 2, progress: { done: 1, total: 4 } })
     expect(out).toBe(['id        run_1', 'ordinal   2', 'progress  1/4'].join('\n'))
+  })
+
+  // Headless runtime design §4: who waits on a person's screen, in which session, at what, since when, under the fields,
+  // then the plain sentence on what to do for each reason (final review: the sentence was only in the exit-8 message)
+  it('runs get prints its blocked sessions under the fields, one line each, then what to do', () => {
+    const since = '2026-12-20T01:02:03.000Z'
+    const d = new Date(since)
+    const p = (n: number) => String(n).padStart(2, '0')
+    const local = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+    const out = humanFor('runs-get', {
+      id: 'run_1',
+      blocked: [
+        { who: 'worker', taskId: 'tsk_1', sessionId: 's-w1', reason: 'consent', since },
+        { who: 'coordinator', sessionId: 's-coord', reason: 'sign-in', since }
+      ]
+    })
+    expect(out).toBe(
+      [
+        'id  run_1',
+        '',
+        'blocked:',
+        `  worker tsk_1  s-w1     consent  since ${local}`,
+        `  coordinator   s-coord  sign-in  since ${local}`,
+        `  ${blockedAdvice('consent')}`,
+        `  ${blockedAdvice('sign-in')}`
+      ].join('\n')
+    )
   })
 
   // Model profiles Task 9 (design 3.9): a Run's external usage, one line per agent, model, profile and runtime; a run on
@@ -539,6 +773,12 @@ describe('humanFor', () => {
   })
 
   // Universal agents Task 12: the Task, then the revision it is on now or that its key made it before
+  it('tasks move prints its Task and the computer it starts over on, and a repair there its revision', () => {
+    expect(humanFor('tasks-move', { task: { id: 't1', status: 'ready' }, computer: 'mac' })).toBe(['id      t1', 'status  ready', 'starts over on mac'].join('\n'))
+    expect(quietFor({ task: { id: 't1' }, computer: 'mac' }, 'tasks-move')).toBe('t1')
+    expect(humanFor('tasks-repair', { taskId: 't1', via: 'revision', asked: 1, revision: 2 })).toBe('sent task t1 back to its computer to fix 1 finding (revision 2)')
+    expect(humanFor('tasks-repair', { taskId: 't1', via: 'revision', asked: 2 })).toBe('task t1 can take a repair: by another attempt on its computer (2 findings would go)')
+  })
   it('tasks revise prints its Task, then the revision it was sent back as or that its key made it before', () => {
     expect(humanFor('tasks-revise', { task: { id: 't1', status: 'ready' }, revision: 2 })).toBe(['id      t1', 'status  ready', 'sent back as revision 2'].join('\n'))
     expect(humanFor('tasks-revise', { task: { id: 't1' }, revision: 2, deduplicated: true })).toBe(['id  t1', 'revised before with this key: still revision 2, nothing changed'].join('\n'))
@@ -1760,6 +2000,8 @@ describe('plugins list and the catalog', () => {
     // Final review M7: with the check off and no update offered, the wait names no version
     expect(humanFor('plugins-get', { ...plain, autoUpdate: true, autoUpdateWaits: { why: 'check-off' } })).toContain('auto-update waits: the automatic catalog check is off')
     expect(waits('rolled-back')).toContain('auto-update waits for 0.2.0: it failed its check before')
+    // Provider plugin SDK §8: while its agents are in use, naming what uses them
+    expect(waits('in-use', 'Mock chat, Fix the login')).toContain('auto-update waits for 0.2.0: its agents are in use by Mock chat, Fix the login')
     expect(waits('failed', 'boom')).toContain('auto-update waits for 0.2.0: the last try failed: boom')
     expect(humanFor('plugins-get', { ...plain, backups: [{ version: '0.1.0', at: new Date(2026, 11, 3, 1, 0).getTime() }, { version: '0.0.9', at: new Date(2026, 11, 1, 23, 30).getTime() }] })).toBe(
       `backups: 0.1.0 (2026-12-03), 0.0.9 (2026-12-01)\n${humanFor('projects-get', plain)}`

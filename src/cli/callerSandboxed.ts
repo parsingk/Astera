@@ -7,6 +7,7 @@
 // cannot be reached already answers "sandboxed", which is the right answer there.
 import { connectHost } from '../core/host/connect'
 import { spelledCommand } from '../core/orchestration/cliUsage'
+import { AGENT_SHELL_ENV } from '../core/sessions/cliEnvKeys'
 import { cliHostTarget, workloadTokenFor } from './host'
 
 /** Why a change to a Runtime is not sent from a sandboxed session (§7.4, the person's decision P3). Here and not beside
@@ -15,6 +16,16 @@ import { cliHostTarget, workloadTokenFor } from './host'
  *  `ASTERA_SESSION`, which the Host cannot vouch for and so counts as sandboxed (ruling R13-1). */
 export const sandboxedRemoteRefusal = (cmd: string): string =>
   `a sandboxed session can only read another computer: ${spelledCommand(cmd)} changes work there, so it was not sent (if this shell is not an agent session, unset ASTERA_SESSION)`
+
+/** Why a `files` command is not sent from a sandboxed session (remote files design), a read included: the sandbox decides
+ *  what the session reaches, and another computer's files are past it. */
+export const sandboxedRemoteFileRefusal = (cmd: string): string =>
+  `a sandboxed session gets no file on another computer: its sandbox decides what it reaches, so ${spelledCommand(cmd)} was not sent (if this shell is not an agent session, unset ASTERA_SESSION)`
+
+/** Why a sandboxed session does not reach a Runtime paired over SSH (managed SSH design §4a), a read included: its
+ *  sandbox keeps this computer's SSH keys out, so ssh's own failure would name the wrong cause. */
+export const sandboxedSshRefusal = (name: string): string =>
+  `a sandboxed session cannot reach ${name} over SSH: its sandbox keeps this computer's SSH keys out, so nothing was sent (if this shell is not an agent session, unset ASTERA_SESSION)`
 
 /** Why an MCP server with no Astera session in its env does not send a change to a Runtime (ruling R13-4): an MCP client
  *  that does not pass the session's `ASTERA_SESSION` or `ASTERA_GATEWAY_TOKEN` to the server leaves it no session to ask
@@ -25,6 +36,10 @@ export const mcpNoSessionRefusal = (cmd: string): string =>
 
 /** Whether the env names an Astera agent session: a session id or a session's workload token (§7.1). */
 export const inAgentSession = (env: NodeJS.ProcessEnv): boolean => (env.ASTERA_SESSION ?? '') !== '' || !!env.ASTERA_GATEWAY_TOKEN
+
+/** Whether what only a person may run is refused here: an agent session, or the shell of an agent Astera hands no session
+ *  (Hermes, spec 2026-12-19 decision 7, which has only ASTERA_AGENT_SHELL). Not a session: nothing else reads it as one. */
+export const agentShellOf = (env: NodeJS.ProcessEnv): boolean => inAgentSession(env) || env[AGENT_SHELL_ENV] === '1'
 
 /** The whole question, connection included: a Host that says nothing in this long counts as no answer. */
 const DEADLINE_MS = 10_000

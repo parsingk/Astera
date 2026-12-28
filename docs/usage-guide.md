@@ -21,7 +21,8 @@ sessions under **Settings → General → New sessions start as**.
 
 1. Open **Accounts and history** and expand the project in History.
 2. Click a conversation to preview it. Previewing does not start a session.
-3. Use its **Resume session** button, choose a logged-in account, and click **Resume**.
+3. Use its **Resume session** button, choose a logged-in account, and click **Resume**. **+ Add account** adds
+   the accounts to move on to at a usage limit, as in **New session**.
 
 If the project folder moved, select its current location when prompted. To bring back a project
 hidden from the history list, use **Settings → History → Unhide**.
@@ -100,10 +101,10 @@ plugins and each Codex account's state.
 resume strategy** to give a new session a compact checkpoint when rolling moves work to another
 account. If checkpoint creation fails, Astera falls back to ordinary resume.
 
-## Use Antigravity and OpenCode
+## Use the other agents
 
-Besides Claude Code and Codex, Astera can run Google Antigravity and OpenCode, each from its own
-installed program.
+Besides Claude Code and Codex, Astera can run Google Antigravity, GitHub Copilot, Grok Build, Kimi Code,
+Qwen Code, Pi, DeepSeek Harness, Hermes Agent and OpenCode, each from its own installed program.
 
 Antigravity runs on accounts, as Claude Code and Codex do. In the account list of the sidebar, click
 **Add**, choose **Antigravity** and give the account a name. Then start a session on it in a terminal
@@ -118,6 +119,116 @@ Astera shows who is signed in with Antigravity CLI 1.5.28 or later. Keeping acco
 of that CLI that Google does not document, so an update of it can change this. The sign-in of an account
 you add is kept in a file in its folder, not in the credential store of your operating system.
 
+Copilot runs on accounts too. Click **Add**, choose **Copilot** and give the account a name, then start a
+session on it in a terminal and type `/login` to sign in with GitHub. Each account has its own settings
+and conversations in a folder under `.copilot-accounts` in your home folder, and **Auto-detect** finds the
+Copilot this computer already uses. An account nobody has signed in to stays signed out: Astera does not
+let it fall back to this computer's GitHub CLI sign-in. Copilot keeps its sign-ins in the credential store
+of your operating system, so Astera does not remove one: to sign out, type `/logout` in a session of that
+account before you remove it. That signs the same GitHub user out of your other Copilot accounts too.
+
+The first time you open a folder, Copilot asks whether you trust it. Astera shows that session as waiting
+for your answer, and it starts working once you have answered. Copilot needs version 1.0.106 or later.
+Right after you sign up for a Copilot plan, GitHub can refuse it for some minutes with
+`not authorized to use this Copilot feature`: wait and try again. The table below shows what has been
+checked with a GitHub account and what has not.
+
+Grok Build, Kimi Code, Qwen Code and Pi run on accounts in the same way. Click **Add**, choose one and give
+the account a name, then start a session on it in a terminal. In Kimi Code and Pi type `/login` there; Grok
+Build and Qwen Code show their own sign-in steps as they open. Each account has its own sign-in, settings
+and conversations in a folder of its own in your home folder (`.grok-accounts`, `.kimi-accounts`,
+`.qwen-accounts`, `.pi-accounts`), and **Auto-detect** finds the one this computer already uses. The settings
+import leaves out whatever holds a sign-in or an API key, so a model you set up in the configuration file of
+Grok Build or Kimi Code has to be set up again in the new account.
+
+- They need Grok Build 1.0.112, Kimi Code 2.5.0, Qwen Code 0.28.0 or Pi 1.6.1, or a later version.
+- Kimi Code and Pi need Git Bash on Windows, and say so themselves when it is missing.
+- Pi has no question of its own before it runs a command or changes a file. Astera loads a small extension
+  into the Pi it starts, which asks in its place, unless you turned on **Run agents without permission
+  checks**. A Pi you start yourself is unchanged.
+- The first time you open a folder, Kimi Code asks whether you trust it. Astera shows that session as
+  waiting for your answer.
+- Grok Build and Kimi Code read Astera's guide for agents only from their own folder. Astera adds
+  `skills/astera-orchestration` to the folder of an account you added, and leaves a skill of yours under that
+  name as it is. It writes nothing into the folder this computer's own sign-in uses, so a session on that one
+  starts without the guide.
+- History does not list Pi conversations kept in a session folder you chose yourself.
+
+Astera has been tried with these four on a model running on this computer, not on an account of theirs: in
+conversations and terminals, and as the worker, the reviewer and the coordinator of a Run. Signing in, and
+what each one says at a usage limit, have not been checked.
+
+DeepSeek Harness runs on accounts too. Click **Add**, choose **DeepSeek Harness** and give the account a
+name. To sign in, open **Settings → Accounts** and click **Sign in with dsh web** on that account's row: a
+terminal tab named after the account opens in the bottom panel and runs `dsh web`, which opens DeepSeek's
+settings page in your browser. Enter an API key there or sign in with a DeepSeek account, then close the tab.
+A chat that fails because the account is not signed in offers the same button. Each account has its own
+sign-in, settings and conversations in a folder under `.dsh-accounts` in your home folder, and
+**Auto-detect** finds the `.dsh` folder this computer already uses. The settings import copies `AGENTS.md`
+and skills only: model and provider settings can hold API keys, so set those up again in the new account.
+
+- It needs DeepSeek Harness 0.3.0 or later (`npm install -g @deepseek-ai/dsh`). It runs on the Node installed
+  on this computer, not on the one inside Astera, which DeepSeek refuses.
+- When Astera asks before running, a chat and a worker run in DeepSeek's default mode: writing inside the
+  working folder is not asked, and anything else is asked once DeepSeek's sandbox has blocked it. A reviewer
+  always runs read only. On Windows, a command run in that mode changes the permissions of the project folder,
+  and DeepSeek leaves them changed. That takes the right to change the folder's permissions, which you often
+  lack on a second drive: there DeepSeek runs no command in that mode, and asks you to let each one run with
+  full access instead.
+- Its terminal is dsh-tui, a community program you install yourself beside `dsh`
+  (`npm install -g @deepseek-harness-tui/dsh-tui`, 0.21.3 or later). Astera never installs it, and without it a
+  DeepSeek session opens as a chat only. On its first run in an account dsh-tui downloads its own parts with
+  pnpm, and says so when pnpm is missing. It keeps its settings in `.dsh-tui` in your home folder, shared by
+  all your accounts.
+- On Windows dsh-tui runs commands without asking, so Astera opens it there only when **Run agents without
+  permission checks** is on. Otherwise it says so, and you open a chat instead.
+- DeepSeek reports no token counts, so it has no usage bar.
+
+Astera has been tried with DeepSeek Harness 0.3.0-rc.2 and 0.3.0-rc.3 and dsh-tui 0.21.3, without an
+account, on a model standing in for DeepSeek's: chats, approvals and refusals, stopping a turn, reopening a
+past conversation, the errors for a missing key and a usage limit, and the terminal. Signing in, DeepSeek's
+settings page, the first run of dsh-tui, 0.3.0-rc.1, macOS and Linux have not been checked.
+
+Hermes Agent runs on accounts too. Click **Add**, choose **Hermes Agent** and give the account a name: each
+account is a Hermes profile of its own, `astera-<name>` under `profiles` in the folder this computer's Hermes
+keeps its data in. To sign in, open **Settings → Accounts** and click **Sign in with hermes model** on that
+account's row: a terminal tab named after the account opens in the bottom panel and runs `hermes model`, where
+you choose a provider and a model. Close the tab when you are done. A chat that fails because the account has no
+provider offers the same button. **Auto-detect** finds the Hermes this computer already uses. The
+settings import copies the personality file (`SOUL.md`), memories and skills only: the config and key files are
+not copied, so the sign-in does not come along.
+
+- It needs Hermes Agent 1.0.7 or later. Install it with Hermes's own installer
+  (`iex (irm https://hermes-agent.nousresearch.com/install.ps1)` on Windows,
+  `curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash` on macOS and Linux) and update it with
+  `hermes update`. Astera finds it where the installer puts it even when it is not on your `PATH`.
+- On Windows it needs Git Bash, and says so itself when it is missing.
+- When Astera asks before running, a Hermes chat asks before file edits and dangerous commands (`rm -rf` and the
+  like) only, and runs any other shell command without asking. Its terminal asks before dangerous commands only;
+  open a chat when you want edits asked too. A profile whose `approvals.mode` is `off` asks nothing, so Astera
+  does not open it in a chat that asks. An approval left unanswered for 5 minutes (the profile's
+  `approvals.timeout`) is declined by Hermes itself, which then ends the turn.
+- Hermes shares its sign-ins between its profiles by design: a provider you sign in to in one account can be
+  used by the others, and the provider key variables of your system (such as `OPENROUTER_API_KEY`) reach every
+  profile. Its accounts keep apart the provider and model each one is set to, its settings and its
+  conversations.
+- Hermes runs its conversations in a background process, one for all its profiles. The first program that
+  starts it gives it its environment, and it stays up to 10 minutes after the last Hermes window closes, Astera
+  included. So do not run `hermes` inside the shell of another Astera agent session: that session's Astera
+  identity would reach every Hermes shell until that process ends. Astera hands Hermes's own shell none of its
+  session, only a mark that it is an agent's shell, which stops it from running Astera commands meant for you.
+  When you started Hermes yourself before Astera did, that mark is missing too.
+- Hermes is not offered as a reviewer, since it asks before no ordinary shell command and a review cannot be
+  held to reading. Its terminal cannot coordinate a Run either; its chat can.
+- History lists its conversations from each account's profile and from this computer's own. A conversation in
+  which nothing was said yet is not listed.
+
+Astera has been tried with Hermes Agent 1.0.7 on Windows, without an account, on a model running on this
+computer: chats, approvals, stopping a turn, the Astera tools in a chat, a worker, the terminal, reopening a past
+conversation in a chat and in a terminal, and History. Signing in with
+`hermes model`, a real provider's usage limit, macOS and Linux, and a Hermes you already run yourself have not
+been checked.
+
 OpenCode needs no account. Astera finds it by itself and lists it in **New session** and in the account
 list of the sidebar.
 
@@ -128,20 +239,21 @@ a conversation window; Terminal opens the agent's own interface in a tab. Both c
 A Run or Job can be managed by one of these agents. In **Coordinator account**, pick the agent,
 then choose the **Claude/Codex worker account** its work runs on. The agent works through its
 terminal tab, where you can follow it. A coordinator can hand work only to that account and to
-your registered agents. Antigravity as a coordinator is not yet verified with a real run; the
-table below says so.
+your registered agents. The table below says which agents have been verified as coordinators with a real
+run. A Copilot or Kimi Code coordinator also waits for your answer about a folder it has not
+opened before. If agents are to ask before they act, a Copilot coordinator starts only when its account's
+`settings.json` has `"defaultPermissionMode": "manual"`.
 
 History also lists their past conversations. Open the project, click the conversation to preview
-it, then use **Resume session** to continue it. Resume is Supported for Antigravity in the table
-below and Unverified for OpenCode, so expect OpenCode to be the less certain of the two. You can
-also pick another agent there: it starts fresh with a summary of the task, the changed files, the
+it, then use **Resume session** to continue it. The table below says for which agents resuming has been
+verified; expect the others to be less certain. You can also pick another agent there: it starts fresh with a summary of the task, the changed files, the
 unfinished work and the recent conversation, not with the whole transcript. That hand-over has not
-been checked with a real run for Antigravity or OpenCode yet.
+been checked with a real run for any of these agents yet.
 
 The chat window searches project files when you type `@`, lists the agent's commands when you type
-`/`, and shows the thought level and mode the agent offers, and the model for OpenCode. A row the
-agent does not offer is not shown. Choosing a model for Antigravity is Unverified in the table. You can also attach files or paste an image; the table below still lists
-attachments as Unverified for both agents, and an agent that does not take images says so instead
+`/`, and shows the thought level and mode the agent offers, and the model where it lets one be chosen. A
+row the agent does not offer is not shown. Choosing a model for Antigravity is Unverified in the table. You
+can also attach files or paste an image; the table below still lists attachments as Unverified, and an agent that does not take images says so instead
 of sending them.
 
 For an Antigravity terminal, **Wait for the limit to reset, then resume automatically** appears
@@ -195,26 +307,25 @@ Each row offers its next step:
   registration only when you click **Allow to run**.
 - **Confirm**, **Details** and **Test** work as they do under **Settings → Agents → Reviewer**.
   **Test** connects to the agent and keeps the result for its row. Opening the list starts no agent.
-- **Open terminal** opens **New session** on that agent in a terminal, for an Antigravity or
-  OpenCode that asks you to sign in.
+- **Open terminal** opens **New session** on that agent in a terminal, for an agent that asks
+  you to sign in there.
 - For Claude Code and Codex, **Install** uses Astera's installer. **Accounts** opens **Settings →
-  Accounts**, for an installed Antigravity with no account too. **+ Add your own** opens the form to register an agent of your own.
+  Accounts**, for an installed agent that has accounts and none yet, too. **+ Add your own** opens the form to register an agent of your own.
 
 The **Account** list in **New session** ends with **Agent list…**, which opens this list over the
 dialog. When you close Settings, the dialog reads the agents again. `astera agents list` gives the
 same states.
 
-### First start with Antigravity or OpenCode
+### First start without Claude Code or Codex
 
 If neither Claude Code nor Codex is installed, Astera opens on a screen that offers to install them.
-Below them it shows Antigravity and OpenCode, each with **Show how to install**, which shows the
-official install command and docs. Astera does not install these two for you. After you install
-one, click **Search again**. A computer with only Antigravity or OpenCode gets past this screen
-too: once Astera finds one of them, it opens the workbench.
+Below them it shows the other agents, each with **How to install**, which shows the official install
+command and docs. Astera does not install these for you. After you install one, click **Search again**. A
+computer with only one of these gets past this screen too: once Astera finds one of them, it opens the workbench.
 
 On a new install, until your first session opens, the empty workbench shows three steps above
 **+ Start a new session**: **Installed agents** lists the agents you can start, with **No account**
-next to Claude Code, Codex or Antigravity while it has no account, and a link to the agent list. **Sign in** says
+next to an agent that has accounts while it has none, and a link to the agent list. **Sign in** says
 that an agent you use for the first time asks you to sign in during its first session. **First
 chat** points to the button below. The steps go away once a session opens, and an install that was
 in use before this version does not show them.
@@ -226,7 +337,7 @@ delegate work, read what it came to, and ask for revisions and reviews. An agent
 gives you its chat, without them.
 
 To have an agent manage a whole Run from a chat, set MCP access to "Read and control" in Settings. The **Create a job** window
-(the **New job** button) and the **Make a job from a source** window then list the chat agents as coordinators, and for Antigravity and OpenCode you choose **Terminal** or
+(the **New job** button) and the **Make a job from a source** window then list the chat agents as coordinators, and for an agent that also opens in a terminal you choose **Terminal** or
 **Chat** under **Coordinator session type** (Terminal unless you change it). A hidden agent is not offered, and a paired
 computer cannot be asked to use a chat coordinator.
 
@@ -248,14 +359,19 @@ Chat coordinators are Unverified in the **Chat coordinator** column below, as no
 | Claude Code | native | Supported | Supported | Unsupported | Supported | Supported | Supported | Supported | Supported | Supported | Unsupported | Supported | Supported | Supported | Supported | Supported | Unsupported | Supported | Supported | Supported | 2026-12-09 |
 | Codex | native | Supported | Supported | Unsupported | Supported | Supported | Supported | Supported | Supported | Supported | Unsupported | Unsupported | Supported | Supported | Supported | Supported | Unsupported | Supported | Supported | Supported | 2026-12-09 |
 | Google Antigravity | acp | Supported | Unverified | Unverified | Supported | Unverified | Supported | Supported | Supported | Unverified | Unsupported | Unsupported | Unverified | Unsupported | Unverified (preview) | Unverified | Unverified | Unverified | Unsupported | Unverified | 2026-12-12 |
-| DeepSeek Harness (preview) | acp | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
+| DeepSeek Harness (preview) | acp | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unverified | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
+| Hermes Agent | acp | Unverified | Unsupported | Unverified | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unsupported | Unverified | Unverified | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
 | OpenCode | acp | Supported | Supported | Unverified | Supported | Supported | Supported | Unverified | Unverified | Supported | Supported | Supported | Unsupported | Unsupported | Unsupported | Supported | Unverified | Supported | Unsupported | Unverified | 2026-12-15 |
 | Gemini CLI (legacy) | acp | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
-| GitHub Copilot CLI (preview) | acp | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
+| GitHub Copilot CLI (preview) | acp | Supported | Unverified | Unverified | Unverified | Unverified | Unverified | Supported | Unverified | Unverified | Unsupported | Unverified | Supported | Unsupported | Unsupported | Supported | Unverified | Unverified | Unsupported | Unverified | 2026-12-17 |
+| Grok Build | acp | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unverified | Unverified | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
+| Kimi Code | acp | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unverified | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
+| Qwen Code | acp | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unverified | Unverified | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
+| Pi | acp | Unverified | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unsupported | Unverified | — |
 
-Statuses come from Astera's evidence records: Supported needs a run with a real account, and a capability with contract tests only is Unverified. 7 agents listed, 4 with a real-account record.
+Statuses come from Astera's evidence records: Supported needs a run with a real account, and a capability with contract tests only is Unverified. 12 agents listed, 5 with a real-account record.
 
-Real-account runs so far: Claude Code on Windows; Codex on Windows; Google Antigravity 1.5.27–1.5.29 on Windows; OpenCode 1.19.6 and 2.5.1 on Windows.
+Real-account runs so far: Claude Code on Windows; Codex on Windows; Google Antigravity 1.5.27–1.5.29 on Windows; OpenCode 1.19.6 and 2.5.1 on Windows; GitHub Copilot CLI 1.0.128 on Windows.
 <!-- agent-support-table:end -->
 
 Unverified means Astera has no record of the capability running with a real account. Some have
@@ -272,7 +388,8 @@ an image into their chats. Account selection is choosing among several accounts 
 OpenCode reads Unsupported although you pick the agent itself as the Account. Remote is running the
 agent's sessions on a paired Runtime.
 
-Usage here is what a session reports while it runs, which Antigravity does not. Its remaining
+Usage here is what a session reports while it runs. Copilot and Grok Build report tokens, Qwen Code, Pi and
+Hermes Agent only how full the context is, and Antigravity, Kimi Code and DeepSeek Harness nothing. Antigravity's remaining
 allowance shows beside its account in **Settings → Accounts** and in the **New session** account list.
 
 ## Schedule work and receive updates
@@ -320,6 +437,37 @@ in italics until you edit it and save it as your own.
 Choose the appropriate configuration kind when adding one: Shell, npm, Node.js, Gradle, Maven,
 cargo, go, Python, pytest, Docker Compose, Dockerfile, .NET, or Compound. Use its fields for that
 tool rather than manually assembling every command. Read the Run console for output and errors.
+
+### On a remote computer
+
+A project opened from a paired Runtime has the same Run tab and Tests tab. Its configurations are stored on that
+computer and run on that computer: a run goes on when this computer drops off, and its console continues when the link
+is back. A web address the remote printed on its own `localhost` opens in a preview tab here, over SSH, from the run
+console, a remote terminal, a remote chat or a Markdown preview, and a configuration's preview URL opens by itself with
+the run. That needs a full-control pairing reached over SSH. The rest, and what a page on one port can reach on
+another, is in [Remote Runtime](remote-runtime.md#preview-a-web-address-on-the-remote).
+
+A video or image there opens in a tab and plays from the remote, without being downloaded first, and a finished run
+lists the videos and images it made under its console. Any pairing can do this. What is listed, and what `ffprobe` on
+the remote adds, is in [Remote Runtime](remote-runtime.md#play-a-video-or-image-on-the-remote).
+
+The remote's name in the status bar opens a small window with that computer's CPU, memory and disk and what is running
+there, and the bar warns when its disk or memory is nearly gone. Settings › Remote has the same with a row for each
+running thing, and the three ways to step back: disconnect this computer, stop everything there, or turn Astera off
+there. What each one ends is in [Remote Runtime](remote-runtime.md#what-a-runtime-is-doing-now).
+
+A Job there can wait: when the remote's disk or memory runs short, or it already runs as many work agents as it is set
+to, a Job's next work agent starts by itself once there is room, and the Jobs view says how many wait and why. What you
+start yourself is never held. The three limits and how to change them are in
+[Remote Runtime](remote-runtime.md#when-a-runtime-runs-short).
+
+When a newer Astera was installed on the remote, Settings › Remote says so and changes to it: once the work there is
+done, which also happens with this computer off, or at once. What a change waits for, what it ends and how to go back is
+in [Remote Runtime](remote-runtime.md#upgrading-and-going-back).
+
+When something is wrong there, Settings › Remote shows that computer's logs, over SSH also while Astera there is off, and
+saves one diagnostic file with the checks and the logs, without logins, code or conversations. What is in it and what the
+checks try is in [Remote Runtime](remote-runtime.md#logs-and-diagnosis).
 
 ### Test results
 
@@ -385,9 +533,11 @@ none, problems about packages that are not installed are not shown, since they w
 project is run to find the interpreter. An interpreter you set must be an absolute path, and a `.bat` or `.cmd` one is
 refused.
 
-Not supported, by design: completion, rename, formatting, code actions, hover, go to definition, inlay hints, an
-underline in the editor, and language servers on a remote runtime. Turn the feature off in Settings › General ›
-**Language server diagnostics**.
+A project opened from a paired Runtime is checked by language servers on that computer, installed there from the same
+Settings page.
+
+Not supported, by design: completion, rename, formatting, code actions, hover, go to definition, inlay hints, and an
+underline in the editor. Turn the feature off in Settings › General › **Language server diagnostics**.
 
 ## Isolate work and open a pull request
 

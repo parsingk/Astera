@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { openRemoteLink, RECONNECT_STEPS_MS, type RemoteTarget } from './link'
+import path from 'node:path'
+import { openRemoteLink, RECONNECT_STEPS_MS, sshKnownHostsFile, targetOf, type RemoteTarget } from './link'
+import type { RuntimeProfile } from '../runtimes/registry'
 import { RemoteError, type CallReply, type RuntimeLink } from './client'
 import type { HelloFrame } from './frames'
 
@@ -191,6 +193,21 @@ describe('openRemoteLink (remote runtime design §2.8, §3.9)', () => {
     ])
   })
 
+  // R3 gap 3: a resend the person asked for is a retry from its first frame, and only to a Runtime that can answer one
+  it('a change the caller marks as a retry carries retry: true from its first send', async () => {
+    const rt = fakeRuntime({ hello: hello({ capabilities: ['remote.retry'] }) })
+    const { link } = fastLink(rt)
+    await link.call('jobs-create', { cwd: 'C:/p' }, { request: 'req-r', retry: true })
+    expect(rt.sent.map((x) => x.o)).toEqual([{ request: 'req-r', retry: true }])
+  })
+  it('a retry to a Runtime that cannot answer one is refused before anything is sent', async () => {
+    const rt = fakeRuntime({ hello: hello({ capabilities: [] }) })
+    const { link } = fastLink(rt)
+    const r = await link.call('jobs-create', { cwd: 'C:/p' }, { request: 'req-r', retry: true })
+    expect(r).toMatchObject({ code: 'RUNTIME_CAPABILITY_MISSING' })
+    expect(rt.sent).toEqual([])
+  })
+
   it('a read whose connection drops is simply sent again, with no request id', async () => {
     const rt = fakeRuntime({ answer: (_s, conn) => (conn === 1 ? 'drop' : { status: 200, body: [] }) })
     const { link } = fastLink(rt)
@@ -338,5 +355,119 @@ describe('openRemoteLink (remote runtime design §2.8, §3.9)', () => {
     const { link } = fastLink(rt)
     expect(await link.call('jobs-run', { id: 'job_1' }, { request: 'req-13' })).toEqual({ status: 200, body: { id: 'job_1' } })
     expect(rt.sent.map((x) => x.o)).toEqual([{ request: 'req-13' }, { request: 'req-13' }])
+  })
+})
+
+describe('an SSH route on the target (managed SSH design §4)', () => {
+  const profile = (over: Partial<RuntimeProfile> = {}): RuntimeProfile => ({
+    runtimeId: 'rt_a', name: 'build-box', address: '127.0.0.1', port: 47831, fingerprint: 'F'.repeat(43),
+    permission: 'full-control', createdAt: 'T', lastSeenAt: null, ...over
+  })
+  it("targetOf carries the route and Astera's known_hosts file", () => {
+    const t = targetOf(profile({ ssh: { destination: 'build-box', remoteCommand: '/opt/a', hostKey: 'SHA256:k' } }), 'tok', '/p')
+    expect(t).toEqual({
+      runtimeId: 'rt_a', address: '127.0.0.1', port: 47831, fingerprint: 'F'.repeat(43), token: 'tok',
+      ssh: { destination: 'build-box', remoteCommand: '/opt/a', hostKey: 'SHA256:k', knownHostsFile: path.join('/p', 'runtimes', 'ssh_known_hosts') }
+    })
+    expect(sshKnownHostsFile('/p')).toBe(path.join('/p', 'runtimes', 'ssh_known_hosts'))
+  })
+  it('targetOf leaves a direct profile without a route, and keeps an unreadable route as null', () => {
+    expect('ssh' in targetOf(profile(), 'tok', '/p')).toBe(false)
+    expect(targetOf(profile({ ssh: null }), 'tok', '/p').ssh).toBeNull()
+  })
+  it('a target whose route is null is refused without dialling', async () => {
+    const rt = fakeRuntime({})
+    const { link } = fastLink(rt, { target: { ...target, ssh: null } })
+    const r = await link.call('jobs-list', {})
+    expect(r).toBeInstanceOf(RemoteError)
+    expect((r as RemoteError).code).toBe('RUNTIME_NOT_FOUND')
+    expect((r as RemoteError).message).toContain('pair it again')
+    expect(rt.conns()).toBe(0)
+  })
+  it('a target with a route passes it to connect', async () => {
+    const seen: unknown[] = []
+    const rt = fakeRuntime({})
+    const ssh = { destination: 'build-box', knownHostsFile: '/p/runtimes/ssh_known_hosts' }
+    const { link } = fastLink(rt, {
+      target: { ...target, ssh },
+      connect: ((o: unknown) => (seen.push(o), rt.connect())) as never
+    })
+    expect(await link.call('jobs-list', {})).toEqual({ status: 200, body: { ok: true } })
+    expect(seen).toEqual([{ host: '10.0.0.2', port: 47831, pin: 'F'.repeat(43), ssh }])
+  })
+})
+
+describe('SSH failures in the link (managed SSH design §4)', () => {
+  it('a forward refused by the server is final, not retried', async () => {
+    const refused = new RemoteError('RUNTIME_PERMISSION_DENIED', 'build-box does not allow TCP forwarding', { reason: 'ssh-forwarding-refused' })
+    const rt = fakeRuntime({ connectFails: () => refused })
+    const { link } = fastLink(rt)
+    const r = await link.call('jobs-list', {})
+    expect(r).toMatchObject({ code: 'RUNTIME_PERMISSION_DENIED', reason: 'ssh-forwarding-refused' })
+    expect(rt.conns()).toBe(1)
+  })
+  it('a login refused over SSH is final too, and keeps its reason', async () => {
+    const rt = fakeRuntime({ connectFails: () => new RemoteError('RUNTIME_AUTH_FAILED', 'build-box refused the SSH login', { reason: 'ssh-auth' }) })
+    const { link } = fastLink(rt)
+    expect(await link.call('jobs-list', {})).toMatchObject({ code: 'RUNTIME_AUTH_FAILED', reason: 'ssh-auth' })
+    expect(rt.conns()).toBe(1)
+  })
+})
+
+// Final review M3 (remote status design §7.8: nothing on this computer dials a Runtime it disconnected from). The CLI
+// and the MCP server check the mark when a command starts; a call already in flight then lost its connection and
+// dialled again for up to its whole reconnect window. The link asks before every dial.
+describe('a link whose Runtime this computer disconnects from meanwhile', () => {
+  const CUT = new RemoteError('RUNTIME_DISCONNECTED', 'Office is disconnected on this computer.')
+
+  it('asks before each dial, not before each call', async () => {
+    const rt = fakeRuntime({})
+    let asked = 0
+    const { link } = fastLink(rt, { mayDial: async () => (asked++, null) })
+    await link.call('jobs-list', {})
+    await link.call('jobs-list', {})
+    expect([asked, rt.conns()]).toEqual([1, 1])
+  })
+
+  it('a read whose connection dropped does not dial again, and answers that the Runtime is disconnected', async () => {
+    let cut = false
+    const rt = fakeRuntime({ answer: (_s, conn) => (conn === 1 ? ((cut = true), 'drop') : { status: 200, body: {} }) })
+    const { link, sleeps } = fastLink(rt, { mayDial: async () => (cut ? CUT : null) })
+    const r = await link.call('jobs-wait', {})
+    expect(r).toBeInstanceOf(RemoteError)
+    expect((r as RemoteError).code).toBe('RUNTIME_DISCONNECTED')
+    expect(rt.conns()).toBe(1)
+    expect(sleeps).toEqual([])
+  })
+
+  it('a change that was sent keeps its request id for the person: its outcome is unknown, and nothing dials', async () => {
+    let cut = false
+    const rt = fakeRuntime({ hello: hello({ capabilities: ['remote.retry'] }), answer: (_s, conn) => (conn === 1 ? ((cut = true), 'drop') : { status: 200, body: {} }) })
+    const { link } = fastLink(rt, { mayDial: async () => (cut ? CUT : null) })
+    const r = await link.call('jobs-create', {}, { request: 'req-1' })
+    expect((r as RemoteError).code).toBe('RUNTIME_OUTCOME_UNKNOWN')
+    expect((r as RemoteError).message).toContain('Office is disconnected on this computer.')
+    expect(rt.conns()).toBe(1)
+  })
+
+  it('a later call on the same link is refused without a dial', async () => {
+    let cut = false
+    const rt = fakeRuntime({})
+    const { link } = fastLink(rt, { idleMs: 20, mayDial: async () => (cut ? CUT : null) })
+    await link.call('jobs-list', {})
+    await new Promise((r) => setTimeout(r, 80))
+    cut = true
+    expect(((await link.call('jobs-list', {})) as RemoteError).code).toBe('RUNTIME_DISCONNECTED')
+    expect(rt.conns()).toBe(1)
+  })
+
+  it('a check that throws stops nothing', async () => {
+    const rt = fakeRuntime({})
+    const { link } = fastLink(rt, {
+      mayDial: async () => {
+        throw new Error('EBUSY')
+      }
+    })
+    expect(await link.call('jobs-list', {})).toEqual({ status: 200, body: { ok: true } })
   })
 })

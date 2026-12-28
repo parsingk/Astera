@@ -3,8 +3,7 @@
 // needed (measured, agy 1.5.32): the folder alone still reads the PC's sign-in. A registration is an account, so sessions,
 // chats, workers and reviews run on it with nothing more to say; the folder is in its ACP args and the file in its env,
 // which a person's confirmation covers. Google documents neither. Node-free: the renderer reads it too.
-import { MAX_REVIEWER_NAME, presetOf, type AgentEnvVar, type ExternalReviewer, type ReviewerSettings } from '../settings/externalReviewers'
-import { DETECTED_NAME } from './detect'
+import type { AgentEnvVar, ExternalReviewer } from '../settings/externalReviewers'
 
 const DIR_FLAG = '--gemini_dir='
 const FILE_SIGN_IN: AgentEnvVar = { name: 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE', secret: false, value: '1' }
@@ -29,31 +28,7 @@ export function agyAccountDirOf(r: Pick<ExternalReviewer, 'args'>): string | nul
   return r.args.find((a) => a.startsWith(DIR_FLAG))?.slice(DIR_FLAG.length) || null
 }
 
-/** Whether a registration is the agy signed in on this PC, outside Astera too. */
-export const isPcLogin = (r: Pick<ExternalReviewer, 'command' | 'args' | 'preset'>): boolean => presetOf(r) === 'antigravity' && agyAccountDirOf(r) === null
-
-/** What a person does about a sign-in the agent `r` asks for, in English for a Task's record. An Antigravity account signs in
- *  from a session of its own: `agy` typed in any other terminal signs in the PC's. */
-export const signInStep = (r: Pick<ExternalReviewer, 'command' | 'args' | 'preset'>): string =>
-  presetOf(r) === 'antigravity' ? 'Open a terminal session with it in Astera and sign in there first.' : "Sign in with that agent's own CLI in a terminal first."
-
 /** The email in what `agy login --status` prints ("Signed in as a@b.c (Google OAuth)."); null when it names none. */
 export function agyEmailOf(out: string): string | null {
   return /Signed in as ([^\s()]+@[^\s()]+)/.exec(out)?.[1] ?? null
-}
-
-/** An email as an account's name: whole when the settings keep it, else what is before the @. */
-export const agyNameOfEmail = (email: string): string => (email.length <= MAX_REVIEWER_NAME ? email : (email.split('@')[0] ?? email).slice(0, MAX_REVIEWER_NAME))
-
-/** `s` with each PC login still named as the search once named it ("Antigravity") under its email, as a Claude account's
- *  placeholder is (registry.ts syncPlaceholderLabels). `s` itself when none is. */
-export function namedByEmail(s: ReviewerSettings, emails: ReadonlyMap<string, string>): ReviewerSettings {
-  let changed = false
-  const reviewers = s.reviewers.map((r) => {
-    const email = emails.get(r.id)
-    if (email === undefined || r.name !== DETECTED_NAME.antigravity || !isPcLogin(r)) return r
-    changed = true
-    return { ...r, name: agyNameOfEmail(email) }
-  })
-  return changed ? { ...s, reviewers } : s
 }

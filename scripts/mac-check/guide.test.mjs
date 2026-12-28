@@ -251,9 +251,11 @@ describe('scripts/mac-check guides', () => {
 
   it('check 29 runs an agent-classified CLI and expects RUNTIME_PERMISSION_DENIED', () => {
     // The CLI tells the Runtime it is an agent's from ASTERA_SESSION (cli/run.ts, through cli/callerSandboxed.ts), which
-    // both helpers clear
-    expect(readFileSync(path.join(root, 'src/cli/callerSandboxed.ts'), 'utf8')).toContain("export const inAgentSession = (env: NodeJS.ProcessEnv): boolean => (env.ASTERA_SESSION ?? '') !== ''")
-    expect(readFileSync(path.join(root, 'src/cli/run.ts'), 'utf8')).toContain('agent: inAgentSession(process.env)')
+    // both helpers clear. Since Hermes the CLI asks agentShellOf, which answers yes for every agent session too
+    const sandboxed = readFileSync(path.join(root, 'src/cli/callerSandboxed.ts'), 'utf8')
+    expect(sandboxed).toContain("export const inAgentSession = (env: NodeJS.ProcessEnv): boolean => (env.ASTERA_SESSION ?? '') !== ''")
+    expect(sandboxed).toContain('export const agentShellOf = (env: NodeJS.ProcessEnv): boolean => inAgentSession(env) ||')
+    expect(readFileSync(path.join(root, 'src/cli/run.ts'), 'utf8')).toContain('agent: agentShellOf(process.env)')
     const body = phase12(29).body
     const line = body.split('\n').find((l) => l.includes('ASTERA_SESSION=mac-check'))
     expect(line).toBeDefined()

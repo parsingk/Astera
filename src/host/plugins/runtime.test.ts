@@ -479,6 +479,42 @@ describe('createPluginRuntime', () => {
     await until(() => expect(logOf(r, 'flood-crash')).toContain('boom at the end'), 30_000)
   }, 90_000)
 
+  // The two streams reach the Host in either order: what a plugin still printed to stdout pushed its error out of the last
+  // lines, seen once with the whole suite running
+  it('keeps what a plugin said on stderr though stdout went on after it', async () => {
+    const real = performance.now.bind(performance)
+    const start = real()
+    // A clock twenty times slow: however long a loaded machine takes to end the process, it ends within that second
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => start + (real() - start) / 20)
+    try {
+      const { r } = runtime({ failAfter: 1 })
+      r.start(plugin('flood-after', `export default { activate() { for (let i = 0; i < 3000; i++) console.log('line ' + i); console.error('boom before the last lines'); for (let i = 0; i < 500; i++) console.log('after ' + i); setTimeout(() => process.exit(3), 50) } }`))
+      await until(() => expect(logOf(r, 'flood-after')).toMatch(/exited with code 3/), 30_000)
+      expect(logOf(r, 'flood-after')).toContain('boom before the last lines')
+      expect(logOf(r, 'flood-after')).toContain('after 499')
+    } finally {
+      clock.mockRestore()
+    }
+  }, 90_000)
+
+  // A process that took more than a second to end after its flood lost the reason with the flood
+  it('keeps the last of a second’s stderr though the process ends in a later one, and leaves its stdout dropped', async () => {
+    const real = performance.now.bind(performance)
+    const start = real()
+    // A clock three times slow, so that its error, said well after the flood was read, falls in the flood's own second
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => start + (real() - start) / 3)
+    try {
+      const { r } = runtime({ failAfter: 1 })
+      const flood = `export default { activate() { for (let i = 0; i < 3000; i++) console.log('line ' + i); setTimeout(() => { console.error('boom before the last lines'); for (let i = 0; i < 500; i++) console.log('after ' + i) }, 400); setTimeout(() => process.exit(3), 5000) } }`
+      r.start(plugin('flood-later', flood))
+      await until(() => expect(logOf(r, 'flood-later')).toMatch(/exited with code 3/), 30_000)
+      expect(logOf(r, 'flood-later')).toMatch(/the last 1 of them on stderr:\n.*boom before the last lines\n/)
+      expect(logOf(r, 'flood-later')).not.toContain('after 499')
+    } finally {
+      clock.mockRestore()
+    }
+  }, 90_000)
+
   // 5e final review M4: the budget counts characters too, so long lines cannot push megabytes a second through it
   it('keeps a budget of characters a second as well as lines', async () => {
     const { r } = runtime()
@@ -1142,12 +1178,29 @@ describe('notification plugins, against what a person would not expect (plugin 3
 
   // M4: a notification that was fresh when it was first sent is tried until it is sent or given up, not skipped as stale
   it('keeps trying a notification that grows old while it fails, rather than counting it stale', async () => {
-    const { r, ring } = runtime()
-    r.start(provider('w3', `let n = 0; export default { send(no, ctx) { if (++n <= 5) throw new Error('down'); ctx.log.info('sent ' + no.id) } }`))
-    await until(() => expect(r.status('w3')?.status).toBe('running'))
-    append(ring, new Date(Date.now() - 60 * 60_000 + 100).toISOString())
-    await until(() => expect(logOf(r, 'w3')).toContain('sent ev_aaaaaaaaaaaa_1'))
-    expect(logOf(r, 'w3')).not.toContain('skipped')
+    // Fresh when first tried, two hours older on the Host's clock while the plugin still fails. It was a notification
+    // 100 ms short of an hour, which under load was already an hour old at its first look (flaked, 2026-12-23).
+    const down = path.join(dir, 'w3 down')
+    writeFileSync(down, '1')
+    const real = Date.now.bind(Date)
+    let skew = 0
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => real() + skew)
+    try {
+      const { r, ring } = runtime({}, { delivery: { logEvery: 1 } })
+      r.start(provider('w3', `import { existsSync } from 'node:fs'
+        export default { send(no, ctx) { if (existsSync(${JSON.stringify(down)})) throw new Error('down'); ctx.log.info('sent ' + no.id) } }`))
+      await until(() => expect(r.status('w3')?.status).toBe('running'))
+      append(ring)
+      await until(() => expect(logOf(r, 'w3')).toContain('failed (try 1)'))
+      skew = 2 * 60 * 60_000
+      await until(() => expect(logOf(r, 'w3')).toContain('failed (try 2)'))
+      rmSync(down)
+      await until(() => expect(logOf(r, 'w3')).toContain('sent ev_aaaaaaaaaaaa_1'))
+      expect(logOf(r, 'w3')).not.toContain('skipped')
+    } finally {
+      clock.mockRestore()
+      rmSync(down, { force: true })
+    }
   }, 90_000)
 
   // 3c final review, re-graded from "declined": the give-up hour is the deliverer's own forward-only clock (3b M1)

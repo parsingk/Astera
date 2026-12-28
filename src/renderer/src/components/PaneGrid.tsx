@@ -14,10 +14,13 @@ import {
   type PaneNode,
   type Rect
 } from '../../../core/panes/tree'
-import { parseGitBlameTab, parseGitDiffTab, parseKubeTab, parseTab, sessionTab } from '../../../core/panes/tabId'
+import { parseGitBlameTab, parseGitDiffTab, parseKubeTab, parseRemoteMediaTab, parseTab, sessionTab } from '../../../core/panes/tabId'
 import { isSandboxPartition } from '../../../core/preview/guards'
+import { remoteChip, remoteChipTitle } from '../lib/remotePreview'
 import { mediaKindOf } from '../../../core/files/media'
 import { MediaViewer } from './MediaViewer'
+import { RemoteMediaViewer } from './RemoteMediaViewer'
+import { localMediaSource } from '../lib/mediaSource'
 import { KubeObjectTab, type KubeTabHost } from './kube/cluster/KubeObjectTab'
 import { GitDiffTab, gitDiffTitle } from './git/GitDiffTab'
 import { GitBlameTab, gitBlameTitle } from './git/GitBlameTab'
@@ -25,6 +28,7 @@ import type { GitPanelAskWanted } from '../lib/gitPanelModel'
 import type { GitAgent } from '../lib/gitAgents'
 import { HeldTab } from './HeldTab'
 import { PluginPanelTab } from './PluginPanelTab'
+import { placeOfPluginTab } from '../lib/pluginTabs'
 import { useDocumentShown } from '../hooks/useDocumentShown'
 import { tabLabels } from '../../../core/files/tabLabel'
 import { sessionKindOf } from '../../../core/sessions/kind'
@@ -45,7 +49,7 @@ import type { RemoteFacts, RemoteSessionRef } from '../lib/remoteSessions'
 import { acpTabEnded, acpTabNeedsYou, agentTabTitle, localAcpCall, remoteAcpCall, type AcpSessionRow, type AcpTabRef } from '../lib/acpSessions'
 import { isAcpSessionId } from '../../../core/acpSessions/ids'
 import type { ExternalReviewer } from '../../../core/settings/externalReviewers'
-import { agentColorOf } from '../lib/agentAccounts'
+import { agentColorOf, chatSignInOf } from '../lib/agentAccounts'
 import { agentBadgeKindOf } from '../lib/agentStatusBar'
 import { agentTabDraw, type AgentTerminalRow, type AgentTerminalTab } from '../lib/agentTerminals'
 import { AgentTerminalPane } from './AgentTerminalPane'
@@ -107,6 +111,7 @@ export function PaneGrid({
   onOpenPath,
   onOpenFolder,
   mediaNonces,
+  remoteMedia,
   onSelectTab,
   onCloseTab,
   onNewInGroup,
@@ -117,6 +122,10 @@ export function PaneGrid({
   onRenameStart,
   onRenameEnd,
   renderEditor,
+  serverFileTabs = [],
+  renderServerFile = () => null,
+  serverDiffTabs = [],
+  renderServerDiff = () => null,
   renderRecord,
   renderBrowser,
   appTabInfo,
@@ -128,7 +137,10 @@ export function PaneGrid({
   acpSessions = [],
   acpStatus = {},
   onOpenAcp,
+  onOpenRemoteUrl,
+  remoteSessionLinks,
   onAcpRow,
+  onSignInAccount,
   agentTerminals = [],
   agentRegistrations = [],
   agentBodies = {},
@@ -156,8 +168,20 @@ export function PaneGrid({
   /** A session restarted from an ACP session's record, to open: on this computer's Host (null), through the folder the
    *  first one's calls go through, or on a Runtime. */
   onOpenAcp?: (row: AcpSessionRow, runtimeId: string | null, route: string) => void
+  /** A web address in a paired Runtime's session, its terminal or its chat (remote preview design §7.2). */
+  onOpenRemoteUrl?: (session: RemoteSessionRef, url: string, ev?: { ctrlKey: boolean; metaKey: boolean }) => void
+  /** What a remote session's printed paths and sent files open by (remote render and outputs design §7.8): a resolver
+   *  the Runtime answers and the openers of what it names; null for a session no registered project holds, and for a
+   *  Runtime that resolves no links. An ACP agent's pane is given none. */
+  remoteSessionLinks?: (session: RemoteSessionRef) => {
+    resolvePath(target: string): Promise<string | null>
+    onOpenFile(rel: string, at: { line?: number; col?: number }): void
+    onOpenSentFile(file: string): void
+  } | null
   /** A session's row after a resume from its tab, on this computer's Host. */
   onAcpRow?: (row: AcpSessionRow) => void
+  /** A DeepSeek or Hermes account's sign-in tab, for the registration id a chat of it runs */
+  onSignInAccount?: (registration: string) => void
   /** Sessions on paired Runtimes (Phase 9b), each in the tab `sessionTab(ref.key)`. */
   remoteSessions?: RemoteSessionRef[]
   /** A remote session's status by key, from its Runtime's facts; absent is unknown. */
@@ -225,6 +249,9 @@ export function PaneGrid({
   /** Media tab id -> how many times a link to that already-open file was clicked again. A change
    *  tells its viewer to look at the file again (MediaViewer). */
   mediaNonces: Record<string, number>
+  /** What a remote media tab needs of its Runtime (remote render and outputs design §7.2): its name, for the chip, and
+   *  whether it can be asked for a file's facts (`remote.media-probe`). */
+  remoteMedia?: { runtimeName(runtimeId: string): string; canProbe(runtimeId: string): boolean }
   /** A tab was clicked — of any kind. App activates it in the tree, which also moves the focus there */
   onSelectTab: (tabId: string) => void
   onCloseTab: (tabId: string) => void
@@ -242,6 +269,15 @@ export function PaneGrid({
   /** focused = 이 페인이 활성이고 그 활성 탭이 이 파일일 때. 에디터가 커서를 가져갈 시점을 정한다 —
    *  TerminalView 가 active 프롭으로 같은 일을 한다 */
   renderEditor: (paneId: string, fileTabId: string, focused: boolean) => React.ReactNode
+  /** Every open server file tab (remote workspace screens design §2.5): its row's name, Runtime chip and dirty dot. */
+  serverFileTabs?: ReadonlyArray<{ id: string; title: string; serverPath: string; runtimeName: string; dirty: boolean }>
+  /** A server file tab's body, drawn only while active, as a record's: its editor keeps its undo history in App's
+   *  editor cache, keyed by the tab id. */
+  renderServerFile?: (paneId: string, tabId: string, focused: boolean) => React.ReactNode
+  /** Every open server diff tab (remote workspace screens design §2.7): the file's name and path and its Runtime. */
+  serverDiffTabs?: ReadonlyArray<{ id: string; title: string; path: string; runtimeName: string }>
+  /** A server diff tab's body, kept mounted as a git diff tab's is; `visible` while it is the shown tab. */
+  renderServerDiff?: (paneId: string, tabId: string, visible: boolean) => React.ReactNode
   /** A record tab's body. Same split as renderEditor — App builds it, the grid only places it.
    *  It is handed the **tab id**, not the record id — which project's record it is is known by the
    *  tab record, and the tab id is the key that finds it. It does not take paneId because, unlike the
@@ -291,21 +327,26 @@ export function PaneGrid({
   const paneOfBrowser = new Map<string, PaneLeaf>()
   // Media tab id → its pane. The tree is the only list of media tabs (the id is the whole record)
   const paneOfMedia = new Map<string, PaneLeaf>()
+  // Remote media tab id → its pane. The same: the id names the Runtime, the project and the file
+  const paneOfRemoteMedia = new Map<string, PaneLeaf>()
   // Kube tab id → its pane. Same as media: the id names the cluster object, so the tree is the only list
   const paneOfKube = new Map<string, PaneLeaf>()
   // Plugin panel tab id → its pane. Its record (title, project) is pluginTabOf's
   const paneOfPlugin = new Map<string, PaneLeaf>()
   // Git diff tab id → its pane. Same as kube: the id names the diff, so the tree is the only list
   const paneOfGit = new Map<string, PaneLeaf>()
+  const paneOfServerDiff = new Map<string, PaneLeaf>()
   for (const l of paneLeaves)
     for (const tabId of l.tabIds) {
       const ref = parseTab(tabId)
       if (ref?.kind === 'session') paneOfSession.set(ref.id, l)
       else if (ref?.kind === 'browser') paneOfBrowser.set(tabId, l)
       else if (ref?.kind === 'media') paneOfMedia.set(tabId, l)
+      else if (ref?.kind === 'rmedia') paneOfRemoteMedia.set(tabId, l)
       else if (ref?.kind === 'kube') paneOfKube.set(tabId, l)
       else if (ref?.kind === 'plugin') paneOfPlugin.set(tabId, l)
       else if (ref?.kind === 'git') paneOfGit.set(tabId, l)
+      else if (ref?.kind === 'rdiff') paneOfServerDiff.set(tabId, l)
     }
   // Session id → session info, file tab id → file tab. Used when a group's tab ids are turned into tabs
   const sessionOf = new Map(sessions.map((s) => [s.id, s]))
@@ -315,6 +356,8 @@ export function PaneGrid({
   const acpOf = new Map(acpSessions.map((a) => [a.id, a]))
   const agentOf = new Map(agentTerminals.map((a) => [a.sessionId, a]))
   const fileTabOf = new Map(fileTabs.map((f) => [f.id, f]))
+  const serverFileOf = new Map(serverFileTabs.map((f) => [f.id, f]))
+  const serverDiffOf = new Map(serverDiffTabs.map((f) => [f.id, f]))
   // Record tab id → that tab's record. Same shape as fileTabOf
   const recordTabOf = new Map(recordTabs.map((r) => [r.id, r]))
   // Browser tab id → that tab. Same shape as fileTabOf
@@ -419,6 +462,7 @@ export function PaneGrid({
                   rollState={rollStates[s.id] ?? null}
                   schedState={schedStates[s.id] ?? null}
                   cwd={s.cwd}
+                  accountLabel={accounts.find((a) => a.id === s.accountId)?.label}
                   onOpenPath={onOpenPath}
                 />
               </div>
@@ -448,6 +492,7 @@ export function PaneGrid({
         const visible = pane != null && pane.activeTabId === sessionTab(r.key)
         const rect = pane ? rects.get(pane.id) : undefined
         const readOnly = remoteReadOnly(r.runtimeId)
+        const links = remoteSessionLinks?.(r) ?? null
         return (
           <div
             key={r.key}
@@ -476,12 +521,13 @@ export function PaneGrid({
                     readOnly={readOnly}
                     remote
                     onOpen={(row) => onOpenAcp?.(row, r.runtimeId, '')}
+                    onOpenRemoteUrl={(url) => onOpenRemoteUrl?.(r, url)}
                   />
                 )
               ) : r.kind === 'chat' ? (
-                visible && <RemoteConversationPane session={r} readOnly={readOnly} />
+                visible && <RemoteConversationPane session={r} readOnly={readOnly} onOpenRemoteUrl={(url) => onOpenRemoteUrl?.(r, url)} onOpenSentFile={links?.onOpenSentFile} />
               ) : (
-                <RemoteTerminalView session={r} readOnly={readOnly} active={visible && pane != null && pane.id === activePaneId} />
+                <RemoteTerminalView session={r} readOnly={readOnly} active={visible && pane != null && pane.id === activePaneId} onOpenUrl={(url, ev) => onOpenRemoteUrl?.(r, url, ev)} resolvePath={links?.resolvePath} onOpenFile={links?.onOpenFile} />
               )}
             </div>
           </div>
@@ -517,9 +563,11 @@ export function PaneGrid({
                   call={localAcpCall(a.route)}
                   route={a.route}
                   agentName={a.agentName}
+                  agentId={a.agentId}
                   schedState={schedStates[a.id] ?? null}
                   onOpen={(row) => onOpenAcp?.(row, null, a.route)}
                   onRow={onAcpRow}
+                  onSignIn={chatSignInOf(a.agentId) !== null && a.registration !== undefined && onSignInAccount ? () => onSignInAccount(a.registration!) : undefined}
                 />
               )}
             </div>
@@ -672,6 +720,27 @@ export function PaneGrid({
           </div>
         )
       })}
+      {/* A server file's slot: the record slot's rule, drawn only while active (remote workspace screens design §2.5) */}
+      {paneLeaves.map((l) => {
+        const rect = rects.get(l.id)
+        if (!rect || !serverFileOf.has(l.activeTabId)) return null
+        return (
+          <div
+            key={`rfile-${l.id}`}
+            className="terminal-slot"
+            style={{
+              display: 'flex',
+              left: `${rect.x}%`,
+              width: `${rect.w}%`,
+              top: `calc(${rect.y}% + var(--pane-tabbar-h))`,
+              height: `calc(${rect.h}% - var(--pane-tabbar-h))`
+            }}
+            onMouseDown={() => onFocusPane(l.id)}
+          >
+            {renderServerFile(l.id, l.activeTabId, l.id === activePaneId)}
+          </div>
+        )
+      })}
       {/* The app mirror slot: the record slot's rule, drawn only while active. */}
       {paneLeaves.map((l) => {
         const rect = rects.get(l.id)
@@ -720,7 +789,42 @@ export function PaneGrid({
             }
             onMouseDown={() => onFocusPane(pane.id)}
           >
-            <MediaViewer path={path} active={visible} nonce={mediaNonces[tabId] ?? 0} />
+            <MediaViewer source={localMediaSource(path)} active={visible} nonce={mediaNonces[tabId] ?? 0} />
+          </div>
+        )
+      })}
+      {/* Remote media slots (remote render and outputs design §7.2) — the media slots' rule: one per open tab for the
+          tab's whole life, display:none unless it is its pane's active tab, in tab-id order so a drag to another pane
+          does not move its node and stop the video. The tab id is the whole record (tabId's remoteMediaTab). */}
+      {[...paneOfRemoteMedia.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([tabId, pane]) => {
+        const rect = rects.get(pane.id)
+        const visible = rect != null && pane.activeTabId === tabId
+        const target = parseRemoteMediaTab(tabId.slice('rmedia:'.length))
+        if (!target) return null
+        return (
+          <div
+            key={tabId}
+            className="terminal-slot"
+            style={
+              visible
+                ? {
+                    display: 'flex',
+                    left: `${rect.x}%`,
+                    width: `${rect.w}%`,
+                    top: `calc(${rect.y}% + var(--pane-tabbar-h))`,
+                    height: `calc(${rect.h}% - var(--pane-tabbar-h))`
+                  }
+                : { display: 'none' }
+            }
+            onMouseDown={() => onFocusPane(pane.id)}
+          >
+            <RemoteMediaViewer
+              target={target}
+              runtimeName={remoteMedia?.runtimeName(target.runtimeId) ?? target.runtimeId}
+              canProbe={remoteMedia?.canProbe(target.runtimeId) === true}
+              active={visible}
+              nonce={mediaNonces[tabId] ?? 0}
+            />
           </div>
         )
       })}
@@ -761,6 +865,32 @@ export function PaneGrid({
       {/* Git diff slots (git panel design §6), the kube slots' rule: one per open git tab for the tab's whole life,
           display:none unless it is its pane's active tab, in tab-id order so a drag to another pane does not move its node.
           Not restored after a restart, so never held. */}
+      {/* A server change's diff: the git diff slot's rule, kept mounted and shown while active */}
+      {[...paneOfServerDiff.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([tabId, pane]) => {
+        if (!serverDiffOf.has(tabId)) return null
+        const rect = rects.get(pane.id)
+        const visible = rect != null && pane.activeTabId === tabId
+        return (
+          <div
+            key={tabId}
+            className="terminal-slot"
+            style={
+              visible
+                ? {
+                    display: 'flex',
+                    left: `${rect.x}%`,
+                    width: `${rect.w}%`,
+                    top: `calc(${rect.y}% + var(--pane-tabbar-h))`,
+                    height: `calc(${rect.h}% - var(--pane-tabbar-h))`
+                  }
+                : { display: 'none' }
+            }
+            onMouseDown={() => onFocusPane(pane.id)}
+          >
+            {renderServerDiff(pane.id, tabId, visible && windowShown)}
+          </div>
+        )
+      })}
       {[...paneOfGit.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([tabId, pane]) => {
         const target = parseGitDiffTab(tabId.slice('git:'.length))
         const blame = target ? null : parseGitBlameTab(tabId.slice('git:'.length))
@@ -810,7 +940,7 @@ export function PaneGrid({
         return (
           <div
             key={tabId}
-            className="terminal-slot"
+            className="terminal-slot plugin-slot"
             style={
               visible
                 ? {
@@ -831,9 +961,11 @@ export function PaneGrid({
                 pluginId={info.pluginId}
                 panelId={info.panelId}
                 projectRoot={info.projectRoot}
+                place={placeOfPluginTab(info)}
                 title={info.title}
                 nonce={pluginNonces[tabId] ?? 0}
                 active={visible && pane.id === activePaneId}
+                remoteBand={info.remoteBand === true}
                 onFocus={() => onFocusPane(pane.id)}
               />
             )}
@@ -917,6 +1049,7 @@ export function PaneGrid({
                   sessionId: a.id,
                   title: agentTabTitle(a),
                   logo: agentBadgeKindOf(a.agentId),
+                  ...(agentBadgeKindOf(a.agentId) === 'plugin' ? { logoAgentId: a.agentId as string } : {}),
                   color: agentColorOf(agentRegistrations, a.registration) ?? REMOTE_TAB_COLOR,
                   busy: acpStatus[a.id] === 'working',
                   // Struck through only once ended: a starting session has no live agent yet
@@ -993,6 +1126,12 @@ export function PaneGrid({
               const title = ref.id.split(/[\\/]/).pop() || t('media.tab.untitled')
               return { tabId, kind: 'media', path: ref.id, title, video: mediaKindOf(ref.id) === 'video' }
             }
+            if (ref?.kind === 'rmedia') {
+              const m = parseRemoteMediaTab(ref.id)
+              if (!m) return null
+              const title = m.path.split('/').pop() || t('media.tab.untitled')
+              return { tabId, kind: 'media', path: m.path, title, video: mediaKindOf(m.path) === 'video', server: remoteMedia?.runtimeName(m.runtimeId) ?? m.runtimeId }
+            }
             if (ref?.kind === 'kube') {
               const obj = parseKubeTab(ref.id)
               if (!obj) return null
@@ -1012,7 +1151,7 @@ export function PaneGrid({
             if (ref?.kind === 'plugin') {
               const info = pluginTabOf.get(tabId)
               if (!info) return null
-              return { tabId, kind: 'plugin', title: info.title, pluginName: info.pluginName, ...(info.icon ? { icon: info.icon } : {}) }
+              return { tabId, kind: 'plugin', title: info.title, pluginName: info.pluginName, ...(info.hint ? { hint: info.hint } : {}), ...(info.icon ? { icon: info.icon } : {}) }
             }
             if (ref?.kind === 'app') {
               const info = appTabInfo(ref.id)
@@ -1033,9 +1172,15 @@ export function PaneGrid({
                 loading: browserLoading[tabId] === true || agentRunning,
                 agentRunning,
                 agentSessionId: b.agentSessionId,
-                agentSandboxed: isSandboxPartition(b.partition)
+                agentSandboxed: isSandboxPartition(b.partition),
+                ...(b.remote ? { server: remoteChip(b.remote).label, serverTitle: remoteChipTitle(b.remote, t) } : {})
               }
             }
+            const sd = ref?.kind === 'rdiff' ? serverDiffOf.get(tabId) : undefined
+            if (sd) return { tabId, kind: 'git', title: sd.title, side: t('git.diff.side.working'), path: sd.path, server: sd.runtimeName }
+            const sf = ref?.kind === 'rfile' ? serverFileOf.get(tabId) : undefined
+            if (sf)
+              return { tabId, kind: 'file', path: sf.serverPath, title: sf.title, hint: null, dirty: sf.dirty, server: sf.runtimeName }
             const f = ref?.kind === 'file' ? fileTabOf.get(tabId) : undefined
             if (!f) return null
             return {

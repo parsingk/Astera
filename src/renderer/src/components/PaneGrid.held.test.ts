@@ -48,12 +48,12 @@ describe('plugin panel slots', () => {
   })
 
   it('lists a plugin tab on its pane’s tab bar from its record', () => {
-    expect(grid).toMatch(/if \(ref\?\.kind === 'plugin'\) \{\s*const info = pluginTabOf\.get\(tabId\)\s*if \(!info\) return null\s*return \{ tabId, kind: 'plugin', title: info\.title, pluginName: info\.pluginName, \.\.\.\(info\.icon \? \{ icon: info\.icon \} : \{\}\) \}/)
+    expect(grid).toMatch(/if \(ref\?\.kind === 'plugin'\) \{\s*const info = pluginTabOf\.get\(tabId\)\s*if \(!info\) return null\s*return \{ tabId, kind: 'plugin', title: info\.title, pluginName: info\.pluginName, \.\.\.\(info\.hint \? \{ hint: info\.hint \} : \{\}\), \.\.\.\(info\.icon \? \{ icon: info\.icon \} : \{\}\) \}/)
   })
 })
 
 describe('plugin panel slots, final review', () => {
   it('hands each panel its tab’s retry nonce and its title', () => {
-    expect(grid).toMatch(/projectRoot=\{info\.projectRoot\}\s+title=\{info\.title\}\s+nonce=\{pluginNonces\[tabId\] \?\? 0\}/)
+    expect(grid).toMatch(/projectRoot=\{info\.projectRoot\}\s+place=\{placeOfPluginTab\(info\)\}\s+title=\{info\.title\}\s+nonce=\{pluginNonces\[tabId\] \?\? 0\}/)
   })
 })

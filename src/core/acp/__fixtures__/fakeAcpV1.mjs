@@ -146,6 +146,8 @@ function onRequest(msg) {
     case 'session/prompt':
       return void runTurn(msg.id)
     case 'session/set_config_option':
+      if (s.setConfig === 'ignored') return reply({ configOptions })
+      if (s.setConfig) return fail(s.setConfig)
       configOptions = (configOptions ?? []).map((o) => (o.id === msg.params?.configId ? { ...o, currentValue: msg.params?.value } : o))
       return reply({ configOptions })
     case 'session/close':

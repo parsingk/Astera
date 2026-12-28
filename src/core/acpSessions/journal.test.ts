@@ -1,13 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
-  DELTA_FLUSH_MS, DELTA_MERGE_MAX_CHARS, JOURNAL_SEGMENT_MAX_BYTES, openSessionJournal, readJournal, type JournalFs
+  DELTA_FLUSH_MS, DELTA_MERGE_MAX_CHARS, JOURNAL_SEGMENT_MAX_BYTES, openSessionJournal, readJournal, type JournalFs, type SessionJournal
 } from './journal'
 import { normalizeUpdate, type EnvelopeDraft, type MessageDelta, type ProviderEventEnvelope } from './envelope'
 import { conversationOf } from './conversation'
 import type { AcpUpdate } from '../acp/connection'
+import { rememberSecretValues } from '../remote/redact'
 
 const SID = 'acp_0123456789ab'
 const base = { sessionId: SID, providerId: 'ext_1234abcd', runtimeId: 'loc_0123456789abcdef', generation: 1, log: (): void => {} }
@@ -290,7 +291,7 @@ describe('openSessionJournal', () => {
   })
 
   describe('a secret split across chunks, as the normalizer hands them over', () => {
-    // Each chunk went through normalizeUpdate, so each was redacted alone before the journal sees it
+    // The normalizer leaves a message's chunks as they were said: only the journal sees where one goes on
     const chunk = (text: string): EnvelopeDraft => {
       const [d] = normalizeUpdate({ update: { sessionUpdate: 'agent_message_chunk', messageId: 'm1', content: { type: 'text', text } } as AcpUpdate['update'], replaying: false }, 't1')
       return d
@@ -312,6 +313,129 @@ describe('openSessionJournal', () => {
       for (const h of hidden) expect(disk).not.toContain(h)
       const turns = conversationOf((await readJournal(dir)).events)
       expect(turns).toEqual([expect.objectContaining({ role: 'assistant', parts: [{ kind: 'text', text: shown }] })])
+    })
+
+    const VALUE = 'Zx9!kd#Q2mLp@7vWr' // characters no shape of a token has: known only as a value a child was handed
+    beforeAll(() => rememberSecretValues([VALUE]))
+    /** What comes between two chunks: 100 ms and more, a flush, or another event of the session. */
+    const between = {
+      'a quiet moment': async () => void (await new Promise((r) => setTimeout(r, DELTA_FLUSH_MS + 40))),
+      'a flush': async (j: SessionJournal) => j.flush(),
+      'another event': async (j: SessionJournal) => void j.append({ kind: 'usage.updated', turnId: 't1', payload: { used: 1 } })
+    }
+    /** The texts the journal's lines hold, in order, with `chunks` said one after the other. */
+    const saidAs = async (chunks: string[], pause: (j: SessionJournal) => Promise<void>): Promise<string[]> => {
+      const j = await openSessionJournal(dir, base)
+      for (const [i, c] of chunks.entries()) {
+        if (i > 0) await pause(j)
+        j.append(chunk(c))
+      }
+      j.append(fin())
+      await j.close()
+      return (await readJournal(dir)).events.filter((e) => e.kind === 'message.delta').map((e) => textOf(e.payload))
+    }
+    const halves: [string, string[], string, string[]][] = [
+      ['a value a child was handed', ['the key is Zx9!kd#Q2', 'mLp@7vWr and that is all'], 'the key is [redacted] and that is all', ['Zx9!', 'Q2', 'mLp', '7vWr']],
+      ['the same in three', ['the key is Zx9!kd#Q', '2mLp', '@7vWr and that is all'], 'the key is [redacted] and that is all', ['Zx9!', '2mLp', '7vWr']],
+      ['a quoted password', ["password: 'hun", "ter2' ok"], 'password: [redacted] ok', ['hun', 'ter2']],
+      ['a quoted password of two words', ["dbPassword: 'hun ", "ter2' ok"], 'dbPassword: [redacted] ok', ['hun', 'ter2']],
+      ['a token known by its shape', ['use ghp_A1b2C3d4E5f6', 'G7h8I9j0K1l2M3 now'], 'use [redacted] now', ['A1b2', 'G7h8', 'M3']],
+      ['a password of other characters', ['the password=hun', '$ter2! ok'], 'the password=[redacted] ok', ['hun', 'ter2']],
+      ['a JSON value cut at an escape', ['{"password": "ab\\', '"cd", "n": 1}'], '{"password": "[redacted]", "n": 1}', ['ab', 'cd']],
+      ['a short token', ['GITLAB_TOKEN=abc', 'defghijkl ok'], 'GITLAB_TOKEN=[redacted] ok', ['abc', 'defg']],
+      ['a password in an address', ['at https://bob:s3cr', 'et@host/x now'], 'at https://[redacted]@host/x now', ['bob', 's3cr', 'et@']]
+    ]
+    describe.each(Object.entries(between))('with %s between the chunks', (_name, pause) => {
+      it.each(halves)('%s: neither half is on the disk', async (_what, chunks, shown, hidden) => {
+        const got = await saidAs(chunks, pause)
+        for (const h of hidden) expect(got.join('|')).not.toContain(h)
+        expect(got.join('')).toBe(shown)
+      })
+      it('of a value whose first letters went out before they could be told, the rest is not on the disk', async () => {
+        const got = await saidAs(['the key is Zx9', '!kd#Q2mLp@7vWr and that is all'], pause)
+        expect(got.join('')).toBe('the key is Zx9[redacted] and that is all')
+      })
+      it.each([
+        [['use sk-', 'learn for this']],
+        [['set npm_config', '_registry first']],
+        [['see http://localhost:51', '73 for it']],
+        [['the key is Zx9', ' or so']]
+      ])('words that only began as a secret does are kept: %j', async (chunks) => {
+        expect((await saidAs(chunks, pause)).join('')).toBe(chunks.join(''))
+      })
+    })
+    it('words that end as a secret begins are written when the message is over', async () => {
+      expect(await saidAs(['use sk-learn'], between['a flush'])).toEqual(['use sk-learn'])
+      expect((await saidAs(['use npm_config_registry'], between['a flush'])).at(-1)).toBe('use npm_config_registry')
+    })
+    it.each([
+      ['a value a child was handed', 'the key is Zx9!kd#Q2', 'the key is [redacted]'],
+      ['a quoted password', "password: 'hunter", 'password: [redacted]'],
+      ['a token known by its shape', 'use ghp_A1b2C3d4E5f6', 'use [redacted]']
+    ])('%s the agent never finished is not on the disk when the message is over', async (_what, said, shown) => {
+      expect((await saidAs([said], between['a flush'])).join('')).toBe(shown)
+    })
+    it.each([
+      ['a value a child was handed', ['the key is Zx9!kd#Q2', 'mLp@7vWr ok'], ['kd#Q', 'mLp', '7vWr']],
+      ['a quoted password', ["password: 'hun", "ter2' ok"], ['hun', 'ter2']]
+    ])('%s with a tool started in the middle of it is on the disk in no half', async (_what, chunks, hidden) => {
+      const got = (await saidAs(chunks, async (j) => void j.append({ kind: 'tool.requested', turnId: 't1', payload: { toolCallId: 'c1' } }))).join('|')
+      for (const h of hidden) expect(got).not.toContain(h)
+      expect(got).toMatch(/ ok$/)
+    })
+    it('what is held back is written before a tool starts or a permission is asked, not after', async () => {
+      const j = await openSessionJournal(dir, base)
+      j.append(chunk('see http://localhost:5173'))
+      await j.flush()
+      j.append({ kind: 'tool.requested', turnId: 't1', payload: { toolCallId: 'c1' } })
+      await j.close()
+      const events = (await readJournal(dir)).events
+      expect(events.map((e) => e.kind)).toEqual(['message.delta', 'message.delta', 'tool.requested'])
+      expect(events.slice(0, 2).map((e) => textOf(e.payload)).join('')).toBe('see http://localhost:5173')
+    })
+    it('wherever a text is cut in two, no part of its secret is on the disk, and words without one are as they were said', async () => {
+      const secrets: [string, string, string][] = [
+        ['the key is ', VALUE, ' and so on'], ["password: '", 'hunter two! three', "' ok"], ['the api_key=', 'aB$c9!xKq77z', ' ok'],
+        ['{"client_secret": "', 'q\\"wE8\\\\rtyUiop', '", "n": 1}'], ['GITLAB_TOKEN=', 'abcdefghijkl0', ' ok'], ['clientSecret: ', 'pLmNb77$vcx', ', next'],
+        ['use ', 'ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3', ' now'], ['use ', 'AKIAIOSFODNN7EXAMPLE', ' now'], ['Authorization: Bearer ', 'eyJhbGciOiJIUzI1NiJ9.e30aaaaaaaa.sig', ' done'],
+        ['authorization: basic ', 'dXNlcjpwYXNz$d==', ' done'], ['at https://bob', ':s3cr3t-and', '@host/x now'], ['run --token ', 'q1w2e3r4t5y6', ' now'],
+        ["{ token: '", 'a1b2c3d4e5 f6', "' }"], ['pair astera-pair:v1:', 'QWxhZGRpbjpvcGVu', ' now']
+      ]
+      const plain = [
+        'It\'s the user\'s own password, isn\'t it? "Yes", she said: "code: fine".', 'Open http://localhost:5173 and https://example.com:8443/a?b=c, then stop.',
+        'use sk-learn, npm_config_registry and hf_ models; the token is valid', 'authorization is required for all; next_token = readToken(input)', '한국어 문장입니다. 비밀번호: 없음 😀😀 끝.'
+      ]
+      const j = await openSessionJournal(dir, base)
+      const texts = [...secrets.map((s) => s.join('')), ...plain]
+      for (const [t, text] of texts.entries())
+        for (let at = 1; at < text.length; at++) {
+          j.append(delta(text.slice(0, at), `${t}/${at}`))
+          void j.flush()
+          j.append(delta(text.slice(at), `${t}/${at}`))
+        }
+      await j.close()
+      const got = new Map<string, string>()
+      for (const e of (await readJournal(dir)).events) {
+        const p = e.payload as MessageDelta
+        got.set(p.messageId!, (got.get(p.messageId!) ?? '') + p.text)
+      }
+      expect(got.size).toBe(texts.reduce((n, t) => n + t.length - 1, 0))
+      const wrong: string[] = []
+      for (const [id, said] of got) {
+        const secret = secrets[Number(id.split('/')[0])]?.[1]
+        if (secret === undefined ? said !== texts[Number(id.split('/')[0])] : Array.from({ length: secret.length - 3 }, (_, i) => secret.slice(i, i + 4)).some((x) => said.includes(x))) wrong.push(`${id}: ${said}`)
+      }
+      expect(wrong).toEqual([])
+    })
+    it('a value that stands where a long text is cut into lines is on neither', async () => {
+      const long = `${'a '.repeat(DELTA_MERGE_MAX_CHARS / 2 - 4)}${VALUE} end`
+      const j = await openSessionJournal(dir, base)
+      j.append(delta(long.slice(0, 60_000)))
+      j.append(delta(long.slice(60_000, DELTA_MERGE_MAX_CHARS + 2)))
+      j.append(delta(long.slice(DELTA_MERGE_MAX_CHARS + 2)))
+      await j.close()
+      const got = (await readJournal(dir)).events.map((e) => textOf(e.payload)).join('')
+      expect(got).toBe(long.replace(VALUE, '[redacted]'))
     })
   })
 })

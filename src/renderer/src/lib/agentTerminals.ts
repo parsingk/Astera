@@ -16,15 +16,17 @@ import { callErrorText } from './remoteSessions'
 import { agentTerminalCodeMessage } from './spawnErrors'
 import type { AgentHistoryStore } from '../../../core/agentHistory/types'
 import type { AgentLimitChoice } from '../../../core/agentTerminals/limitChoice'
+import { terminalPresetOf } from '../../../core/agents/catalog'
+import type { TerminalPresetKey } from '../../../core/agents/detect'
+import { DECLARED_AGENT_KEY } from '../../../core/agents/declaredKey'
+import type { AgentBadgeKind } from './agentStatusBar'
 
 /** The presets that open as a terminal session (core/agentTerminals/ids.ts TERMINAL_PRESETS). */
-export type AgentTerminalPreset = 'antigravity' | 'opencode'
+export type AgentTerminalPreset = TerminalPresetKey
 /** The Host's word for where a session is (core/hooks/sessionState.ts SessionState, which the renderer cannot import). */
 export type SessionState = AgentTerminalState['state']
 export type AgentTerminalPrompt = AgentTerminalState['prompt']
 
-/** The catalog id a terminal agent's row carries (`agent.id`, core/agents/catalog.ts), as its preset. */
-const PRESET_OF_CATALOG: Readonly<Record<string, AgentTerminalPreset>> = { 'google-antigravity': 'antigravity', opencode: 'opencode' }
 const STATES: ReadonlySet<string> = new Set(['working', 'waiting', 'unknown'])
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -63,7 +65,9 @@ export interface AgentTerminalTab {
   sessionId: string
   termId: string
   name: string
-  preset: AgentTerminalPreset
+  /** `plugin` for a declared agent's terminal (provider plugin SDK §7), whose key is `plugin`. */
+  preset: AgentTerminalPreset | 'plugin'
+  plugin?: string
   cwd: string
   title: string | null
   alive: boolean
@@ -107,7 +111,7 @@ export function agentTerminalRowsOf(body: unknown): AgentTerminalRow[] {
   return body.filter((r): r is AgentTerminalRow => {
     if (!isRecord(r) || typeof r.id !== 'string' || !isAgentTerminalId(r.id) || r.kind !== 'terminal' || typeof r.alive !== 'boolean') return false
     const a = r.agent
-    return isRecord(a) && a.adapter === 'pty' && typeof a.name === 'string' && typeof a.id === 'string' && PRESET_OF_CATALOG[a.id] !== undefined
+    return isRecord(a) && a.adapter === 'pty' && typeof a.name === 'string' && typeof a.id === 'string' && (terminalPresetOf(a.id) !== null || DECLARED_AGENT_KEY.test(a.id))
   })
 }
 
@@ -120,7 +124,7 @@ export function agentTerminalTabOf(row: AgentTerminalRow, termId: string, route:
     sessionId: row.id,
     termId,
     name: row.agent.name,
-    preset: PRESET_OF_CATALOG[row.agent.id] ?? 'antigravity',
+    ...(DECLARED_AGENT_KEY.test(row.agent.id) ? { preset: 'plugin' as const, plugin: row.agent.id } : { preset: terminalPresetOf(row.agent.id) ?? 'antigravity' }),
     cwd: row.cwd ?? route,
     title: row.title,
     alive: row.alive,
@@ -140,7 +144,7 @@ export function agentTerminalTabOf(row: AgentTerminalRow, termId: string, route:
  *  names what to show it as. */
 export function agentTerminalTabOfHeld(info: AgentTerminalInfo, regs: readonly ExternalReviewer[], route: string): AgentTerminalTab | null {
   const reg = regs.find((r) => r.id === info.agentId)
-  const choice = reg ? terminalAgentChoices([reg])[0] : undefined
+  const choice = reg?.plugin !== undefined ? { name: reg.name, preset: 'plugin' as const, plugin: reg.plugin } : reg ? terminalAgentChoices([reg])[0] : undefined
   if (!choice) return null
   return {
     key: sessionTab(info.id),
@@ -148,6 +152,7 @@ export function agentTerminalTabOfHeld(info: AgentTerminalInfo, regs: readonly E
     termId: info.id,
     name: choice.name,
     preset: choice.preset,
+    ...('plugin' in choice ? { plugin: choice.plugin } : {}),
     cwd: info.cwd,
     title: info.title,
     alive: true,
@@ -163,6 +168,7 @@ const sameTab = (a: AgentTerminalTab, b: AgentTerminalTab): boolean =>
   a.termId === b.termId &&
   a.name === b.name &&
   a.preset === b.preset &&
+  a.plugin === b.plugin &&
   a.cwd === b.cwd &&
   a.title === b.title &&
   a.alive === b.alive &&
@@ -243,12 +249,13 @@ export function openAgentTab(prev: readonly AgentTerminalTab[], tab: AgentTermin
   return sameTab(open, next) ? (prev as AgentTerminalTab[]) : prev.map((a) => (a.sessionId === tab.sessionId ? next : a))
 }
 
-/** What the tab bar draws for an agent terminal: its name, its agent's logo, a spinner while it works, a mark while it
- *  waits on a permission or a question, struck through once it ended. */
-export function agentTabDraw(tab: AgentTerminalTab): { title: string; logo: AgentTerminalPreset; busy: boolean; exited: boolean; needsYou: AgentTerminalPrompt } {
+/** What the tab bar draws for an agent terminal: its name, its agent's logo (a declared agent's by its key), a spinner
+ *  while it works, a mark while it waits on a permission or a question, struck through once it ended. */
+export function agentTabDraw(tab: AgentTerminalTab): { title: string; logo: AgentBadgeKind; logoAgentId?: string; busy: boolean; exited: boolean; needsYou: AgentTerminalPrompt } {
   return {
     title: agentTabTitle(tab),
     logo: tab.preset,
+    ...(tab.plugin !== undefined ? { logoAgentId: tab.plugin } : {}),
     busy: tab.alive && tab.state === 'working',
     exited: !tab.alive,
     needsYou: tab.alive && tab.state === 'waiting' ? tab.prompt : null

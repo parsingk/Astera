@@ -108,7 +108,7 @@ const JOB_MAKING_FLAGS: readonly UsageFlag[] = [
   {
     name: 'coordinator-agent',
     value: '<agentId>',
-    about: 'a registered Antigravity or OpenCode agent that coordinates instead of an account (its ext_ id, from `agents list`)'
+    about: 'a registered agent that opens in a terminal (Google Antigravity and OpenCode, for example), which coordinates instead of an account (its ext_ id, from `agents list`)'
   },
   {
     name: 'coordinator-kind',
@@ -133,7 +133,8 @@ const JOB_MAKING_FLAGS: readonly UsageFlag[] = [
   },
   { name: 'max-total-minutes', value: '<n>', about: 'time budget per task; needs --convergence' },
   { name: 'github-lifecycle', about: 'carry the work through a pull request and GitHub CI (origin must be GitHub, and yours to push)' },
-  { name: 'github-checks', value: '<name,...>', about: 'CI checks that decide beside the ones the repository requires; needs --github-lifecycle' }
+  { name: 'github-checks', value: '<name,...>', about: 'CI checks that decide beside the ones the repository requires; needs --github-lifecycle' },
+  { name: 'computers', value: '<here,name,…>', about: 'the computers its tasks may run on, `here` for this one (from `computers list`); default: this one alone. A person’s choice' }
 ]
 
 /** `agent-profiles create`'s flags, and `update`'s, where none is required. */
@@ -212,7 +213,10 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     summary: 'start a Host if none is running (already running is success)',
     detail:
       'Refused with 9 while a Host of another protocol serves the profile. With --replace an older one is asked to leave first, and the sessions it holds end with it.',
-    flags: [{ name: 'replace', about: 'ask a Host of an older protocol serving this profile to leave first; its sessions end' }]
+    flags: [
+      { name: 'replace', about: 'ask a Host of an older protocol serving this profile to leave first; its sessions end' },
+      { name: 'after', value: '<n>', about: 'wait for this process to end first, at most two minutes; a Host that changes to a new version starts it this way' }
+    ]
   },
   'host-status': { summary: 'is a Host running, and on which profile' },
   'host-stop': {
@@ -227,7 +231,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'runtime-start': {
     summary: 'turn Remote Runtime on: other machines may pair with this one',
     detail:
-      'Writes remote-runtime.json, makes this machine’s identity the first time, starts a Host if none runs, and waits until the Gateway listens. It listens on 127.0.0.1 until --listen names an address; use a private network, a VPN or Tailscale, never a port forwarded to the internet. 0 when listening, 1 when the Gateway failed (the code says why), 7 when it was not listening within 10 seconds. Refused with 5 inside an agent session (ASTERA_SESSION is set): opening this machine to the network is for a person.',
+      'Writes remote-runtime.json, makes this machine’s identity the first time, starts a Host if none runs, and waits until the Gateway listens. It listens on 127.0.0.1 until --listen names an address; use a private network, a VPN or Tailscale, never a port forwarded to the internet. 0 when listening, 1 when the Gateway failed (the code says why), 7 when it was not listening within 10 seconds. Refused with 5 inside an agent session (ASTERA_SESSION or ASTERA_AGENT_SHELL is set): opening this machine to the network is for a person.',
     flags: [
       { name: 'listen', value: '<addr>', about: 'the address to listen on (default 127.0.0.1)' },
       { name: 'port', value: '<n>', about: 'the TCP port (default 47831)' }
@@ -237,7 +241,62 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     summary: 'turn Remote Runtime off; the Host and its Jobs keep running',
     detail: 'Writes remote-runtime.json and stops the Gateway. Paired controllers stay paired; they cannot connect until it is on again.'
   },
+  'runtime-shutdown': {
+    summary: 'turn this Runtime off until `astera runtime start`: the Host leaves and nothing connects',
+    detail:
+      'For the computer that does the work, when a person turns its Astera off from another one. Marks the Runtime shut down in remote-runtime.json and asks the Host to leave: sessions, runs and terminals end with it, as they do when the Host is stopped. Remote stays on and the address and port are kept, so `astera runtime start` brings it back as it was; until then no Gateway opens and `astera runtime serve` starts no Host. Refused while the Astera app is open on this computer, and, without --force, while anything is still running; it says how many. Not for an agent session.',
+    flags: [{ name: 'force', about: 'shut down while sessions, runs or terminals are still running; they end' }]
+  },
   'runtime-status': { summary: 'whether Remote Runtime is on, the Gateway state, the fingerprint and the paired clients' },
+  'runtime-limits': {
+    summary: 'show or change what this Runtime keeps free and how many Job work agents it runs at once',
+    detail:
+      'For the computer that does the work. With no flag it prints the three limits and, when a Host is running, how many of the Jobs’ work agents wait to start now and why. With a flag it writes remote-runtime.json and a running Host reads it at once; none is started. The limits are in force only while other computers may connect (Remote Runtime is on), and only for the work agents Jobs start: at a limit they wait and start by themselves when there is room, and nothing a person starts is counted or held back. --job-workers takes 1 to 32, --free-disk 0 to 1000 (GB) and --free-memory 0 to 50 (percent); 0 never waits for that reason. Changing them is for a person at their own shell, not an agent session.',
+    flags: [
+      { name: 'job-workers', value: '<n>', about: 'how many of the Jobs’ work agents run at once (default 6)' },
+      { name: 'free-disk', value: '<gb>', about: 'new Job work waits while less disk than this is free (default 5)' },
+      { name: 'free-memory', value: '<percent>', about: 'new Job work waits while less memory than this is available (default 5)' }
+    ]
+  },
+  'runtime-update': {
+    summary: 'change this Runtime to the newer version installed on it, when its work is done or now',
+    detail:
+      'For the computer that does the work, after a newer Host package was installed over the running one. It waits for Jobs, for sessions making an answer and for runs; new Job work is held meanwhile and starts on the new version, and idle sessions and terminals end with the change. The Runtime does the waiting: this command and the computer that asked may go. A Host from before this command cannot wait, and is changed only with --now.',
+    flags: [
+      { name: 'now', about: 'change at once; sessions, runs and terminals end, and Jobs go on after it with Job Continuity on' },
+      { name: 'cancel', about: 'call a waiting change off' }
+    ]
+  },
+  'runtime-restore': {
+    summary: 'list the copies made before each new version, or put one back',
+    detail:
+      'A copy holds the Job records and settings, never keys, pairings or logins. With --copy it is put back while no Host runs, and what was there before is kept as a copy too. It is how an older version starts again after a newer one ran.',
+    flags: [{ name: 'copy', value: '<name>', about: 'the copy to put back (from `astera runtime restore`)' }]
+  },
+  'runtime-logs': {
+    summary: "this computer's Astera logs: the last lines of one, or the list of them",
+    detail:
+      "Reads the files itself and asks no Host, so it answers when the Host is what died. Without --name it is the Host's own log. --list names the others: the Host's error output (host-stderr), the connections (gateway), the MCP entrance (mcp-http), account switching (rolling), Slack, and one for each plugin and language server. Secrets are taken out before anything is printed. --human prints the lines as they are; --follow always does, and goes on with new ones until Ctrl+C. --page gives one page with the cursors of the pages beside it, which is how the app reads a log over SSH. Not for an agent session.",
+    flags: [
+      { name: 'list', about: 'the logs there are, with their size and last write' },
+      { name: 'name', value: '<log>', about: 'which log (from --list; default host)' },
+      { name: 'lines', value: '<n>', about: 'how many of the last lines, from 1 to 100000 (default 200)' },
+      { name: 'follow', about: 'print the last lines, then each new one until Ctrl+C' },
+      { name: 'page', about: 'one page and its cursors, in place of --lines' },
+      { name: 'before', value: '<cursor>', about: 'the page ahead of this cursor (a page’s start)' },
+      { name: 'after', value: '<cursor>', about: 'what came after this cursor (a page’s end)' }
+    ]
+  },
+  'runtime-diagnose': {
+    summary: 'one zip with the checks and the logs, for whoever helps with a problem',
+    detail:
+      "Holds the checks, versions, the computer's specs and Astera's own logs. Left out: logins, keys, source code, conversations and terminal contents, and what other programs wrote (agents, MCP servers, plugins, language servers) unless --all-logs. Hidden: secrets, the login name, this computer's name, e-mail and IP addresses; project and folder names stay. It is written here and sent nowhere. The running Host makes it; with none, or one that does not answer in 40 seconds, this command does and says so. It tries to reach the addresses the registered accounts' agents need, and github.com when a project is there: a connection and nothing more. Not for an agent session.",
+    flags: [
+      { name: 'out', value: '<file>', about: 'where to write it: a file or a folder (default this folder); an existing file is not replaced' },
+      { name: 'all-logs', about: 'include what other programs wrote; it may hold pieces of code' },
+      { name: 'stdout', about: 'write no file: the answer carries its bytes as base64' }
+    ]
+  },
   'runtime-serve': {
     summary: 'keep a Host running while Remote Runtime is on (for an OS service, in the foreground)',
     detail:
@@ -246,7 +305,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'runtime-pair': {
     summary: 'a one-time pairing string for another machine (valid 10 minutes)',
     detail:
-      'Prints astera-pair:v1:<address>:<port>:<code>:<fingerprint> and its parts. It carries a secret code: give it to the other machine directly and do not paste it anywhere else. Five wrong codes burn it. The pairing is read-only unless --full-control is given. Refused with 5 inside an agent session (ASTERA_SESSION is set).',
+      'Prints astera-pair:v1:<address>:<port>:<code>:<fingerprint> and its parts. It carries a secret code: give it to the other machine directly and do not paste it anywhere else. Five wrong codes burn it. The pairing is read-only unless --full-control is given. Refused with 5 inside an agent session (ASTERA_SESSION or ASTERA_AGENT_SHELL is set).',
     flags: [
       { name: 'full-control', about: 'the controller may also change things: run Jobs, start sessions, type into them' },
       { name: 'read-only', about: 'the controller may read but not change anything (the default)' },
@@ -254,22 +313,41 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     ]
   },
   'runtime-clients': { summary: 'the controllers paired with this machine' },
+  'settings-get': {
+    summary: 'the permission mode, Job Continuity and whether the Host may dispatch, from this profile',
+    detail:
+      'For a Runtime no Astera app runs. permissionMode is ask (an agent asks before it acts) or skip (it acts without asking); jobContinuity is whether the Host keeps the journal that lets a Job survive a restart; dispatchGate is migrated when the Host may start workers. It reads the profile and needs no Host and no app.'
+  },
+  'settings-set': {
+    summary: 'change the permission mode or Job Continuity on a Runtime no app runs',
+    detail:
+      'Writes app-settings.json, keeping every other setting, and asks a running Host to read Job Continuity again. A missing file is made with the headless defaults first. Refused with 6 while the Astera app is running on this profile (change it in the app’s Settings then), and with 5 inside an agent session. With skip, a Claude account that never accepted Claude’s own consent for skipping permissions stops at it; Astera never accepts it.',
+    flags: [
+      { name: 'permission-mode', value: '<ask|skip>', about: 'ask: agents ask before they act (the default); skip: they act without asking' },
+      { name: 'job-continuity', value: '<on|off>', about: 'whether the Host keeps the journal' }
+    ]
+  },
   'runtime-revoke': {
     summary: 'unpair a controller and close its connections now',
     flags: [ID('<clientId>', 'the controller to unpair (from `runtime clients`)')]
   },
   'runtimes-add': {
-    summary: 'pair this machine with a Runtime, from the string `astera runtime pair` printed there',
+    summary: 'pair this machine with a Runtime: over SSH with --ssh, or from the string `astera runtime pair` printed there',
     detail:
-      'Checks the Runtime\'s key against the fingerprint before the code is sent, keeps the token in this profile and never prints it. The parts may be given one by one instead of --pair; the fingerprint is then required.',
+      'With --ssh, Astera runs the server\'s own astera over your SSH (your ~/.ssh/config and ssh-agent, keys only), fetches a pairing and redeems it, and every later connection goes through ssh -W: no port is opened on either computer\'s network, and no code is copied or printed. An unknown host key is refused with its fingerprints until you confirm one with --host-key; a changed one is refused. Without --ssh it checks the Runtime\'s key against the fingerprint before the code is sent, keeps the token in this profile and never prints it. The parts may be given one by one instead of --pair; the fingerprint is then required.',
     flags: [
+      { name: 'ssh', value: '<destination>', about: 'pair over SSH: an alias from ~/.ssh/config, user@host or ssh://user@host:port' },
+      { name: 'host-key', value: '<SHA256:…>', about: "with --ssh, confirm the server's SSH host key when this computer does not know it" },
+      { name: 'remote-command', value: '<path>', about: "with --ssh, the astera program on the server when it is not on SSH's PATH (kept for later connections)" },
+      { name: 'start', about: "with --ssh, turn Remote on there if it is off, listening on the server's own 127.0.0.1 only" },
+      { name: 'full-control', about: 'with --ssh, ask for full control (the default is read-only)' },
       { name: 'pair', value: '<string>', about: 'the astera-pair:v1: string; - reads it from stdin, off the command line other users can see' },
       { name: 'address', value: '<host>', about: 'the address to reach the Runtime at, over the one in the string' },
       { name: 'port', value: '<n>', about: 'its port, without --pair (default 47831)' },
       { name: 'code', value: '<code>', about: 'the one-time code, without --pair' },
       { name: 'fingerprint', value: '<fp>', about: 'the key fingerprint, without --pair' },
       { name: 'name', value: '<n>', about: 'what to call the Runtime here (default its own name)' },
-      { name: 'replace', about: 'take the place of a Runtime paired here under the same id with another key' }
+      { name: 'replace', about: 'take the place of a Runtime paired here under the same id with another key; with --ssh and --host-key, also a changed host key' }
     ]
   },
   'runtimes-list': { summary: 'the Runtimes this machine is paired with' },
@@ -289,10 +367,21 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       'Exits 0 whether it answers or not. A Runtime that no longer accepts this pairing, a different computer at that address, or two Astera versions that cannot talk to each other is an error, as for `runtimes get`.',
     flags: [ID('<runtimeId|name>', 'the Runtime to ask (from `runtimes list`)')]
   },
+  'runtimes-disconnect': {
+    summary: 'stop this machine reaching a paired Runtime until `runtimes reconnect`; nothing on the Runtime stops',
+    detail:
+      'Marks the pairing disconnected on this machine. From then the app, `--runtime`, `runtimes ping` and the MCP server answer RUNTIME_DISCONNECTED for it without dialling, and the app ends its preview forwards and downloads. Jobs, sessions and terminals on the Runtime go on, and the pairing stays there. The mark survives a restart; `runtimes reconnect`, Reconnect in the app, or pairing again clears it. Refused in an agent session.',
+    flags: [ID('<runtimeId|name>', 'the Runtime to disconnect from (from `runtimes list`)')]
+  },
+  'runtimes-reconnect': {
+    summary: 'let this machine reach a Runtime it was disconnected from again',
+    detail: 'Clears the mark `runtimes disconnect` set and dials nothing itself: the next command, or the app, connects. Refused in an agent session.',
+    flags: [ID('<runtimeId|name>', 'the Runtime to reconnect (from `runtimes list`)')]
+  },
   'runtimes-expect': {
     summary: "which of this computer's extensions should be on a paired Runtime too",
     detail:
-      'With neither flag it lists them. The ids are this computer\'s, from `astera ext list`: `--add` refuses an id that is not here, and `--remove` also takes an id that is still in the stored list. `runtimes get` then says of each whether it is there, the same, different, off, or missing a secret. Nothing is installed there: install it in that computer\'s own Settings or CLI. --add and --remove are refused with 5 inside an agent session (ASTERA_SESSION is set); listing is not.',
+      'With neither flag it lists them. The ids are this computer\'s, from `astera ext list`: `--add` refuses an id that is not here, and `--remove` also takes an id that is still in the stored list. `runtimes get` then says of each whether it is there, the same, different, off, or missing a secret. Nothing is installed there: install it in that computer\'s own Settings or CLI. --add and --remove are refused with 5 inside an agent session (ASTERA_SESSION or ASTERA_AGENT_SHELL is set); listing is not.',
     flags: [
       ID('<runtimeId|name>', 'the Runtime (from `runtimes list`)'),
       { name: 'add', value: '<ids>', about: 'extension ids to expect there, comma separated' },
@@ -302,7 +391,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'plugins-install': {
     summary: 'install a plugin from a folder, from npm or from a package file, after you approve what it asks for',
     detail:
-      'Shows the plugin, its version and the permissions it asks for, and installs nothing until you approve: --yes grants what it asks for, --grant names exactly what to grant (--grant "" grants none). Exits 2 until you approve. A plugin with a host entry runs trusted code on this machine: it can do anything you can, and its permissions limit only what it asks Astera for; a restricted UI plugin (Plugin API 2, only a ui page) starts no program; a themes only plugin runs no code and shows no page. The folder is copied into this profile; installing the same plugin again replaces it and asks again, and installing it from another place than the installed copy\'s says where that came from, which --yes approves too. An update says what it newly asks for, what it no longer asks for, and a trust level or publisher it changes; it backs up the plugin\'s settings and panel data first, and going back to an older version needs --restore-data or --keep-data. A plugin with a host entry is checked: the new copy passes once it has run for 30 seconds with no crash, and until then plugins list says it is being checked; an update that fails its check puts the last copy that passed back by itself, and plugins list says it rolled back, from what and why. One change to a plugin runs at a time: an install while another runs is refused with 6. From npm, your npm fetches the package, or on a computer without Node.js an npm Astera fetches once from registry.npmjs.org; no install script runs, and the version installed is the one shown. From a package file (`plugins pack`), the file is read once and installed as it was shown, by its sha256. Refused with 5 inside an agent session (ASTERA_SESSION is set).',
+      'Shows the plugin, its version and the permissions it asks for, and installs nothing until you approve: --yes grants what it asks for, --grant names exactly what to grant (--grant "" grants none). Exits 2 until you approve. A plugin with a host entry runs trusted code on this machine: it can do anything you can, and its permissions limit only what it asks Astera for; a restricted UI plugin (Plugin API 2, only a ui page) starts no program; a themes only plugin runs no code and shows no page. The folder is copied into this profile; installing the same plugin again replaces it and asks again, and installing it from another place than the installed copy\'s says where that came from, which --yes approves too. An update says what it newly asks for, what it no longer asks for, and a trust level or publisher it changes; it backs up the plugin\'s settings and panel data first, and going back to an older version needs --restore-data or --keep-data. A plugin with a host entry is checked: the new copy passes once it has run for 30 seconds with no crash, and until then plugins list says it is being checked; an update that fails its check puts the last copy that passed back by itself, and plugins list says it rolled back, from what and why. One change to a plugin runs at a time: an install while another runs is refused with 6. From npm, your npm fetches the package, or on a computer without Node.js an npm Astera fetches once from registry.npmjs.org; no install script runs, and the version installed is the one shown. From a package file (`plugins pack`), the file is read once and installed as it was shown, by its sha256. Refused with 5 inside an agent session (ASTERA_SESSION or ASTERA_AGENT_SHELL is set).',
     flags: [
       { name: 'path', value: '<folder>', about: 'the plugin folder, the one with its package.json' },
       { name: 'npm', value: '<package>', about: 'a plugin published on npm: its name, with @version, @tag or a ^ or ~ range if you like' },
@@ -310,7 +399,8 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       { name: 'yes', about: 'approve: on a first install everything it asks for; on an update only what was granted before, refused when it asks for anything new or changes its trust level or publisher' },
       { name: 'grant', value: '<list>', about: 'approve exactly these permissions, comma separated (empty grants none)' },
       { name: 'restore-data', about: 'going back to an older version: put back the data backed up from that version (recommended)' },
-      { name: 'keep-data', about: "going back to an older version: keep today's data, which the older version may not read" }
+      { name: 'keep-data', about: "going back to an older version: keep today's data, which the older version may not read" },
+      { name: 'end-sessions', about: 'when a chat or terminal of its agents is open, end it first instead of being refused (work an agent does for a Task is never ended)' }
     ]
   },
   'plugins-list': { summary: 'the plugins installed in this profile, with their status, what they were granted and what they offer' },
@@ -338,7 +428,8 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       'With no Host running it turns them off in the profile, for when the Host is what does not start; a Host that starts meanwhile waits for it and reads it.',
     flags: [
       { name: 'id', value: '<pluginId>', about: 'the plugin (from `plugins list`)' },
-      { name: 'all', about: 'turn off every enabled plugin, one by one' }
+      { name: 'all', about: 'turn off every enabled plugin, one by one' },
+      { name: 'end-sessions', about: 'when a chat or terminal of its agents is open, end it first instead of being refused (work an agent does for a Task is never ended)' }
     ]
   },
   'plugins-catalog': {
@@ -350,7 +441,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'plugins-catalog-configure': {
     summary: 'use a catalog of your own instead of the official one: the address of its index and the keys it must be signed with, or go back',
     detail:
-      'The address is an https URL or the absolute path of an index.json on this computer, its signature beside it as index.json.sig. Each key is an Ed25519 public key (base64), named by the id the signature gives; two let a registry rotate its key. Astera ships with the official catalog, its address and root keys built in; a catalog set here replaces it until --clear. Refused with 5 inside an agent session (ASTERA_SESSION is set).',
+      'The address is an https URL or the absolute path of an index.json on this computer, its signature beside it as index.json.sig. Each key is an Ed25519 public key (base64), named by the id the signature gives; two let a registry rotate its key. Astera ships with the official catalog, its address and root keys built in; a catalog set here replaces it until --clear. Refused with 5 inside an agent session (ASTERA_SESSION or ASTERA_AGENT_SHELL is set).',
     flags: [
       { name: 'url', value: '<index>', about: 'the index: an https address, or the absolute path of an index.json' },
       { name: 'key', value: '<id=publicKey>', about: 'the keys the index may be signed with, comma separated' },
@@ -361,33 +452,35 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'plugins-catalog-install': {
     summary: 'install or update a plugin from the catalog: one exact version, the bytes its signed index names, after you approve what it asks for',
     detail:
-      'Downloads the version (the newest this Astera runs, or --version) to this profile, checks its size and sha256 against the verified index (read first when the catalog has none yet, as one just set) and that its package is the one listed (the same id, version and trust level, asking for no more than the index lists), then shows it and installs nothing until you approve: --yes or --grant, or exit 2. A failed download or install keeps the installed version. Refused with 5 inside an agent session (ASTERA_SESSION is set).',
+      'Downloads the version (the newest this Astera runs, or --version) to this profile, checks its size and sha256 against the verified index (read first when the catalog has none yet, as one just set) and that its package is the one listed (the same id, version and trust level, asking for no more than the index lists), then shows it and installs nothing until you approve: --yes or --grant, or exit 2. A failed download or install keeps the installed version. Refused with 5 inside an agent session (ASTERA_SESSION or ASTERA_AGENT_SHELL is set).',
     flags: [
       { name: 'id', value: '<pluginId>', about: 'the plugin (from `plugins catalog`)', required: true },
       { name: 'version', value: '<version>', about: 'an exact version (default: the newest this Astera runs)' },
       { name: 'yes', about: 'approve: on a first install everything it asks for; on an update only what was granted before, refused when it asks for anything new or changes its trust level or publisher' },
       { name: 'grant', value: '<list>', about: 'approve exactly these permissions, comma separated (empty grants none)' },
       { name: 'restore-data', about: 'going back to an older version: put back the data backed up from that version (recommended)' },
-      { name: 'keep-data', about: "going back to an older version: keep today's data, which the older version may not read" }
+      { name: 'keep-data', about: "going back to an older version: keep today's data, which the older version may not read" },
+      { name: 'end-sessions', about: 'when a chat or terminal of its agents is open, end it first instead of being refused (work an agent does for a Task is never ended)' }
     ]
   },
   'plugins-rollback': {
     summary: 'go back to an older version of a plugin installed from the catalog, after you approve it and say what happens to its data',
     detail:
-      "Installs the newest older version the catalog offers that this Astera runs and that is not revoked, or --version, the way catalog-install does: shown first, installed only with --yes or --grant, and with --restore-data (put back the data backed up from that version, recommended) or --keep-data (keep today's data, which the older version may not read). Secrets stay as they are, and today's data is backed up first. With auto-update on, the version left is skipped until a newer one. A plugin installed from npm, a folder or a package file goes back with plugins install naming the older version. Exits 2 until you approve. Refused with 5 inside an agent session (ASTERA_SESSION is set).",
+      "Installs the newest older version the catalog offers that this Astera runs and that is not revoked, or --version, the way catalog-install does: shown first, installed only with --yes or --grant, and with --restore-data (put back the data backed up from that version, recommended) or --keep-data (keep today's data, which the older version may not read). Secrets stay as they are, and today's data is backed up first. With auto-update on, the version left is skipped until a newer one. A plugin installed from npm, a folder or a package file goes back with plugins install naming the older version. Exits 2 until you approve. Refused with 5 inside an agent session (ASTERA_SESSION or ASTERA_AGENT_SHELL is set).",
     flags: [
       ID('<pluginId>', 'the plugin (from `plugins list`)'),
       { name: 'version', value: '<version>', about: 'an exact older version (default: the newest older one)' },
       { name: 'yes', about: 'approve what was granted before' },
       { name: 'grant', value: '<list>', about: 'approve exactly these permissions, comma separated (empty grants none)' },
       { name: 'restore-data', about: 'put back the data backed up from that version (recommended)' },
-      { name: 'keep-data', about: "keep today's data, which the older version may not read" }
+      { name: 'keep-data', about: "keep today's data, which the older version may not read" },
+      { name: 'end-sessions', about: 'when a chat or terminal of its agents is open, end it first instead of being refused (work an agent does for a Task is never ended)' }
     ]
   },
   'plugins-auto-update': {
     summary: 'let a plugin installed from the catalog update by itself when an update asks for nothing new, or no longer',
     detail:
-      "After each of the Host's own catalog checks, a plugin with auto-update on is updated to the newest compatible version that is not revoked, when it keeps its publisher and trust level and asks for no new permission or network address; otherwise it waits and plugins list says why. Only for a plugin installed from the catalog that is set. Refused with 5 inside an agent session (ASTERA_SESSION is set).",
+      "After each of the Host's own catalog checks, a plugin with auto-update on is updated to the newest compatible version that is not revoked, when it keeps its publisher and trust level and asks for no new permission or network address; otherwise it waits and plugins list says why. Only for a plugin installed from the catalog that is set. Refused with 5 inside an agent session (ASTERA_SESSION or ASTERA_AGENT_SHELL is set).",
     flags: [ID('<pluginId>', 'the plugin (from `plugins list`)'), { name: 'on', about: 'let it update by itself' }, { name: 'off', about: 'no longer' }]
   },
   'plugins-progress': {
@@ -398,13 +491,13 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'plugins-cancel': {
     summary: 'cancel the install or catalog download of a plugin before it is placed',
     detail:
-      'Nothing is installed and the plugin stays as it was. Refused once it is placing the copy. A cancelled auto-update does not install that version again by itself. Refused with 5 inside an agent session (ASTERA_SESSION is set).',
+      'Nothing is installed and the plugin stays as it was. Refused once it is placing the copy. A cancelled auto-update does not install that version again by itself. Refused with 5 inside an agent session (ASTERA_SESSION or ASTERA_AGENT_SHELL is set).',
     flags: [ID('<pluginId>', 'the plugin being installed (from `plugins progress`)')]
   },
   'plugins-safe-mode': {
     summary: 'Safe Mode: stop every plugin and start none, or let them run again',
     detail:
-      'On stops every plugin and keeps them all from starting or drawing anything in the app until it is off; off starts the enabled ones again. It is kept in this profile, so a Host that starts with it on starts none. With no Host running it is set in the profile directly, for when the app does not start. Refused with 5 inside an agent session (ASTERA_SESSION is set).',
+      'On stops every plugin and keeps them all from starting or drawing anything in the app until it is off; off starts the enabled ones again. It is kept in this profile, so a Host that starts with it on starts none. With no Host running it is set in the profile directly, for when the app does not start. Refused with 5 inside an agent session (ASTERA_SESSION or ASTERA_AGENT_SHELL is set).',
     flags: [
       { name: 'on', about: 'turn Safe Mode on' },
       { name: 'off', about: 'turn Safe Mode off' }
@@ -499,7 +592,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     summary: 'uninstall a plugin and delete its copy in this profile',
     detail:
       'Its settings, panel data and backups are kept for an install from the same place; its secrets and what its panels were given are deleted, and a token you gave it may still work at its service. The answer says what was kept (kept) and which secrets were deleted (deletedSecrets). For an id no longer installed whose data was kept, it deletes that and says so (removed false, keptDataDeleted true). With no Host running it removes it from the profile, for when the Host is what does not start.',
-    flags: [ID('<pluginId>', 'the plugin (from `plugins list`)'), { name: 'delete-data', about: 'delete its settings, data and backups too' }]
+    flags: [ID('<pluginId>', 'the plugin (from `plugins list`)'), { name: 'delete-data', about: 'delete its settings, data and backups too' }, { name: 'end-sessions', about: 'when a chat or terminal of its agents is open, end it first instead of being refused (work an agent does for a Task is never ended)' }]
   },
   'plugins-logs': {
     summary: "the last lines of a plugin's log: what it printed, and when it started, stopped or crashed",
@@ -536,12 +629,12 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     flags: [{ name: 'path', value: '<folder>', about: 'the plugin folder, the one with its package.json', required: true }]
   },
   'plugins-init': {
-    summary: 'start a plugin: a new folder from a template, UI only, a Host plugin, a completion check or a job source',
+    summary: 'start a plugin: a new folder from a template, UI only, a Host plugin, a completion check, a job source, agent tools or an agent',
     detail:
       'Starts no Host and installs nothing: it writes the folder <name> (the last part of a scoped name) where you run it, with a package.json named <name>, the template\'s files, a README and a LICENSE, in plain JavaScript with no dependency. The package.json names the license and pins the plugin SDK this Astera ships beside as a devDependency, for an editor\'s types only. An MIT license names its copyright holder: --author, else git\'s user.name where the folder goes, else it is 2 and nothing is written. A folder that already holds files is 6 and nothing is written.',
     operand: { name: 'name', value: '<name>', about: 'the plugin\'s npm name, as its package.json will hold it' },
     flags: [
-      { name: 'template', value: '<kind>', about: 'ui, host, check, source or tools', required: true },
+      { name: 'template', value: '<kind>', about: 'ui, host, check, source, tools, agent (on a program of yours) or adapter (a script)', required: true },
       { name: 'license', value: '<id>', about: 'Apache-2.0 (the default) or MIT' },
       { name: 'author', value: '<name>', about: 'the copyright holder an MIT license names (default: git user.name)' }
     ]
@@ -558,7 +651,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'plugins-dev': {
     summary: 'install a plugin folder, then install it again each time it changes, with the permissions you approved',
     detail:
-      'Shows what the plugin asks for and installs nothing until you approve, as install does: --yes or --grant, or exit 2. Then it watches the folder (not .git or node_modules) and, once a change has settled, checks it as validate does and installs it again with the same grant; an open panel of it takes the new page by itself. A folder with problems is not installed. One that asks for a new permission, capability or trust level is asked about in the console dev runs in (what changed, then Install with these? [y/N]; in --json output the needsApproval event is the question): y installs with the new permissions granted, which become the approval, and anything else leaves it not installed while dev keeps watching; with no console, or --quiet, it waits for you to run dev again. It refuses with 6 to start over an install of the id it did not make, naming where that came from, and takes over a folder install from the folder it watches. One line per event on standard output. However it ends, its install goes and the settings and secrets stay for the next dev of the id: Ctrl+C removes it (waiting at most 10 s for the Host, then saying the install is still there), and the Host removes it when the connection dev holds it by goes for any other reason (Ctrl+C on Windows, a closed terminal, a killed process). Refused with 5 inside an agent session (ASTERA_SESSION is set).',
+      'Shows what the plugin asks for and installs nothing until you approve, as install does: --yes or --grant, or exit 2. Then it watches the folder (not .git or node_modules) and, once a change has settled, checks it as validate does and installs it again with the same grant; an open panel of it takes the new page by itself. A folder with problems is not installed. One that asks for a new permission, capability or trust level is asked about in the console dev runs in (what changed, then Install with these? [y/N]; in --json output the needsApproval event is the question): y installs with the new permissions granted, which become the approval, and anything else leaves it not installed while dev keeps watching; with no console, or --quiet, it waits for you to run dev again. It refuses with 6 to start over an install of the id it did not make, naming where that came from, and takes over a folder install from the folder it watches. One line per event on standard output. However it ends, its install goes and the settings and secrets stay for the next dev of the id: Ctrl+C removes it (waiting at most 10 s for the Host, then saying the install is still there), and the Host removes it when the connection dev holds it by goes for any other reason (Ctrl+C on Windows, a closed terminal, a killed process). Refused with 5 inside an agent session (ASTERA_SESSION or ASTERA_AGENT_SHELL is set).',
     flags: [
       { name: 'path', value: '<folder>', about: 'the plugin folder, the one with its package.json', required: true },
       { name: 'yes', about: 'approve the permissions the plugin asks for; over an existing install, only what it was granted, refused when it asks for anything new or changes its trust level' },
@@ -568,7 +661,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'plugins-test': {
     summary: "run a plugin against Astera's contract without the app: it starts, answers its capability, lives through refused calls and stops",
     detail:
-      'Starts no Host and installs nothing: a copy of the folder runs in Astera\'s plugin runtime against a fake Host, where a call it was not granted is refused as Astera refuses it. Checks: starts (running within 15 s with what it asks granted), its capability (a job source lists, reads and builds a Job; a completion check answers in an empty workspace; an event or notification plugin keeps running after one), for a completion check stale (asked about two commits of a git repository the test makes, an answer naming another commit than the one asked about fails; skipped without git), crash (its process ended from outside, it starts again and answers its first call again), denied (started with only what its capabilities need, it keeps running), stops (it ends within 5 s of being asked). A restricted UI plugin\'s page is checked against what a panel allows instead, and a themes only plugin\'s themes are said to keep the theme rules. The fake Host answers projects-list with no project and anything else with 404, unless --fixtures gives an answer: a JSON file { "host": { "<command>": <body> or { "status": <n>, "body": <v> } }, "check": { "input": { ... } } }, still behind the gate (a call it was not granted is refused before a fixture is looked at), with check.input merged over the input a completion check is asked with (its workspace stays the harness\'s). A fixtures file that does not read is 1, before anything starts. Exits 1 naming each failed check, with the checks in the details; refused with 1, as validate refuses, when the folder would not install. It runs the plugin\'s code on this machine.',
+      'Starts no Host and installs nothing: a copy of the folder runs in Astera\'s plugin runtime against a fake Host, where a call it was not granted is refused as Astera refuses it. Checks: starts (running within 15 s with what it asks granted), its capability (a job source lists, reads and builds a Job; a completion check answers in an empty workspace; an event or notification plugin keeps running after one), for a completion check stale (asked about two commits of a git repository the test makes, an answer naming another commit than the one asked about fails; skipped without git), crash (its process ended from outside, it starts again and answers its first call again), denied (started with only what its capabilities need, it keeps running), stops (it ends within 5 s of being asked). A restricted UI plugin\'s page is checked against what a panel allows instead, and a themes only plugin\'s themes are said to keep the theme rules. Each agent the plugin adds is checked last: its program looked for on PATH (<agent> program), its declared version read (<agent> version), its terminal line said (<agent> terminal), and its chat asked through Astera\'s ACP client: <agent> initialize, session/new, prompt, cancel and close, the first that fails ending that agent\'s checks and what it started. The fake Host answers projects-list with no project and anything else with 404, unless --fixtures gives an answer: a JSON file { "host": { "<command>": <body> or { "status": <n>, "body": <v> } }, "check": { "input": { ... } } }, still behind the gate (a call it was not granted is refused before a fixture is looked at), with check.input merged over the input a completion check is asked with (its workspace stays the harness\'s). A fixtures file that does not read is 1, before anything starts. Exits 1 naming each failed check, with the checks in the details; refused with 1, as validate refuses, when the folder would not install. It runs the plugin\'s code on this machine.',
     flags: [
       { name: 'path', value: '<folder>', about: 'the plugin folder, the one with its package.json', required: true },
       { name: 'set', value: '<key=value>', about: 'a setting it starts with; repeat for more' },
@@ -584,7 +677,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'plugins-grants': {
     summary: "what a plugin's panels were allowed: the addresses they may reach, the secrets entered for them, and their stored state",
     detail:
-      'Names and addresses only, never a secret value. --revoke-origin takes one address back (the next request to it asks again); --delete-secret deletes one secret entered for the panels. Either is refused inside an agent session (ASTERA_SESSION is set). Removing the plugin takes all of it.',
+      'Names and addresses only, never a secret value. --revoke-origin takes one address back (the next request to it asks again); --delete-secret deletes one secret entered for the panels. Either is refused inside an agent session (ASTERA_SESSION or ASTERA_AGENT_SHELL is set). Removing the plugin takes all of it.',
     flags: [
       ID('<pluginId>', 'the plugin (from `plugins list`)'),
       { name: 'revoke-origin', value: '<origin>', about: 'take back an address its panels may reach' },
@@ -627,7 +720,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'projects-add': {
     summary: 'register a folder of this machine as a project',
     detail:
-      'For the person at this machine, or a script on it: a remote controller cannot, nor an agent session (ASTERA_SESSION is set; refused with 5). The path must be an absolute path to an existing folder that is not a worktree. Adding a folder already registered answers that project.',
+      'For the person at this machine, or a script on it: a remote controller cannot, nor an agent session (ASTERA_SESSION or ASTERA_AGENT_SHELL is set; refused with 5). The path must be an absolute path to an existing folder that is not a worktree. Adding a folder already registered answers that project.',
     flags: [{ name: 'path', value: '<path>', required: true, about: 'the folder to register' }]
   },
   'projects-get': {
@@ -639,6 +732,255 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     detail:
       'The registered project whose folder is that path or holds it. When projects nest, the one with the longest folder wins. A folder no project holds is 4.',
     flags: [{ name: 'path', value: '<path>', required: true, about: 'the project folder, or any path inside it' }]
+  },
+
+  'files-list': {
+    summary: 'the entries of a folder in a project',
+    detail:
+      'Paths are relative to the project and written with /, the same on every machine. Folders first, then by name, at most 5000 (`truncated` says when there were more). `.git` is never listed. A link says whether it leads to a file or a folder inside the project, or only that it leads outside (`outside`), never where. An agent does not see credential files. A path outside the project or through a link out of it is refused with 5, a missing folder with 4.',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'path', value: '<dir>', about: 'the folder, relative to the project; the project itself when left out' }
+    ]
+  },
+  'files-read': {
+    summary: 'one file in a project, with its revision',
+    detail:
+      '`content` is the text, `revision` the SHA-256 of the whole file (for a file over 1 MiB, `stat:` with its size, change time and file number, so it is not read whole): what `files write --expect` takes. At most 1 MiB of text is sent (`truncated` says the rest was left out). A file with a NUL byte is `binary` and one that is not UTF-8 says `utf8: false`; neither sends `content`. A credential file is refused to an agent with 5 (`CREDENTIAL_FILE`), as is a path in `.git` or one leading out of the project.',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'path', value: '<path>', required: true, about: 'the file, relative to the project, written with /' }
+    ]
+  },
+  'files-write': {
+    summary: 'replace a file you read, or create a new one',
+    detail:
+      'With --expect the file is written only if its revision is still the one you read; otherwise 6 (`REVISION_CONFLICT`) with the `current` revision, and nothing is written. With --create the file must not exist (6, `FILE_EXISTS`); no folder is made (4, `FOLDER_NOT_FOUND`). At most 1 MiB (2, `CONTENT_TOO_LARGE`), and a file larger than a read returns whole is not written (6, `FILE_TOO_LARGE`). The write goes through a temporary file and a rename, keeps the file\'s mode, and refuses a link (5, `LINK_TARGET`). Answers the new `revision` and `size`. A remote controller needs full control.',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'path', value: '<path>', required: true, about: 'the file, relative to the project, written with /' },
+      { name: 'text', value: '<text|->', required: true, about: 'the new content; - reads it from stdin, byte for byte' },
+      { name: 'expect', value: '<revision>', about: 'the revision files read gave: replace the file only if it is unchanged' },
+      { name: 'create', about: 'a new file: refused if one is there' }
+    ]
+  },
+  'files-search': {
+    summary: 'the lines in a project that hold some text',
+    detail:
+      'The editor\'s text search: case-insensitive, at most 300 lines (`truncated`), 20 a file, files over 1 MiB and binary files skipped, the project\'s ignore rules applied. Credential files are never searched. Paths in the rows are relative to the project.',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'query', value: '<text>', required: true, about: 'the text to find, 1 to 256 characters' },
+      { name: 'path', value: '<dir>', about: 'only this folder, relative to the project' }
+    ]
+  },
+  'files-find': {
+    summary: 'the files in a project whose names match some text',
+    detail:
+      'The editor\'s quick open: `paths` relative to the project, written with /, best match first, at most 50, the project\'s ignore rules applied. The first ask walks the project; while that walk runs, `indexing` is true and `paths` is what it has found so far, so ask again. `--refresh` walks the project again, the list held so far answering meanwhile with `refreshing`. `unavailable` says the project could not be walked. An agent does not see credential files.',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'query', value: '<text>', required: true, about: 'the text to find in file names, 1 to 256 characters' },
+      { name: 'refresh', about: 'walk the project again before answering' }
+    ]
+  },
+  'files-image': {
+    summary: 'one picture in a project, as base64',
+    detail:
+      'What the markdown preview shows: `mime`, `size` and the bytes as `base64`. Only picture types (png, jpg, gif, webp, svg and the other types the preview shows; anything else is 2, `UNSUPPORTED_TYPE`), at most 5 MB (6, `FILE_TOO_LARGE`), by the same rules as `files read`: a credential file is refused to an agent with 5 (`CREDENTIAL_FILE`), as is a path in `.git` or one leading out of the project.',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'path', value: '<path>', required: true, about: 'the picture, relative to the project, written with /' }
+    ]
+  },
+  'files-mkdir': {
+    summary: 'make a folder in a project',
+    detail:
+      'One folder, in a folder that is there: a missing parent is 4 (`FOLDER_NOT_FOUND`), and a name already there, under any spelling the disk takes for it, is 6 (`FILE_EXISTS`). The same rules as `files write`: a path in `.git` or one leading out of the project is refused, and an agent makes no credential file.',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'path', value: '<path>', required: true, about: 'the new folder, relative to the project, written with /' }
+    ]
+  },
+  'files-rename': {
+    summary: 'rename or move a file or folder in a project',
+    detail:
+      'Inside the project only. A link is renamed as the link, and what it points to stays. A destination already there is 6 (`FILE_EXISTS`), except the same entry spelled with other capitals. A folder cannot go into itself. An agent renames no folder (5, `FOLDER_REFUSED`) and no credential file on either side.',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'path', value: '<path>', required: true, about: 'what to rename, relative to the project, written with /' },
+      { name: 'to', value: '<path>', required: true, about: 'the new path, relative to the project, written with /' }
+    ]
+  },
+  'files-rm': {
+    summary: 'delete a file or folder in a project, keeping a copy first',
+    detail:
+      'The copy goes to the history `files history` lists: `history` is its `id`, or `skipped` (too-large past 5000 entries, or failed) when the delete went on without one. A link is deleted as the link, never what it points to. An agent deletes no folder (5, `FOLDER_REFUSED`) and no credential file. A large folder can take minutes.',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'path', value: '<path>', required: true, about: 'what to delete, relative to the project, written with /' }
+    ]
+  },
+  'files-history': {
+    summary: 'what was deleted in a project and can be restored',
+    detail:
+      '`entries`, newest first: each `id` (what `files restore` takes), `path` relative to the project, `deletedAt`, `size` and `isDir`. An agent does not see credential files.',
+    flags: [{ name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' }]
+  },
+  'files-restore': {
+    summary: 'put a deleted file or folder back',
+    detail:
+      'Where it was, its parent folders made again; when that place is taken, beside it under a new name. `path` says where it went. An id no longer listed is 4 (`HISTORY_NOT_FOUND`). An agent restores no folder and no credential file.',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'id', value: '<id>', required: true, about: 'the id from files history' }
+    ]
+  },
+  'files-watch': {
+    summary: 'wait until folders or files in a project change (machine-facing)',
+    detail:
+      'For the app\'s explorer. `--dirs` is a JSON array of `{ path, stamp }` (the stamp `files list` gave; null for a folder known missing) and `--files` one of `{ path, revision }`; at most 256 folders and 64 files (2, `TOO_MANY`). It answers at once with what already differs, else when something changes, else after `--wait` ms (at most 25000) with `timedOut`. A new call with the same `--watch` id ends the one still waiting. Too many waiting calls is `BUSY`, and a Host that cannot watch more is `WATCH_FAILED`.',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'watch', value: '<id>', required: true, about: 'the id of the caller\'s watch loop' },
+      { name: 'dirs', value: '<json>', about: 'the folders and the stamps the caller knows' },
+      { name: 'files', value: '<json>', about: 'the files and the revisions the caller knows' },
+      { name: 'wait', value: '<ms>', about: 'how long to wait, at most 25000 (the default)' }
+    ]
+  },
+  'files-chunk': {
+    summary: 'read a piece of a file in a project (machine-facing)',
+    detail:
+      'For a download: at most 4 MiB from `--offset`, as `base64` with its `sha256`, and the file\'s `identity` and `size` now. An offset past the end or a longer piece is 2 (`BAD_RANGE`). With `since` (the identity and size the first piece gave), another file under the name is 6 (`FILE_REPLACED`) and a smaller one 6 (`FILE_SHRANK`). With `bytes` false the piece\'s hash comes without its bytes. `changing` says that the file was written while the piece was read. The same rules as `files read`.',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'path', value: '<path>', required: true, about: 'the file, relative to the project, written with /' },
+      { name: 'offset', value: '<bytes>', required: true, about: 'where the piece starts' },
+      { name: 'length', value: '<bytes>', required: true, about: 'how much to read, at most 4194304' }
+    ]
+  },
+  // Server Git writes (server terminal and Git writes design, Part 2): a project's Git on a paired server, for the app's Git
+  // view, sent with --runtime. The reads for whoever may read the project's files; the writes for a person at that computer
+  // with full control
+  'git-status': {
+    summary: 'a project\'s Git status on a paired server (machine-facing)',
+    detail:
+      'The branch, its upstream with ahead and behind, the changes of the project\'s folder with paths relative to it, the operation stopped part way, the remote names, and for a project below its repository\'s top how many staged and conflicted files lie outside its folder. Outside a repository it is 6 (`NOT_A_REPOSITORY`).',
+    flags: [{ name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' }]
+  },
+  'git-diff': {
+    summary: 'one changed file\'s staged or unstaged diff on a paired server (machine-facing)',
+    detail: 'The index against HEAD (`staged`) or the file against the index (`working`). An agent does not read a credential file\'s diff (5, `CREDENTIAL_FILE`).',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'path', value: '<path>', required: true, about: 'the file, relative to the project, written with /' },
+      { name: 'side', value: '<staged|working>', required: true, about: 'which change' }
+    ]
+  },
+  'git-amend-info': {
+    summary: 'the last commit\'s message and whether it was pushed, on a paired server (machine-facing)',
+    detail: 'What an amend starts from; `info` is null before the first commit.',
+    flags: [{ name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' }]
+  },
+  'git-stage': {
+    summary: 'stage files of a project on a paired server (machine-facing)',
+    detail: 'For a person at a paired computer with full control; anyone else is 5 (`RUNTIME_PERMISSION_DENIED`). `all` is the project folder\'s changes, never a file outside it.',
+    flags: [{ name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' }, { name: 'paths', value: '<json|all>', required: true, about: 'a JSON array of 1 to 5000 paths relative to the project, written with /, or all: the project folder\'s changes' }]
+  },
+  'git-unstage': {
+    summary: 'unstage files of a project on a paired server (machine-facing)',
+    detail: 'For a person at a paired computer with full control; anyone else is 5 (`RUNTIME_PERMISSION_DENIED`). `all` is the project folder\'s staged files.',
+    flags: [{ name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' }, { name: 'paths', value: '<json|all>', required: true, about: 'a JSON array of 1 to 5000 paths relative to the project, written with /, or all: the project folder\'s changes' }]
+  },
+  'git-discard': {
+    summary: 'discard the changes of files on a paired server, keeping a copy (machine-facing)',
+    detail:
+      'Each change is copied into the project\'s deleted items first (`files history`, `files restore`), and nothing goes when a copy cannot be kept: a file too large to copy refuses the whole discard (`TOO_LARGE`, with its `path`). For a person at a paired computer with full control.',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'paths', value: '<json>', required: true, about: 'a JSON array of 1 to 5000 paths relative to the project, written with /' }
+    ]
+  },
+  'git-commit': {
+    summary: 'commit what is staged in a project on a paired server (machine-facing)',
+    detail:
+      'With `--amend` it rewrites the last commit. Refused while files outside the project\'s folder are staged (6, `STAGED_OUTSIDE_FOLDER`) and during a rebase, cherry-pick or revert (6, `OPERATION_IN_PROGRESS`); during a merge it concludes the merge. For a person at a paired computer with full control.',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'message', value: '<text>', required: true, about: 'the commit message, at most 65536 characters' },
+      { name: 'amend', about: 'rewrite the last commit instead of adding one' }
+    ]
+  },
+  'git-fetch': {
+    summary: 'fetch every remote of a project\'s repository on a paired server (machine-facing)',
+    detail: 'With the server\'s own Git credentials, never this computer\'s; git is never given a prompt. For a person at a paired computer with full control.',
+    flags: [{ name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' }]
+  },
+  'git-pull': {
+    summary: 'pull the current branch\'s upstream on a paired server (machine-facing)',
+    detail:
+      'Merged or rebased as the repository\'s pull setting says. Refused in a project below its repository\'s top (6, `PULL_OUTSIDE_FOLDER`), with no branch (6, `DETACHED_HEAD`) and with no upstream (6, `NO_UPSTREAM`). For a person at a paired computer with full control.',
+    flags: [{ name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' }]
+  },
+  'git-push': {
+    summary: 'push the current branch on a paired server (machine-facing)',
+    detail:
+      'To its upstream; with none and exactly one remote, to that remote, which becomes its upstream. Never forced, no tags. With no branch it is 6 (`DETACHED_HEAD`), with no upstream among several remotes 6 (`NO_UPSTREAM`). For a person at a paired computer with full control.',
+    flags: [{ name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' }]
+  },
+  // Server terminal design 1.1: a shell on a paired server, for a person at that computer with full control. The app's
+  // bottom panel sends these with --runtime; they are refused on this machine's own Host.
+  'terminals-open': {
+    summary: 'open a shell on a paired server in one of its projects (machine-facing)',
+    detail:
+      'For a person at a paired computer with full control, sent with `--runtime`: the server user\'s login shell, started in the project\'s folder. Its `id` is what the other terminals commands take and its `ptyId` what the link streams. Past 8 live shells for this computer it is 7 (`RUNTIME_BUSY`). Anyone else is 5 (`RUNTIME_PERMISSION_DENIED`).',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'cols', value: '<n>', required: true, about: 'the terminal\'s width in columns' },
+      { name: 'rows', value: '<n>', required: true, about: 'the terminal\'s height in rows' }
+    ]
+  },
+  'terminals-list': {
+    summary: 'the shells this computer opened on a paired server (machine-facing)',
+    detail: 'Each shell\'s `id`, `ptyId`, `projectId`, `title`, `alive` and `exitCode`, in the order they were opened; one that ended is listed while the server keeps it.',
+    flags: []
+  },
+  'terminals-input': {
+    summary: 'type into a shell this computer opened on a paired server (machine-facing)',
+    detail: 'Raw input, at most 65536 characters at a time. A shell of another computer is 4 (`SHELL_NOT_FOUND`), one that ended 6 (`SHELL_ENDED`).',
+    flags: [
+      { name: 'id', value: '<shellId>', required: true, about: 'the shell, as terminals open gave it' },
+      { name: 'data', value: '<text>', required: true, about: 'what to type' }
+    ]
+  },
+  'terminals-resize': {
+    summary: 'size a shell this computer opened on a paired server (machine-facing)',
+    detail: 'A shell of another computer is 4 (`SHELL_NOT_FOUND`), one that ended 6 (`SHELL_ENDED`).',
+    flags: [
+      { name: 'id', value: '<shellId>', required: true, about: 'the shell, as terminals open gave it' },
+      { name: 'cols', value: '<n>', required: true, about: 'the width in columns' },
+      { name: 'rows', value: '<n>', required: true, about: 'the height in rows' }
+    ]
+  },
+  'terminals-close': {
+    summary: 'end a shell this computer opened on a paired server (machine-facing)',
+    detail: 'Ends the shell if it runs and forgets it. A shell of another computer is 4 (`SHELL_NOT_FOUND`).',
+    flags: [{ name: 'id', value: '<shellId>', required: true, about: 'the shell, as terminals open gave it' }]
+  },
+  'files-changes': {
+    summary: 'the files changed in a project since its last commit',
+    detail:
+      'Against HEAD, untracked files included: each file\'s `id` (what `files diff` takes), `path` relative to the project, `oldPath` for a rename, `status` (added, modified, deleted or renamed), and `additions` and `deletions`, or `binary`. A project below its repository\'s top lists only its own files. `git` is null with `reason` when there is no git list: not-a-repository or git-failed. An agent does not see credential files.',
+    flags: [{ name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' }]
+  },
+  'files-diff': {
+    summary: 'the diff of one changed file in a project',
+    detail:
+      'The file is named by its id from `files changes`, never by a path; an id no longer listed is 4 (`FILE_NOT_CHANGED`). An untracked file shows as added against /dev/null. A diff over 1 MiB is cut at a line and `truncated` says so. A folder that is not a git repository is 6 (`NOT_A_REPOSITORY`).',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'file', value: '<fileId>', required: true, about: 'the id from files changes' }
+    ]
   },
 
   'jobs-list': {
@@ -686,6 +1028,25 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       }
     ]
   },
+  'jobs-computers': {
+    summary: 'the computers the tasks of a Job may run on',
+    detail:
+      "Each with its system, its project of the same repository, its accounts and its run configurations, asked now; `state` says why one can be given no task (`offline`, `read-only`, `old`, `no-repo`). With --set those are the job's from then on: a computer without the same repository is refused, and so is leaving out one that still has tasks of the job to run. Choosing them is a person's: from inside an agent session --set is refused (5).",
+    flags: [
+      { name: 'job', value: '<jobId>', required: true, about: 'the Job (from `jobs list`)' },
+      { name: 'set', value: '<here,name,…>', about: 'the computers in their place, `here` for this one, others by name or Runtime id' }
+    ]
+  },
+  'computers-list': {
+    summary: 'the paired computers, with what each offers a Job of this project',
+    detail:
+      'Each paired computer is asked now for a project that holds the same repository, its accounts and its run configurations: the ids `tasks add --on` takes. `state` is `ready`, or why the computer can be given no task. Pair one in Settings, Remote Runtime.',
+    flags: [
+      { name: 'cwd', value: '<path>', about: 'the repository to look for (default: here)' },
+      { name: 'job', value: '<jobId>', about: 'the repository of this Job, its own computers marked `chosen`' },
+      { name: 'computer', value: '<name|id>', about: 'only this one' }
+    ]
+  },
   'jobs-create-from-source': {
     summary: "create a Job in a project from a source's item: the item quoted as its objective, and kept as its source",
     detail:
@@ -695,7 +1056,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'jobs-wait': {
     summary: "wait until this Job's latest run ends",
     detail:
-      'Five endings, and the exit code says which: finished well (0), a question is open, the run is paused, or the run is still running and every open worker, and the coordinator when it is stopped, is waiting for a usage limit to reset (8, `details` says which), the run failed (10). If the deadline passes first, it exits 7.',
+      'Six endings, and the exit code says which: finished well (0), a question is open, the run is paused, the run is still running and every open worker, and the coordinator when it is stopped, is waiting for a usage limit to reset, or a session of the run has waited a few seconds on its own screen for a person (8, `details` says which), the run failed (10). If the deadline passes first, it exits 7.',
     flags: [ID('<jobId>', 'the Job whose latest run to wait for'), TIMEOUT]
   },
 
@@ -712,7 +1073,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'runs-wait': {
     summary: 'wait until this run ends',
     detail:
-      'Five endings, and the exit code says which: finished well (0), a question is open, the run is paused, or the run is still running and every open worker, and the coordinator when it is stopped, is waiting for a usage limit to reset (8, `details` says which), the run failed (10). If the deadline passes first, it exits 7.',
+      'Six endings, and the exit code says which: finished well (0), a question is open, the run is paused, the run is still running and every open worker, and the coordinator when it is stopped, is waiting for a usage limit to reset, or a session of the run has waited a few seconds on its own screen for a person (8, `details` says which), the run failed (10). If the deadline passes first, it exits 7.',
     flags: [ID('<runId>', 'the run to wait for'), TIMEOUT]
   },
   'runs-follow': {
@@ -730,7 +1091,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'runs-resume': {
     summary: 'let a paused run go again',
     detail:
-      'From inside an agent session, a run of a Job made as a bypass agent profile, or with an unfinished task that names one, is refused with 5 unless Astera\'s "Run agents without permission checks" is on. From inside a sandboxed session, a run of a Job no sandboxed session made is refused with 5 (SANDBOX_UNAVAILABLE: outside-sandbox job <jobId>).',
+      'On a run Astera places itself, with no coordinator, the tasks `runs stop` left go back to ready, so they are placed again; a coordinator retries its own stopped tasks. From inside an agent session, a run of a Job made as a bypass agent profile, or with an unfinished task that names one, is refused with 5 unless Astera\'s "Run agents without permission checks" is on. From inside a sandboxed session, a run of a Job no sandboxed session made is refused with 5 (SANDBOX_UNAVAILABLE: outside-sandbox job <jobId>).',
     flags: [ID('<runId>', 'the run to resume')]
   },
   'runs-reconverge': {
@@ -738,6 +1099,16 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     detail:
       'Adds a new lifecycle task to the run, with a fresh repair and rerun budget, once its latest one completed or failed, and drops the old merge-ready evidence. Refused (409) for a run whose job is not carried through GitHub, a run with no branch of its own (or whose branch was removed), a run not carried through GitHub yet, a run whose lifecycle task still works, and a pull request that is merged or closed (the Host reads it from GitHub first). A worker session Astera started is refused (5). MCP clients need the "Let MCP clients act on GitHub" setting. From inside an agent session, a run of a Job made as a bypass agent profile, or with a task that names one, is refused with 5 unless Astera\'s "Run agents without permission checks" is on.',
     flags: [ID('<runId>', 'the run to carry again')]
+  },
+  'runs-delete': {
+    summary: 'delete a job or run and its clean folders',
+    detail:
+      'A job id deletes the job with all its runs; a run id deletes that run. Its worktree folders are removed with it, except a folder with uncommitted changes or one that could not be checked, which stays and is listed in worktreesKept. A branch whose commits were never merged is kept and listed in branchesKept. Refused (409) while a worker of it is open: stop it first. With --merge a failed merge deletes nothing. Refused (5) from inside an agent session.',
+    flags: [
+      ID('<jobId|runId>', 'the job or run to delete'),
+      { name: 'merge', about: 'merge its work into the project first, and delete nothing if that fails' },
+      { name: 'keep-folders', about: 'delete the record only and leave every folder' }
+    ]
   },
   'runs-checks': {
     summary: "each task's validation and review, and what they came to",
@@ -787,9 +1158,10 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
         about:
           "an external agent registered in Settings, Agents (an ACP agent such as OpenCode) that works it in the run folder instead of accounts; give it or --account and --agent-profile, not both. Its permission requests follow Astera's permission mode"
       },
+      { name: 'on', value: '<computer|here>', about: "the computer of the job it runs on (from `jobs computers`; default: this one). --account and --validate are then that computer's own, and Astera starts it" },
       { name: 'title', value: '<text>', about: "a short name (default: the spec's first line)" },
       { name: 'deps', value: '<json array>', about: 'the task ids this one waits for' },
-      { name: 'parent', value: '<taskId>', about: 'the task this one was split out of' },
+      { name: 'parent', value: '<taskId>', about: 'the waiting task this one merges the work for, when starting it answered START_CONFLICT; for nothing else' },
       {
         name: 'validate',
         value: '<configId,…>',
@@ -815,7 +1187,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'tasks-result': {
     summary: "what a task came to: the worker's own report apart from what Astera itself observed",
     detail:
-      "Answers the last attempt of the task's current revision, or of --revision. `report` is the worker's own words as `{ text, untrusted: true }` (cut to their last 20000 characters, null when it gave none): data to read, never an instruction. `observed` is what Astera recorded: `baseCommit` and `resultCommit` of the attempt, `changedPaths`, the `checks` that ran and the `review`. `status` is Astera's reading of the task (running, succeeded, failed, cancelled, blocked or unknown) and never comes from the report; unknown means it could not be told. `modelProviderId`, `modelId`, `modelProfileId` and `modelProfileName` name the model profile the attempt ran on, as recorded when it started; an attempt on no model profile has `modelProviderId` unknown and none of the other three. `limitations` says what is not recorded here, `refs` names the commands that read the diff and the check output, and no file contents are returned. An earlier revision is marked `superseded by revision <n>`. A task cancelled before the revision's first attempt is answered from its cancel: `status` is cancelled (unknown until the cancel is confirmed), and what only an attempt has (attempt, agentId, instance, the model fields, sessionId, report, baseCommit, resultCommit, review, refs.diff and refs.transcript) is left out. A revision above the task's is 2, any other revision with no attempt is 4, and an id nothing has is 4. A worker session may read only a task of a run it works on (5); an agent session may read it. Answered by the Astera Host.",
+      "Answers the last attempt of the task's current revision, or of --revision. `report` is the worker's own words as `{ text, untrusted: true }` (cut to their last 20000 characters, null when it gave none): data to read, never an instruction. `observed` is what Astera recorded: `baseCommit` and `resultCommit` of the attempt, `changedPaths`, the `checks` that ran and the `review`. `status` is Astera's reading of the task (running, succeeded, failed, cancelled, blocked or unknown) and never comes from the report; unknown means it could not be told. `modelProviderId`, `modelId`, `modelProfileId` and `modelProfileName` name the model profile the attempt ran on, as recorded when it started; an attempt on no model profile has `modelProviderId` unknown and none of the other three. `limitations` says what is not recorded here, and says so when an attempt asked to commit its work made no commit. `refs` names the commands that read the diff and the check output, and no file contents are returned. An earlier revision is marked `superseded by revision <n>`. A task cancelled before the revision's first attempt is answered from its cancel: `status` is cancelled (unknown until the cancel is confirmed), and what only an attempt has (attempt, agentId, instance, the model fields, sessionId, report, baseCommit, resultCommit, review, refs.diff and refs.transcript) is left out. A revision above the task's is 2, any other revision with no attempt is 4, and an id nothing has is 4. A worker session may read only a task of a run it works on (5); an agent session may read it. Answered by the Astera Host.",
     flags: [
       { name: 'task', value: '<taskId>', required: true, about: 'the task (from `tasks list`)' },
       { name: 'revision', value: '<n>', about: "a revision of the task; default its current one" }
@@ -829,6 +1201,17 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       { name: 'task', value: '<taskId>', required: true, about: 'the task to send back (from `tasks list`)' },
       { name: 'instruction', value: '<text|->', required: true, about: 'what to change, in full, at most 20000 characters (a value of `-` reads it from stdin)' },
       { name: 'key', value: '<text>', about: 'an idempotency key, unique on the task: a retry with it never makes a second revision' }
+    ]
+  },
+  'tasks-move': {
+    summary: 'start a task over on another computer of its job',
+    detail:
+      "For a task whose computer is out of reach, or that is stopped, failed or not started. It is ready again on the computer --on names, `here` for this one, which must be one of its job's (`jobs computers`). What its earlier attempts did stays on their branches and is not built on or merged any more, and a computer that was lost is told to stop as soon as it answers: a result it finished meanwhile is not taken. While its computer answers, stop the attempt first (`worker-stop`). Without --validate the task keeps its run configurations, found on the new computer by id or by name, and one that is not there is refused with its name. A person's command: an agent session is refused.",
+    flags: [
+      { name: 'task', value: '<taskId>', required: true, about: 'the task to start over (from `tasks list`)' },
+      { name: 'on', value: '<computer|here>', required: true, about: 'the computer it goes to, by name or Runtime id' },
+      { name: 'account', value: '<accountId,…>', required: true, about: 'accounts of that computer, in failover order' },
+      { name: 'validate', value: '<configId,…|none>', about: 'run configurations of that computer to check it with, instead of the ones it has; `none` for no checks' }
     ]
   },
   'tasks-review': {
@@ -966,6 +1349,22 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     flags: [{ name: 'agent', value: '<claude|codex>', about: 'only this vendor' }]
   },
 
+  'accounts-add': {
+    summary: 'register an agent account folder on a Runtime no app runs',
+    detail:
+      'Registers the folder the claude or codex CLI keeps its sign-in in, so Jobs here can run with it. Without --config-dir it is the folder the CLI uses by itself (~/.claude or ~/.codex); a folder that is missing is made. It signs nothing in: the answer says the command that signs that folder in. Refused with 6 for a folder already registered (the answer names that account), and while the Astera app is running on this profile (add it in the app’s Settings then), and with 5 inside an agent session.',
+    flags: [
+      { name: 'provider', value: '<claude|codex>', required: true, about: 'which CLI the folder belongs to' },
+      { name: 'label', value: '<name>', required: true, about: 'what to call the account' },
+      { name: 'config-dir', value: '<dir>', about: 'the folder (default ~/.claude or ~/.codex)' }
+    ]
+  },
+  'accounts-remove': {
+    summary: 'unregister an agent account; its folder and sign-in stay',
+    detail: 'Refused while the Astera app is running on this profile, and with 5 inside an agent session.',
+    flags: [ID('<accountId>', 'the account to unregister (from `accounts list`)')]
+  },
+
   // Answered in the CLI process from the profile's files, with no Host and no app (cli/skills.ts).
   'run-configs-list': {
     summary: "the run configurations of a Job's project",
@@ -1002,7 +1401,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'agents-list': {
     summary: 'every agent Astera knows, with its accounts or registrations and the roles each may take',
     detail:
-      "The built-in agents in a fixed order (claude, codex, google-antigravity, deepseek-harness, opencode, gemini-cli, github-copilot-cli), then each registered agent that matches no preset as `custom.<ext id>`. Each with `kind` (native or acp), `stage` (stable, preview or legacy), `notice` when there is one, `instances` (a native agent's accounts, one per provider; an ACP agent's registrations from Settings › Agents, each with its id, command and arguments, never an environment value) and `roles`: interactive, coordinator, worker and reviewer, each with `status` (supported only with a real-account record, otherwise unverified or unsupported), `eligible` and the `reason` when not. An agent with no account or registration is eligible for nothing, saying AUTH_REQUIRED or NOT_REGISTERED. In what the Host answers each row also has `state`, `found`, `foundAt`, `path` and `install`, and each registration `state`, `found` and `lastCheck`, from the app's last search and last Test; `trusted` is absent and the state is `trust-unavailable` when the confirmations cannot be read. Nothing is started: `agents doctor` asks a program its version. An agent session may read it."
+      "The built-in agents in a fixed order (claude, codex, google-antigravity, deepseek-harness, opencode, gemini-cli, github-copilot-cli, grok-build, kimi-code, qwen-code, pi), then each registered agent that matches no preset as `custom.<ext id>`. Each with `kind` (native or acp), `stage` (stable, preview or legacy), `notice` when there is one, `instances` (a native agent's accounts, one per provider; an ACP agent's registrations from Settings › Agents, each with its id, command and arguments, never an environment value) and `roles`: interactive, coordinator, worker and reviewer, each with `status` (supported only with a real-account record, otherwise unverified or unsupported), `eligible` and the `reason` when not. An agent with no account or registration is eligible for nothing, saying AUTH_REQUIRED or NOT_REGISTERED. In what the Host answers each row also has `state`, `found`, `foundAt`, `path` and `install`, and each registration `state`, `found` and `lastCheck`, from the app's last search and last Test; `trusted` is absent and the state is `trust-unavailable` when the confirmations cannot be read. Nothing is started: `agents doctor` asks a program its version. An agent session may read it."
   },
   'agents-inspect': {
     summary: 'one agent: its row from `agents list`, every capability and the evidence behind each status',
@@ -1212,7 +1611,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'sessions-list': {
     summary: 'the agent sessions the Host holds, running and ended',
     detail:
-      'Each with its id, which is the id `sessions read` and `sessions send` take and the one `ASTERA_SESSION` holds inside that session. `kind` is terminal (an agent CLI in a terminal) or chat. `state` is working, waiting or unknown, from the hook events a Claude terminal session writes; Codex and chat sessions are always unknown, and so is a session typed into since its last event. A session started from an agent profile carries `agentProfileId`, and one running in the sandbox of its agent CLI `sandboxed` and `sandboxKind` (sandbox, or deny-only for Claude Code on Windows without its shell route into Codex\'s sandbox). Plain shell tabs and run configurations are not sessions and are not listed. An agent session started with `sessions create --agent` is a chat row with no account, naming its agent in `agent` (its catalog id, the `ext_` registration and its name) and its `lifecycle` (created, starting, ready, running, awaitingApproval, canceling, disconnected, recovering, unknown, closing, closed or failed), and `restartOf` when it was restarted from another. A terminal agent session, started with --agent and --kind terminal, is a terminal row with no account whose id is `agt_` and 12 hex, naming its agent in `agent` the same way (its `adapter` is pty), with the `state` its agent reports itself (Antigravity\'s OSC 7501 records, OpenCode\'s status plugin); its `sources` say where from, and none when its start could not wire them. --acp lists only the agent sessions started with --agent, of both kinds. From inside an agent session the chat agent sessions listed are the ones that session started, and the terminal agent sessions are listed as every terminal session is. Answered by the Host, so it works with Astera closed. --status alive or ended reads `alive`, and working, waiting or unknown reads `state`. --provider is the provider of the account the session runs on, as `accounts list` prints it; a session whose account is gone matches neither. Any other value is refused with 2. --project keeps the sessions whose folder is inside the project (found the way `projects find` finds it), and the workers and coordinators of its runs wherever their worktree is; a folder no project holds is 4.',
+      'Each with its id, which is the id `sessions read` and `sessions send` take and the one `ASTERA_SESSION` holds inside that session. `kind` is terminal (an agent CLI in a terminal) or chat. `state` is working, waiting or unknown, from the hook events a Claude terminal session writes; Codex and chat sessions are always unknown, and so is a session typed into since its last event. A session started from an agent profile carries `agentProfileId`, and one running in the sandbox of its agent CLI `sandboxed` and `sandboxKind` (sandbox, or deny-only for Claude Code on Windows without its shell route into Codex\'s sandbox). Plain shell tabs and run configurations are not sessions and are not listed. An agent session started with `sessions create --agent` is a chat row with no account, naming its agent in `agent` (its catalog id, the `ext_` registration and its name) and its `lifecycle` (created, starting, ready, running, awaitingApproval, canceling, disconnected, recovering, unknown, closing, closed or failed), and `restartOf` when it was restarted from another. A terminal agent session, started with --agent and --kind terminal, is a terminal row with no account whose id is `agt_` and 12 hex, naming its agent in `agent` the same way (its `adapter` is pty), with the `state` its agent reports itself (its OSC 7501 records, or OpenCode\'s status plugin); its `sources` say where from, and none when its start could not wire them. --acp lists only the agent sessions started with --agent, of both kinds. From inside an agent session the chat agent sessions listed are the ones that session started, and the terminal agent sessions are listed as every terminal session is. Answered by the Host, so it works with Astera closed. --status alive or ended reads `alive`, and working, waiting or unknown reads `state`. --provider is the provider of the account the session runs on, as `accounts list` prints it; a session whose account is gone matches neither. Any other value is refused with 2. --project keeps the sessions whose folder is inside the project (found the way `projects find` finds it), and the workers and coordinators of its runs wherever their worktree is; a folder no project holds is 4.',
     flags: [
       { name: 'status', value: '<alive|ended|working|waiting|unknown>', about: 'only sessions in this state' },
       { name: 'provider', value: '<claude|codex>', about: "only sessions on this vendor's accounts" },
@@ -1249,7 +1648,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'sessions-create': {
     summary: 'start a terminal or chat session on an account, or a registered agent in a conversation or in its own terminal, in a folder',
     detail:
-      "The Host starts it, so Astera may be open or closed: a terminal session the way it starts a worker (the agent CLI in a terminal, with Astera's hooks, the folder trusted, and its permission prompts on or off as Astera's setting says), a chat session the way it restarts one after a roll. With Astera open, it takes the session back and shows it as a tab. Answers the session as `sessions list` shows it; its id is what `sessions read` and `sessions send` take. --prompt is the first thing it is asked. --roll-accounts is the chain it rolls onto at a usage limit, --account first unless you place it; every account must be one vendor's. --unattended is for chat sessions: hold (the default) leaves a permission prompt open for someone to answer, deny-after-60s denies it after a minute when nobody has. A folder that does not exist is 2, an unknown account 4, and a Host started without the agent CLI paths is 6. A worker session (one with an open Dispatch) is refused with 5. With --request-id a retry does not start a second session. With --agent-profile the session starts from that agent profile, which decides its shared MCP servers and its permission prompts; without --account it runs on the profile's first account and rolls onto the others in order. An unknown or archived profile, or one with no account left, is 2. From inside an agent session, a bypass profile is refused with 5 unless Astera's \"Run agents without permission checks\" is on. From inside a sandboxed session the new session starts in its CLI's sandbox whatever its profile says, and it must itself be sandboxed: Claude Code on Windows is when its shell can run in Codex's sandbox, and otherwise the start is refused with the reason's code (SANDBOX_UNAVAILABLE: no-sandbox, cli-missing codex, windows-setup codex <account>, …). With --agent (an `ext_` id from `agents list`) the Host starts a conversation with that registered ACP agent instead, a chat row named in `agent` with its `lifecycle`, and answers once the agent is ready or failed. --account, --agent-profile and --roll-accounts are refused with 2 beside it, and an id that is not `ext_` and 8 hex is 2 too; an agent nobody registered is 4. ACP is no sandbox, so it is refused with 6 under Enforce (ENFORCE_UNAVAILABLE: acp-agent) and from inside a sandboxed session (SANDBOX_UNAVAILABLE: acp-agent). An agent that needs you to sign in, or that could not start, is 1 with its code in `details` and the sentence in `message`. From inside an agent session the new session is that session's: only it reaches the session through the sessions and chats commands. With --agent and --kind terminal the Host starts the agent's own terminal program instead, a terminal agent session: a terminal row with no account whose id is `agt_` and 12 hex, naming its agent in `agent` (its adapter is pty), answered once its program runs. Only Google Antigravity and OpenCode open in a terminal; any other registration is 2 naming them (`code` UNSUPPORTED_AGENT). It starts without a prompt in this version, so --prompt beside it is 2, and so is --unattended: it asks in its own screen before it acts, unless Astera's \"Run agents without permission checks\" is on. It is no sandbox either, so it is refused with 6 under Enforce (ENFORCE_UNAVAILABLE: agent-terminal) and from inside a sandboxed session (SANDBOX_UNAVAILABLE: agent-terminal). From inside an agent session the new terminal agent session is that session's to stop and resume; it is read and typed into as every terminal session is. With --model-profile (an id or a name from `model-profiles list`) an OpenCode agent session of either kind starts on that model profile: its Ollama is checked first, and the row names the model it started on in `model`. Beside an account (no --agent) it is 2. An unknown profile is 4 (`code` MODEL_PROFILE_UNKNOWN), an archived one 6 (MODEL_PROFILE_ARCHIVED), an agent that is not OpenCode, or a start on a remote Runtime, 2 (MODEL_PROFILE_UNSUPPORTED, `reason` agent or runtime), and an Ollama that does not pass the check 1 (MODEL_PROFILE_CHECK_FAILED, `reason` saying why); nothing is started then, and never on another model. From inside an agent session, a profile not allowed in collaboration is refused with 5 (MODEL_PROFILE_NOT_ALLOWED).",
+      "The Host starts it, so Astera may be open or closed: a terminal session the way it starts a worker (the agent CLI in a terminal, with Astera's hooks, the folder trusted, and its permission prompts on or off as Astera's setting says), a chat session the way it restarts one after a roll. With Astera open, it takes the session back and shows it as a tab. Answers the session as `sessions list` shows it; its id is what `sessions read` and `sessions send` take. --prompt is the first thing it is asked. --roll-accounts is the chain it rolls onto at a usage limit, --account first unless you place it; every account must be one vendor's. --unattended is for chat sessions: hold (the default) leaves a permission prompt open for someone to answer, deny-after-60s denies it after a minute when nobody has. A folder that does not exist is 2, an unknown account 4, and a Host started without the agent CLI paths is 6. A worker session (one with an open Dispatch) is refused with 5. With --request-id a retry does not start a second session. With --agent-profile the session starts from that agent profile, which decides its shared MCP servers and its permission prompts; without --account it runs on the profile's first account and rolls onto the others in order. An unknown or archived profile, or one with no account left, is 2. From inside an agent session, a bypass profile is refused with 5 unless Astera's \"Run agents without permission checks\" is on. From inside a sandboxed session the new session starts in its CLI's sandbox whatever its profile says, and it must itself be sandboxed: Claude Code on Windows is when its shell can run in Codex's sandbox, and otherwise the start is refused with the reason's code (SANDBOX_UNAVAILABLE: no-sandbox, cli-missing codex, windows-setup codex <account>, …). With --agent (an `ext_` id from `agents list`) the Host starts a conversation with that registered ACP agent instead, a chat row named in `agent` with its `lifecycle`, and answers once the agent is ready or failed. --account, --agent-profile and --roll-accounts are refused with 2 beside it, and an id that is not `ext_` and 8 hex is 2 too; an agent nobody registered is 4. ACP is no sandbox, so it is refused with 6 under Enforce (ENFORCE_UNAVAILABLE: acp-agent) and from inside a sandboxed session (SANDBOX_UNAVAILABLE: acp-agent). An agent that needs you to sign in, or that could not start, is 1 with its code in `details` and the sentence in `message`. From inside an agent session the new session is that session's: only it reaches the session through the sessions and chats commands. With --agent and --kind terminal the Host starts the agent's own terminal program instead, a terminal agent session: a terminal row with no account whose id is `agt_` and 12 hex, naming its agent in `agent` (its adapter is pty), answered once its program runs. Google Antigravity, GitHub Copilot, Grok Build, Kimi Code, Qwen Code, Pi, DeepSeek Harness, Hermes Agent and OpenCode open in a terminal; any other registration is 2 naming them (`code` UNSUPPORTED_AGENT). Hermes Agent opens in its own TUI, which asks before dangerous commands only (a chat with it asks before an edit too), and its shell is handed none of Astera's session, so it cannot coordinate a Run there (`code` UNSUPPORTED_AGENT). DeepSeek Harness opens in dsh-tui, and only where a person installed it beside the dsh they confirmed, else 1 (`code` DSH_TUI_MISSING); on Windows dsh-tui runs commands without asking, so it opens there only when Astera's \"Run agents without permission checks\" is on, else 1 (`code` DSH_TUI_ASKS_NEVER). It starts without a prompt in this version, so --prompt beside it is 2, and so is --unattended: it asks in its own screen before it acts, unless Astera's \"Run agents without permission checks\" is on. It is no sandbox either, so it is refused with 6 under Enforce (ENFORCE_UNAVAILABLE: agent-terminal) and from inside a sandboxed session (SANDBOX_UNAVAILABLE: agent-terminal). From inside an agent session the new terminal agent session is that session's to stop and resume; it is read and typed into as every terminal session is. With --model-profile (an id or a name from `model-profiles list`) an OpenCode agent session of either kind starts on that model profile: its Ollama is checked first, and the row names the model it started on in `model`. Beside an account (no --agent) it is 2. An unknown profile is 4 (`code` MODEL_PROFILE_UNKNOWN), an archived one 6 (MODEL_PROFILE_ARCHIVED), an agent that is not OpenCode, or a start on a remote Runtime, 2 (MODEL_PROFILE_UNSUPPORTED, `reason` agent or runtime), and an Ollama that does not pass the check 1 (MODEL_PROFILE_CHECK_FAILED, `reason` saying why); nothing is started then, and never on another model. From inside an agent session, a profile not allowed in collaboration is refused with 5 (MODEL_PROFILE_NOT_ALLOWED).",
     flags: [
       { name: 'account', value: '<accountId>', about: 'the account it runs on (from `accounts list`); required unless --agent-profile or --agent gives the session' },
       { name: 'agent', value: '<ext_id>', about: 'a registered external agent (from `agents list`) instead of an account: a conversation over ACP, or with --kind terminal its own terminal' },
@@ -1288,7 +1687,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'sessions-resume': {
     summary: 'bring back an agent session started with --agent that lost its agent',
     detail:
-      "Resumes a disconnected or unknown session in place: its agent is started again and asked for the same conversation (session/resume, else session/load, whose replay is counted and never run again), and the row answered is the same session, ready, in its own folder. Only with what it was started with: the same registered agent, command and args, this machine, and an agent that names the same name and version; anything else is 6 (CONFLICT) whose `details` holds its own `code`, BINDING_MISMATCH, and the `field` that differs. An agent that offers neither way back is 6 whose `details.code` is UNSUPPORTED_CAPABILITY. With --checkpoint the session is closed instead (when it is not) and a new one is started with the same agent and folder, `restartOf` it, whose first and only prompt is a briefing made from the old one's record; that works from failed and closed too, and the row answered is the new session's. A session that is running or ready is 6. Under Enforce, or from inside a sandboxed session, nothing is started and it is 6. A terminal agent session (--kind terminal) that has ended, by a stop or a Host restart, is started again in place on the conversation it last reported (Antigravity's --conversation, OpenCode's --session), with the same id, folder and title, and its row is answered: one that never reported a conversation is 6 (start a new session), and so are one that runs and one whose registration is gone or no longer opens in a terminal; a start that fails is refused as `sessions create` refuses it, and --checkpoint beside it is 2. A session started with --model-profile is started on that profile again: when the profile's model or address changed since, or it was archived or deleted, nothing is started and it is 6 whose `details.code` is MODEL_PROFILE_CHANGED and whose `details.details` says what changed (`change`: `changed` with `from` and `to`, or `gone` with `from`) and whether a terminal goes on with the conversation's last model (`terminalKeepsLast`, OpenCode 2.x). Run it again with --accept-model-change to go on: on the profile as it is now, or for one gone on OpenCode's own settings. A chat on a model profile resumed in place is set to the profile's model once its conversation is open and before any prompt is sent to it, so a model picked in the chat before is not kept; when its agent offers no model option, does not offer the profile's model or does not take it, no prompt is sent, the agent is closed, the session is left as it was, and it is 1 whose `details.code` is MODEL_PROFILE_NOT_SELECTABLE and whose `details.reason` is no-model-option, model-not-offered or refused. From inside another agent session it is refused with 5, and --accept-model-change from inside any agent session is 5: the change is the person's to accept.",
+      "Resumes a disconnected or unknown session in place: its agent is started again and asked for the same conversation (session/resume, else session/load, whose replay is counted and never run again), and the row answered is the same session, ready, in its own folder. Only with what it was started with: the same registered agent, command and args, this machine, and an agent that names the same name and version; anything else is 6 (CONFLICT) whose `details` holds its own `code`, BINDING_MISMATCH, and the `field` that differs. An agent that offers neither way back is 6 whose `details.code` is UNSUPPORTED_CAPABILITY. With --checkpoint the session is closed instead (when it is not) and a new one is started with the same agent and folder, `restartOf` it, whose first and only prompt is a briefing made from the old one's record; that works from failed and closed too, and the row answered is the new session's. A session that is running or ready is 6. Under Enforce, or from inside a sandboxed session, nothing is started and it is 6. A terminal agent session (--kind terminal) that has ended, by a stop or a Host restart, is started again in place on the conversation it last reported (with the agent's own flag for it), with the same id, folder and title, and its row is answered: one that never reported a conversation is 6 (start a new session), and so are one that runs and one whose registration is gone or no longer opens in a terminal; a start that fails is refused as `sessions create` refuses it, and --checkpoint beside it is 2. A session started with --model-profile is started on that profile again: when the profile's model or address changed since, or it was archived or deleted, nothing is started and it is 6 whose `details.code` is MODEL_PROFILE_CHANGED and whose `details.details` says what changed (`change`: `changed` with `from` and `to`, or `gone` with `from`) and whether a terminal goes on with the conversation's last model (`terminalKeepsLast`, OpenCode 2.x). Run it again with --accept-model-change to go on: on the profile as it is now, or for one gone on OpenCode's own settings. A chat on a model profile resumed in place is set to the profile's model once its conversation is open and before any prompt is sent to it, so a model picked in the chat before is not kept; when its agent offers no model option, does not offer the profile's model or does not take it, no prompt is sent, the agent is closed, the session is left as it was, and it is 1 whose `details.code` is MODEL_PROFILE_NOT_SELECTABLE and whose `details.reason` is no-model-option, model-not-offered or refused. From inside another agent session it is refused with 5, and --accept-model-change from inside any agent session is 5: the change is the person's to accept.",
     flags: [
       ID('<sessionId>', 'the agent session (from `sessions list --acp`)'),
       { name: 'checkpoint', about: "start a new session from this one's record instead of resuming it" },
@@ -1304,7 +1703,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'chats-answer': {
     summary: 'allow or deny one permission prompt a chat session is waiting on',
     detail:
-      'The session that holds the prompt answers it, whether Astera or the Host writes to it, and the turn goes on. Exactly one of --allow and --deny. A question is not a permission prompt and is refused with 6: answer it in Astera. A prompt that is no longer open is refused with 6 and nothing is answered. A prompt id is per session, so an id open in two sessions needs --session (2 otherwise). It is for a person: run from inside an agent session (where ASTERA_SESSION is set) it is refused with 5. With --request-id a retry is not answered twice.',
+      'The session that holds the prompt answers it, whether Astera or the Host writes to it, and the turn goes on. Exactly one of --allow and --deny. A question is not a permission prompt and is refused with 6: answer it in Astera. A prompt that is no longer open is refused with 6 and nothing is answered. A prompt id is per session, so an id open in two sessions needs --session (2 otherwise). It is for a person: run from inside an agent session (where ASTERA_SESSION or ASTERA_AGENT_SHELL is set) it is refused with 5. With --request-id a retry is not answered twice.',
     flags: [
       ID('<promptId>', 'the prompt to answer (from `chats pending`)'),
       { name: 'allow', about: 'let the tool run' },
@@ -1433,6 +1832,7 @@ export function rootUsage(): string {
     // and `requests show`'s own usage text refers to it by name — so a person sent to that command
     // had no way to learn it from `--help`, which is the level that answers with nothing running.
     '--request-id <id> on any command says a retry is the same request: it is not done twice.',
+    '--retry beside it says the call resends one whose answer was lost: after a Host restart it runs nothing.',
     '',
     "astera <noun> --help lists that noun's verbs.",
     'astera <noun> <verb> --help describes one command and its flags.',
@@ -1591,6 +1991,7 @@ export const GLOBAL_FLAGS: readonly string[] = [
   'project',
   'runtime',
   'request-id',
+  'retry',
   'help'
 ]
 

@@ -26,7 +26,7 @@ import {
   type PaneLeaf,
   type PaneNode
 } from './tree'
-import { gitBlameTab, gitDiffTab, kubeTab, mediaTab, parseTab, pluginTab } from './tabId'
+import { gitBlameTab, gitDiffTab, kubeTab, mediaTab, parseRemoteMediaTab, parseTab, pluginTab, remoteDiffTab, remoteMediaTab, type RemoteDiffTarget, type RemoteFileTarget } from './tabId'
 import { foldPathCase, runtimePlatform } from '../files/paths'
 import { isSubPath } from '../files/ops'
 import type { ObjectRef } from '../kube/cluster/types'
@@ -188,15 +188,22 @@ export function placeKubeTab(root: PaneNode | null, ref: ObjectRef, opts: PlaceO
 }
 
 /** Opens a plugin panel's tab, or focuses the one already showing it, in whichever pane it sits (Phase 2 step 3): a
- *  second run of the plugin's command brings its panel forward, by the kube tab's rule. */
-export function placePluginTab(root: PaneNode | null, pluginId: string, panelId: string, opts: PlaceOptions = {}): PlaceResult {
-  return placeOnce(root, pluginTab(pluginId, panelId), opts)
+ *  second run of the plugin's command brings its panel forward, by the kube tab's rule. `key` is the tab the panel opened
+ *  for one thing (tabId.ts pluginTab). */
+export function placePluginTab(root: PaneNode | null, pluginId: string, panelId: string, opts: PlaceOptions = {}, key?: string): PlaceResult {
+  return placeOnce(root, pluginTab(pluginId, panelId, key), opts)
 }
 
 /** Opens a file's diff from the Git panel, or focuses the tab already showing it, by the kube tab's rule (git panel
  *  design §6). */
 export function placeGitDiffTab(root: PaneNode | null, t: GitDiffTarget, opts: PlaceOptions = {}): PlaceResult {
   return placeOnce(root, gitDiffTab(t), opts)
+}
+
+/** Opens a server change's diff from the server Git view, or focuses the tab already showing it (remote workspace
+ *  screens design §2.7), by the kube tab's rule. */
+export function placeRemoteDiffTab(root: PaneNode | null, t: RemoteDiffTarget, opts: PlaceOptions = {}): PlaceResult {
+  return placeOnce(root, remoteDiffTab(t), opts)
 }
 
 /** Opens a file's blame from the Git panel, or focuses the tab already showing it (design §10). */
@@ -209,6 +216,32 @@ function placeOnce(root: PaneNode | null, id: string, opts: PlaceOptions): Place
   const act = root && groupOfTab(root, id) ? activateTab(root, id) : null
   if (act) return { root: act.root, paneId: act.paneId, splitFellBack: false }
   return placeTab(root, id, opts)
+}
+
+/** Opens the viewer tab of a remote video or image, or brings the one already showing that file forward, in whichever
+ *  pane it sits (remote render and outputs design §7.2). `reopened` names a tab that was already there, so the caller
+ *  can tell its viewer to look at the file again, as placeMediaTab does. */
+export function placeRemoteMediaTab(root: PaneNode | null, t: RemoteFileTarget, opts: PlaceOptions = {}): PlaceResult & { reopened: string | null } {
+  const id = remoteMediaTab(t)
+  const act = root && groupOfTab(root, id) ? activateTab(root, id) : null
+  if (act) return { root: act.root, paneId: act.paneId, splitFellBack: false, reopened: id }
+  return { ...placeTab(root, id, opts), reopened: null }
+}
+
+/** The ids of one remote project's media tabs at or under `rel`, in every pane: what a rename, move or delete in the
+ *  remote explorer touches. An empty `rel` is the project's root, which holds every one of them: what closing the
+ *  project closes. A remote path is compared as written, with `/` between its parts. */
+export function remoteMediaTabsUnder(root: PaneNode | null, at: { runtimeId: string; projectId: string; rel: string }): string[] {
+  if (!root) return []
+  const base = at.rel
+  return leaves(root)
+    .flatMap((l) => l.tabIds)
+    .filter((id) => {
+      const ref = parseTab(id)
+      const t = ref?.kind === 'rmedia' ? parseRemoteMediaTab(ref.id) : null
+      if (!t || t.runtimeId !== at.runtimeId || t.projectId !== at.projectId) return false
+      return base === '' || t.path === base || t.path.startsWith(`${base}/`)
+    })
 }
 
 /** The paths of the media tabs at or under `path`, in every pane: what an explorer rename, move or delete of `path`

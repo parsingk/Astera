@@ -104,6 +104,10 @@ describe('createRemoteStreams', () => {
     await r.streams.attach('rt_1', 's1', 'pty-1')
     r.rt().subs[0].h.onGone?.('RUNTIME_PTY_NOT_FOUND', 'no such pty')
     expect(r.sent).toEqual([['session:remote-gone', { sessionId: 'rt_1:s1', code: 'RUNTIME_PTY_NOT_FOUND', message: 'no such pty' }]])
+    // Why ssh did not get there goes along: a refused login has the code of a pairing taken back
+    await r.streams.attach('rt_1', 's1', 'pty-1')
+    r.rt().subs.at(-1)!.h.onGone?.('RUNTIME_AUTH_FAILED', 'refused', 'ssh-auth')
+    expect(r.sent.at(-1)).toEqual(['session:remote-gone', { sessionId: 'rt_1:s1', code: 'RUNTIME_AUTH_FAILED', message: 'refused', reason: 'ssh-auth' }])
   })
 
   // Phase 9b review I2: a stream kept past a renderer reload must not hand the new view a tail with no checkpoint before
@@ -163,6 +167,33 @@ describe('createRemoteStreams', () => {
     r.clients.delete('rt_1')
     await r.streams.rebind('rt_1')
     expect(r.sent.at(-1)).toEqual(['session:remote-gone', { sessionId: 'rt_1:s1', code: 'RUNTIME_NOT_FOUND', message: 'no runtime rt_1' }])
+  })
+
+  // Remote status design §7.8: a disconnect takes the path a removal takes
+  it('a disconnected Runtime reports each of its streams gone with that code and subscribes nothing', async () => {
+    const sent: Array<[string, unknown]> = []
+    const first = fakeClient()
+    const other = fakeClient()
+    let cut = false
+    const streams = createRemoteStreams({
+      clientOf: async (id) => (id === 'rt_2' ? other.client : cut ? { code: 'RUNTIME_DISCONNECTED', message: 'Office is disconnected on this computer.' } : first.client),
+      send: (channel, payload) => void sent.push([channel, payload])
+    })
+    await streams.attach('rt_1', 's1', 'pty-1')
+    await streams.attach('rt_1', 's2', 'pty-2')
+    await streams.attach('rt_2', 's3', 'pty-3')
+    cut = true
+    await streams.rebind('rt_1')
+    expect(first.subs.map((s) => s.stopped)).toEqual([true, true])
+    expect(sent.filter(([c]) => c === 'session:remote-gone')).toEqual([
+      ['session:remote-gone', { sessionId: 'rt_1:s1', code: 'RUNTIME_DISCONNECTED', message: 'Office is disconnected on this computer.' }],
+      ['session:remote-gone', { sessionId: 'rt_1:s2', code: 'RUNTIME_DISCONNECTED', message: 'Office is disconnected on this computer.' }]
+    ])
+    expect(other.subs.map((s) => s.stopped)).toEqual([false])
+    // Forgotten: a later change of the Runtime subscribes nothing for them
+    cut = false
+    await streams.rebind('rt_1')
+    expect(first.subs).toHaveLength(2)
   })
 
   it('a detach while the client is still being found leaves nothing subscribed', async () => {

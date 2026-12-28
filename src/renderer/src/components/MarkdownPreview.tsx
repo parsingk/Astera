@@ -21,7 +21,7 @@ import {
   type MdBlock, type MdInline, type MdAttrs, type MdHref
 } from '../../../core/files/markdownTree'
 import type { LangKey } from '../../../core/files/edit'
-import { resolveRelative, decodeUriPath, foldPathCase, runtimePlatform } from '../../../core/files/paths'
+import { resolveDocLink, decodeUriPath, foldPathCase, runtimePlatform } from '../../../core/files/paths'
 import { useI18n } from '../i18n/I18nProvider'
 import { toast } from '../lib/toast'
 
@@ -187,6 +187,56 @@ const CodeBlock = memo(function CodeBlock({
  *  unlink chokidar reports for the watched project. */
 const IMAGE_CACHE_MAX = 64
 const imageDataUrlCache = new Map<string, string>()
+/** And a size budget in characters of data URL (deferred ruling, now fixed): 64 pictures of up to 5 MB each could hold
+ *  about 430 MB, server pictures sharing the cache with local ones. The least recently used go first until both limits
+ *  hold: a picture asked for again moves to the end (cachedImage), so a document over the budget keeps what it shows. */
+const IMAGE_CACHE_MAX_CHARS = 64 * 1024 * 1024
+let imageCacheMaxChars = IMAGE_CACHE_MAX_CHARS
+let imageCacheCharsNow = 0
+/** The characters the cache holds now: for its test. */
+export const imageCacheChars = (): number => imageCacheCharsNow
+/** Test seam: a small budget so a test need not hold 64 MB of strings; null puts the real one back. */
+export function setImageCacheMaxCharsForTest(n: number | null): void {
+  imageCacheMaxChars = n ?? IMAGE_CACHE_MAX_CHARS
+}
+function cacheImage(key: string, url: string): void {
+  dropCachedImage(key)
+  imageDataUrlCache.set(key, url)
+  imageCacheCharsNow += url.length
+  while (imageDataUrlCache.size > 1 && (imageDataUrlCache.size > IMAGE_CACHE_MAX || imageCacheCharsNow > imageCacheMaxChars)) {
+    const oldest = imageDataUrlCache.keys().next().value
+    if (oldest === undefined) break
+    dropCachedImage(oldest)
+  }
+}
+/** A cached picture, moved to the newest end when it is there (the Map keeps insertion order). */
+function cachedImage(key: string): string | undefined {
+  const url = imageDataUrlCache.get(key)
+  if (url === undefined) return undefined
+  imageDataUrlCache.delete(key)
+  imageDataUrlCache.set(key, url)
+  return url
+}
+function dropCachedImage(key: string): void {
+  const old = imageDataUrlCache.get(key)
+  if (old === undefined) return
+  imageDataUrlCache.delete(key)
+  imageCacheCharsNow -= old.length
+}
+/** Pictures that could not be had, by key, with when (deferred ruling, now fixed): the preview keys its elements by
+ *  position, so an edit above a broken picture remounts it, and each remount asked again, over SSH for a server
+ *  picture. A failure is drawn at once and not asked again for IMAGE_FAILURE_MS, or until its key is invalidated.
+ *  A failure the loader marks `passing` (the link is down, known before any request) is not kept: asking again costs
+ *  nothing, and the picture should come back with the link (final review m4). */
+export const IMAGE_FAILURE_MS = 30_000
+const imageFailures = new Map<string, number>()
+const failedRecently = (key: string): boolean => {
+  const at = imageFailures.get(key)
+  if (at === undefined) return false
+  if (Date.now() - at < IMAGE_FAILURE_MS) return true
+  imageFailures.delete(key)
+  return false
+}
 
 /** Case-insensitive equality for two resolveImageSrc outputs. Exists because the cache key is never
  *  canonicalised to on-disk casing — resolveImageSrc (below) builds it by string surgery on the literal
@@ -213,7 +263,58 @@ export function sameAbsPath(a: string, b: string, platform: string = runtimePlat
  *  lives in that instance's own React state, not re-read from the cache after mount. Notifying listeners
  *  is the second half of invalidation: it tells every live instance showing this path to drop its state
  *  and re-fetch, without forcing an unrelated re-render anywhere else in the tree. */
-const imageInvalidationListeners = new Set<(absPath: string) => void>()
+const imageInvalidationListeners = new Set<(hit: (key: string) => boolean) => void>()
+
+/** Where the preview's pictures come from (server markdown preview design): `load` gives a picture's data URL by the
+ *  absolute path the document's link resolves to, and `key` names it in the cache. A local file's are read from this
+ *  computer under the path itself; a server file's from its Runtime under a key of their own (`server:…`), so the two
+ *  never meet and invalidateImageCache (a local path) never drops a server picture. */
+export type PreviewImages = { load(absPath: string): Promise<string>; key(absPath: string): string }
+const LOCAL_IMAGES: PreviewImages = {
+  load: (p) => window.api.files.readDataUrl(p).then((r) => r.dataUrl),
+  key: (p) => p
+}
+/** Pictures being read, by key: a second ask while one is on its way shares it. */
+const imagesInFlight = new Map<string, Promise<string>>()
+
+/** A picture's data URL through `images`, from the cache when it is there, one request per key while it is read. An
+ *  answer for a key dropped meanwhile (invalidateImagesWhere) is not kept. */
+export function loadPreviewImage(images: PreviewImages, absPath: string): Promise<string> {
+  const key = images.key(absPath)
+  const cached = cachedImage(key)
+  if (cached !== undefined) return Promise.resolve(cached)
+  if (failedRecently(key)) return Promise.reject(new Error('FAILED_RECENTLY'))
+  const running = imagesInFlight.get(key)
+  if (running) return running
+  const p = images.load(absPath).then(
+    (url) => {
+      if (imagesInFlight.get(key) === p) {
+        imagesInFlight.delete(key)
+        imageFailures.delete(key)
+        cacheImage(key, url)
+      }
+      return url
+    },
+    (err: unknown) => {
+      if (imagesInFlight.get(key) === p) {
+        imagesInFlight.delete(key)
+        if ((err as { passing?: unknown } | null)?.passing !== true) imageFailures.set(key, Date.now())
+      }
+      throw err
+    }
+  )
+  imagesInFlight.set(key, p)
+  return p
+}
+
+/** Drops every cached or loading picture whose key matches and tells the mounted ones to ask again: a server file that
+ *  took the server's text, or closed, drops its project's pictures. */
+export function invalidateImagesWhere(match: (key: string) => boolean): void {
+  for (const key of [...imageDataUrlCache.keys()]) if (match(key)) dropCachedImage(key)
+  for (const key of [...imagesInFlight.keys()]) if (match(key)) imagesInFlight.delete(key)
+  for (const key of [...imageFailures.keys()]) if (match(key)) imageFailures.delete(key)
+  for (const listener of imageInvalidationListeners) listener(match)
+}
 
 /** Called from App's files:changed subscription (main/fileWatcher.ts via chokidar) whenever a file the
  *  workspace watches is added, changed, or unlinked. Evicts every cache entry that resolves to the same
@@ -223,8 +324,7 @@ const imageInvalidationListeners = new Set<(absPath: string) => void>()
  *  common case and costs one Map scan plus one Set iteration — cheap enough that the caller does not
  *  need to filter by extension or by "is this path actually referenced anywhere" first. */
 export function invalidateImageCache(absPath: string): void {
-  for (const key of imageDataUrlCache.keys()) if (sameAbsPath(key, absPath)) imageDataUrlCache.delete(key)
-  for (const listener of imageInvalidationListeners) listener(absPath)
+  invalidateImagesWhere((key) => sameAbsPath(key, absPath))
 }
 
 /** The document-relative src resolved to an absolute path, or '' for a disallowed/fragment-only one.
@@ -235,27 +335,33 @@ export function invalidateImageCache(absPath: string): void {
  *  disallowed src (attrsFor already refused to keep it) or a fragment-only one (e.g. `![x](#foo)`) lands
  *  here as ''. Resolving that would just point at the document's own directory, which is never a valid
  *  image — the empty return is the caller's cue to fail straight away and skip a doomed IPC round trip. */
-function resolveImageSrc(docPath: string, src: string): string {
+function resolveImageSrc(docPath: string, src: string, rootPath: string | undefined): string {
   const clean = decodeUriPath(src.split(/[?#]/)[0])
-  return clean ? resolveRelative(docPath, clean) : ''
+  return clean ? resolveDocLink(docPath, clean, rootPath) : ''
 }
 
 /** One local image. Path validation happens in main, so this only turns a rejection into a message. */
 function LocalImage({
-  src, alt, title, docPath, style
+  src, alt, title, docPath, rootPath, style, images
 }: {
   src: string
   alt: string
   title: string | null
   docPath: string
+  rootPath: string | undefined
   style?: React.CSSProperties
+  images: PreviewImages
 }): React.JSX.Element {
   const { t } = useI18n()
-  const abs = resolveImageSrc(docPath, src)
+  const abs = resolveImageSrc(docPath, src, rootPath)
+  // The cache's name for it: the path for a local picture, a key of its own for a server one
+  const key = abs ? images.key(abs) : ''
+  const imagesRef = useRef(images)
+  imagesRef.current = images
   // Lazy initializers so a cache hit shows the image on the very first render of a remount — without
   // this, a remount always paints the loading placeholder for one frame even for a path already cached.
-  const [dataUrl, setDataUrl] = useState<string | null>(() => (abs ? imageDataUrlCache.get(abs) ?? null : null))
-  const [failed, setFailed] = useState(() => !abs)
+  const [dataUrl, setDataUrl] = useState<string | null>(() => (key ? imageDataUrlCache.get(key) ?? null : null))
+  const [failed, setFailed] = useState(() => !abs || (key !== '' && imageDataUrlCache.get(key) === undefined && failedRecently(key)))
   // Bumped by the invalidation listener below to force the fetch effect to re-run even though `abs`
   // itself has not changed — the effect's own dependency array cannot see a change to module-scope
   // cache state.
@@ -265,15 +371,15 @@ function LocalImage({
   // unrelated remount happens to discard it (Finding 2 — before this cache existed, a remount incidentally
   // refetched; the cache made that stop happening).
   useEffect(() => {
-    if (!abs) return
-    const onInvalidate = (changed: string): void => {
-      if (sameAbsPath(changed, abs)) setReloadTick((n) => n + 1)
+    if (!key) return
+    const onInvalidate = (hit: (k: string) => boolean): void => {
+      if (hit(key)) setReloadTick((n) => n + 1)
     }
     imageInvalidationListeners.add(onInvalidate)
     return () => {
       imageInvalidationListeners.delete(onInvalidate)
     }
-  }, [abs])
+  }, [key])
   useEffect(() => {
     if (!abs) {
       setDataUrl(null)
@@ -281,33 +387,35 @@ function LocalImage({
       return
     }
     // invalidateImageCache already deleted the stale entry before bumping reloadTick, so a cache hit
-    // here only happens on a genuine remount (the abs-path-keyed lookup), never right after invalidation.
-    const cached = imageDataUrlCache.get(abs)
+    // here only happens on a genuine remount (the abs-path-keyed lookup), never right after invalidation. A hit counts
+    // as a use, so a remounted picture is kept over ones no longer shown.
+    const cached = cachedImage(key)
     if (cached !== undefined) {
       setDataUrl(cached)
       setFailed(false)
       return
     }
+    // A picture that failed a moment ago stays failed without a loading frame in between
+    if (failedRecently(key)) {
+      setDataUrl(null)
+      setFailed(true)
+      return
+    }
     let cancelled = false
     setDataUrl(null)
     setFailed(false)
-    void window.api.files
-      .readDataUrl(abs)
-      .then((r) => {
-        imageDataUrlCache.set(abs, r.dataUrl)
-        if (imageDataUrlCache.size > IMAGE_CACHE_MAX) {
-          const oldest = imageDataUrlCache.keys().next().value
-          if (oldest !== undefined) imageDataUrlCache.delete(oldest)
-        }
-        if (!cancelled) setDataUrl(r.dataUrl)
-      })
-      .catch(() => {
+    loadPreviewImage(imagesRef.current, abs).then(
+      (url) => {
+        if (!cancelled) setDataUrl(url)
+      },
+      () => {
         if (!cancelled) setFailed(true)
-      })
+      }
+    )
     return () => {
       cancelled = true
     }
-  }, [abs, reloadTick])
+  }, [abs, key, reloadTick])
   // style also goes on the placeholders — a raw <img width height> otherwise loses its reserved box
   // while loading (or on failure) and the surrounding layout jumps twice instead of once.
   if (failed) return <span className="md-img-failed" style={style}>{alt || t('files.markdown.image.failed')}</span>
@@ -379,7 +487,7 @@ function isRemoteImage(target: MdHref): target is { kind: 'external'; url: strin
 /** Renders a raw-HTML `<img>` — RemoteImage for an http(s) src, LocalImage otherwise. The one thing
  *  both renderInline and renderBlocks call for a `tag === 'img'` htmlEl node, so the local/remote split
  *  cannot diverge between them the way the `<a>` handling below once did (Finding 1). */
-function renderHtmlImg(attrs: MdAttrs, docPath: string, key: number): React.ReactNode {
+function renderHtmlImg(attrs: MdAttrs, docPath: string, rootPath: string | undefined, key: number, images: PreviewImages): React.ReactNode {
   const src = attrs.src ?? ''
   const alt = attrs.alt ?? ''
   const target = classifyHref(src)
@@ -388,7 +496,7 @@ function renderHtmlImg(attrs: MdAttrs, docPath: string, key: number): React.Reac
       <RemoteImage key={key} src={target.url} alt={alt} title={attrs.title ?? null} style={attrs.style} />
     )
   return (
-    <LocalImage key={key} src={src} alt={alt} title={attrs.title ?? null} docPath={docPath} style={attrs.style} />
+    <LocalImage key={key} src={src} alt={alt} title={attrs.title ?? null} docPath={docPath} rootPath={rootPath} style={attrs.style} images={images} />
   )
 }
 
@@ -437,16 +545,24 @@ function renderHtmlAnchor(
 }
 
 export function MarkdownPreview({
-  text, docPath, onOpenFile, onSave, scrollRef
+  text, docPath, rootPath, onOpenFile, onExternal, onSave, scrollRef, images = LOCAL_IMAGES
 }: {
   text: string
   /** This document's absolute path — the base a relative image or link resolves against. */
   docPath: string
+  /** The project's root, the base of a link that starts with a slash (resolveDocLink); left out, such a link resolves
+   *  from the document's folder. */
+  rootPath?: string
   /** Fires when a relative link is clicked. Receives an absolute path. */
   onOpenFile: (absPath: string) => void
+  /** Asked first about a link that leaves the document; true when it took the link. A remote file's preview takes
+   *  the Runtime's own addresses, which are not this computer's (remote preview design §7.2). */
+  onExternal?: (url: string) => boolean
   /** Mod+S in preview-only mode. When the editor is display:none, its CM6 keymap cannot see the key. */
   onSave: () => void
   scrollRef: React.Ref<HTMLDivElement>
+  /** Where its pictures come from; this computer's files when left out. */
+  images?: PreviewImages
 }): React.JSX.Element {
   const { t } = useI18n()
   // null means parseMarkdown threw — e.g. a pathologically nested document (thousands of '>' quote
@@ -482,6 +598,7 @@ export function MarkdownPreview({
     const target = classifyHref(href)
     if (!target) return
     if (target.kind === 'external') {
+      if (onExternal?.(target.url)) return
       void window.api.system.openExternal(target.url)
       return
     }
@@ -490,7 +607,7 @@ export function MarkdownPreview({
       // contains a literal '#' or '?' is percent-encoded (%23/%3F) in the link — decoding first could
       // turn that into a real delimiter and truncate the path at the wrong point.
       const clean = decodeUriPath(target.path.split(/[?#]/)[0])
-      onOpenFile(resolveRelative(docPath, clean))
+      onOpenFile(resolveDocLink(docPath, clean, rootPath))
       return
     }
     // Anchor — scroll to that heading within the preview
@@ -530,12 +647,12 @@ export function MarkdownPreview({
           if (isRemoteImage(target))
             return <RemoteImage key={nextKey()} src={target.url} alt={n.alt} title={n.title} />
           return (
-            <LocalImage key={nextKey()} src={n.src} alt={n.alt} title={n.title} docPath={docPath} />
+            <LocalImage key={nextKey()} src={n.src} alt={n.alt} title={n.title} docPath={docPath} rootPath={rootPath} images={images} />
           )
         }
         case 'htmlEl': {
           const key = nextKey()
-          if (n.tag === 'img') return renderHtmlImg(n.attrs, docPath, key)
+          if (n.tag === 'img') return renderHtmlImg(n.attrs, docPath, rootPath, key, images)
           if (n.tag === 'a') {
             const anchor = renderHtmlAnchor(n.attrs, () => renderInline(n.children), clickLink, key)
             if (anchor) return anchor
@@ -669,7 +786,7 @@ export function MarkdownPreview({
           if (b.tag === 'img')
             return (
               <p key={key} {...anchor}>
-                {renderHtmlImg(b.attrs, docPath, nextKey())}
+                {renderHtmlImg(b.attrs, docPath, rootPath, nextKey(), images)}
               </p>
             )
           if (b.tag === 'a') {

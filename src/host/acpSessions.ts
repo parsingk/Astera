@@ -48,6 +48,7 @@
 // - **Usage** (model profiles design 3.9): an OpenCode chat's record keeps what each turn's prompt result reported, by
 //   model (keepTurnUsage); `sessions facts` and `sessions read` carry it, never a list row.
 import { randomBytes } from 'node:crypto'
+import { homedir as osHomedir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { ProcFactory, ProcLike } from '../core/sessions/proc'
@@ -68,7 +69,9 @@ import {
 import type { HandshakeFacts } from '../core/acp/handshake'
 import { JSONRPC_LINE_MAX_CHARS } from '../core/acp/jsonRpc'
 import { AcpFailure, redactAgentText, watchExit } from '../core/acp/shared'
-import { agentChildEnv, resolveAgentCommand } from '../core/acp/spawn'
+import { agentDialectOf, withheldCommandIn, type AcpDialect } from '../core/acp/dialect'
+import { declaredStartOf } from '../core/agents/declared'
+import { agentChildEnv, decidesAskingAtStart, resolveAgentCommand } from '../core/acp/spawn'
 import { checkAgentVersion } from '../core/acp/version'
 import { launchRefusalError, type LaunchCheck, type LaunchContext, type LaunchGate } from '../core/agents/launchGate'
 import { applyRegistrationEnv } from '../core/agents/registrationEnv'
@@ -85,6 +88,11 @@ import { profilePaths } from '../core/profile/paths'
 import { normalizeUpdate, TOOL_TEXT_MAX, type EnvelopeDraft, type MessageDelta, type ProviderEventEnvelope } from '../core/acpSessions/envelope'
 import { readGitSummary } from '../core/orchestration/exec/gitSummary'
 import type { AgentHistoryStore } from '../core/agentHistory/types'
+import { HOME_STORES } from '../core/agentHistory/homeStores'
+import { accountDirOf } from '../core/agents/agentAccount'
+import { isHomePreset } from '../core/agents/homeAgents'
+import { homeOf } from '../core/agents/homeSignIn'
+import { hermesAsksNever } from '../core/agents/hermesHome'
 import type { VersionCheck } from '../core/acp/version'
 import { JOURNAL_SEGMENT_MAX_BYTES, openSessionJournal, readJournal, type SessionJournal } from '../core/acpSessions/journal'
 import { chatTurnsOf, conversationOf } from '../core/acpSessions/conversation'
@@ -99,7 +107,7 @@ import {
   stopPath,
   type AcpLifecycle
 } from '../core/acpSessions/lifecycle'
-import { localRuntimeId, newAcpSessionId, readAcpRegistry, updateAcpRegistry, type AcpSessionRecord } from '../core/acpSessions/registry'
+import { localRuntimeId, newAcpSessionId, optionsUnredacted, readAcpRegistry, updateAcpRegistry, type AcpSessionRecord } from '../core/acpSessions/registry'
 import { agentSessionTitle } from '../core/agentTerminals/registry'
 import { defaultSessionTitle } from '../core/sessions/title'
 import type { ChatToolsPort } from './chatTools'
@@ -116,6 +124,7 @@ import { modelBindingOf } from '../core/modelProfiles/store'
 import type { ModelBinding, ModelProfilesPort } from '../core/modelProfiles/types'
 import { addModelUsage, answerUsageKeyOf, modelUsageRowsOf, observedModelOfOptions } from '../core/modelProfiles/usage'
 import { tokensOf } from '../core/acp/client'
+import { foreignLine } from '../core/log/foreign'
 
 export type { AcpSessionCreate } from '../core/orchestration/command'
 
@@ -141,6 +150,9 @@ export interface AcpFacts {
   commandsRev: number
   /** What became of the Astera tools at the last open: handed, none (no entry could be made), or refused by the agent. */
   tools?: 'handed' | 'none' | 'refused'
+  /** The last start or turn failed for a sign-in the agent asked for (AUTH_REQUIRED), until a turn starts again: the chat
+   *  says what to do about it (DeepSeek's sign-in tab). Absent otherwise. */
+  signInNeeded?: true
 }
 
 export interface AcpSessionDeps {
@@ -197,6 +209,9 @@ export interface AcpSessionManager {
    *  the one a person gave it, else its own, else its folder's. */
   live(): Array<{ id: string; cwd: string; title: string }>
   has(id: string): boolean
+  /** The agent process of a session that is alive now, for a Runtime's overview to sum its process tree; null for one
+   *  that is not alive or not known. */
+  pidOf(id: string): number | null
   record(id: string): AcpSessionRecord | undefined
   facts(id: string): AcpFacts | undefined
   /** The commands the agent last offered, as its connection holds them; undefined for an unknown id. */
@@ -302,6 +317,8 @@ interface Live {
   /** `proc`'s end as it is seen (watchExit): a resume waits for the last agent's, an open's or a generation's. */
   procExit: { exited: Promise<void>; hasExited(): boolean } | null
   conn: AcpConnection | null
+  /** The running agent's own ways (core/acp/dialect.ts), for the few agents that have some. */
+  dialect?: AcpDialect
   journal: SessionJournal | null
   journalOpening: Promise<SessionJournal> | null
   /** The last generation's journal closing (Task 10): the next one opens once it has written everything. */
@@ -312,6 +329,8 @@ interface Live {
   turn: Turn | null
   noticed: Set<string>
   lastError: string | null
+  /** lastError is a sign-in the agent asked for (AcpFacts.signInNeeded). */
+  signInNeeded: boolean
   /** An end the connection reported while a cancel waited: the cancel decides what it means. */
   pendingEnd: EndReport | null
   /** create's start or a native resume, while it runs: a stop waits for it (after ending the process, so a hung start
@@ -453,6 +472,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       turn: null,
       noticed: new Set(),
       lastError: null,
+      signInNeeded: false,
       pendingEnd: null,
       opening: null,
       restarting: false,
@@ -738,7 +758,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     let over: () => void = () => {}
     const ending = new Promise<void>((r) => (over = r))
     s.ending = ending
-    if (e.stderrTail) log(`acp session ${s.id}: the agent's last words: ${lastWords(e.stderrTail, LAST_WORDS_MAX)}`)
+    if (e.stderrTail) log(foreignLine(`acp session ${s.id}`, lastWords(e.stderrTail, LAST_WORDS_MAX)))
     const turnId = s.turn?.id
     if (e.kind === 'violation') {
       put(s, { kind: 'error', payload: { code: 'PROTOCOL_ERROR', message: redactAgentText(e.detail ?? 'the agent broke the protocol', TOOL_TEXT_MAX) }, ...(turnId ? { turnId } : {}) })
@@ -815,6 +835,25 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       s.rec.configOptions = s.conn.configOptions()
       void persist(s)
     }
+  }
+
+  /** What was said before in a past conversation its agent opened by session/resume, which replays nothing (DeepSeek
+   *  Harness): read from the agent's own record of it in its folder (core/agentHistory), and journaled as a session/load's
+   *  replay is, each message a turn of its own (two asks in a row are two bubbles, round 3 fix round H9). An agent that
+   *  keeps no such record, a record not there and one that cannot be read leave the conversation as the agent opened it:
+   *  never a reason to refuse it. */
+  async function putRecorded(s: Live, p: Prepared, conversationId: string): Promise<void> {
+    const preset = presetOf(p.registration)
+    if (!isHomePreset(preset)) return
+    const home = homeOf(preset, p.env, osHomedir(), accountDirOf(p.registration))
+    const said = await HOME_STORES[preset].messages(home, conversationId, { log: (l) => log(`acp session ${s.id}: ${l}`) }).catch((e: unknown) => {
+      log(`acp session ${s.id}: what was said before in ${conversationId} could not be read: ${messageOf(e)}`)
+      return []
+    })
+    said.forEach((m, i) => {
+      const update = { sessionUpdate: m.role === 'user' ? 'user_message_chunk' : 'agent_message_chunk', messageId: `recorded-${i}`, content: { type: 'text', text: m.text } }
+      for (const draft of normalizeUpdate({ update, replaying: false }, undefined)) put(s, draft)
+    })
   }
 
   /** A permission request of the agent, routed by what the session is doing when it is read (after the mode, which may
@@ -920,7 +959,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
    *  `modelProfile`: the one a create names, refused here after the registration. `reopen`: a checkpoint restart's, the
    *  binding of the session it is made from (startable). `ctx`: what the launch gate is asked with, the id the new session
    *  will have (ruling R16). */
-  async function prepare(agentId: string, cwd: string, callerBoxed: boolean, o: { modelProfile?: string; reopen?: Reopen; ctx?: LaunchContext } = {}): Promise<Prepared> {
+  async function prepare(agentId: string, cwd: string, callerBoxed: boolean, o: { modelProfile?: string; reopen?: Reopen; ctx?: LaunchContext; bypass?: boolean } = {}): Promise<Prepared> {
     await refuseUnsandboxed(callerBoxed)
     const registration = await registrationOf(agentId)
     if (registration === undefined) throw coded(`no agent is registered as ${agentId}`, 'NOT_FOUND')
@@ -928,7 +967,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     return startable(registration, cwd, {
       ...(model !== undefined ? { model } : {}),
       ...(o.reopen !== undefined ? { reopen: o.reopen } : {}),
-      ...(o.ctx !== undefined ? { ctx: o.ctx } : {})
+      ...(o.ctx !== undefined ? { ctx: o.ctx } : {}),
+      ...(o.bypass !== undefined ? { bypass: o.bypass } : {})
     })
   }
 
@@ -957,9 +997,14 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
   async function startable(
     registration: ExternalReviewer,
     cwd: string,
-    o: { store?: AgentHistoryStore; model?: ModelProfileStart; reopen?: Reopen; ctx?: LaunchContext; admitted?: Admitted } = {}
+    o: { store?: AgentHistoryStore; model?: ModelProfileStart; reopen?: Reopen; ctx?: LaunchContext; admitted?: Admitted; bypass?: boolean } = {}
   ): Promise<Prepared> {
     const { store } = o
+    // A declared agent its plugin cannot run now (provider plugin SDK §7) is refused in the list's words before anything
+    if (registration.plugin !== undefined) {
+      const start = declaredStartOf(registration, 'acp')
+      if (!start.ok) throw coded(start.error, start.code, registration.name, registration.plugin)
+    }
     await checkCwd(cwd, undefined, `CWD_MISSING: ${cwd} does not exist`)
     // A person confirmed this exact command, args and env, and every secret it needs is stored: before anything of the
     // agent runs, its version included
@@ -984,10 +1029,20 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       model = reopened.start
       modelBinding = reopened.binding
     }
-    const resolved = await resolveAgentCommand(registration, d.platform)
+    // An agent that decides at its start whether it asks: the chat's own choice, else Astera's mode as it is now (read
+    // for no other agent, whose asking `permission` decides at each request)
+    const skips = !decidesAskingAtStart(registration) ? undefined : typeof o.bypass === 'boolean' ? o.bypass : (await appMode()) === 'yolo'
+    const resolved = await resolveAgentCommand(registration, d.platform, skips === undefined ? {} : { permission: skips ? 'skip' : 'ask' })
     if (!resolved.ok) throw coded(`${registration.name} cannot be started: ${resolved.error}`, 'COMMAND_REFUSED', registration.name)
     // The registration's env over agentChildEnv's, before the model profile's inline config
-    const env = applyRegistrationEnv(agentChildEnv(baseEnv, d.platform), allowed.env, d.platform)
+    const env = { ...applyRegistrationEnv(agentChildEnv(baseEnv, d.platform), allowed.env, d.platform), ...resolved.env }
+    // Hermes asks before a dangerous command only as its profile says: one whose approvals are off is not opened in a chat
+    // that asks (spec 2026-12-19), read from the profile the chat runs on
+    if (presetOf(registration) === 'hermes') {
+      const asks = o.bypass === false || (o.bypass === undefined && (await appMode()) !== 'yolo')
+      if (asks && (await hermesAsksNever(homeOf('hermes', env, osHomedir(), accountDirOf(registration), d.platform))))
+        throw coded(`${registration.name}'s profile never asks before a dangerous command (approvals.mode: off), so it does not open in a chat that asks`, 'HERMES_ASKS_NEVER', registration.name, catalogIdOf(registration))
+    }
     if (model === undefined) return { registration, file: resolved.file, args: resolved.args, env }
     // The model profile's Ollama, a request: after the folder, the version gate and the command
     await model.check()
@@ -1020,6 +1075,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     if (disposed) throw new Error('the Host is shutting down')
     // A new token for this generation: the one before it was dropped with its process
     const servers = d.chatTools?.hand(s.id, s.rec.cwd) ?? []
+    // An agent that gives them only seconds to answer has them warmed as it starts (dialect mcpConnectMs)
+    if (servers.length > 0 && agentDialectOf(p.registration)?.mcpConnectMs !== undefined) d.chatTools?.warm?.()
     let proc: ProcLike
     try {
       // Its end seen here too: after an open that failed there is no connection to ask
@@ -1030,7 +1087,10 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       throw new AcpFailure('exited', `the agent could not be started: ${messageOf(e)}`)
     }
     s.proc = proc
+    const dialect = agentDialectOf(p.registration)
+    s.dialect = dialect
     const conn = await openAcpConnection({
+      ...(dialect !== undefined ? { dialect } : {}),
       mcpServers: servers,
       proc,
       cwd: s.rec.cwd,
@@ -1074,6 +1134,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     const { code, message } = startFailureOf(s, e)
     put(s, { kind: 'error', payload: { code, message, agent } })
     s.lastError = message
+    s.signInNeeded = code === 'AUTH_REQUIRED'
     await flushed(s)
     transition(s, 'failed', code === 'AUTH_REQUIRED' ? 'sign-in' : 'open-failed')
     return coded(message, code, agent, s.rec.agent.id)
@@ -1169,6 +1230,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       const p = await startable(registration, o.cwd, {
         ctx: { sessionId: id },
         store: conversation.store,
+        ...(o.bypassPermissions !== undefined ? { bypass: o.bypassPermissions } : {}),
         ...(model !== undefined ? { model } : {}),
         ...(last?.binding !== undefined ? { reopen: { binding: last.binding, accept: o.acceptModelChange === true } } : {})
       })
@@ -1206,6 +1268,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     message = bothEnds(message, TOOL_TEXT_MAX)
     put(s, { kind: 'error', payload: { code, message, agent, ...(field !== undefined ? { field } : {}) } })
     s.lastError = message
+    s.signInNeeded = code === 'AUTH_REQUIRED'
     // Waited for, so a resume right after never runs a second agent beside it (spec 12.1). Not killed again here: the
     // connection killed its tree when the open failed, and dispose does now (each kill of a tree is a taskkill on
     // Windows); one not seen to end is recorded so, and the next resume kills it before it starts another
@@ -1260,6 +1323,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     const message = bothEnds(e.message, TOOL_TEXT_MAX)
     put(s, { kind: 'error', payload: { code: e.code, message, agent } })
     s.lastError = message
+    s.signInNeeded = false
     // Ended, and waited for, so a resume right after never runs a second agent beside it (spec 12.1)
     s.conn?.dispose()
     const seen = await lastAgentEnded(s, { kill: false })
@@ -1472,12 +1536,15 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       try {
         if (s.stopAsked) throw new Error('stopped')
         s.keepsReplay = past !== undefined
+        // A past conversation the agent opens by session/resume, which replays nothing (pastOpenOf)
+        let resumed = false
         conn = await launch(s, p, {
           open: past !== undefined ? { kind: 'past', providerSessionId: past.conversationId } : { kind: 'new' },
           // A replay of any length is one request, as a native resume's (carried from Task 3)
           ...(past !== undefined ? { openMs: d.timeouts?.openMs ?? ACP_LOAD_OPEN_MS } : {}),
           onHandshake: (h) => {
             handshaken = true
+            resumed = past !== undefined && !h.loadSession
             put(s, {
               kind: 'session.started',
               payload: { agent: { id: rec.agent.id, instanceId: rec.agent.instanceId, name: rec.agent.name }, generation: s.rec.generation, handshake: shownHandshake(h) }
@@ -1485,6 +1552,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
           }
         })
         opened = true
+        if (resumed && past !== undefined) await putRecorded(s, p, past.conversationId)
         // A past conversation opened on a model profile answers on the profile's model (ruling 29): set before the session
         // reads ready, so before its first prompt. A new conversation starts on the config's model already
         if (past !== undefined && p.modelBinding !== undefined) await putProfileModel(s, conn, p.modelBinding)
@@ -1643,7 +1711,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       const open = reopenOf(s.rec)
       // A record without one (or with one an edit spoiled) resumes as it always has, on OpenCode's own settings
       const binding = modelBindingOf(s.rec.modelBinding)
-      const p = await startable(registration, s.rec.cwd, { admitted, ...(binding !== undefined ? { reopen: { binding, accept } } : {}) })
+      const p = await startable(registration, s.rec.cwd, { admitted, ...(typeof s.rec.bypass === 'boolean' ? { bypass: s.rec.bypass } : {}), ...(binding !== undefined ? { reopen: { binding, accept } } : {}) })
       if (disposed) throw shuttingDown()
       if (s.stopAsked) throw stopped()
       // No second agent on the agent's session while the last one may still run it (spec 12.1): a cancel that did not
@@ -1699,6 +1767,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
         throw failure
       }
       s.lastError = null
+      s.signInNeeded = false
       // What the record said of the last end is over now
       const startedAt = now().toISOString()
       transition(s, 'ready', 'resumed', (r) => {
@@ -1744,7 +1813,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       const old = s.rec
       const binding = modelBindingOf(old.modelBinding)
       const nextId = freshSessionId()
-      const p = await prepare(old.agent.instanceId, old.cwd, callerBoxed, { ...(binding !== undefined ? { reopen: { binding, accept } } : {}), ctx: { sessionId: nextId } })
+      const p = await prepare(old.agent.instanceId, old.cwd, callerBoxed, { ...(binding !== undefined ? { reopen: { binding, accept } } : {}), ...(typeof old.bypass === 'boolean' ? { bypass: old.bypass } : {}), ctx: { sessionId: nextId } })
       goOn()
       const turns = await turnsOf(s)
       goOn()
@@ -1833,7 +1902,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       }
       // A session this manager already runs is live, not left by an earlier Host: it keeps its record
       const left = (r: AcpSessionRecord): AcpSessionRecord => (sessions.has(r.id) ? r : mapped(r))
-      if (records.some((r) => !sessions.has(r.id) && restartMapping(r.lifecycle) !== r.lifecycle)) {
+      // Written too when an older version left options unredacted in it: every write redacts them
+      if (records.some((r) => (!sessions.has(r.id) && restartMapping(r.lifecycle) !== r.lifecycle) || optionsUnredacted(r))) {
         try {
           records = await updateAcpRegistry(d.profileDir, (recs) => {
             moved.clear()
@@ -1866,7 +1936,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       if (disposed) throw new Error('the ACP session manager has been disposed')
       if (o.conversation !== undefined) return createOnConversation(o, o.conversation, c.callerBoxed)
       const id = freshSessionId()
-      const p = await prepare(o.agentId, o.cwd, c.callerBoxed, { ...(o.modelProfile !== undefined ? { modelProfile: o.modelProfile } : {}), ctx: { sessionId: id } })
+      const p = await prepare(o.agentId, o.cwd, c.callerBoxed, { ...(o.modelProfile !== undefined ? { modelProfile: o.modelProfile } : {}), ...(o.bypassPermissions !== undefined ? { bypass: o.bypassPermissions } : {}), ctx: { sessionId: id } })
       return startNew(o, p, undefined, undefined, id)
     },
 
@@ -1880,6 +1950,10 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     },
     live: () => [...sessions.values()].filter(aliveOf).map((s) => ({ id: s.rec.id, cwd: s.rec.cwd, title: customTitleOf(s.rec) || s.rec.title || defaultSessionTitle(s.rec.cwd) })),
     has: (id) => sessions.has(id),
+    pidOf: (id) => {
+      const s = sessions.get(id)
+      return s !== undefined && aliveOf(s) ? (s.proc?.pid ?? null) : null
+    },
     record: (id) => {
       const s = sessions.get(id)
       return s === undefined ? undefined : structuredClone(s.rec)
@@ -1902,7 +1976,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
         prompt: r.capabilities === null ? null : { image: r.capabilities.prompt?.image === true, embeddedContext: r.capabilities.prompt?.embeddedContext === true },
         configOptions: structuredClone(r.configOptions),
         commandsRev: s.commandsRev,
-        ...(s.tools !== undefined ? { tools: s.tools } : {})
+        ...(s.tools !== undefined ? { tools: s.tools } : {}),
+        ...(s.signInNeeded ? { signInNeeded: true as const } : {})
       }
     },
 
@@ -1919,6 +1994,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       const s = need(id)
       // A session that cannot take a prompt is refused before any file is read; the checks below run again after the
       // read, synchronously up to the prompt (Review Focus 2)
+      const withheld = withheldCommandIn(s.dialect, text)
+      if (withheld !== null) throw coded(`${withheld} would let ${s.rec.agent.name} act without asking, so a chat does not send it`, 'COMMAND_WITHHELD', s.rec.agent.name)
       if (attachments !== undefined && attachments.length > 0 && s.rec.lifecycle !== 'ready')
         throw coded(`session ${id} is ${s.rec.lifecycle}: a prompt is sent only when it is ready`, 'BUSY')
       // Read before the checks below, which run synchronously up to the prompt (Review Focus 2)
@@ -1936,6 +2013,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       transition(s, 'running', 'prompt')
       s.turn = t
       s.lastError = null
+      s.signInNeeded = false
       put(s, { kind: 'turn.started', payload: { turnId }, turnId })
       // The person's words are the conversation's questions: the agent does not echo them outside a load
       put(s, { kind: 'message.delta', payload: { messageId: turnId, role: 'user', text: attachments !== undefined && attachments.length > 0 ? [text, ...attachments.map(placeholderOf)].join('\n') : text }, turnId })
@@ -1975,6 +2053,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
             const agentCode = e instanceof AcpFailure && e.agentCode !== undefined ? { agentCode: e.agentCode } : {}
             put(s, { kind: 'error', payload: { code, message, ...agentCode }, turnId })
             s.lastError = message
+            s.signInNeeded = code === 'AUTH_REQUIRED'
             finishTurn(s, 'error')
             await settled('turn-failed')
           }

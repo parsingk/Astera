@@ -1,12 +1,15 @@
 import { dialog, app, shell, session, webContents, clipboard, type BrowserWindow, type WebContents } from 'electron'
+import { quitGuard } from './quitGuard'
 // Every handler here answers only the app's own window (ipcGuard.ts)
 import { ipcMain, trustPluginGuest, untrustPluginGuest } from './ipcGuard'
 import { randomBytes } from 'node:crypto'
 import { readAgentUsage } from '../core/agentTerminals/usageFile'
 import { createPanelGuests, type PanelGuests } from './plugins/panelGuests'
+import { readPanelPlace } from '../core/plugins/panelTabs'
 import { panelFontsDir } from './plugins/panelFonts'
 import { pageKeys } from './pageKeys'
 import { createPluginListWatch } from './plugins/pluginListWatch'
+import { declaredAgentsOf, setDeclaredAgents } from '../core/agents/declared'
 import { createRevokedWatch } from './plugins/revokedWatch'
 import { createCrashLoopWatch } from './plugins/crashLoopWatch'
 import { inSafeMode, pluginRowsOf } from '../core/plugins/pluginRows'
@@ -15,9 +18,11 @@ import { cachedByStamp } from '../core/stampCache'
 import fsSync, { promises as fs, existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import { agyHome, agyLastAnswer } from '../core/agentHistory/agyStore'
-import { agyAccountDirOf } from '../core/agents/agyAccount'
-import { opencodeDbPath, opencodeLastAnswer } from '../core/agentHistory/opencodeStore'
+import { agentLastAnswer } from '../core/agentHistory/lastAnswer'
+import { accountDirOf } from '../core/agents/agentAccount'
+import { programLine } from '../core/agents/programLine'
+import { HOME_PRESETS } from '../core/agents/homeAgents'
+import { homeOf } from '../core/agents/homeSignIn'
 import { createThisMachineControl } from './remote/thisMachineControl'
 import { readRemoteSettings, writeRemoteSettings } from '../core/remote/settings'
 import { loadIdentity, loadOrCreateIdentity } from '../core/remote/identity'
@@ -62,7 +67,7 @@ import { folderHead } from '../host/folderCommit'
 import { createHostPtyFactory } from './host/ptyFactory'
 import { createHostProcFactory } from './host/procFactory'
 import { APP_CALLER } from '../core/host/driver'
-import { hostSpeaksProcs, hostSpeaksPing, hostSpeaksSpawn, hostSpeaksDispatch, hostSpeaksRolling, hostSpeaksChatTakeover, hostSpeaksUnderstanding, hostSpeaksWorkUnits, hostIgnoresAgyAccounts } from './host/outdated'
+import { hostSpeaksProcs, hostSpeaksPing, hostSpeaksSpawn, hostSpeaksDispatch, hostSpeaksRolling, hostSpeaksChatTakeover, hostSpeaksUnderstanding, hostSpeaksWorkUnits, hostCannotRunAccount } from './host/outdated'
 import { askHostCoordinatorIdle } from './host/coordinatorIdle'
 import { createBlockSync } from './host/blockSync'
 import { createHostDriverView, type HostDriverView } from './host/hostDriver'
@@ -71,7 +76,7 @@ import { clampAppSize } from '../core/workspace/size'
 import { createHostMcpHttpView, type HostMcpHttpView } from './host/hostMcpHttp'
 import type { ReviewerSettings } from '../core/settings/externalReviewers'
 import type { AgentRow } from '../core/agents/view'
-import { agyAccountInputOf } from './agyAccounts'
+import { agentAccountInputOf } from './agentAccounts'
 import { agentIdOf, readAgentList, confirmShownOf, saveOptionsOf, testAgentRegistration } from './agentRegistrations'
 import { mcpHttpHostsProblem, mcpHttpOf, type McpHttpSettings } from '../core/settings/mcpHttp'
 import { appProfileSpawn, profileSpawn } from '../core/agentProfiles/permission'
@@ -105,16 +110,20 @@ import { createHostGitHubRoute } from './host/hostGitHubRoute'
 import { createHostRoute } from './host/hostRoute'
 import { hostWritesFinding, stampFindings } from '../core/problems/findingStates'
 import { stampResultMessages } from '../core/orchestration/inbox'
-import { createTestResults, resultOfRun, type TestRunResult } from './testResults'
+import { rememberedFolders } from '../core/orchestration/integrate'
+import { createTestResults, resultOfRun, type TestRunResult } from '../core/tests/results'
 import { readTestReport } from '../core/tests/read'
 import { rerunArgs, type RerunPlan } from '../core/tests/rerun'
 import { buildRunContext } from '../core/run/build'
 import { needsHostGitHub } from '../core/orchestration/hostGitHub'
 import { needsHostAgents } from '../core/orchestration/hostAgents'
 import { needsHostAgentCoordinator } from '../core/orchestration/hostAgentCoordinator'
+import { COMPUTERS_ROUTE_MS, needsHostComputers } from '../core/orchestration/hostComputers'
 import { needsHostModelProfiles } from '../core/orchestration/hostModelProfiles'
 import { createAgentCoordinatorRoute, loopHandle } from './host/agentCoordinatorRoute'
 import { isAgentTerminalId } from '../core/agentTerminals/ids'
+import { sessionKindOf } from '../core/sessions/kind'
+import { createWaitEdges, localNeedsPersonOf, openAttemptSessions } from './orchNeedsPerson'
 import { isAcpSessionId } from '../core/acpSessions/ids'
 import { PROBE_FOLDER_PREFIX } from '../core/acp/probeFolders'
 import { ACP_FOLDERS_ROUTE_MS, ACP_RESUME_ROUTE_MS, ACP_START_ROUTE_MS, needsHostAcpSessions, opensPastConversation, startsAgentSessionIn } from '../core/orchestration/hostAcpSessions'
@@ -178,8 +187,18 @@ import { executeRecovery } from '../core/recovery/execute'
 import { readGitFacts } from '../core/recovery/git'
 import { createRecoveryOwner } from './host/recoveryOwner'
 import { createRemoteRuntimes } from './remote/runtimes'
+import { createPreviewForwards } from './remote/previewForwards'
+import { seenHere } from './remote/seenHere'
+import { createRemoteGuests, type RemoteGuests } from './preview/remoteGuests'
+import { guardRemoteFrames } from './preview/remoteFrames'
+import { anyFreeLoopbackPort, hasIpv6Loopback, isListening, realLoopbackProbe } from './net/localPort'
+import { defaultSshRunner, openSshPortForward } from '../core/remote/sshTransport'
 import { createRemoteStreams, type RemoteStreams } from './remote/remoteStreams'
-import { createOrchRouter } from './remote/orchRouter'
+import { createOrchRouter, isLocalRuntime } from './remote/orchRouter'
+import { createServerDownloads, registerServerDownloads } from './remote/serverDownloads'
+import { createRemoteDiagnostics } from './remote/diagnostics'
+import { diagnosticsName } from '../core/diagnostics/types'
+import { registerRemoteMediaCall } from './media/remoteProtocol'
 import type { Handoff } from '../core/handoff/types'
 import { WorkUnitCollector, type CollectorSession } from '../core/workUnit/collector'
 import { readGitRef, isAncestorOf, readChangedFiles } from '../core/workUnit/gitProbe'
@@ -225,7 +244,7 @@ import { createOrchPush } from './orchPush'
 import { ensureProject } from '../core/orchestration/projects'
 import { resolveRunId } from '../core/orchestration/state'
 import { runRecordInputOf } from '../core/orchestration/runRecord'
-import type { CliInstallStatus, WorktreeInfo } from '../core/types'
+import type { CliInstallStatus, PreviewJoinAnswer, WorktreeInfo } from '../core/types'
 
 /** 이 프로젝트의 것인 id 전부 — Job 과 그 회차. **한 집합으로 묻는 이유**는 명령이 둘 중 무엇이든
  *  지목할 수 있기 때문이다: 사이드바의 Job 줄은 Job 의 id 를, 펼친 회차 줄은 회차의 id 를 보낸다. */
@@ -278,23 +297,26 @@ import { AgentBufferStore, attachBuffers, installNetworkCapture } from './agentB
 import type { GuestDriver } from './agentBrowser/helpers'
 import { AgentBrowserRuns, devServersFor } from './agentBrowser/runs'
 import { previewShotsDir } from './preview/shots'
-import { PREVIEW_PARTITION } from '../core/preview/guards'
+import { PREVIEW_PARTITION, remotePreviewPartition } from '../core/preview/guards'
 import { guardPartition } from './preview/guest'
 import { buildResumeNote, buildResumePacket, buildTabResumeText } from '../core/orchestration/exec/resumePacket'
 import { continueBriefOf, continueSpawn } from './continueBrief'
 import { extractStatusLineModel, extractStatusLineSession } from '../core/usage/statusline'
 import { listCodexMentions } from './codexMentions'
-import { createFileIndex } from './fileIndex'
+import { createFileIndex } from '../core/files/fileIndex'
+import { createFilesPort } from '../core/files/filesPort'
 import { createQuickOpen } from './quickOpen'
 import { createTextSearch } from './textSearch'
 import { completionProducer, createProblems, createProblemsPing, lspProducer, statMtime, testProducer } from './problems'
-import { createHostLspView, createInterpreterLookup, venvInterpreterFor } from './host/hostLsp'
+import { createHostLspView } from './host/hostLsp'
+import { createInterpreterLookup, venvInterpreterFor } from '../core/lsp/interpreter'
 import { interpreterPathProblem, languageServerPathProblem, type LanguageServerSettings } from '../core/settings/languageServers'
 import type { LspOpenFile } from '../core/lsp/model'
 import { filterFilePaths } from '../core/files/fileMatch'
 import { pathInUseVerdict, acpSessionsForInUse, acpSessionRoot, agentUsers, reapBeforeRemove } from './pathInUse'
 import { sortEntries, isPathWithin, isSamePath, renamePlan, resolveProjectRootFrom } from '../core/files/tree'
 import { OUTSIDE_ROOT, writeWithinRoot } from '../core/files/atomicWrite'
+import { READ_OUTSIDE_ROOT, readWithinRoot } from '../core/files/boundedRead'
 import { warmWindowsExecutable, windowsSpawn } from '../core/sessions/windowsExecutable'
 import { ensureOnWindowsPath } from '../core/sessions/windowsPath'
 import { ensureInstallDirOnPath } from '../core/sessions/installDirPath'
@@ -339,20 +361,20 @@ import { t, isLang, type MessageKey } from '../core/i18n'
 import { isStoredThemeId } from '../core/plugins/pluginThemes'
 import type { LangPreference } from '../core/i18n'
 import { pickInitialLang } from '../core/i18n/locale'
-import { listJdks } from './jdkScanner'
-import { listOutsidePythonInterpreters, listPythonInterpreters } from './pythonScanner'
+import { listJdks } from '../core/run/scan/jdkScanner'
+import { listOutsidePythonInterpreters, listPythonInterpreters } from '../core/run/scan/pythonScanner'
 import { hasPythonProject } from '../core/run/python'
 import { listComposeServices } from './composeScanner'
-import { listDotnetProjects } from './dotnetScanner'
+import { listDotnetProjects } from '../core/run/scan/dotnetScanner'
 import { loadRunConfigs, prepareLaunch } from '../core/run/prepare'
 import { allowingJobCwds, orchRunConfigOf } from '../core/run/runConfigsFile'
-import { executeLaunch } from './run/launch'
+import { executeLaunch } from '../core/run/execute'
 import { agentDirOf, folderToOpen, resolveConsolePath, resolveExistingPath } from './run/resolveLink'
 import { mediaAllowlist } from './media/allowlist'
 import { admitProjectMedia } from './media/admit'
 import { existsInProject } from './projectFileExists'
 import { mediaKindOf } from '../core/files/media'
-import { saveConfigsBatch } from './run/saveConfigs'
+import { saveConfigsBatch } from '../core/run/saveConfigs'
 import { planFileRun } from './run/runFile'
 import { decideStart } from '../core/run/instances'
 import { createGithubPrs } from './githubPrs'
@@ -361,8 +383,8 @@ import { registerKubeIpc } from './kube/ipc'
 import { registerGitPanelIpc } from './git/ipc'
 import { registerExplorerFolderIpc, explorerFolderRoot } from './explorerFolders'
 import * as gitPanelReads from './git/reads'
-import * as gitPanelWrites from './git/writes'
-import * as gitPanelRemotes from './git/remotes'
+import * as gitPanelWrites from '../core/git/writes'
+import * as gitPanelRemotes from '../core/git/remotes'
 import * as gitPanelRefWrites from './git/refWrites'
 import * as gitPanelOperations from './git/operations'
 import * as gitPanelStash from './git/stash'
@@ -384,7 +406,7 @@ import { kubectlBin } from '../core/kube/kubectl'
 import { streamKubectl } from '../core/kube/stream'
 import { redactKubectlStderr } from '../core/kube/redact'
 import { createAccountUsage } from './accountUsage'
-import { shellLine } from './shellLine'
+import { shellLine } from '../core/shellLine'
 import { createPullRequest, readCommits } from '../core/github/prCreate'
 import { fillFromCommits } from '../core/github/fill'
 
@@ -1002,7 +1024,10 @@ export function registerIpc(
   hostWiring?: HostWiring,
   /** Plugin panel guests (ADR-008), built in index.ts beside agentGuests: its attach guard asks them. A missing one is
    *  built, as agentGuests is. */
-  panelGuestsIn?: PanelGuests
+  panelGuestsIn?: PanelGuests,
+  /** Remote preview guests (remote preview design §7.5), built in index.ts beside agentGuests: its navigation guard
+   *  asks them. A missing one is built, as agentGuests is. */
+  remoteGuestsIn?: RemoteGuests
 ): void {
   const agentGuests = agentGuestsIn ?? new AgentGuestRegistry<WebContents>((id) => webContents.fromId(id))
   // 재생 데이터는 렌더러가 귀를 열 때까지 게이트가 붙잡는다. `webContents.send` 는 들을 사람이
@@ -1143,6 +1168,8 @@ export function registerIpc(
   // reload.
   // Phase 9b: remote session tab streams, made below with the Runtime clients; declared here for the reload observer.
   let remoteStreams: RemoteStreams | null = null
+  /** The forwards of remote preview tabs, made beside remoteRuntimes below: its client-change callback names them. */
+  let previewForwards: ReturnType<typeof createPreviewForwards> | null = null
   /** What the old document held that nobody will let go of (second pass M2-4: a reload never unsubscribed its GitHub and
    *  usage panels, and both polls ran on for the app's life). */
   const onNewDocument: Array<() => void> = []
@@ -1411,7 +1438,7 @@ export function registerIpc(
     })
   // The credential uses of the secret values main's launch gate hands a registered agent go to the Host through it
   core.credentialUseCall.use((m) => orchCall(m))
-  // A Job's Antigravity or OpenCode coordinator: made, started and stopped by the Host (release step 2,
+  // A Job's Antigravity or OpenCode coordinator, and any of a Job with other computers: started and stopped by the Host (release step 2,
   // `needsHostAgentCoordinator`), whose agent terminals it is; this process's copy of the command layer has none and
   // answered New Run with one 409. The window's commands (orchLocalCommand) and the dispatch loop's fire (bootOrch) both
   // take it, so it is built here, before either.
@@ -1490,6 +1517,7 @@ export function registerIpc(
    *  way out and `will-quit` decides what happens to the Host's ptys then. */
   let quittingForHost = false
   app.on('before-quit', () => {
+    if (quitGuard.held()) return
     quittingForHost = true
   })
   /** Settles `hostSessionsTakenBack`. `startHostClient` owns it and must call it on **every** path it
@@ -1663,8 +1691,16 @@ export function registerIpc(
   })
   const orchSnapshotOf = (state: OrchState, projectPath: string): OrchSnapshot => {
     // The set is built once per fold rather than per Task — sessions.list() copies every SessionInfo.
-    const known = new Set(core.sessions.list().map((s) => s.id))
+    const listed = core.sessions.list()
+    const known = new Set(listed.map((s) => s.id))
     const profiles = archivedProfiles.profiles()
+    // R3 gap 1: a Claude terminal or an agent terminal has a prompt a person answers; a Codex terminal or a chat is left out,
+    // as the Host leaves them out
+    const prompted = (id: string): boolean => {
+      if (isAgentTerminalId(id)) return true
+      const s = listed.find((x) => x.id === id)
+      return !!s && sessionKindOf(s) === 'terminal' && providerOfSession(id, listed, (x) => core.accounts.get(x)) === 'claude'
+    }
     // The registry lives here, and runsForProject maps each Run.cwd through it — a Run created inside
     // a registered worktree is owned by the worktree's repository, which is the same mapping this
     // handler applies to the path the renderer sent (repoPathOf, in orch.list below).
@@ -1680,7 +1716,8 @@ export function registerIpc(
       // unreachable(닿지 못했다)은 사라졌다는 증거가 아니다.
       (p) => worktreePresence.peek(p) !== 'missing',
       Date.now(),
-      (jobId) => archivedProfilesOfJob(state, jobId, profiles).map((p) => p.name)
+      (jobId) => archivedProfilesOfJob(state, jobId, profiles).map((p) => p.name),
+      localNeedsPersonOf({ attention, prompted })
     )
   }
   // The push is a notification hung off the awaited setState (below). It folds later in the tick, so a fold that
@@ -1791,6 +1828,14 @@ export function registerIpc(
     orchPushes.push(state)
     problemsPing.onState(state)
   }
+  // R3 gap 1: a local worker that starts or stops waiting on a person changes its Task's mark, and no commit pushes that
+  // Only a move into or out of waiting: working and idle come and go all the time (final review)
+  const waitEdges = createWaitEdges()
+  attention.subscribe((sessionId, value) => {
+    if (!waitEdges(sessionId, value)) return
+    const current = orch ? orch.deps.getState() : orchPushes.lastPushed()
+    if (current !== null && openAttemptSessions(current).has(sessionId)) pushOrchState(current)
+  })
   /** Why the Jobs view has nothing to draw, when the reason is the Host (see `OrchHostGate`). Null
    *  whenever the snapshot's own emptiness is the honest answer: before `bootOrch` runs at all (every
    *  toggle off — nobody is waiting on anything), and again once it has succeeded. */
@@ -2331,7 +2376,7 @@ export function registerIpc(
       dir: tabResumeDir,
       entry: (id) => core.history.entry(id),
       accounts: [...core.accounts.list(), ...core.ghostAccounts()],
-      agentDirs: [path.join(os.homedir(), '.gemini'), ...core.agyAccounts.historyDirs()],
+      agentDirs: [path.join(os.homedir(), '.gemini'), ...HOME_PRESETS.map((p) => homeOf(p, process.env, os.homedir())), ...Object.values(core.agentAccountStore.accountDirs()).flat()],
       preview: (id) => core.history.preview(id),
       homedir: os.homedir(),
       log: orchLog,
@@ -3372,6 +3417,8 @@ export function registerIpc(
         log: orchLog
       })
 
+    /** What every fork of an Astera worktree needs (forkWorktree). */
+    const forkCtx = { registry: core.worktrees, log: orchLog, remembered: () => rememberedFolders(orchMirror.getState()) }
     const coordinator = new OrchCoordinator({
       // session:created is emitted at three sites: here (this spawnSession closure), in
       // startCoordinator's own registration below, and in startHostClient's reattach adopter. All
@@ -3477,8 +3524,9 @@ export function registerIpc(
       // exactly like any other. 갈라질 자리를 고르는 판단은 forkWorktree(integrateGit.ts)에 있다 —
       // Run 워크트리를 만드는 스케줄러도 같은 것을 쓴다.
       createWorktree: async (a) => ({
-        path: await forkWorktree(a, { registry: core.worktrees, log: orchLog })
+        path: await forkWorktree(a, forkCtx)
       }),
+      mergeInto: (root, ends) => integrateWorktrees(root, ends, { reap: false }, gitCtx),
       accountProvider: (id) => {
         try {
           return providerOf(core.accounts.get(id))
@@ -3601,6 +3649,7 @@ export function registerIpc(
         clientVersion: app.getVersion(),
         ...externalReviewIo(orchLog),
         treeState: trackedTreeState,
+        headOf: (cwd) => folderHead(cwd),
         permissionMode: async () => core.appSettings.getAgentPermissionMode()
       }
     })
@@ -3626,7 +3675,7 @@ export function registerIpc(
       ),
       log: orchLog
     }
-    const reapWorktree = (p: string): Promise<boolean> => reapWorktreeIn(p, reapCtx)
+    const reapWorktree = (p: string, onBranchKept?: (branch: string) => void): Promise<boolean> => reapWorktreeIn(p, reapCtx, onBranchKept)
     /** The three things integrateWorktrees needs from the app (core/orchestration/exec/integrateGit.ts). */
     const gitCtx: IntegrateContext = {
       log: orchLog,
@@ -3660,9 +3709,9 @@ export function registerIpc(
       loginStatus: (accountId) => core.accounts.loginStatus(accountId),
       lang: () => core.lang,
       forkRunWorktree: (a) =>
-        forkWorktree({ repoPath: a.repoPath, name: a.name }, { registry: core.worktrees, log: orchLog }),
+        forkWorktree({ repoPath: a.repoPath, name: a.name, ...(a.base !== undefined ? { base: a.base } : {}) }, forkCtx),
       // A dependency folder already merged and reaped is skipped (integrateLive, G5c final review C1)
-      integrate: (runRoot, merges) => integrateLive(runRoot, merges, (into, paths) => integrateWorktrees(into, paths, {}, gitCtx), { log: orchLog }),
+      integrate: (runRoot, merges) => integrateLive(runRoot, merges, (into, ends) => integrateWorktrees(into, ends, {}, gitCtx), { log: orchLog }),
       reap: (p) => reapWorktree(p),
       isRegisteredWorktree: (p) => core.worktrees.list().some((w) => isSamePath(w.path, p)),
       // Chats too (2026-10-13, spec E5): a Run's external coordinator can be a chat session. Every other caller asks
@@ -3747,6 +3796,11 @@ export function registerIpc(
         // Phase 3 Part 4: a range that is not a fast-forward is attributed to no one
         isAncestor: (repo, base, head) => isAncestorOf(repo, base, head)
       },
+      // The files commands (remote files design), from this machine's disk and git as the Host answers them, searching over
+      // the index the editor's own search keeps
+      // Server file operations design: a delete through it keeps its copy in this app's Local History, so the explorer's
+      // history window lists it beside the editor's own deletes
+      files: createFilesPort(fileIndex, { history: core.localHistory }),
       // The files this profile's observe audit saw a Task write (Phase 3 Part 4): "confirmed by observe audit"
       auditWrites: (a) => auditWriteTargets(app.getPath('userData'), a),
       // Passed in a form that is definitely awaited — the caller's await contract stays. save() itself
@@ -3776,7 +3830,7 @@ export function registerIpc(
       // `run-merge`, `run-delete --merge` and `run-delete --remove-worktrees` — the bodies and their
       // reasons are worktreeDeps in core/orchestration/exec/integrateGit.ts.
       ...worktreeDeps({
-        integrate: (into, paths, opts) => integrateWorktrees(into, paths, opts, gitCtx),
+        integrate: (into, ends, opts) => integrateWorktrees(into, ends, opts, gitCtx),
         reap: reapWorktree,
         log: orchLog
       }),
@@ -3791,7 +3845,7 @@ export function registerIpc(
        *  끌고 온다 — 스케줄러의 게으른 생성이 같은 함수를 쓰는 이유와 같다. 그 판단은 한 곳에만
        *  있어야 한다. */
       makeRunWorktree: (a) =>
-        forkWorktree({ repoPath: a.repoPath, name: a.name }, { registry: core.worktrees, log: orchLog }),
+        forkWorktree({ repoPath: a.repoPath, name: a.name }, forkCtx),
       /** 이 Run 을 관리할 코디네이터 세션을 띄운다 — the body, and the reasoning for its brief file,
        *  its one-account chain and its permission mode, is startCoordinatorSession in
        *  core/orchestration/exec/workerStart.ts. What stays here is the app's spawn adapter.
@@ -4743,6 +4797,8 @@ export function registerIpc(
           repoPath: opts.repoPath,
           name: opts.name,
           baseRef: opts.baseRef,
+          // A worktree a person makes under a folder name an old attempt is remembered by would be merged and deleted as its
+          taken: orchMirror.loaded() ? rememberedFolders(orchMirror.getState()) : [],
           registry: core.worktrees
         },
         opts.opId
@@ -5072,24 +5128,18 @@ export function registerIpc(
     )
   })
   ipcMain.handle('files.read', async (_e, filePath: string) => {
-    await assertAllowedPath(filePath)
-    const stat = await fs.stat(filePath)
-    const truncated = stat.size > FILE_READ_MAX
-    let buf: Buffer
-    if (truncated) {
-      const handle = await fs.open(filePath, 'r')
-      try {
-        const alloc = Buffer.alloc(FILE_READ_MAX)
-        const { bytesRead } = await handle.read(alloc, 0, FILE_READ_MAX, 0)
-        buf = alloc.subarray(0, bytesRead)
-      } finally {
-        await handle.close()
-      }
-    } else {
-      buf = await fs.readFile(filePath)
+    const root = await assertAllowedPath(filePath)
+    // The check above is lexical and the read used to follow links, so a repository's
+    // `notes.txt -> ~/.ssh/id_ed25519` showed the key in the editor (R0 audit 2026-12-20).
+    // core/files/boundedRead.ts resolves the path for real against the matched root, as readDataUrl
+    // below does for images, and reads only the regular file it checked.
+    try {
+      return await readWithinRoot(root, filePath, FILE_READ_MAX)
+    } catch (e) {
+      if (e instanceof Error && e.message.startsWith(READ_OUTSIDE_ROOT))
+        throw new Error(t(core.lang, 'files.error.pathNotAllowed'))
+      throw e
     }
-    const binary = buf.includes(0)
-    return { content: binary ? '' : buf.toString('utf8'), truncated, binary }
   })
   const IMAGE_READ_MAX = 5 * 1024 * 1024 // 5MB
   ipcMain.handle('files.readDataUrl', async (_e, filePath: string) => {
@@ -5154,6 +5204,8 @@ export function registerIpc(
   // run.list: stored configs unioned with the auto-seeded ones, plus the project's runs for reattaching
   ipcMain.handle('run.list', async (_e, projectPath: string) => {
     await assertAllowedPath(projectPath)
+    // A server's Host may have written this file for a paired computer meanwhile (server runs design §5.4)
+    await core.runConfig.refresh()
     const { configs, files, texts } = await loadRunConfigs({
       projectPath,
       stored: core.runConfig.get(projectPath),
@@ -5316,6 +5368,13 @@ export function registerIpc(
     call: (m) => orchCall(m),
     notRunning: 'The Astera Host is not running, and it knows the agents that may review. Start it and try again.'
   })
+  // The paired computers of a Job, and its Tasks on them (several-remotes design §9, `needsHostComputers`): the Host has the
+  // links to them
+  const hostComputers = createHostRoute({
+    call: (m) => orchCall(m),
+    timeoutMs: COMPUTERS_ROUTE_MS,
+    notRunning: 'The Astera Host is not running, and other computers are reached through it. Start it and try again.'
+  })
   // A Task for an external agent, and a Task or Job that names a model profile (model profiles design 3.7, fix round 1,
   // `needsHostModelProfiles`): the agents and the model profiles are the Host's, and this process's copy of the command
   // layer answered a picked profile 404 and could not tell whether an agent inherits its Job's profile.
@@ -5347,7 +5406,7 @@ export function registerIpc(
     notRunning: ACP_NOT_RUNNING
   })
   orchWiring?.onAgentSendReady?.((cmd, args) => hostAcpSessions(cmd, args))
-  // Who keeps an Antigravity account in the list: its sessions, which the Host holds, and the workers and reviews on it
+  // Who keeps an agent's account in the list: its sessions, which the Host holds, and the workers and reviews on it
   core.agentAccountUsers.use(async () => {
     const sessions = await agentUsers(() => hostAcpSessions('sessions-list', { acp: true }))
     if (sessions === 'unknown') return sessions
@@ -5357,7 +5416,7 @@ export function registerIpc(
       return agent === undefined || x.endedAt !== undefined ? [] : [{ agentId: agent.id, title: s?.tasks.find((t) => t.id === x.taskId)?.title ?? agent.name }]
     })
     return [...sessions, ...working]
-  }, () => hostIgnoresAgyAccounts(hostClient?.status() ?? { connected: false, features: [] }))
+  }, (preset, ownFolder, before) => hostCannotRunAccount(preset, ownFolder, hostClient?.status() ?? { connected: false, features: [] }, before))
   const orchLocalCommand = async (projectPath: string, cmd: string, args: Record<string, unknown>): Promise<{ status: number; body: unknown }> => {
       // A person's agent session start in the folder they picked goes through as a Claude start does (sessions.spawn):
       // the folder may be one nothing here knows yet. Once the Host holds the session, assertAllowedPath allows its folder
@@ -5392,6 +5451,7 @@ export function registerIpc(
       if (needsHostGitHub(orch.deps.getState(), cmd, args ?? {})) return hostGitHub(cmd, args ?? {})
       if (needsHostAgents(cmd, args ?? {})) return hostAgents(cmd, args ?? {})
       if (needsHostAgentCoordinator(orch.deps.getState(), cmd, args ?? {})) return hostAgentCoordinator(cmd, args ?? {})
+      if (needsHostComputers(cmd, args ?? {})) return hostComputers(cmd, args ?? {})
       if (needsHostModelProfiles(cmd, args ?? {})) return hostModelProfiles(cmd, args ?? {})
       // A start on a past conversation waits as long as a resume: it may open it by session/load (round 3, R10)
       if (needsHostAcpSessions(cmd, args ?? {})) return (cmd === 'sessions-resume' || opensPastConversation(cmd, args ?? {}) ? hostAcpResume : cmd === 'sessions-create' ? hostAcpStart : hostAcpSessions)(cmd, args ?? {})
@@ -5424,12 +5484,103 @@ export function registerIpc(
     profileDir: app.getPath('userData'),
     version: app.getVersion(),
     lang: () => core.lang,
-    onClientChange: (runtimeId) => void remoteStreams?.rebind(runtimeId)
+    onClientChange: (runtimeId) => {
+      void remoteStreams?.rebind(runtimeId)
+      // A preview's forward rides the pairing's SSH route and its permission: it asks again (remote preview design §7.4)
+      previewForwards?.runtimeChanged(runtimeId)
+      void forgetRemotePreview(runtimeId)
+    },
+    // Disconnected on purpose (remote status design §7.8): what rides the pairing ends now, before any timer of its own
+    // could dial. Its streams were reported gone by the client change above; a media read ends at its next call.
+    onDisconnected: (runtimeId) => {
+      previewForwards?.stopRuntime(runtimeId)
+      serverDownloads.cancelRuntime(runtimeId)
+    }
   })
   remoteStreams = createRemoteStreams({ clientOf: (runtimeId) => remoteRuntimes.client(runtimeId), send })
   app.once('will-quit', () => {
     remoteStreams?.close()
     remoteRuntimes.close()
+  })
+  // **Remote preview** (remote preview design §7.3, §7.4): a web address on a Runtime's own loopback, shown in a preview
+  // tab over one `ssh -N -L` per port. The first of these calls from the app's own window is the only way a forward is
+  // opened (the others let one go, put a tab on one that is up, and start one again): no CLI verb, MCP tool, Host command, plugin API or agent browser helper reaches the registry (A1), and the
+  // registry asks the Runtime's gate (full control, reached over SSH) on every open and before every restart.
+  const remoteGuests = remoteGuestsIn ?? createRemoteGuests()
+  previewForwards = createPreviewForwards({
+    gate: (runtimeId) => remoteRuntimes.previewTarget(runtimeId),
+    start: (t, f) => openSshPortForward(defaultSshRunner, t, f),
+    probe: realLoopbackProbe,
+    anyFree: anyFreeLoopbackPort,
+    ipv6: hasIpv6Loopback,
+    seenHere,
+    listening: isListening,
+    emit: (m) => send('remote:preview', m),
+    now: Date.now
+  })
+  remoteGuests.portsFrom((runtimeId) => previewForwards!.ports(runtimeId))
+  // An ssh child dies with the document that asked for it, with a renderer that is gone, and with the app: the
+  // Kubernetes forwards' three
+  onNewDocument.push(() => previewForwards!.stopAll())
+  app.once('will-quit', () => previewForwards!.stopAll())
+  win.webContents.on('render-process-gone', () => previewForwards!.stopAll())
+  /** A Runtime that is no longer paired leaves nothing of its previews behind: the storage of its partition (§7.9),
+   *  when it ever had one. Asked of the registry file, so a removal by `astera runtimes remove` is cleared too. */
+  const framedPartitions = new Set<string>()
+  const forgetRemotePreview = async (runtimeId: string): Promise<void> => {
+    const gate = await remoteRuntimes.previewTarget(runtimeId).catch(() => null)
+    if (!gate || gate.ok || gate.code !== 'RUNTIME_NOT_FOUND') return
+    const partition = remotePreviewPartition(runtimeId)
+    const kept = path.join(app.getPath('userData'), 'Partitions', partition.slice('persist:'.length))
+    if (!preparedPartitions.has(partition) && !existsSync(kept)) return
+    await session
+      .fromPartition(partition)
+      .clearStorageData()
+      .catch(() => {})
+  }
+  ipcMain.handle('remote.preview.open', async (_e, a: unknown) => {
+    const o = (a ?? {}) as { runtimeId?: unknown; target?: unknown; port?: unknown; tabId?: unknown }
+    const { runtimeId, target, port, tabId } = o
+    if (typeof runtimeId !== 'string' || typeof target !== 'string' || typeof port !== 'number' || typeof tabId !== 'string' || tabId === '')
+      return { ok: false, code: 'BAD_TARGET', message: 'a preview names a Runtime, a loopback target, a port and its tab' }
+    const answer = await previewForwards!.open({ runtimeId, target, port, user: tabId })
+    // The tab's <webview> lives in the Runtime's own partition, which is guarded and known as that Runtime's before the
+    // renderer has an answer to make the tab from. Not before the gate passed: no partition for an id that is no Runtime
+    const partition = remotePreviewPartition(runtimeId)
+    if (answer.ok) {
+      preparePartition(partition)
+      const ses = session.fromPartition(partition)
+      remoteGuests.note(ses, runtimeId)
+      // Main's own rule on what the partition's guests load (A4), whoever starts the load: once per partition
+      if (!framedPartitions.has(partition)) {
+        framedPartitions.add(partition)
+        guardRemoteFrames(
+          ses,
+          () => previewForwards!.frames(runtimeId),
+          (port) => previewForwards!.nowAt(runtimeId, port)
+        )
+      }
+    }
+    return answer
+  })
+  ipcMain.handle('remote.preview.release', (_e, a: unknown) => {
+    const o = (a ?? {}) as { forwardId?: unknown; tabId?: unknown }
+    if (typeof o.tabId !== 'string' || o.tabId === '') return
+    if (typeof o.forwardId === 'string') previewForwards!.release(o.forwardId, o.tabId)
+    // A closed tab: every use it has, the ones the window had not heard of yet too
+    else if (o.forwardId === undefined) previewForwards!.releaseUser(o.tabId)
+  })
+  // A tab's page turned out to be on another of the Runtime's forwards (§7.5: a page's own move, or the person's way
+  // back to one): the tab is that forward's user too. The registry starts nothing for it
+  ipcMain.handle('remote.preview.join', (_e, a: unknown): PreviewJoinAnswer => {
+    const o = (a ?? {}) as { runtimeId?: unknown; local?: unknown; tabId?: unknown }
+    return typeof o.runtimeId === 'string' && typeof o.local === 'number' && typeof o.tabId === 'string' && o.tabId !== ''
+      ? previewForwards!.join({ runtimeId: o.runtimeId, local: o.local, user: o.tabId })
+      : { ok: false }
+  })
+  ipcMain.handle('remote.preview.retry', (_e, a: unknown) => {
+    const o = (a ?? {}) as { forwardId?: unknown }
+    if (typeof o.forwardId === 'string') previewForwards!.retry(o.forwardId)
   })
   ipcMain.handle('remoteSessions.attach', (_e, runtimeId: unknown, sessionId: unknown, ptyId: unknown) =>
     typeof runtimeId === 'string' && typeof sessionId === 'string' && typeof ptyId === 'string' && ptyId !== ''
@@ -5545,7 +5696,18 @@ export function registerIpc(
   ipcMain.handle('findings.list', (_e, all: unknown) => findings.list(all === true))
   ipcMain.handle('findings.ignore', (_e, key: unknown, note: unknown) => findings.ignore(key as string, typeof note === 'string' ? note : undefined))
   ipcMain.handle('findings.unignore', (_e, key: unknown) => findings.unignore(key as string))
-  ipcMain.handle('plugins.list', () => plugins.list())
+  // Each read of the list also gives main its list of declared agents (provider plugin SDK design §5)
+  ipcMain.handle('plugins.list', async () => {
+    const r = await plugins.list()
+    if (r.ok) setDeclaredAgents(declaredAgentsOf(r.body))
+    return r
+  })
+  // And a declared agent's Test or sign-in tab reads it again first, so a plugin turned off or revoked outside this app a
+  // moment ago runs nothing from a list read up to PANEL_WATCH_MS before; a Host that cannot answer leaves it as it was
+  core.declaredRead.use(async () => {
+    const r = await plugins.list().catch(() => null)
+    if (r?.ok) setDeclaredAgents(declaredAgentsOf(r.body))
+  })
   // Plugin panels (ADR-008): the panel guests read the Host's plugin list, the renderer prepares a panel before its tab
   // draws the guest, and a guest's bridge is answered through the guard's guest channel, by the guest it is
   const panelGuests =
@@ -5587,6 +5749,7 @@ export function registerIpc(
       if (r.ok) {
         revokedWatch.seen(r.body)
         crashLoopWatch.seen(r.body)
+        setDeclaredAgents(declaredAgentsOf(r.body))
       }
       return r.ok ? pluginRowsOf(r.body) : null
     },
@@ -5597,9 +5760,9 @@ export function registerIpc(
   })
   setInterval(() => void pluginListWatch.check(), PANEL_WATCH_MS).unref()
   const afterChange = <T,>(answer: Promise<T>): Promise<T> => answer.finally(() => void pluginListWatch.check())
-  ipcMain.handle('plugins.preparePanel', (_e, pluginId: unknown, panelId: unknown, projectRoot: unknown) =>
+  ipcMain.handle('plugins.preparePanel', (_e, pluginId: unknown, panelId: unknown, projectRoot: unknown, place: unknown) =>
     typeof pluginId === 'string' && typeof panelId === 'string'
-      ? panelGuests.prepare(pluginId, panelId, typeof projectRoot === 'string' && path.isAbsolute(projectRoot) ? projectRoot : null)
+      ? panelGuests.prepare(pluginId, panelId, typeof projectRoot === 'string' && path.isAbsolute(projectRoot) ? projectRoot : null, readPanelPlace(place))
       : { ok: false, code: 'invalid', reason: 'plugins.preparePanel needs a plugin id and a panel id' }
   )
   ipcMain.handleGuest('plugin-ui.call', (e, _guest, method: unknown, payload: unknown) => panelGuests.call(e.sender.id, method, payload))
@@ -5635,7 +5798,12 @@ export function registerIpc(
       token: () => randomBytes(16).toString('hex')
     }),
     // A source plugin's panel opening the Jobs view's window on one of its items (batch C design §1b)
-    openSourceJob: (a) => send('plugins:source-job', a)
+    openSourceJob: (a) => send('plugins:source-job', a),
+    // A panel opening a tab of its own for what the person picked in it, and that tab renaming itself
+    openPanel: (a) => send('plugins:panel-open', a),
+    updatePanel: (a) => send('plugins:panel-update', a),
+    // A file opened in a panel whose tab, in another project, could not take it: the window says so
+    openRefused: (a) => send('plugins:open-refused', a)
   })
   ipcMain.handle('plugins.openFileIn', (_e, pluginId: unknown, panelId: unknown, file: unknown) => panelGuests.openFileIn(pluginId, panelId, file))
   ipcMain.handle('plugins.inspect', (_e, source: unknown) => plugins.inspect(source as Parameters<typeof plugins.inspect>[0]))
@@ -5648,17 +5816,22 @@ export function registerIpc(
     }
     return afterChange(plugins.install(a as Parameters<typeof plugins.install>[0]))
   })
-  ipcMain.handle('plugins.setEnabled', (_e, id: unknown, enabled: unknown) => {
+  ipcMain.handle('plugins.setEnabled', (_e, id: unknown, enabled: unknown, o: unknown) => {
+    // Provider plugin SDK §8: a turn off the person said may end the sessions of its agents first
+    const ends = typeof o === 'object' && o !== null && (o as { endSessions?: unknown }).endSessions === true ? { endSessions: true as const } : undefined
     if (typeof id !== 'string') return plugins.setEnabled(id as string, enabled === true)
     if (enabled !== true) panelGuests.forget(id)
-    return afterChange(panelGuests.hold(id, plugins.setEnabled(id as string, enabled === true)))
+    return afterChange(panelGuests.hold(id, plugins.setEnabled(id as string, enabled === true, ends)))
   })
   ipcMain.handle('plugins.remove', async (_e, id: unknown, o: unknown) => {
     // PE-D part 3: deleteData asks for its settings and data to go too; keptOnly is Settings' Delete of a removed plugin's
     // kept data, which touches no panel: no plugin of that id is installed, and one installed since is refused (final
     // review m9)
-    const asked = typeof o === 'object' && o !== null ? (o as { deleteData?: unknown; keptOnly?: unknown }) : {}
-    const opts = asked.keptOnly === true ? { keptOnly: true } : asked.deleteData === true ? { deleteData: true } : undefined
+    const asked = typeof o === 'object' && o !== null ? (o as { deleteData?: unknown; keptOnly?: unknown; endSessions?: unknown }) : {}
+    // Provider plugin SDK §8: a removal the person said may end the sessions of its agents first
+    const ends = asked.endSessions === true ? { endSessions: true as const } : {}
+    const opts: { keptOnly?: true; deleteData?: true; endSessions?: true } | undefined =
+      asked.keptOnly === true ? { keptOnly: true } : asked.deleteData === true ? { deleteData: true, ...ends } : asked.endSessions === true ? ends : undefined
     if (typeof id !== 'string' || opts?.keptOnly === true) return plugins.remove(id as string, opts)
     panelGuests.forget(id)
     const answer = await afterChange(panelGuests.hold(id, plugins.remove(id, opts)))
@@ -5704,11 +5877,8 @@ export function registerIpc(
   // Settings › Remote Runtimes and the Jobs view's selectors (remote runtime design Phase 6). A runtime id that is not a
   // string names nothing; every answer is the client's or the registry's own, never a local fallback.
   ipcMain.handle('remote.list', () => remoteRuntimes.list())
-  ipcMain.handle('remote.add', (_e, pairing: unknown, name?: unknown) =>
-    typeof pairing === 'string'
-      ? remoteRuntimes.add(pairing, typeof name === 'string' && name !== '' ? name : undefined)
-      : { ok: false, code: 'INVALID_ARGUMENTS', message: 'a pairing string is needed' }
-  )
+  // The connect card's request (remote workspace screens design §1.1), checked in main before the CLI sees it
+  ipcMain.handle('remote.add', (_e, req: unknown) => remoteRuntimes.add(req))
   ipcMain.handle('remote.remove', (_e, runtimeId: unknown) =>
     typeof runtimeId === 'string' ? remoteRuntimes.remove(runtimeId) : { ok: false, code: 'RUNTIME_NOT_FOUND', message: 'a runtime id is a string' }
   )
@@ -5717,6 +5887,50 @@ export function registerIpc(
     const c = await remoteRuntimes.client(runtimeId)
     return 'code' in c ? { ok: false, code: c.code, message: c.message } : c.ping()
   })
+  // R3 gap 2: "켜기", the server's Astera turned on over its SSH route; refused for a pairing without SSH or full control
+  // (`remote.start` is this computer's own Remote; this one is a paired server's)
+  ipcMain.handle('remote.startServer', async (_e, runtimeId: unknown) => {
+    if (typeof runtimeId !== 'string') return { ok: false, code: 'RUNTIME_NOT_FOUND', message: 'a runtime id is a string' }
+    return remoteRuntimes.start(runtimeId)
+  })
+  // Remote status design §7.10: "Astera 끄기", the Runtime's own shutdown run over its SSH route; refused as 켜기 is
+  ipcMain.handle('remote.shutdownServer', (_e, runtimeId: unknown) =>
+    typeof runtimeId === 'string' ? remoteRuntimes.shutdown(runtimeId) : { ok: false, code: 'RUNTIME_NOT_FOUND', message: 'a runtime id is a string' }
+  )
+  // A Runtime's logs and its diagnostic file (remote logs and diagnosis design §5.6, §5.7). The renderer never holds the file
+  const remoteDiagnostics = createRemoteDiagnostics({
+    command: (runtimeId, cmd, args) => (isLocalRuntime(runtimeId) ? Promise.resolve({ status: 404, body: { code: 'RUNTIME_NOT_FOUND', error: 'this computer is not a remote Runtime' } }) : orchRouter.command('', cmd, args, runtimeId)),
+    isOff: (runtimeId) => remoteRuntimes.isOff(runtimeId),
+    ssh: (runtimeId, args, o) => remoteRuntimes.askOverSsh(runtimeId, args, o)
+  })
+  ipcMain.handle('remote.logs', (_e, runtimeId: unknown) =>
+    typeof runtimeId === 'string' ? remoteDiagnostics.logs(runtimeId) : { ok: false, code: 'RUNTIME_NOT_FOUND', message: 'a runtime id is a string' }
+  )
+  ipcMain.handle('remote.log', (_e, runtimeId: unknown, ask: unknown) => {
+    const a = ask as { name?: unknown; before?: unknown; after?: unknown } | null
+    if (typeof runtimeId !== 'string' || typeof a?.name !== 'string') return { ok: false, code: 'INVALID_ARGUMENTS', message: 'a log is asked for by a runtime id and a name' }
+    return remoteDiagnostics.log(runtimeId, { name: a.name, ...(typeof a.before === 'string' ? { before: a.before } : {}), ...(typeof a.after === 'string' ? { after: a.after } : {}) })
+  })
+  ipcMain.handle('remote.saveDiagnostics', (_e, runtimeId: unknown, o: unknown) => {
+    if (typeof runtimeId !== 'string') throw new Error('a runtime id is a string')
+    const allLogs = (o as { allLogs?: unknown } | null)?.allLogs === true
+    return serverDownloads.save({
+      runtimeId,
+      name: diagnosticsName(new Date()),
+      make: async () => {
+        const r = await remoteDiagnostics.bytes(runtimeId, { allLogs })
+        if (r.ok) return r.value
+        throw Object.assign(new Error(r.message), { reason: r.code === 'RUNTIME_OFFLINE' || r.code === 'REMOTE_TIMEOUT' ? 'offline' : 'failed' })
+      }
+    })
+  })
+  // Remote status design §7.8: this computer leaves a Runtime on purpose and comes back; nothing on the Runtime stops
+  ipcMain.handle('remote.disconnect', (_e, runtimeId: unknown) =>
+    typeof runtimeId === 'string' ? remoteRuntimes.disconnect(runtimeId) : { ok: false, code: 'RUNTIME_NOT_FOUND', message: 'a runtime id is a string' }
+  )
+  ipcMain.handle('remote.reconnect', (_e, runtimeId: unknown) =>
+    typeof runtimeId === 'string' ? remoteRuntimes.reconnect(runtimeId) : { ok: false, code: 'RUNTIME_NOT_FOUND', message: 'a runtime id is a string' }
+  )
   ipcMain.handle('remote.projects', async (_e, runtimeId: unknown) => {
     if (typeof runtimeId !== 'string') return null
     const c = await remoteRuntimes.client(runtimeId)
@@ -5803,6 +6017,33 @@ export function registerIpc(
   ipcMain.handle('orch.command', (_e, projectPath: string, cmd: string, args: Record<string, unknown>, runtimeId?: string) =>
     orchRouter.command(projectPath, cmd, args, runtimeId)
   )
+  // Server file downloads (server file operations design): main asks where, downloads in checked pieces over the
+  // Runtime's link and sends the strip its rows; quitting cancels them (index.ts)
+  const serverDownloads = createServerDownloads({
+    call: (runtimeId, cmd, args) => orchRouter.command('', cmd, args, runtimeId),
+    askDest: async (p) => {
+      // Linux's dialog asks before replacing only when told to; the others always ask
+      const r = await dialog.showSaveDialog(win, { defaultPath: p, properties: ['showOverwriteConfirmation'] })
+      return r.canceled || !r.filePath ? null : r.filePath
+    },
+    downloadsDir: () => app.getPath('downloads'),
+    send: (r) => send('serverFiles:progress', r),
+    reveal: (p) => shell.showItemInFolder(p)
+  })
+  registerServerDownloads(serverDownloads)
+  // A remote video or image plays through the same call (remote render and outputs design §7.3): the media scheme's
+  // remote reader asks the file's Runtime for pieces with `files-chunk`. Never this computer's own Host (A2): the
+  // router runs a call for `local` here, and this computer's files are the local reader's, behind its allowlist.
+  registerRemoteMediaCall((runtimeId, cmd, args) =>
+    isLocalRuntime(runtimeId) ? Promise.resolve({ status: 404, body: { code: 'RUNTIME_NOT_FOUND', error: 'this computer is not a remote Runtime' } }) : orchRouter.command('', cmd, args, runtimeId)
+  )
+  ipcMain.handle('serverFiles.download', (_e, a: unknown) => serverDownloads.download(a as Parameters<typeof serverDownloads.download>[0]))
+  ipcMain.handle('serverFiles.cancel', (_e, id: unknown) => {
+    if (typeof id === 'string') serverDownloads.cancel(id)
+  })
+  ipcMain.handle('serverFiles.reveal', (_e, id: unknown) => {
+    if (typeof id === 'string') serverDownloads.reveal(id)
+  })
   // The way out, the same as files.unwatch and git.unwatch: the Jobs view unmounts on a rail toggle,
   // and without this main goes on folding a snapshot and sending it to nobody on every orchestration
   // write. The bump is what makes this win against a list that is still awaiting its path check —
@@ -6346,7 +6587,7 @@ export function registerIpc(
       throw new Error(t(core.lang, 'run.config.cwdOutsideProject'))
   }
 
-  // The Run Configurations dialog's Apply. One batch, one verdict — see main/run/saveConfigs.ts. The
+  // The Run Configurations dialog's Apply. One batch, one verdict — see core/run/saveConfigs.ts. The
   // project guard is here, as for every other run handler; the per-item checks are inside.
   ipcMain.handle('run.saveConfigs', async (_e, projectPath: string, configs: RunConfig[]) => {
     await assertAllowedPath(projectPath)
@@ -6390,11 +6631,20 @@ export function registerIpc(
   // The entry gate's question at once (ruling R17): main's memory as it stands, not waiting for the search under way
   ipcMain.handle('agentAccounts.peek', () => core.agentAccounts.peek())
   ipcMain.handle('agentAccounts.refresh', () => core.agentAccounts.refresh())
-  ipcMain.handle('agentAccounts.add', (_e, input: unknown) => core.agyAccounts.add(agyAccountInputOf(input)))
-  ipcMain.handle('agentAccounts.candidates', (_e, withRemoved: unknown) => core.agyAccounts.candidates(withRemoved === true))
-  ipcMain.handle('agentAccounts.signIn', () => core.agyAccounts.signIn())
-  ipcMain.handle('agentAccounts.remove', (_e, id: unknown, logout: unknown) => core.agyAccounts.remove(agentIdOf(id), logout === true))
-  ipcMain.handle('agentAccounts.syncSettings', (_e, id: unknown) => core.agyAccounts.syncSettings(agentIdOf(id)))
+  ipcMain.handle('agentAccounts.add', (_e, input: unknown) => core.agentAccountStore.add(agentAccountInputOf(input)))
+  ipcMain.handle('agentAccounts.candidates', (_e, withRemoved: unknown) => core.agentAccountStore.candidates(withRemoved === true))
+  ipcMain.handle('agentAccounts.signIn', () => core.agentAccountStore.signIn())
+  ipcMain.handle('agentAccounts.remove', (_e, id: unknown, logout: unknown) => core.agentAccountStore.remove(agentIdOf(id), logout === true))
+  ipcMain.handle('agentAccounts.syncSettings', (_e, id: unknown) => core.agentAccountStore.syncSettings(agentIdOf(id)))
+  // A DeepSeek or Hermes account's sign-in: `dsh web` or `hermes model` in a tab of the project's terminals, so it passes
+  // the terminals' folder check
+  ipcMain.handle('agentAccounts.signInTerminal', async (_e, id: unknown, projectPath: string, cols?: number, rows?: number) => {
+    await assertTerminalPath(projectPath)
+    const s = await core.agentAccountStore.signInTerminal(agentIdOf(id))
+    if (!s.ok) return s
+    const terminal = await core.terminal.open(projectPath, cols, rows, { env: s.env, label: s.label, badge: s.badge, input: (shell) => programLine(shell, s.program, s.args) + '\r' })
+    return { ok: true, terminal }
+  })
   ipcMain.handle('agentAccounts.usage', () => readAgentUsage(app.getPath('userData')))
   // S5b Task 8: the Host's agent terminal sessions held here, with their replay buffers and last state, for a window that
   // mounts after their `agentTerminal:created` went out. Takes no path; nothing in it opens anything.
@@ -7171,6 +7421,7 @@ export function registerIpc(
   ipcMain.handle('settings.agentStates', () => core.agentRegistrations.states())
   ipcMain.handle('settings.saveAgentRegistrations', (_e, next: unknown, o: unknown) => core.agentRegistrations.save(next as ReviewerSettings, saveOptionsOf(o)))
   ipcMain.handle('settings.confirmAgent', (_e, id: unknown, shown: unknown) => core.agentRegistrations.confirm(agentIdOf(id), confirmShownOf(shown)))
+  ipcMain.handle('settings.registerDeclaredAgent', (_e, key: unknown) => core.agentRegistrations.registerDeclared(typeof key === 'string' ? key : ''))
   // "Test this reviewer" (spec section 4): the saved registration `{ id }` names, through the launch gate first (nothing
   // runs, `--version` included, before a person confirmed it); then initialize and session/new in a temporary folder, with
   // a review's own resolution and environment and the registration's values. A malformed argument, an id not saved and a
@@ -7183,12 +7434,13 @@ export function registerIpc(
       baseEnv: process.env,
       platform: process.platform,
       onAnswer: core.agentCheckRecorder.record,
+      fresh: () => core.declaredRead.fresh(),
       probe: async (r, env) => {
         const cwd = await fs.mkdtemp(path.join(os.tmpdir(), PROBE_FOLDER_PREFIX.test))
         try {
           // The preset it was added from, when it names one: its version gate applies (acp/version.ts)
           return await probeReviewer({
-            reviewer: { command: r.command, args: r.args, ...(r.preset ? { preset: r.preset } : {}) },
+            reviewer: r,
             cwd,
             spawn: nodeProcFactory,
             baseEnv: env,
@@ -8065,12 +8317,10 @@ export function registerIpc(
         // main's own environment: the one an agent terminal of this app's own Host inherits. A store that cannot be read
         // answers null and is told in the same log as the feed
         terminalAnswer: (id, c) => {
-          const o = { log: (m: string) => hostWiring?.log(`host: ${m}`) }
           const agentId = core.terminal.agentOf(id)?.agentId
           const registration = core.appSettings.getReviewerSettings().reviewers.find((r) => r.id === agentId)
-          return c.agentKind === 'antigravity'
-            ? agyLastAnswer(agyHome(os.homedir(), registration && agyAccountDirOf(registration)), c.conversationId, o)
-            : opencodeLastAnswer(opencodeDbPath(process.env, os.homedir()), c.conversationId, o)
+          const ownDir = registration === undefined ? null : accountDirOf(registration)
+          return agentLastAnswer(c.agentKind, c.conversationId, { env: process.env, homedir: os.homedir(), ownDir, log: (m) => hostWiring?.log(`host: ${m}`) })
         },
         log: (m) => hostWiring?.log(`host: ${m}`)
       })
@@ -9251,7 +9501,9 @@ export function registerIpc(
   /** Starts the app again. The installer puts the CLI somewhere new on PATH, and a process that is
    *  already running cannot be told about it — its environment was taken at launch. The Host keeps the
    *  sessions, so this costs nothing but the window. */
-  ipcMain.handle('system.relaunch', () => {
+  ipcMain.handle('system.relaunch', async () => {
+    // Asked first: app.relaunch starts its helper at once, so a quit refused after it would restart the app at the next quit
+    if (!(await quitGuard.confirm())) return
     app.relaunch()
     app.quit()
   })
@@ -9287,12 +9539,17 @@ export function registerIpc(
   // 'Quit' in the forced-update gate. On win32/macOS win.close only minimises to the tray, so app.quit
   // is the only real exit — before-quit sets quitting=true, which lets it through the window close guard.
   ipcMain.on('app.quit', () => app.quit())
+  // How many open files are not saved, this computer's and a server's: what the quit guard asks about
+  ipcMain.on('app.unsaved', (_e, n: unknown) => quitGuard.setUnsaved(typeof n === 'number' ? n : 0))
+  ipcMain.on('app.editing', (_e, busy: unknown) => quitGuard.setEditing(busy === true))
   // Quit *and* end what the Host is keeping. The tray's "Quit and end sessions" and the Linux close
   // confirmation's checkbox both land here (design §6). Retire first: `will-quit` skips every pty the
   // Host owns, by design, so this is the one path that reaches them. Awaited, and a failure is not
   // one — a Host that never answered has nothing to end — and quit follows either way.
   ipcMain.on('app.quitEndingSessions', () => {
     void (async () => {
+      // Asked before the Host's sessions end (quitGuard.ts), not at before-quit after they already have
+      if (!(await quitGuard.confirm())) return
       try {
         await hostClient?.retire()
       } catch {

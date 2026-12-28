@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { EditorView } from '@codemirror/view'
-import { MarkdownPreview } from './MarkdownPreview'
+import { MarkdownPreview, type PreviewImages } from './MarkdownPreview'
 import {
   clampSplitRatio, SPLIT_DEFAULT, topForLine, lineForTop, toAnchors,
   type MdViewMode, type ScrollAnchor
@@ -50,12 +50,15 @@ export function MarkdownSplit({
   onModeChange,
   text,
   docPath,
+  rootPath,
   onOpenFile,
+  onExternal,
   onSave,
   editor,
   editorView,
   aside,
-  asideOpen
+  asideOpen,
+  images
 }: {
   /** 이 탭이 실제로 `.md`/`.markdown` 인가. 거짓이면 툴바·리사이저·프리뷰를 그리지 않고 `editor` 만
    *  그린다 — App 의 isMarkdownPath 결과를 그대로 받는다. 아래 모든 mode 기반 effect·렌더 분기는
@@ -65,8 +68,14 @@ export function MarkdownSplit({
   onModeChange: (mode: MdViewMode) => void
   text: string
   docPath: string
+  /** 프로젝트 루트: `/` 로 시작하는 링크와 그림은 여기서 푼다(GitHub 와 같다). 빼면 문서 폴더에서 푼다 */
+  rootPath?: string
   onOpenFile: (absPath: string) => void
+  /** 문서 밖으로 나가는 링크를 먼저 묻는다. 참이면 여기서 처리한 것 — 원격 파일 탭은 원격 자신의 주소를 원격 미리보기로 연다 */
+  onExternal?: (url: string) => boolean
   onSave: () => void
+  /** 프리뷰의 그림을 어디서 읽는가. 빼면 이 컴퓨터의 파일(로컬 탭) — 서버 파일 탭은 그 Runtime 에서 읽는다 */
+  images?: PreviewImages
   /** 왼쪽에 들어갈 것 — App 이 만든 FileEditor 를 그대로 받는다. 이 컴포넌트가 FileEditor 를
    *  직접 만들지 않는 이유는, 그 프롭이 열 개가 넘고 전부 App 의 상태에서 오기 때문이다 */
   editor: React.ReactNode
@@ -357,9 +366,12 @@ export function MarkdownSplit({
             <MarkdownPreview
               text={text}
               docPath={docPath}
+              rootPath={rootPath}
               onOpenFile={onOpenFile}
+              onExternal={onExternal}
               onSave={onSave}
               scrollRef={previewElRef}
+              images={images}
             />
           </div>
         )}

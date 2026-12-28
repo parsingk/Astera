@@ -5,6 +5,7 @@ import { promises as fs } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
 import path from 'node:path'
 import { capabilityPermissionProblem, incompatibility, isSemver, parseManifest, pluginFolderName, type PluginManifest, type PluginPermission, contributionPermissionProblem, type PluginUiPermission, PLUGIN_SERVED_CAPABILITIES, satisfiesRange, trustWords } from '../../core/plugins/manifest'
+import { declarationIdentities } from '../../core/agents/programIdentity'
 import { PluginCopyRefused, copyPluginFolder, layoutProblem, missingDependencies } from './copyFolder'
 import { readPackage } from './packageFile'
 import type { PluginCalls } from '../../core/plugins/pluginCalls'
@@ -21,7 +22,7 @@ import { RegistryUnreadable, pluginsRoot, previousFolder, readRegistry, writeReg
 import { createActivationWatch, isVerifiedCopy } from './activation'
 import { describeSource, sourceChanged, sourceKey } from './installSource'
 import { CATALOG_CHECK_EVERY_MS, catalogFacts, fromCatalog, olderVersions, readAutoCheck, writeAutoCheck, type CatalogFacts } from './catalogWatch'
-import { deltaReasons, updateChange } from './updateChange'
+import { deltaReasons, updateChange, type AgentChanges } from './updateChange'
 import { anyDataAt, keptDataList, keptOf, removalWarning, removePluginData, settleKeptData } from './pluginRemoval'
 import { withPluginsEditLock } from './offline'
 import { OperationCancelled, createProgress, track, type ProgressStage, type ProgressTracker } from './progress'
@@ -62,16 +63,17 @@ export interface PluginManager {
   inspect(a: { path?: unknown; npm?: unknown; file?: unknown }): Promise<PluginsAnswer>
   /** From a folder (`path`) or an npm package (`npm`, plugins 2e); an npm install needs `expect`. `dev: true` marks an
    *  install `astera plugins dev` makes (PE-B part 3). */
-  install(a: { path?: unknown; npm?: unknown; file?: unknown; grant: unknown; expect?: unknown; dev?: unknown; operationId?: unknown; data?: unknown }): Promise<PluginsAnswer>
+  install(a: { path?: unknown; npm?: unknown; file?: unknown; grant: unknown; expect?: unknown; dev?: unknown; operationId?: unknown; data?: unknown; endSessions?: unknown }): Promise<PluginsAnswer>
   list(): Promise<PluginsAnswer>
   /** What `list` answers, read beside a change in progress rather than after it: a person picking a job source's item
    *  must not wait for an npm install (plugin Phase 4, 4a final review I4). It changes nothing, so it needs no turn. */
   listNow(): Promise<PluginsAnswer>
   get(id: unknown): Promise<PluginsAnswer>
-  setEnabled(id: unknown, enabled: boolean): Promise<PluginsAnswer>
+  /** Turning off a plugin whose agents are in use is refused PLUGIN_AGENT_IN_USE, unless `endSessions` (inUseGate). */
+  setEnabled(id: unknown, enabled: boolean, o?: { endSessions?: unknown }): Promise<PluginsAnswer>
   /** With `keepData: true`, a dev install's removal: its settings and secrets stay for the next dev (PE-B part 3). With
    *  `keptOnly: true`, only the kept data of an id no longer installed (Settings' Delete, PE-D part 3 final review m9). */
-  remove(id: unknown, o?: { keepData?: unknown; deleteData?: unknown; keptOnly?: unknown }): Promise<PluginsAnswer>
+  remove(id: unknown, o?: { keepData?: unknown; deleteData?: unknown; keptOnly?: unknown; endSessions?: unknown }): Promise<PluginsAnswer>
   /** Holds a dev install for the connection `socket` (PE-B part 3): when that connection goes, however `plugins dev`
    *  ended, the install is removed as dev's own removal would remove it. */
   holdDev(id: unknown, socket: unknown): Promise<PluginsAnswer>
@@ -113,7 +115,7 @@ export interface PluginManager {
    *  `older` (PE-D part 2b, going back), the version is the one named, older than the installed one, or the newest older. */
   catalogInspect(a: { id?: unknown; version?: unknown; older?: unknown }): Promise<PluginsAnswer>
   /** Installs that exact version, as `catalogInspect` showed it (`expect`), with `grant`. */
-  catalogInstall(a: { id?: unknown; version?: unknown; grant?: unknown; expect?: unknown; operationId?: unknown; data?: unknown }): Promise<PluginsAnswer>
+  catalogInstall(a: { id?: unknown; version?: unknown; grant?: unknown; expect?: unknown; operationId?: unknown; data?: unknown; endSessions?: unknown }): Promise<PluginsAnswer>
   /** Phase 4 (spec M3): Safe Mode on stops every plugin and starts none until it is off; off starts the enabled ones. It
    *  is a file in the plugins folder, so a Host that starts with it on starts nothing, and the CLI can set it with no
    *  Host. */
@@ -146,7 +148,9 @@ class Refused extends Error {
     /** A code the caller can say in its own words (2e final review M4: npm missing, in the app). */
     readonly code?: string,
     /** What went wrong in a few words, for a caller that words the rest itself (2e-2 final review M1). */
-    readonly reason?: string
+    readonly reason?: string,
+    /** What the caller shows beside its own words: the sessions of a plugin's agents that keep it (PLUGIN_AGENT_IN_USE). */
+    readonly details?: Record<string, unknown>
   ) {
     super(message)
   }
@@ -156,10 +160,16 @@ class Refused extends Error {
  *  check (PE-D part 2b). */
 class DownloadFailed extends Refused {}
 
-const refused = (status: number, error: string, code?: string, reason?: string): PluginsAnswer => ({
+const refused = (status: number, error: string, code?: string, reason?: string, details?: Record<string, unknown>): PluginsAnswer => ({
   status,
-  body: { error, ...(code !== undefined ? { code } : {}), ...(reason !== undefined ? { reason } : {}) }
+  body: { error, ...(code !== undefined ? { code } : {}), ...(reason !== undefined ? { reason } : {}), ...details }
 })
+
+/** What uses a plugin's agents now (provider plugin SDK §8): its chats and terminals by name (`agent`: the session's catalog
+ *  id, its agent's key), and the Tasks its agents work. */
+export type AgentsInUse = { sessions: { id: string; title: string; kind: 'chat' | 'terminal'; agent: string }[]; busy: string[] }
+/** Its names in one line: the sessions', then the Tasks'. */
+const inUseWords = (use: AgentsInUse): string => [...use.sessions.map((s) => s.title), ...use.busy].join(', ')
 
 /** The manifest a folder's package.json holds, or the sentence saying why it holds none. `notPlugin` codes the two ways
  *  a folder is no plugin at all, which the app says in its own words (test matrix T17 screen check): no package.json, or
@@ -276,12 +286,43 @@ export function createPluginManager(d: {
   startSettleMs?: number
   /** Where this Astera runs, for choosing a catalog version (PE-E): this process's own unless a test says. */
   platform?: CatalogPlatform
+  /** Told after each write of the registry and each change of Safe Mode (provider plugin SDK design §5): the Host reads
+   *  its list of declared agents again. */
+  onListChanged?: () => void
+  /** What uses the agents plugin `pluginId` declares (provider plugin SDK §8): an update, a turn off and a removal wait
+   *  for it. Absent: nothing does. */
+  agentsInUse?: (pluginId: string) => Promise<AgentsInUse>
+  /** Ends those chats and terminals, each as a person's close does, for a change asked to end them first. */
+  endAgentSessions?: (ids: string[]) => Promise<void>
 }): PluginManager {
   const root = pluginsRoot(d.profileDir)
   // The copies live one level down, so no plugin name can be plugins.json or one of the folders the Host keeps for
   // every plugin beside it (design P4). Staging and retired folders sit beside the copies and start with a dot, which
   // no npm name does.
   const installed = path.join(root, 'installed')
+  /** Writes the registry, and says the list changed: the one way this manager writes it. */
+  const writeRecords = async (records: PluginRecord[]): Promise<void> => {
+    await writeRegistry(root, records)
+    d.onListChanged?.()
+  }
+  /** A change that takes plugin `id` away from under its agents (an update, a turn off, a removal) waits while they are in
+   *  use (the plan's decision 7): refused PLUGIN_AGENT_IN_USE with what uses them, or with `endSessions` their chats and
+   *  terminals are ended first. A Task an agent of it works on is never ended: the change is refused until it is done. */
+  async function inUseGate(id: string, endSessions: boolean): Promise<void> {
+    const use = d.agentsInUse ? await d.agentsInUse(id) : { sessions: [], busy: [] }
+    if (use.sessions.length === 0 && use.busy.length === 0) return
+    if (use.busy.length > 0)
+      throw new Refused(409, `${id}'s agents are working on ${use.busy.join(', ')}; wait until that work ends`, 'PLUGIN_AGENT_IN_USE', undefined, { sessions: use.sessions, busy: use.busy })
+    if (!endSessions)
+      throw new Refused(
+        409,
+        `${id}'s agents are in use by ${use.sessions.map((s) => s.title).join(', ')}; end them, or run it again with --end-sessions to end them first`,
+        'PLUGIN_AGENT_IN_USE',
+        undefined,
+        { sessions: use.sessions, busy: [] }
+      )
+    await d.endAgentSessions?.(use.sessions.map((s) => s.id))
+  }
   const host = { version: d.hostVersion, capabilities: d.capabilities ?? PLUGIN_SERVED_CAPABILITIES, platform: d.platform ?? { os: process.platform, arch: process.arch } }
   // The person's npm, or where there is none Astera's own, run on the Host's own Node (plugins 2e-2).
   const npm = d.npm ?? createNpm({ profileDir: d.profileDir, env: process.env, node: process.execPath })
@@ -376,7 +417,7 @@ export function createPluginManager(d: {
       if (now === null) return
       const lost: string[] = []
       for (const r of now) if (r.previous && !(await isFolder(path.join(installed, previousFolder(r.folder))))) lost.push(r.id)
-      if (lost.length > 0) await writeRegistry(root, now.map((r) => (lost.includes(r.id) ? (({ previous: _p, ...rest }) => rest)(r) : r))).catch(() => {})
+      if (lost.length > 0) await writeRecords(now.map((r) => (lost.includes(r.id) ? (({ previous: _p, ...rest }) => rest)(r) : r))).catch(() => {})
       // PE-D part 2b: a going back that stopped in its restore. Its record written, the restore stands; not written, today's
       // data comes back from the backup the marker names
       const backupRoots = await fs.readdir(path.join(root, 'backups')).catch(() => [] as string[])
@@ -433,7 +474,7 @@ export function createPluginManager(d: {
     } catch (e) {
       // PE-E part 1: a person cancelled it; nothing was placed
       if (e instanceof OperationCancelled) return { status: 409, body: { error: e.message, cancelled: true } }
-      if (e instanceof Refused) return refused(e.status, e.message, e.code, e.reason)
+      if (e instanceof Refused) return refused(e.status, e.message, e.code, e.reason, e.details)
       if (e instanceof PluginBusy) return refused(409, e.message)
       if (e instanceof RegistryUnreadable) return refused(500, e.message)
       // A file the system would not move or write: the change was undone where it could be, and the caller is told.
@@ -461,7 +502,7 @@ export function createPluginManager(d: {
     return previousGone || previous === undefined ? rest : { ...rest, previous }
   }
   const replaceRecord = async (r: PluginRecord): Promise<void> => {
-    await writeRegistry(root, (await readRegistry(root)).map((x) => (x.id === r.id ? r : x)))
+    await writeRecords((await readRegistry(root)).map((x) => (x.id === r.id ? r : x)))
   }
   /** The operation a check's audit lines name (final review minor 8). */
   const operationOf = (r: PluginRecord): string => (r.activation ? `operation ${r.activation.operationId}` : '')
@@ -736,6 +777,7 @@ export function createPluginManager(d: {
     const { recent, loop } = crashLoopOf(await readStarts(root), at)
     if (loop) {
       await writeCrashLoopSafeMode(root, at)
+      d.onListChanged?.()
       await clearStarts(root)
       d.audit?.record({ plugin: '*', event: 'disabled', by: 'host', detail: CRASH_LOOP_DETAIL })
       d.log?.(`plugins: ${CRASH_LOOP_DETAIL}; turn off or remove the plugin at fault, then turn Safe Mode off`)
@@ -794,8 +836,10 @@ export function createPluginManager(d: {
     trust?: { from: string; to: string }
     publisher?: { from: string; to: string }
     unreadable?: true
+    /** What the version changes of the agents the plugin declares (provider plugin SDK design §6). */
+    agents?: AgentChanges
   }
-  type AutoWait = { version?: string; why: 'changes' | 'settings' | 'check-off' | 'rolled-back' | 'failed'; detail?: string; items?: AutoItems }
+  type AutoWait = { version?: string; why: 'changes' | 'settings' | 'check-off' | 'rolled-back' | 'failed' | 'in-use'; detail?: string; items?: AutoItems }
   const autoWaits = new Map<string, AutoWait>()
   const autoFailed = new Map<string, { version: string; detail: string }>()
   const itemsOf = (c: ReturnType<typeof updateChange>): AutoItems => ({
@@ -803,7 +847,8 @@ export function createPluginManager(d: {
     origins: c.newOrigins.map((o) => ({ origin: o.origin, access: o.access })),
     ...(c.trust ? { trust: { from: c.trust.from, to: c.trust.to } } : {}),
     ...(c.publisher ? { publisher: c.publisher } : {}),
-    ...(c.unreadable ? { unreadable: true as const } : {})
+    ...(c.unreadable ? { unreadable: true as const } : {}),
+    ...(c.agentChanges ? { agents: c.agentChanges } : {})
   })
 
   /** Why auto-update has not installed the version the row offers, or null. */
@@ -1129,12 +1174,37 @@ export function createPluginManager(d: {
     const isFile = (rel: string): Promise<boolean> => fs.stat(path.join(folder, rel)).then((s) => s.isFile(), () => false)
     if (m.entry !== undefined && !(await isFile(m.entry))) throw new Refused(400, `the entry ${m.entry} is not a file in the plugin`)
     if (m.ui !== undefined && !(await isFile(m.ui))) throw new Refused(400, `the ui ${m.ui} is not a file in the plugin`)
+    for (const agent of m.contributes.agents ?? [])
+      if (agent.script !== undefined && !(await isFile(agent.script))) throw new Refused(400, `the script ${agent.script} of agent ${agent.id} is not a file in the plugin`)
+    const taken = await agentProgramTaken(m)
+    if (taken !== null) throw new Refused(400, taken.error, 'PLUGIN_AGENT_TAKEN', undefined, { program: taken.program, plugin: taken.plugin })
     return { manifest: m, granted, origins }
   }
 
-  async function install(a: { path?: unknown; npm?: unknown; file?: unknown; grant: unknown; expect?: unknown; dev?: unknown; operationId?: unknown; data?: unknown }): Promise<PluginsAnswer> {
+  /** Why one of `m`'s agents may not install: it runs a program an agent of another installed plugin runs (provider plugin
+   *  SDK design §6, "the same program"), with the program and that plugin's name for a caller that words it itself. The
+   *  plugin's own installed copy is not compared: an update replaces it. */
+  async function agentProgramTaken(m: PluginManifest): Promise<{ error: string; program: string; plugin: string } | null> {
+    const mine = (m.contributes.agents ?? []).map((a) => ({ id: a.id, programs: declarationIdentities(a) })).filter((a) => a.programs.length > 0)
+    if (mine.length === 0) return null
+    for (const r of await readRegistry(root)) {
+      if (r.id === m.id) continue
+      const other = await readManifest(path.join(installed, r.folder))
+      if (!other.ok) continue
+      const theirs = new Set((other.manifest.contributes.agents ?? []).flatMap((a) => declarationIdentities(a)))
+      for (const a of mine) {
+        const same = a.programs.find((p) => theirs.has(p))
+        if (same === undefined) continue
+        const program = same.replace(/^\w+:/, '')
+        return { error: `astera.contributes.agents: ${a.id} runs ${program}, which ${other.manifest.displayName} already adds`, program, plugin: other.manifest.displayName }
+      }
+    }
+    return null
+  }
+
+  async function install(a: { path?: unknown; npm?: unknown; file?: unknown; grant: unknown; expect?: unknown; dev?: unknown; operationId?: unknown; data?: unknown; endSessions?: unknown }): Promise<PluginsAnswer> {
     const source = await sourceOf('plugins-install', a)
-    const o = placeOptions(a.data)
+    const o = { ...placeOptions(a.data), ...(a.endSessions === true ? { endSessions: true as const } : {}) }
     const dev = a.dev === true
     const grant = a.grant
     if (!Array.isArray(grant) || !grant.every((g) => typeof g === 'string'))
@@ -1212,7 +1282,7 @@ export function createPluginManager(d: {
 
   /** What an install asks of its commit besides the copy (PE-D part 2b): `data: 'restore'` puts back the data backed up
    *  from the version it goes back to; `auto` marks an auto-update. */
-  type PlaceOptions = { data?: 'restore'; auto?: true }
+  type PlaceOptions = { data?: 'restore'; auto?: true; endSessions?: true }
   /** An install's `data`: absent, or 'restore'. */
   const placeOptions = (data: unknown): PlaceOptions => {
     if (data === undefined) return {}
@@ -1282,6 +1352,10 @@ export function createPluginManager(d: {
       // approved, before anything stops or moves
       if (previous && sourceChanged(previous.source, source) && replaces !== sourceKey(previous.source))
         throw new Refused(409, `the plugin it would replace came from ${describeSource(previous.source)}; run the install again to see it`)
+      // An update replaces the copy its agents run from only once nothing uses them (provider plugin SDK §8), before
+      // anything stops or moves. A reinstall by astera plugins dev ends the developer's own chats of them first, as its
+      // removal does, and still waits for a Task one works on
+      if (previous) await inUseGate(m.id, o.endSessions === true || dev)
       // A restore marker this plugin's last change could not delete belongs to a change that finished: it goes before this
       // one can be confused with it (final review I2)
       if ((await readRestoreMarker(d.profileDir, folder)) !== null) await removeRestoreMarker(d.profileDir, folder)
@@ -1428,7 +1502,7 @@ export function createPluginManager(d: {
         ...(o.auto && previous ? { autoUpdated: { from: previous.version, to: m.version, at: now() } } : {})
       }
       try {
-        await writeRegistry(root, [...records.filter((r) => r.id !== m.id), record].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0)))
+        await writeRecords([...records.filter((r) => r.id !== m.id), record].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0)))
       } catch (e) {
         await undoRestore()
         await discard(final)
@@ -1483,7 +1557,7 @@ export function createPluginManager(d: {
     else await startIfRunnable(r)
   }
 
-  async function setEnabled(id: unknown, enabled: boolean): Promise<PluginsAnswer> {
+  async function setEnabled(id: unknown, enabled: boolean, o: { endSessions?: unknown } = {}): Promise<PluginsAnswer> {
     const want = idOf(enabled ? 'plugins-enable' : 'plugins-disable', id)
     const records = await readRegistry(root)
     const r = find(records, want)
@@ -1514,8 +1588,10 @@ export function createPluginManager(d: {
       }
       return { status: 200, body: { ...(await view(r)), changed: false } }
     }
+    // Turned off from under its agents only once nothing uses them (provider plugin SDK §8)
+    if (!enabled) await inUseGate(r.id, o.endSessions === true)
     const next = { ...r, enabled }
-    await writeRegistry(root, records.map((x) => (x.id === want ? next : x)))
+    await writeRecords(records.map((x) => (x.id === want ? next : x)))
     if (enabled) await startOrFail(next)
     else await d.runtime?.stop(r.id)
     return { status: 200, body: { ...(await view(next)), changed: true } }
@@ -1722,7 +1798,7 @@ export function createPluginManager(d: {
     }
   }
 
-  async function remove(id: unknown, o: { keepData?: unknown; deleteData?: unknown; keptOnly?: unknown } = {}): Promise<PluginsAnswer> {
+  async function remove(id: unknown, o: { keepData?: unknown; deleteData?: unknown; keptOnly?: unknown; endSessions?: unknown } = {}): Promise<PluginsAnswer> {
     const want = idOf('plugins-remove', id)
     const keepData = o.keepData === true
     const records = await readRegistry(root)
@@ -1742,6 +1818,9 @@ export function createPluginManager(d: {
     // Kept for the next dev only when dev made it: a dev ending after the id was installed some other way must not take
     // that install away (PE-B part 3)
     if (keepData && r.dev !== true) throw new Refused(409, `${want} was not installed by astera plugins dev, so it is left as it is`)
+    // Removed from under its agents only once nothing uses them (provider plugin SDK §8). A dev's removal, when plugins dev
+    // ends, ends its chats and terminals: they were the developer's own tries of the agent going with it
+    await inUseGate(r.id, o.endSessions === true || keepData)
     const final = path.join(installed, r.folder)
     // Stopped first, then out of the way before the record goes, so a folder Windows will not let go of fails the
     // removal whole; a removal that fails starts the plugin again.
@@ -1756,7 +1835,7 @@ export function createPluginManager(d: {
       }
     }
     try {
-      await writeRegistry(root, records.filter((x) => x.id !== want))
+      await writeRecords(records.filter((x) => x.id !== want))
     } catch (e) {
       await putBack(e, retired, final).finally(() => startIfRunnable(r))
     }
@@ -1865,7 +1944,7 @@ export function createPluginManager(d: {
     }
     const unchanged = same !== undefined && same.access === grant.access && same.private === grant.private
     const next: PluginRecord = { ...r, origins: [...before.filter((g) => g.origin !== origin), grant] }
-    if (!unchanged) await writeRegistry(root, records.map((x) => (x.id === r.id ? next : x)))
+    if (!unchanged) await writeRecords(records.map((x) => (x.id === r.id ? next : x)))
     return { status: 200, body: { ...(await grantsBody(unchanged ? r : next)), changed: !unchanged } }
   }
 
@@ -1886,7 +1965,7 @@ export function createPluginManager(d: {
       if (changed) {
         const { origins: _gone, ...rest } = r
         now_ = { ...rest, ...originsField(left) }
-        await writeRegistry(root, records.map((x) => (x.id === r.id ? now_ : x)))
+        await writeRecords(records.map((x) => (x.id === r.id ? now_ : x)))
       }
     } else if (a.secret !== undefined) {
       const store = pluginSecrets(d.profileDir, r.folder).panel
@@ -1915,7 +1994,7 @@ export function createPluginManager(d: {
     } catch (e) {
       // PE-E part 1: a catalog download a person cancelled, as answerOf says it
       if (e instanceof OperationCancelled) return { status: 409, body: { error: e.message, cancelled: true } }
-      if (e instanceof Refused) return refused(e.status, e.message, e.code, e.reason)
+      if (e instanceof Refused) return refused(e.status, e.message, e.code, e.reason, e.details)
       return refused(500, e instanceof Error ? e.message : String(e))
     }
   }
@@ -2024,7 +2103,7 @@ export function createPluginManager(d: {
       if (!r.enabled || catalogFacts(r, c, host.version, host.platform).revoked === undefined) continue
       // Recorded at the moment it was decided, so the line comes before the stop it causes (final review minor 5)
       const at = now()
-      await writeRegistry(root, (await readRegistry(root)).map((x) => (x.id === r.id ? { ...x, enabled: false } : x)))
+      await writeRecords((await readRegistry(root)).map((x) => (x.id === r.id ? { ...x, enabled: false } : x)))
       d.onTurnedOff?.(r.id)
       await d.runtime?.stop(r.id)
       d.audit?.record({ plugin: r.id, event: 'disabled', by: 'catalog', detail: 'revoked by the catalog', at })
@@ -2240,8 +2319,8 @@ export function createPluginManager(d: {
     })
   }
 
-  async function catalogInstall(a: { id?: unknown; version?: unknown; grant?: unknown; expect?: unknown; operationId?: unknown; data?: unknown }): Promise<PluginsAnswer> {
-    const o = placeOptions(a.data)
+  async function catalogInstall(a: { id?: unknown; version?: unknown; grant?: unknown; expect?: unknown; operationId?: unknown; data?: unknown; endSessions?: unknown }): Promise<PluginsAnswer> {
+    const o = { ...placeOptions(a.data), ...(a.endSessions === true ? { endSessions: true as const } : {}) }
     if (typeof a.version !== 'string') throw new Refused(400, 'plugins-catalog-install needs --version: the exact version its inspect showed')
     const { entry, version } = await catalogPick('plugins-catalog-install', a)
     const grant = a.grant
@@ -2302,7 +2381,7 @@ export function createPluginManager(d: {
     // PE-E part 1: any change of the switch ends a version a cancel left waiting
     const { autoUpdate: _was, autoUpdateCancelled: _cancelled, ...rest } = r
     const next: PluginRecord = a.on ? { ...rest, autoUpdate: true } : rest
-    await writeRegistry(root, records.map((x) => (x.id === r.id ? next : x)))
+    await writeRecords(records.map((x) => (x.id === r.id ? next : x)))
     return { status: 200, body: { ...(await view(next)), changed: true } }
   }
 
@@ -2357,6 +2436,9 @@ export function createPluginManager(d: {
         [...newPermissions.map((p) => `new permission ${p}`), ...(trust ? [`trust level ${trust.from} to ${trust.to}`] : [])].join('; '),
         { permissions: newPermissions, origins: [], ...(trust ? { trust } : {}) }
       )
+    // Its agents in use: the next check tries again (provider plugin SDK §8), what uses them said meanwhile
+    const use = d.agentsInUse ? await d.agentsInUse(r.id) : { sessions: [], busy: [] }
+    if (use.sessions.length > 0 || use.busy.length > 0) return wait('in-use', inUseWords(use))
     const op = hex()
     try {
       await locks.run(r.id, 'change', op, () =>
@@ -2393,6 +2475,8 @@ export function createPluginManager(d: {
     } catch (e) {
       // A person's change of the plugin running: the next check tries again
       if (e instanceof PluginBusy) return
+      // Its agents came into use while it downloaded: as above
+      if (e instanceof Refused && e.code === 'PLUGIN_AGENT_IN_USE') return wait('in-use', inUseWords(e.details as AgentsInUse))
       // PE-E part 1: a person cancelled it; that version waits for them, kept in the record so a restart keeps it
       if (e instanceof OperationCancelled) {
         d.log?.(`plugins: ${r.id}'s update to ${version.version} was cancelled; auto-update waits for a newer version`)
@@ -2447,6 +2531,7 @@ export function createPluginManager(d: {
       await clearStarts(root)
       for (const r of await readRegistry(root)) await startIfRunnable(r)
     }
+    d.onListChanged?.()
     return { status: 200, body: { safeMode: a.on, changed: true } }
   }
 
@@ -2485,9 +2570,12 @@ export function createPluginManager(d: {
         // The counts ride on one plugin's answer only: the list main watches would otherwise change with every call
         // PE-D part 2b: the backups of its data, newest first, on one plugin's answer only, as the counts are
         const backups = (await listBackups(d.profileDir, r.folder)).map((b) => ({ version: b.from, at: b.at }))
-        return { status: 200, body: { ...(await view(r)), ...(d.calls ? { calls: d.calls.of(r.id) } : {}), backups } }
+        // Provider plugin SDK §8: what uses its agents now, which Settings shows in the dialog that asks to remove it
+        const use = d.agentsInUse ? await d.agentsInUse(r.id) : null
+        const inUse = use !== null && (use.sessions.length > 0 || use.busy.length > 0) ? { agentsInUse: use } : {}
+        return { status: 200, body: { ...(await view(r)), ...(d.calls ? { calls: d.calls.of(r.id) } : {}), backups, ...inUse } }
       }),
-    setEnabled: (id, enabled) => byId(id, () => setEnabled(id, enabled)),
+    setEnabled: (id, enabled, o) => byId(id, () => setEnabled(id, enabled, o)),
     remove: (id, o) => byId(id, () => remove(id, o)),
     holdDev: (id, socket) => byId(id, () => holdDev(id, socket)),
     devClientGone: (socket) => devClientGone(socket),

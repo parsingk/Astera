@@ -88,10 +88,22 @@ const NUMERIC = new Set(['timeoutMs', 'limit'])
  *  string those handlers already accept and their callers already see. */
 const NUMERIC_OF: Readonly<Record<string, ReadonlySet<string>>> = {
   'tasks-output': new Set(['lines', 'skipLines', 'revision']),
-  'tasks-check-output': new Set(['offset'])
+  'tasks-check-output': new Set(['offset']),
+  // Server file operations design: a piece of a file, and how long a watch waits
+  'files-chunk': new Set(['offset', 'length']),
+  'files-watch': new Set(['wait']),
+  // Server terminal design 1.1: a server shell's size
+  'terminals-open': new Set(['cols', 'rows']),
+  'terminals-resize': new Set(['cols', 'rows']),
+  // Remote short resources design §5.5: what a Runtime keeps free
+  'runtime-limits': new Set(['jobWorkers', 'freeDisk', 'freeMemory']),
+  // Remote logs and diagnosis design §5.8: how many of a log's last lines
+  'runtime-logs': new Set(['lines']),
+  // Remote update design §5.5: the process a start waits for
+  'host-start': new Set(['after'])
 }
 /** Flags to interpret as JSON arrays. ask's --options is CSV, so it is not here */
-const JSON_ARRAY = new Set(['deps'])
+const JSON_ARRAY = new Set(['deps', 'dirs', 'files'])
 /** Flags that may appear more than once and always arrive as an array. Everything else keeps the
  *  last value, which is what every existing caller expects. */
 const REPEATABLE = new Set(['check', 'set', 'unset', 'finding', 'acceptance'])
@@ -130,16 +142,28 @@ export const NOUNS = {
   host: ['start', 'status', 'stop'],
   // `add` registers a folder of this machine (remote runtime N5): the Host answers it for local callers only.
   projects: ['list', 'get', 'find', 'add'],
+  // A registered project's files and its uncommitted git changes (remote files design), answered where the project lives:
+  // by the local Host, or by a Runtime with --runtime.
+  files: ['list', 'read', 'write', 'search', 'find', 'changes', 'diff', 'image', 'mkdir', 'rename', 'rm', 'history', 'restore', 'watch', 'chunk'],
+  // Server terminal design 1.1: a shell on a paired server, for a person at that computer with full control (--runtime)
+  terminals: ['open', 'list', 'input', 'resize', 'close'],
+  // Server Git writes (design Part 2): a project's Git on a paired server, the writes for a person with full control
+  git: ['status', 'diff', 'amend-info', 'stage', 'unstage', 'discard', 'commit', 'fetch', 'pull', 'push'],
   // `jobs create` 와 `tasks add` 는 phase C 다 — 앞의 것은 run-create 를 `--auto` 로, 뒤의 것은
   // task-create 를 부른다(command.ts). 코디네이터가 쓰는 두 이름은 그대로 남는다.
   // `create-from-source` (plugin Phase 4 J21) is answered before handleCommand's switch, with the `sources` commands.
-  jobs: ['list', 'get', 'wait', 'run', 'create', 'create-from-source'],
-  runs: ['list', 'get', 'wait', 'follow', 'stop', 'resume', 'checks', 'reconverge'],
-  tasks: ['list', 'add', 'delegate', 'result', 'revise', 'review', 'cancel', 'dispatch', 'repair', 'findings', 'dismiss', 'undismiss'],
+  // `computers` (several-remotes design §16): which computers its tasks may run on, read, or changed by a person with --set
+  jobs: ['list', 'get', 'wait', 'run', 'create', 'create-from-source', 'computers'],
+  runs: ['list', 'get', 'wait', 'follow', 'stop', 'resume', 'checks', 'reconverge', 'delete'],
+  tasks: ['list', 'add', 'delegate', 'result', 'revise', 'move', 'review', 'cancel', 'dispatch', 'repair', 'findings', 'dismiss', 'undismiss'],
+  // The paired computers with what each offers a Job of this project (several-remotes design §16)
+  computers: ['list'],
   questions: ['list', 'get', 'answer'],
   // `jobs create --coordinator-account` 와 `tasks add --account` 에 넣을 id 가 여기서 나온다.
   // 동사 없는 `accounts` 는 가이드가 가르치는 세션 명령 그대로다(BARE_NOUNS).
-  accounts: ['list'],
+  // `add` 와 `remove` 는 CLI 프로세스가 답한다(headless runtime design §3, cli/accountsEdit.ts): 앱이 돌지 않는 Runtime 의
+  // 계정 폴더를 등록한다. `list` 는 그대로 Host 가 답한다.
+  accounts: ['list', 'add', 'remove'],
   // `tasks add --validate` 에 넣을 id 가 여기서 나온다(phase D). 동사 없는 `run-configs` 는 가이드가
   // 가르치는 세션 명령 그대로다(BARE_NOUNS) — 그쪽은 가장 최근 회차의 것이고 이쪽은 --job 의 것이다.
   'run-configs': ['list'],
@@ -198,11 +222,14 @@ export const NOUNS = {
   mcp: ['serve', 'status'],
   // **Remote Runtime on this machine** (remote runtime design §2.9, plan ruling P1): answered in the CLI process,
   // which writes remote-runtime.json and the identity and asks the Host only what it holds (cli/runtime/commands.ts).
-  runtime: ['start', 'stop', 'status', 'serve', 'pair', 'clients', 'revoke'],
+  runtime: ['start', 'stop', 'shutdown', 'status', 'limits', 'update', 'restore', 'logs', 'diagnose', 'serve', 'pair', 'clients', 'revoke'],
   // **The paired Runtimes of this machine** (remote runtime design §4.4): answered in the CLI process from
   // <profile>/runtimes (cli/runtimes.ts). `add` pairs, `remove` forgets without revoking. `get` and `ping` ask the
   // Runtime itself, and `expect` edits what this machine expects there (remote governance design §10.2).
-  runtimes: ['add', 'list', 'remove', 'get', 'ping', 'expect'],
+  runtimes: ['add', 'list', 'remove', 'get', 'ping', 'expect', 'disconnect', 'reconnect'],
+  // **A Runtime the app never ran** (headless runtime design §2): answered in the CLI process from the profile's
+  // app-settings.json (cli/settings.ts). `set` is refused while the app is attached and in an agent session.
+  settings: ['get', 'set'],
   // **Answered by the Host's plugin manager** (plugin runtime design P5): this machine's app and CLI install, list and
   // switch plugins. `install` asks the Host to inspect the folder first and needs --yes or --grant (cli/plugins.ts).
   // `validate`, `init` and `pack` are the plugin author's, answered in the CLI process without a Host (cli/pluginDev.ts);
@@ -413,8 +440,9 @@ export function parseArgs(all: string[]): ParsedArgs | { error: string } {
       args[key] = Number(next)
       continue
     }
-    // gate-create's --options is a JSON array, ask's --options is CSV — the bracket tells them apart
-    if (JSON_ARRAY.has(key) || (key === 'options' && next.trimStart().startsWith('['))) {
+    // gate-create's --options is a JSON array, ask's --options is CSV — the bracket tells them apart. git's --paths is a
+    // JSON array, or the word all
+    if (JSON_ARRAY.has(key) || ((key === 'options' || key === 'paths') && next.trimStart().startsWith('['))) {
       try {
         const parsed: unknown = JSON.parse(next)
         if (!Array.isArray(parsed)) throw new Error('not an array')

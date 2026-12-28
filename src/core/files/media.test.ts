@@ -1,5 +1,19 @@
 import { describe, it, expect } from 'vitest'
-import { mediaKindOf, mediaMime, mediaUrl, mediaVersion, pathOfMediaUrl, reloadStep, resumeAt, type ReloadState } from './media'
+import {
+  lookStep,
+  mediaHostOf,
+  mediaKindOf,
+  mediaMime,
+  mediaUrl,
+  mediaVersion,
+  outageStep,
+  pathOfMediaUrl,
+  reloadStep,
+  remoteMediaUrl,
+  remoteOfMediaUrl,
+  resumeAt,
+  type ReloadState
+} from './media'
 
 describe('mediaKindOf', () => {
   it('names the video extensions the viewer plays', () => {
@@ -162,5 +176,132 @@ describe('reloadStep', () => {
     expect(r.state).toBe(s1)
     // and a reply with the same sequence number is not applied twice
     expect(reloadStep(s1, 2, st(3, 30)).state).toBe(s1)
+  })
+})
+
+// Remote render and outputs design §7.2, §7.3: a remote file's address, and the two rules its viewer adds
+describe('remote media address', () => {
+  const t = { runtimeId: 'rt-1', projectId: 'p7', path: 'out/런치 #1 100%?.mp4' }
+  it('round-trips a path with /, %, #, ?, spaces and non-ASCII', () => {
+    expect(remoteOfMediaUrl(remoteMediaUrl(t, 'a:b-3-9'))).toEqual(t)
+    expect(remoteOfMediaUrl(remoteMediaUrl(t, 'v', 2))).toEqual(t)
+    expect(remoteOfMediaUrl(remoteMediaUrl(t))).toEqual(t)
+  })
+  it('carries the version and, past zero, the retry number', () => {
+    expect(new URL(remoteMediaUrl(t, '8:9-1-2')).searchParams.get('v')).toBe('8:9-1-2')
+    expect(new URL(remoteMediaUrl(t, 'v')).searchParams.has('r')).toBe(false)
+    expect(new URL(remoteMediaUrl(t, 'v', 0)).searchParams.has('r')).toBe(false)
+    expect(new URL(remoteMediaUrl(t, 'v', 3)).searchParams.get('r')).toBe('3')
+  })
+  it('needs exactly three non-empty segments on the remote host', () => {
+    for (const bad of [
+      'astera-media://remote/a/b',
+      'astera-media://remote/a/b/c/d',
+      'astera-media://remote/a//c',
+      'astera-media://file/a/b/c',
+      'http://remote/a/b/c',
+      'astera-media://remote/a/b/%E0%A4%A',
+      'nonsense'
+    ])
+      expect(remoteOfMediaUrl(bad), bad).toBeNull()
+  })
+  it('a local address is not a remote one, and the other way round', () => {
+    expect(remoteOfMediaUrl(mediaUrl('C:\\clips\\a.mp4', 1))).toBeNull()
+    expect(pathOfMediaUrl(remoteMediaUrl(t))).toBeNull()
+  })
+  it('names the host of an address', () => {
+    expect(mediaHostOf(mediaUrl('/a.mp4'))).toBe('file')
+    expect(mediaHostOf(remoteMediaUrl(t))).toBe('remote')
+    expect(mediaHostOf('astera-media://else/x')).toBeNull()
+    expect(mediaHostOf('http://remote/a/b/c')).toBeNull()
+    expect(mediaHostOf('nonsense')).toBeNull()
+  })
+})
+
+describe('a stat with an identity', () => {
+  it('is a different version when only the identity changed', () => {
+    expect(mediaVersion({ identity: '8:1', mtimeMs: 5, size: 9 })).not.toBe(mediaVersion({ identity: '8:2', mtimeMs: 5, size: 9 }))
+    expect(mediaVersion({ identity: '8:1', mtimeMs: 5.9, size: 9 })).toBe('8:1-5-9')
+    expect(mediaVersion({ mtimeMs: 5.9, size: 9 })).toBe('5-9')
+  })
+  it('reloadStep treats another identity as a change', () => {
+    const a = { identity: '8:1', mtimeMs: 5, size: 9 }
+    let s = reloadStep({ loaded: undefined, pending: undefined, lastSeq: 0 }, 1, a).state
+    expect(reloadStep(s, 2, { ...a }).action).toBe('none')
+    const b = { ...a, identity: '8:2' }
+    s = reloadStep(s, 3, b).state
+    expect(reloadStep(s, 4, b).action).toBe('reload')
+  })
+})
+
+describe('lookStep', () => {
+  const loaded: ReloadState = { loaded: { mtimeMs: 1, size: 2 }, pending: undefined, lastSeq: 4 }
+  it('a look that could not be made changes nothing, however often', () => {
+    expect(lookStep(loaded, 5, 'unknown')).toEqual({ state: loaded, action: 'none' })
+    expect(lookStep(loaded, 6, 'unknown')).toEqual({ state: loaded, action: 'none' })
+  })
+  it('a look that could not be made does not end a change waiting for its second look', () => {
+    const waiting = reloadStep(loaded, 5, { mtimeMs: 9, size: 9 }).state
+    expect(lookStep(waiting, 6, 'unknown').state).toBe(waiting)
+    expect(lookStep(waiting, 7, { mtimeMs: 9, size: 9 }).action).toBe('reload')
+  })
+  it('is reloadStep for a stat or a missing file', () => {
+    expect(lookStep(loaded, 5, null)).toEqual(reloadStep(loaded, 5, null))
+    expect(lookStep(loaded, 5, { mtimeMs: 1, size: 2 })).toEqual(reloadStep(loaded, 5, { mtimeMs: 1, size: 2 }))
+  })
+  // Review focus 1: a file rendered again while it plays ends its stream; the changed stat, seen twice, loads the new one
+  it('a changed stat seen twice after a stream error reloads', () => {
+    const next = { identity: '8:2', mtimeMs: 7, size: 30 }
+    const first = lookStep({ loaded: { identity: '8:1', mtimeMs: 1, size: 2 }, pending: undefined, lastSeq: 4 }, 5, next)
+    expect(first.action).toBe('none')
+    expect(lookStep(first.state, 6, next).action).toBe('reload')
+  })
+})
+
+describe('outageStep', () => {
+  const calm = { down: false, errored: false }
+  it('an element error with the link up is shown, and remembered', () =>
+    expect(outageStep(calm, 'error')).toEqual({ state: { down: false, errored: true }, retry: false, broken: true, look: false }))
+  // A tab that is not in front does not look, so its stream can give up before anything says the link is down: the
+  // error is shown, and the link coming back still loads the file again
+  it('an error shown before the link was known to be down is retried when the link is back', () => {
+    const shown = outageStep(calm, 'error')
+    const down = outageStep(shown.state, 'down')
+    expect(down).toEqual({ state: { down: true, errored: true }, retry: false, broken: false, look: false })
+    expect(outageStep(down.state, 'up')).toEqual({ state: calm, retry: true, broken: false, look: true })
+  })
+  it('a load forgets an error, so a sound element is not loaded again when the link comes back', () => {
+    const loaded = outageStep({ down: false, errored: true }, 'loaded')
+    expect(loaded).toEqual({ state: calm, retry: false, broken: false, look: false })
+    expect(outageStep(outageStep(loaded.state, 'down').state, 'up').retry).toBe(false)
+    // and it says nothing of the link
+    expect(outageStep({ down: true, errored: true }, 'loaded').state).toEqual({ down: true, errored: false })
+  })
+  it('the link said to be up when it was never down asks for nothing', () =>
+    expect(outageStep({ down: false, errored: true }, 'up')).toEqual({ state: { down: false, errored: true }, retry: false, broken: false, look: false }))
+  it('an element error with the link down is kept and not shown', () =>
+    expect(outageStep({ down: true, errored: false }, 'error')).toEqual({ state: { down: true, errored: true }, retry: false, broken: false, look: false }))
+  it('the link going down is noted and shows nothing', () =>
+    expect(outageStep(calm, 'down')).toEqual({ state: { down: true, errored: false }, retry: false, broken: false, look: false }))
+  it('the link back after an error asks for one retry', () =>
+    expect(outageStep({ down: true, errored: true }, 'up')).toEqual({ state: calm, retry: true, broken: false, look: true }))
+  it('the link back with a sound element asks for none', () =>
+    expect(outageStep({ down: true, errored: false }, 'up')).toEqual({ state: calm, retry: false, broken: false, look: true }))
+  // Final review Minor 6: the link is said to be up when the viewer mounts, and the mount looks at the file itself
+  it('only the link coming back after being down asks for a look', () => {
+    expect(outageStep(calm, 'up').look).toBe(false)
+    expect(outageStep({ down: true, errored: false }, 'up').look).toBe(true)
+    for (const ev of ['down', 'error', 'loaded', 'reopen'] as const) expect(outageStep({ down: true, errored: true }, ev).look, ev).toBe(false)
+  })
+  // Final review Minor 1: a file opened again while its element shows that it gave up is loaded again, the same
+  // version: nothing else would, since the file did not change
+  it('a second open of an element that gave up with the link up asks for one retry', () =>
+    expect(outageStep({ down: false, errored: true }, 'reopen')).toEqual({ state: calm, retry: true, broken: false, look: false }))
+  it('a second open of a sound element asks for none', () =>
+    expect(outageStep(calm, 'reopen')).toEqual({ state: calm, retry: false, broken: false, look: false }))
+  it('a second open while the link is down leaves the retry to the link coming back', () => {
+    const held = outageStep({ down: true, errored: true }, 'reopen')
+    expect(held).toEqual({ state: { down: true, errored: true }, retry: false, broken: false, look: false })
+    expect(outageStep(held.state, 'up').retry).toBe(true)
   })
 })

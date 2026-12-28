@@ -35,6 +35,10 @@ const recordsOnDisk = async (root: string): Promise<WorkRecord[]> => {
   }
 }
 
+/** What a wait for the work behind the file is given: past the default second, a loaded Windows runner left three tests'
+ *  first save unseen in a row (CI, 2026-12-18; the file took 11 s there, 3 s here). */
+const ON_DISK = { timeout: 10_000 }
+
 const account = { id: 'a1', label: 'acc', configDir: 'C:/cfg', color: '#fff', createdAt: '2026-01-01T00:00:00.000Z' }
 const explanation = {
   overview: 'Made the limit dialog the signal.',
@@ -130,7 +134,7 @@ describe('createHostUnderstanding', () => {
     const { u, pushed } = make()
     await u.load()
     await u.onRunFinished(runInput())
-    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'))
+    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'), ON_DISK)
     // The file shows `ready` once the rename lands; the push comes after the save's promise resolves, a few hops
     // later. Under a loaded machine the read above can fall between the two (full suite, 2026-12-12)
     await u.settled()
@@ -146,7 +150,7 @@ describe('createHostUnderstanding', () => {
     const { u } = make()
     await u.load()
     await expect(u.onUnitClosed(project, unit())).resolves.toEqual({ ok: true })
-    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'))
+    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'), ON_DISK)
     expect((await recordsOnDisk(project))[0].source.kind).toBe('session')
   })
 
@@ -186,7 +190,7 @@ describe('createHostUnderstanding', () => {
     const { u } = make()
     await u.load()
     await u.onRunFinished(runInput())
-    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'))
+    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'), ON_DISK)
     const old = (await recordsOnDisk(project)).find((r) => r.id === 'old')
     expect(old?.status).toBe('failed')
     expect(old?.reason).toBe('INTERRUPTED')
@@ -330,7 +334,7 @@ describe('createHostUnderstanding', () => {
     } finally {
       agentGo.resolve()
     }
-    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'))
+    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'), ON_DISK)
   })
 
   // E1 leftovers item 2: load stamps before it reads, so a write landing between the two is read by load and
@@ -376,10 +380,10 @@ describe('createHostUnderstanding', () => {
     const { u } = make()
     await u.load()
     await u.onRunFinished(runInput())
-    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.reason).toBe('NO_GENERATOR_ACCOUNT'))
+    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.reason).toBe('NO_GENERATOR_ACCOUNT'), ON_DISK)
     await settings(ON)
     await u.onRunFinished(runInput({ runId: 'run-2' }))
-    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'))
+    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'), ON_DISK)
     expect((await recordsOnDisk(project)).map((r) => (r.source.kind === 'job' ? r.source.runId : ''))).toEqual(['run-2', 'run-1'])
   })
 
@@ -388,10 +392,10 @@ describe('createHostUnderstanding', () => {
     const { u, prompts } = make()
     await u.load()
     await u.onRunFinished(runInput())
-    await vi.waitFor(() => expect(prompts).toHaveLength(1))
+    await vi.waitFor(() => expect(prompts).toHaveLength(1), ON_DISK)
     await settings({ ...ON, lang: 'en' })
     await u.onRunFinished(runInput({ runId: 'run-2' }))
-    await vi.waitFor(() => expect(prompts).toHaveLength(2))
+    await vi.waitFor(() => expect(prompts).toHaveLength(2), ON_DISK)
     expect(prompts[0]).toContain('in Korean')
     expect(prompts[1]).toContain('in English')
   })
@@ -403,14 +407,14 @@ describe('createHostUnderstanding', () => {
     const { u } = make()
     await u.load()
     await u.onRunFinished(runInput())
-    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'))
+    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'), ON_DISK)
   })
 
   it('no settings file: the Run is recorded, and fails for want of a generator account', async () => {
     const { u } = make()
     await u.load()
     await u.onRunFinished(runInput())
-    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('failed'))
+    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('failed'), ON_DISK)
     expect((await recordsOnDisk(project))[0].reason).toBe('NO_GENERATOR_ACCOUNT')
   })
 
@@ -447,7 +451,7 @@ describe('createHostUnderstanding', () => {
     const { u } = make()
     await u.load()
     await u.onRunFinished(runInput())
-    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('failed'))
+    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('failed'), ON_DISK)
     expect((await recordsOnDisk(project))[0].reason).toBe('NO_GENERATOR_ACCOUNT')
   })
 
@@ -457,11 +461,11 @@ describe('createHostUnderstanding', () => {
     box.worktrees = [{ path: worktree, repoPath: project } as WorktreeInfo]
     await u.load()
     await u.onRunFinished(runInput({ projectPath: worktree }))
-    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'))
+    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'), ON_DISK)
     expect(Object.keys((await onDisk()).projects)).toEqual([project])
     expect(new Set(pushed)).toEqual(new Set([project]))
     await u.onUnitClosed(worktree, unit())
-    await vi.waitFor(async () => expect(await recordsOnDisk(project)).toHaveLength(2))
+    await vi.waitFor(async () => expect(await recordsOnDisk(project)).toHaveLength(2), ON_DISK)
     expect(Object.keys((await onDisk()).projects)).toEqual([project])
   })
 
@@ -471,12 +475,12 @@ describe('createHostUnderstanding', () => {
     await u.load()
     await expect(u.regenerate(project, 'nope')).resolves.toMatchObject({ ok: false, status: 404 })
     await u.onRunFinished(runInput())
-    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'))
+    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'), ON_DISK)
     const id = (await recordsOnDisk(project))[0].id
     await expect(u.regenerate(worktree, id)).resolves.toMatchObject({ ok: false, status: 404 }) // not folded: another project
     await expect(u.regenerate(project, id)).resolves.toEqual({ ok: true, id })
-    await vi.waitFor(() => expect(prompts).toHaveLength(2))
-    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'))
+    await vi.waitFor(() => expect(prompts).toHaveLength(2), ON_DISK)
+    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'), ON_DISK)
   })
 
   // Final review item 3: the answer says `generating`, so the file must say so by then, even when the
@@ -502,7 +506,7 @@ describe('createHostUnderstanding', () => {
     } finally {
       agentGo.resolve()
     }
-    await vi.waitFor(async () => expect((await recordsOnDisk(project)).every((r) => r.status === 'ready')).toBe(true))
+    await vi.waitFor(async () => expect((await recordsOnDisk(project)).every((r) => r.status === 'ready')).toBe(true), ON_DISK)
   })
 
   // E1 leftovers item 4: markGenerating already wrote `generating`; the queued regenerate does not write
@@ -528,9 +532,9 @@ describe('createHostUnderstanding', () => {
     } finally {
       agentGo.resolve()
     }
-    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'))
+    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'), ON_DISK)
     // The second push follows the write, so the file can read ready a moment before it lands.
-    await vi.waitFor(() => expect(pushed).toEqual([project, project]))
+    await vi.waitFor(() => expect(pushed).toEqual([project, project]), ON_DISK)
   })
 
   // Final review item 4: the read tools match a project's key with isSamePath, so regenerate does too. A
@@ -543,7 +547,7 @@ describe('createHostUnderstanding', () => {
     const spelt = project.toUpperCase().replace(/\\/g, '/')
     expect(spelt).not.toBe(project)
     await expect(u.regenerate(spelt, 'r1')).resolves.toEqual({ ok: true, id: 'r1' })
-    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'))
+    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'), ON_DISK)
     expect(Object.keys((await onDisk()).projects)).toEqual([project])
     expect(new Set(pushed)).toEqual(new Set([project]))
   })
@@ -582,7 +586,7 @@ describe('createHostUnderstanding', () => {
       spy.mockRestore()
       agentGo.resolve()
     }
-    await vi.waitFor(async () => expect((await recordsOnDisk(project)).every((r) => r.status === 'ready')).toBe(true))
+    await vi.waitFor(async () => expect((await recordsOnDisk(project)).every((r) => r.status === 'ready')).toBe(true), ON_DISK)
   })
 
   it('reads the writer per write: a generation that ends after the duty is kept elsewhere writes nothing more', async () => {
@@ -597,7 +601,7 @@ describe('createHostUnderstanding', () => {
     })
     await u.load()
     await u.onRunFinished(runInput())
-    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('generating'))
+    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('generating'), ON_DISK)
     box.writer = false
     release()
     await new Promise((r) => setTimeout(r, 100))
@@ -609,7 +613,7 @@ describe('createHostUnderstanding', () => {
     const { u, box } = make()
     await u.load()
     await u.onRunFinished(runInput())
-    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'))
+    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'), ON_DISK)
     box.writer = false
     await u.onRunFinished(runInput({ runId: 'skipped' }))
     // An older app, the writer meanwhile, adds its own record.
@@ -619,8 +623,8 @@ describe('createHostUnderstanding', () => {
     await fs.writeFile(file(), JSON.stringify(s))
     box.writer = true
     await u.onRunFinished(runInput({ runId: 'run-3' }))
-    await vi.waitFor(async () => expect(await recordsOnDisk(project)).toHaveLength(3))
-    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'))
+    await vi.waitFor(async () => expect(await recordsOnDisk(project)).toHaveLength(3), ON_DISK)
+    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'), ON_DISK)
     const runs = (await recordsOnDisk(project)).map((r) => (r.source.kind === 'job' ? r.source.runId : ''))
     expect(runs).toEqual(['run-3', 'app-run', 'run-1'])
   })
@@ -640,11 +644,11 @@ describe('createHostUnderstanding', () => {
     const { u } = make()
     await u.load()
     await u.onRunFinished(runInput())
-    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'))
+    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'), ON_DISK)
     await appWrites('app-run')
     await u.onRunFinished(runInput({ runId: 'run-2' }))
-    await vi.waitFor(async () => expect(await runIds()).toEqual(['run-2', 'app-run', 'run-1']))
-    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'))
+    await vi.waitFor(async () => expect(await runIds()).toEqual(['run-2', 'app-run', 'run-1']), ON_DISK)
+    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'), ON_DISK)
     expect(await runIds()).toEqual(['run-2', 'app-run', 'run-1'])
   })
 
@@ -660,10 +664,10 @@ describe('createHostUnderstanding', () => {
     })
     await u.load()
     await u.onRunFinished(runInput())
-    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'))
+    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'), ON_DISK)
     during = () => appWrites('app-run')
     await u.onRunFinished(runInput({ runId: 'run-2' }))
-    await vi.waitFor(async () => expect((await recordsOnDisk(project)).find((r) => r.source.kind === 'job' && r.source.runId === 'run-2')?.status).toBe('ready'))
+    await vi.waitFor(async () => expect((await recordsOnDisk(project)).find((r) => r.source.kind === 'job' && r.source.runId === 'run-2')?.status).toBe('ready'), ON_DISK)
     expect(await runIds()).toEqual(['app-run', 'run-2', 'run-1'])
     // The Host's own record, generating while the file was re-read, was not marked interrupted.
     expect((await recordsOnDisk(project)).every((r) => r.reason !== 'INTERRUPTED')).toBe(true)
@@ -681,11 +685,11 @@ describe('createHostUnderstanding', () => {
     }) as typeof real)
     try {
       await u.onRunFinished(runInput())
-      await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'))
+      await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'), ON_DISK)
       reads.length = 0
       await u.onRunFinished(runInput({ runId: 'run-2' }))
-      await vi.waitFor(async () => expect(await runIds()).toEqual(['run-2', 'run-1']))
-      await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'))
+      await vi.waitFor(async () => expect(await runIds()).toEqual(['run-2', 'run-1']), ON_DISK)
+      await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'), ON_DISK)
       expect(reads.filter((p) => p === file())).toEqual([])
     } finally {
       spy.mockRestore()
@@ -707,7 +711,7 @@ describe('createHostUnderstanding', () => {
     } finally {
       spy.mockRestore()
     }
-    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'))
+    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'), ON_DISK)
   })
 
   // Final review item 6: accounts.json is read the same way, so a Run that finishes during the app's
@@ -728,7 +732,7 @@ describe('createHostUnderstanding', () => {
     } finally {
       spy.mockRestore()
     }
-    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'))
+    await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'), ON_DISK)
   })
 
   // The gate index.ts hands in, through the real server: an app that keeps the duty attaching between two
@@ -784,10 +788,10 @@ describe('createHostUnderstanding', () => {
       const runs = async (): Promise<string[]> => (await recordsOnDisk(project)).map((r) => (r.source.kind === 'job' ? r.source.runId : ''))
 
       await u.onRunFinished(runInput({ runId: 'no-app' }))
-      await vi.waitFor(async () => expect(await runs()).toEqual(['no-app']))
+      await vi.waitFor(async () => expect(await runs()).toEqual(['no-app']), ON_DISK)
       await attach(addr.address, { role: 'app', yields: [HOST_YIELD_UNDERSTANDING] })
       await u.onRunFinished(runInput({ runId: 'yielding-app' }))
-      await vi.waitFor(async () => expect(await runs()).toEqual(['yielding-app', 'no-app']))
+      await vi.waitFor(async () => expect(await runs()).toEqual(['yielding-app', 'no-app']), ON_DISK)
       await attach(addr.address, { role: 'app', yields: ['journal'] })
       expect(u.isWriter()).toBe(false)
       await u.onRunFinished(runInput({ runId: 'older-app' }))

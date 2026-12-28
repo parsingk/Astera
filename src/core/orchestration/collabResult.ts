@@ -14,9 +14,10 @@ import { catalogIdOf } from '../agents/catalog'
 import type { ExternalReviewer } from '../settings/externalReviewers'
 import { presetOf } from '../settings/externalReviewers'
 import { UNKNOWN_MODEL_PROVIDER } from '../modelProfiles/usage'
+import { commitDuty } from './exec/coordinator'
 import { independenceOf } from './reviewer'
 import type { OrchState } from './state'
-import { revisionOf, type Dispatch, type ModelIndependence, type ReviewIndependence, type Task, type TaskStatus } from './types'
+import { revisionOf, type Dispatch, type ModelIndependence, type PlacementEvidence, type ReviewIndependence, type Task, type TaskStatus } from './types'
 
 /** What `tasks result` answers. The attempt's fields (`attempt`, `agentId`, `instance`, `modelProviderId`, `modelId`,
  *  `modelProfileId`, `modelProfileName`, `sessionId`, `report`, `observed.baseCommit`, `observed.resultCommit`,
@@ -37,6 +38,8 @@ export interface CollaborationResult {
   modelProfileId?: string
   modelProfileName?: string
   sessionId?: string
+  /** The other computer the attempt ran on, by name; `instance` and the checks' ids are then that computer's. */
+  computer?: string
   status: ResultStatus
   taskStatus: TaskStatus
   /** The worker's own report: untrusted words, cut to their last REPORT_MAX characters. Null when it gave none. */
@@ -163,6 +166,13 @@ function reviewOf(
   }
 }
 
+/** The review another computer ran on its own work. Not told who reviewed, it is taken as the worker's own agent. */
+function reviewThere(e: PlacementEvidence, revision: number): NonNullable<CollaborationResult['observed']['review']> | undefined {
+  if (!e.review) return undefined
+  const { reviewer, verdict, blocking, sameAgent = true, independence } = e.review
+  return { reviewer, verdict: verdict === 'accepted' ? 'approved' : 'changes-requested', blocking, revision, sameAgent, ...(independence !== undefined ? { independence } : {}) }
+}
+
 export function collaborationResultOf(
   s: OrchState,
   taskId: string,
@@ -214,7 +224,15 @@ export function collaborationResultOf(
     limitations.push(`only ${changed.paths.length} of ${changed.total} changed paths are listed; see refs.diff`)
   if (!current) limitations.push('the checks of an earlier revision are not kept here')
   else if (checks.length === 0) limitations.push('no checks ran for this Task')
-  const review = reviewOf(s, task, asked, current, last, registrations)
+  // Told to commit (commitDuty, as its brief was) and its range is empty: what it changed, if anything, is in no commit a
+  // review or a merge reads (measured 2026-12-18)
+  const projectFolder = s.jobs.find((j) => j.id === run?.jobId)?.cwd ?? ''
+  if (last.git?.base !== undefined && last.git.base === last.git.head && commitDuty(task.delegation !== undefined, last.cwd, projectFolder).committing)
+    limitations.push('the attempt was asked to commit its work and made no commit: its result commit is the commit it began from')
+  // Checked and reviewed on its own computer, which said what came of it (several-remotes design §8)
+  const there = last.remote?.result
+  if (there) limitations.push(...there.limitations)
+  const review = there ? reviewThere(there, asked) : reviewOf(s, task, asked, current, last, registrations)
   const { agentId, instance } = workerOf(last, registrations)
   // The model the attempt ran on: its Dispatch's binding, recorded at its start, else unknown
   const bound = last.modelBinding
@@ -227,7 +245,7 @@ export function collaborationResultOf(
     ...(bound !== undefined
       ? { modelProviderId: bound.modelProviderId, modelId: bound.modelId, modelProfileId: bound.profileId, modelProfileName: bound.name }
       : { modelProviderId: UNKNOWN_MODEL_PROVIDER }),
-    ...(last.sessionId !== '' ? { sessionId: last.sessionId } : {}),
+    ...(last.remote ? { computer: last.remote.computer } : last.sessionId !== '' ? { sessionId: last.sessionId } : {}),
     status: reading.status,
     taskStatus: task.status,
     report: last.report !== undefined ? { text: last.report, untrusted: true } : null,
@@ -243,8 +261,9 @@ export function collaborationResultOf(
     refs: {
       diff: `astera runs-changed-files --id ${task.runId} --task ${taskId} --dispatch ${last.id}`,
       checks: `astera tasks-check-output --id ${taskId}`,
-      // The latest attempt's, which is this revision's last only while it is the Task's current revision
-      transcript: `astera tasks-output --id ${taskId}${current ? '' : ` --revision ${asked}`}`
+      // The latest attempt's, which is this revision's last only while it is the Task's current revision. One on another
+      // computer has none here
+      ...(last.remote ? {} : { transcript: `astera tasks-output --id ${taskId}${current ? '' : ` --revision ${asked}`}` })
     }
   }
 }

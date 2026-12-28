@@ -26,6 +26,67 @@ describe('ConfirmView', () => {
     expect(at('FOOTER-TEXT')).toBeLessThan(at('<button'))
   })
 
+  // Provider plugin SDK §8, the approved removal mockup: what stands in the way, in a warning box after the body and before
+  // the choices, each item with its icon and a quieter word beside it
+  it('draws a notice after the body and before the choices: its title, its items with their icon, then its note', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ConfirmView, {
+        pending: {
+          title: 'T',
+          body: 'BODY-TEXT',
+          notice: { title: 'NOTICE-TITLE', items: [{ label: 'ITEM-ONE', meta: 'META-ONE', icon: React.createElement('i', { className: 'ICON-ONE' }) }, { label: 'ITEM-TWO' }], note: 'NOTE-TEXT' },
+          choices: [{ id: 'a', label: 'CHOICE-LABEL' }],
+          resolve: () => {}
+        },
+        checked: [],
+        onChecked: () => {}
+      })
+    )
+    const at = (s: string): number => html.indexOf(s)
+    expect(html).toContain('class="confirm-notice"')
+    for (const [a, b] of [['BODY-TEXT', 'NOTICE-TITLE'], ['NOTICE-TITLE', 'ICON-ONE'], ['ICON-ONE', 'ITEM-ONE'], ['ITEM-ONE', 'META-ONE'], ['META-ONE', 'ITEM-TWO'], ['ITEM-TWO', 'NOTE-TEXT'], ['NOTE-TEXT', 'CHOICE-LABEL']])
+      expect(at(a), `${a} before ${b}`).toBeLessThan(at(b))
+    expect(at('ITEM-TWO')).toBeGreaterThan(-1)
+  })
+
+  // Provider plugin SDK §6, the approved consent mockup: a plain box of the agents an install adds, each with its rows of
+  // what each side runs (a command in code, a line an update replaces struck through), its hint under the title
+  it('draws a plain notice with its hint, and each item’s rows: the label, the value in code or words, its note, struck when gone', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ConfirmView, {
+        pending: {
+          title: 'T',
+          body: 'B',
+          notice: {
+            tone: 'plain',
+            title: 'AGENTS-TITLE',
+            hint: 'AGENTS-HINT',
+            items: [
+              {
+                label: 'Mock Agent',
+                rows: [
+                  { label: 'CHAT-LABEL', value: 'mock-agent acp', code: true, gone: true },
+                  { label: '', value: 'npx mock acp', code: true },
+                  { label: 'ACCOUNT-LABEL', value: 'FOLDER-WORDS', note: '(MOCK_HOME)' }
+                ]
+              }
+            ]
+          },
+          resolve: () => {}
+        },
+        checked: [],
+        onChecked: () => {}
+      })
+    )
+    const at = (s: string): number => html.indexOf(s)
+    expect(html).toContain('class="confirm-notice plain"')
+    expect(at('AGENTS-TITLE')).toBeLessThan(at('AGENTS-HINT'))
+    expect(at('AGENTS-HINT')).toBeLessThan(at('Mock Agent'))
+    expect(html).toMatch(/<dd class="gone"><code>mock-agent acp<\/code><\/dd>/)
+    expect(html).toMatch(/<dt><\/dt><dd><code>npx mock acp<\/code><\/dd>/)
+    expect(html).toMatch(/<dt>ACCOUNT-LABEL<\/dt><dd><span>FOLDER-WORDS<\/span><span class="confirm-notice-meta">\(MOCK_HOME\)<\/span><\/dd>/)
+  })
+
   // A question whose confirm loses work (a hunk discard): Cancel holds the focus, so a stray Enter keeps the work
   it('gives Cancel the focus when asked to', () => {
     const html = renderToStaticMarkup(React.createElement(ConfirmView, { pending: { title: 'T', body: 'B', cancelFocus: true, resolve: () => {} }, checked: [], onChecked: () => {} }))
@@ -93,6 +154,87 @@ describe('ConfirmView', () => {
     // min-height: 0 lets the list, a flex item of the modal's column, shrink below its rows; overflow scrolls them
     expect(styles).toMatch(/\.confirm-modal \.confirm-choices\s*\{[^}]*min-height:\s*0/)
     expect(styles).toMatch(/\.confirm-modal \.confirm-choices\s*\{[^}]*overflow-y:\s*auto/)
+  })
+
+  // A plugin's install consent, its box of agents above one permission: the window reached its height and the list, the
+  // one item allowed to shrink, was squeezed to half a checkbox. With a box of agents, the box scrolls instead and the
+  // choices after a notice keep their rows.
+  it('scrolls a box of agents, not the choices after it, when a consent runs out of height', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ConfirmView, {
+        pending: { title: 'T', body: 'B', notice: { tone: 'plain', title: 'AGENTS', items: [{ label: 'A' }] }, choices: [{ id: 'a', label: 'A' }], resolve: () => {} },
+        checked: [],
+        onChecked: () => {}
+      })
+    )
+    expect(html.indexOf('class="confirm-notice plain"')).toBeLessThan(html.indexOf('class="confirm-choices"'))
+    const styles = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../styles.css'), 'utf8')
+    expect(styles).toMatch(/\.confirm-modal \.confirm-notice\.plain\s*\{[^}]*min-height:\s*0[^}]*overflow-y:\s*auto/)
+    expect(styles).toMatch(/\.confirm-modal \.confirm-notice ~ \.confirm-choices\s*\{[^}]*flex-shrink:\s*0/)
+  })
+
+  // The approved consent mockup (12-20, "주절주절 쓸데없는 말이 많아"): a plugin's install or update consent is a head of its
+  // tile, its title and one line of its version and source; then its agents in cards under their heading and its choices
+  // in one card under theirs; then the trust sentence shortened beside the buttons, the whole of it on hover
+  it('draws a plugin consent as the approved mockup: a head, sections of cards, then the trust line beside the buttons', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ConfirmView, {
+        pending: {
+          title: 'TITLE',
+          body: '',
+          consent: { meta: 'META-LINE', choicesTitle: 'PERMS-TITLE', trust: { short: 'TRUST-SHORT', full: 'TRUST-FULL' } },
+          notice: {
+            tone: 'plain',
+            title: 'AGENTS-TITLE',
+            items: [{ label: 'Mock Agent', meta: 'SIDES', icon: React.createElement('i', { className: 'ICON' }), rows: [{ label: 'CHAT', value: 'mock-agent acp', code: true }] }]
+          },
+          choices: [{ id: 'a', label: 'CHOICE-LABEL' }],
+          confirmLabel: 'INSTALL',
+          resolve: () => {}
+        },
+        checked: ['a'],
+        onChecked: () => {}
+      })
+    )
+    const at = (s: string): number => html.indexOf(s)
+    expect(html).toContain('class="modal confirm-modal confirm-consent"')
+    const order = [
+      'consent-head', 'plugin-tile', 'TITLE', 'META-LINE', 'consent-body', 'AGENTS-TITLE', 'ICON', 'Mock Agent', 'SIDES', 'CHAT',
+      'PERMS-TITLE', 'CHOICE-LABEL', 'consent-foot', 'TRUST-SHORT', 'INSTALL'
+    ]
+    for (let i = 1; i < order.length; i++) expect(at(order[i - 1]), `${order[i - 1]} before ${order[i]}`).toBeLessThan(at(order[i]))
+    expect(html).toMatch(/<span class="consent-trust" title="TRUST-FULL">/)
+    expect(html).toMatch(/<dt>CHAT<\/dt><dd><code class="consent-code">mock-agent acp<\/code><\/dd>/)
+    // An empty body draws no paragraph, and the trust sentence is said once, on hover
+    expect(html).not.toContain('confirm-body')
+    expect(html.match(/TRUST-FULL/g)).toHaveLength(1)
+    // The window scrolls its middle, its head and its buttons staying in view
+    const styles = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../styles.css'), 'utf8')
+    expect(styles).toMatch(/\.confirm-consent \.consent-body\s*\{[^}]*min-height:\s*0[^}]*overflow-y:\s*auto/)
+    expect(styles).toMatch(/\.modal\.confirm-consent\s*\{[^}]*padding:\s*0[^}]*overflow:\s*hidden/)
+  })
+
+  it('keeps what an update changes above a consent\u2019s sections, says it asks for nothing in its choices\u2019 card, and strikes an update\u2019s old line', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ConfirmView, {
+        pending: {
+          title: 'T',
+          body: 'REPLACES-LINE',
+          consent: { meta: 'M', choicesTitle: 'PERMS-TITLE', empty: 'ASKS-NOTHING', trust: { short: 'S', full: 'F' } },
+          notice: { tone: 'warn', title: 'CHANGES-TITLE', items: [{ label: 'Mock Agent', rows: [{ label: 'CHAT', value: 'old acp', code: true, gone: true }, { label: '', value: 'new acp', code: true }] }] },
+          resolve: () => {}
+        },
+        checked: [],
+        onChecked: () => {}
+      })
+    )
+    const at = (s: string): number => html.indexOf(s)
+    for (const [a, b] of [['REPLACES-LINE', 'CHANGES-TITLE'], ['CHANGES-TITLE', 'PERMS-TITLE'], ['PERMS-TITLE', 'ASKS-NOTHING']]) expect(at(a), `${a} before ${b}`).toBeLessThan(at(b))
+    expect(html).toContain('class="consent-heading warn"')
+    expect(html).toMatch(/<dd class="gone"><code class="consent-code">old acp<\/code><\/dd>/)
+    // The line keeps only the body's gap below it: .confirm-text's own margin, declared later, made it twice as far
+    const styles = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../styles.css'), 'utf8')
+    expect(styles).toMatch(/\.confirm-consent \.consent-lines\s*\{[^}]*margin:\s*0;/)
   })
 
   // A plugin's secret came in a white box with its name in the dialog's body type: the dialog's field is a label holding a

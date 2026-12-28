@@ -168,6 +168,18 @@ async function isBranchMerged(repo: string, branch: string): Promise<boolean> {
   return false
 }
 
+/** Deletes a branch whose commits are merged: -d → squash detection → -D. Otherwise it is kept, and `head` is what it stands on;
+ *  absent too when there is no such branch. Also for one no worktree of this app ever had, the result of a task that ran
+ *  on another computer (orchestration exec/integrateGit.ts removeWorktrees). */
+export async function dropMergedBranch(repo: string, branch: string): Promise<{ deleted: boolean; head?: string }> {
+  // git's reads of every worktree of the repo each wait for the repo's turn (turns.ts); the merge check's fetch does not hold it
+  const turnKey = await turnKeyOf(repo)
+  const del = (flag: '-d' | '-D'): Promise<boolean> => inTurn(turnKey, async () => (await git(['branch', flag, '--', branch], write(repo))).ok)
+  if ((await del('-d')) || ((await isBranchMerged(repo, branch)) && (await del('-D')))) return { deleted: true }
+  const head = await git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { cwd: repo })
+  return { deleted: false, ...(head.ok ? { head: head.stdout } : {}) }
+}
+
 /** Whether the worktree's folder is there, asked asynchronously and with a time limit, on the
  *  per-root action lane (presence.ts: a check stuck on another drive never refuses this one). A sync
  *  existsSync on a folder on a dead network share froze the calling thread (the Electron main thread,
@@ -237,9 +249,6 @@ export async function removeWorktree(args: {
   const row = rows.find((r) => isSamePath(r.path, info.path))
   stillFree()
 
-  let branchDeleted = false
-  let branchPreserved: { branch: string; head: string } | undefined
-
   if (!row) {
     // git has forgotten it
     await inRepoTurn(() => git(['worktree', 'prune'], write(info.repoPath)))
@@ -303,20 +312,9 @@ export async function removeWorktree(args: {
     await inRepoTurn(() => git(['worktree', 'prune'], write(info.repoPath)))
   }
 
-  // Branch deletion: -d → squash detection → -D; on failure the branch is preserved
-  const del = await inRepoTurn(() => git(['branch', '-d', '--', info.branch], write(info.repoPath)))
-  if (del.ok) branchDeleted = true
-  else if (await isBranchMerged(info.repoPath, info.branch)) {
-    branchDeleted = (await inRepoTurn(() => git(['branch', '-D', '--', info.branch], write(info.repoPath)))).ok
-  }
-  if (!branchDeleted) {
-    const head = await git(['rev-parse', '--verify', '--quiet', `refs/heads/${info.branch}`], {
-      cwd: info.repoPath
-    })
-    if (head.ok) branchPreserved = { branch: info.branch, head: head.stdout }
-  }
+  const { deleted, head } = await dropMergedBranch(info.repoPath, info.branch)
 
   await pruneEmptyRepoDir(info.path, args.registry.getRoot())
   await args.registry.removeEntry(args.id)
-  return { removed: true, branchDeleted, ...(branchPreserved ? { branchPreserved } : {}) }
+  return { removed: true, branchDeleted: deleted, ...(head !== undefined ? { branchPreserved: { branch: info.branch, head } } : {}) }
 }

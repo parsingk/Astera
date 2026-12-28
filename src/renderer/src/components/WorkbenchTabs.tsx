@@ -39,6 +39,37 @@ export interface RecordTab {
   projectRoot: string
 }
 
+/** A forward a remote tab uses: what it leads to on the remote, and the port on this computer it listens on. */
+export interface TabForward {
+  forwardId: string
+  target: string
+  port: number
+  local: number
+  ipv6: boolean
+}
+
+/** What makes a preview tab a remote one (remote preview design §7.5): the Runtime whose loopback address it shows, and
+ *  the ssh forward it shows it through. */
+export interface RemoteTabPart {
+  runtimeId: string
+  runtimeName: string
+  /** The remote project the address was opened from, when it was opened from one. */
+  root?: { projectId: string; projectName: string; path: string }
+  /** What the forward leads to on the remote: `localhost` or a literal `127.x.y.z`, and the port there. */
+  target: string
+  port: number
+  /** null while a restored tab is held: nothing is forwarded yet. */
+  forwardId: string | null
+  /** The port on this computer the forward listens on; the tab's own addresses are the loopback ones on it. */
+  local: number | null
+  /** Whether the forward listens on `[::1]` here too. */
+  ipv6: boolean
+  /** The forwards its page was on before this one (a page's move to another open port stays in the tab): the tab uses
+   *  them until it closes, so the way back in its history leads to a forward and never to this computer's port. Never
+   *  saved. */
+  held?: TabForward[]
+}
+
 /** Preview tab. Renderer-only, like FileTab; `id` is `browser:<uuid>` (core/panes/tabId's browserTab). */
 export interface BrowserTab {
   id: string
@@ -58,16 +89,31 @@ export interface BrowserTab {
   /** The partition this agent tab was opened in (main chooses it by the session's sandbox, core/preview/guards.ts). Absent: the
    *  person's preview partition. */
   partition?: string
+  /** Set when the tab shows a remote computer's address. Its `url` is then the address on this computer the forward
+   *  listens on; `projectRoot` is '' (it belongs to no folder here). Never together with `agentSessionId`. */
+  remote?: RemoteTabPart
 }
 
 /** A plugin's panel tab (Phase 2 step 3). Renderer-only, like BrowserTab; `id` is `plugin:<pluginId>:<panelId>`
- *  (core/panes/tabId's pluginTab), which names the panel but not how to draw it while it is held, nor its project. */
+ *  (core/panes/tabId's pluginTab), which names the panel but not how to draw it while it is held, nor its project. One the
+ *  panel opened for one thing (plugin results in tabs) has that thing's `key` in its id too. */
 export interface PluginPanelTabInfo {
   id: string
   pluginId: string
   panelId: string
-  /** The panel's title as the plugin's manifest wrote it. */
+  /** The key its panel opened it under; absent for the panel's own tab. */
+  key?: string
+  /** The panel's title as the plugin's manifest wrote it, or the one its panel gave a keyed tab. */
   title: string
+  /** Dimmed after a keyed tab's title; its plugin's name without one. */
+  hint?: string
+  /** What a keyed tab is for, JSON text its page reads, and the file it was opened for: told to main, kept for a restart. */
+  data?: string
+  file?: string
+  /** What it was asked for again before its page loaded, which that page is then told; never saved. */
+  asked?: string
+  /** It wears the remote band now (lib/pluginRemote.ts): found as it is drawn, never saved. */
+  remoteBand?: boolean
   /** The plugin's display name, or its id. */
   pluginName: string
   /** The project the panel was opened in, which its page may ask for; `''` for none. */
@@ -94,6 +140,8 @@ export type WorkbenchTab =
       dirty: boolean
       /** What the Kubernetes classifier says about this YAML file; absent until answered or for other files */
       kubeKind?: KubeFileKind
+      /** A server file's Runtime name, drawn as a chip (remote workspace screens design §2.5); absent for this computer's */
+      server?: string
     }
   | {
       tabId: string
@@ -119,6 +167,8 @@ export type WorkbenchTab =
       /** Its agent's logo, drawn after the dot in `color`: an Antigravity, OpenCode or registered agent's session. Absent for
        *  a Claude or Codex one, null while the agent is not known. */
       logo?: AgentBadgeKind | null
+      /** The declared agent a 'plugin' logo is of, by its key. Absent for any other logo. */
+      logoAgentId?: string
       /** The session waits on the person for a permission or an answer (an agent terminal session, S5b Task 9): a mark
        *  in the dot's place, titled for what it waits on. Absent or null otherwise. */
       needsYou?: 'permission' | 'question' | null
@@ -138,6 +188,10 @@ export type WorkbenchTab =
       agentSessionId?: string
       /** The tab is in a sandboxed session's own partition: draws the shield beside the agent tag. */
       agentSandboxed?: boolean
+      /** A remote preview tab (remote preview design §7.5): the chip's label, its Runtime's name, and what the tab's
+       *  tooltip says above the address ("build-box 의 localhost:5173"). */
+      server?: string
+      serverTitle?: string
     }
   | {
       tabId: string
@@ -157,6 +211,11 @@ export type WorkbenchTab =
       path: string
       title: string
       video: boolean
+      /** A remote video or image (remote render and outputs design §7.2): its Runtime's name, drawn as a chip; `path`
+       *  is then the file's path from its project's root. */
+      server?: string
+      /** What the tooltip says above the path, when it is more than the Runtime's name. */
+      serverTitle?: string
     }
   | {
       tabId: string
@@ -177,6 +236,8 @@ export type WorkbenchTab =
       path: string
       /** A blame tab (design §10) rather than a diff: its own glyph. */
       blame?: true
+      /** A server change's diff (remote workspace screens design §2.7): its Runtime's name, drawn as a chip */
+      server?: string
     }
   | {
       tabId: string
@@ -185,6 +246,8 @@ export type WorkbenchTab =
       title: string
       /** Its plugin's name: dimmed after the title, and in the tooltip. */
       pluginName: string
+      /** Dimmed after the title in the name's place, for a tab its panel opened for one thing (a table's database). */
+      hint?: string
       /** The icon its plugin's sidebar view names; the puzzle without one. */
       icon?: string
     }
@@ -295,6 +358,11 @@ export function WorkbenchTabs({
     if (changed || Object.keys(next).length !== Object.keys(floors).length) setFloors(next)
   })
 
+  // 탭이 많으면 탭 줄이 옆으로 스크롤된다. 새로 연 탭이나 고른 탭이 줄 밖에 있으면 보이는 자리로 데려온다
+  useEffect(() => {
+    stripRef.current?.querySelector(':scope > .tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [activeTabId])
+
   // React 의 onWheel 로 받지 않는다 — React 는 wheel 을 passive 로 달아서 preventDefault 가 듣지 않는다
   useEffect(() => {
     const strip = stripRef.current
@@ -371,16 +439,21 @@ export function WorkbenchTabs({
                 : undefined
           }}
           title={
-            tab.kind === 'file' || tab.kind === 'media'
+            tab.kind === 'file' && tab.server !== undefined
+              ? `${tab.server}\n${tab.path}`
+              : tab.kind === 'media' && tab.server !== undefined
+              ? `${tab.serverTitle ?? tab.server}\n${tab.path}`
+              : tab.kind === 'file' || tab.kind === 'media'
               ? tab.path
               : tab.kind === 'browser'
-                ? tab.url
+                ? tab.server !== undefined
+                  ? `${tab.serverTitle ?? tab.server}\n${tab.url}`
+                  : tab.url
                 : tab.kind === 'kube'
                   ? `${tab.title}
 ${tab.context}`
                   : tab.kind === 'plugin'
-                    ? `${tab.title}
-${tab.pluginName}`
+                    ? [tab.title, tab.hint, tab.pluginName].filter(Boolean).join('\n')
                   : tab.kind === 'git'
                     ? `${tab.path}
 ${tab.side}`
@@ -477,7 +550,7 @@ ${tab.profileTooltip}`
           ) : (
             <span className="tab-dot" style={{ background: tab.color }} />
           )}
-          {tab.kind === 'session' && tab.logo && <AgentBadge kind={tab.logo} />}
+          {tab.kind === 'session' && tab.logo && <AgentBadge kind={tab.logo} agentId={tab.logoAgentId} />}
           {renamingTabId === tab.tabId ? (
             <input
               className="tab-title-edit"
@@ -517,9 +590,13 @@ ${tab.profileTooltip}`
           )}
           {tab.kind === 'app' && <span className="run-tag" title={t('workspace.tab.tag')}>{t('workspace.tab.tag')}</span>}
           {tab.kind === 'file' && tab.hint && <span className="tab-hint">{tab.hint}</span>}
+          {tab.kind === 'file' && tab.server !== undefined && <span className="tab-server">{tab.server}</span>}
+          {tab.kind === 'browser' && tab.server !== undefined && <span className="tab-server">{tab.server}</span>}
+          {tab.kind === 'media' && tab.server !== undefined && <span className="tab-server">{tab.server}</span>}
           {tab.kind === 'kube' && <span className="tab-hint">{displayContextName(tab.context).short}</span>}
-          {tab.kind === 'plugin' && <span className="tab-hint">{tab.pluginName}</span>}
+          {tab.kind === 'plugin' && <span className="tab-hint">{tab.hint || tab.pluginName}</span>}
           {tab.kind === 'git' && <span className="tab-hint">{tab.side}</span>}
+          {tab.kind === 'git' && tab.server !== undefined && <span className="tab-server">{tab.server}</span>}
           {tab.kind === 'file' && tab.dirty && (
             <span className="tab-dirty" title={t('explorer.tab.unsaved')} />
           )}

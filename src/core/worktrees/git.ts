@@ -376,6 +376,8 @@ export async function listBranches(repo: string): Promise<BranchRef[] | null> {
 export interface GitWorktreeRow {
   path: string
   branch: string | null // short name with refs/heads/ stripped, null when detached
+  /** The commit it stands on, by its full id. Absent for a bare repository and for a branch with no commit yet. */
+  head?: string
   /** Set when git has the worktree locked (`git worktree lock`); a plain remove refuses it. */
   locked?: true
 }
@@ -406,6 +408,8 @@ export async function listGitWorktrees(repo: string, run: typeof git = git): Pro
     if (line.startsWith('worktree ')) {
       if (current) rows.push(current)
       current = { path: line.slice('worktree '.length), branch: null }
+    } else if (/^HEAD (?!0+$)/.test(line) && current) {
+      current.head = line.slice('HEAD '.length)
     } else if (line.startsWith('branch ') && current) {
       current.branch = line.slice('branch '.length).replace(/^refs\/heads\//, '')
     } else if ((line === 'locked' || line.startsWith('locked ')) && current) {

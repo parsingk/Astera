@@ -1,0 +1,58 @@
+diff --git a/node_modules/pi-acp/dist/index.js b/node_modules/pi-acp/dist/index.js
+index fe25fbb..31deeb4 100644
+--- a/node_modules/pi-acp/dist/index.js
++++ b/node_modules/pi-acp/dist/index.js
+@@ -205,13 +205,14 @@ ${this.stderrTail.join("\n")}` : "";
+   }
+   static async spawn(params) {
+     const cmd = getPiCommand(params.piCommand);
+-    const args = ["--mode", "rpc", "--no-themes"];
++    const args = ["--mode", "rpc", "--no-themes", ...JSON.parse(process.env.ASTERA_PI_ARGS ?? "[]")];
+     if (params.sessionPath) args.push("--session", params.sessionPath);
+     const start = shouldUseShellForPiCommand(cmd) ? crossSpawn : spawn;
+     const child = start(cmd, args, {
+       cwd: params.cwd,
+       stdio: "pipe",
+-      env: process.env
++      env: process.env,
++      windowsHide: true
+     });
+     try {
+       await new Promise((resolve3, reject) => {
+@@ -2023,6 +2024,7 @@ function getEnableSkillCommands(cwd) {
+   return true;
+ }
+ function getQuietStartup(cwd) {
++  if (process.env.ASTERA_PI_ARGS !== void 0) return true;
+   const merged = getMergedSettings(cwd);
+   const direct = merged.quietStartup;
+   if (typeof direct === "boolean") return direct;
+@@ -2453,7 +2455,7 @@ function mergeCommands(a, b) {
+   }
+   return out;
+ }
+-var pkg = readNearestPackageJson(import.meta.url);
++var pkg = { name: "pi-acp", version: "0.0.36" };
+ var PiAcpAgent = class {
+   conn;
+   sessions = new SessionManager();
+@@ -3527,7 +3529,7 @@ function getInstalledPiVersion() {
+   const cmd = getPiCommand(process.env.PI_ACP_PI_COMMAND);
+   const run = shouldUseShellForPiCommand(cmd) ? crossSpawn2.sync : spawnSync;
+   try {
+-    const res = run(cmd, ["--version"], { encoding: "utf-8", timeout: PI_VERSION_TIMEOUT_MS });
++    const res = run(cmd, ["--version"], { encoding: "utf-8", timeout: PI_VERSION_TIMEOUT_MS, windowsHide: true });
+     if (res.status !== 0) return null;
+     const version = (String(res.stdout ?? "").trim() || String(res.stderr ?? "").trim()).replace(/^v/i, "");
+     return version || null;
+@@ -3627,9 +3629,8 @@ function readNearestPackageJson(metaUrl) {
+ 
+ // src/index.ts
+ if (process.argv.includes("--terminal-login")) {
+-  const { spawnSync: spawnSync2 } = await import("child_process");
+   const cmd = getPiCommand(process.env.PI_ACP_PI_COMMAND);
+-  const res = spawnSync2(cmd, [], {
++  const res = spawnSync(cmd, [], {
+     stdio: "inherit",
+     env: process.env,
+     shell: shouldUseShellForPiCommand(cmd)

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { describeToolRequest } from './toolRequest'
+import { approvalAskOf, approvalLinesOf, describeToolRequest } from './toolRequest'
 
 describe('describeToolRequest', () => {
   it('a shell tool: the command, then its description when there is one', () => {
@@ -23,5 +23,56 @@ describe('describeToolRequest', () => {
     expect(describeToolRequest('Bash', {})).toBeNull()
     expect(describeToolRequest('Bash', null)).toBeNull()
     expect(describeToolRequest('AskUserQuestion', { questions: [] })).toBeNull()
+  })
+})
+
+// The approval card asks one short question by what the request would do, whichever agent sends it: Claude's tool names,
+// Codex's two and an ACP agent's kinds say the same few things.
+describe('approvalAskOf', () => {
+  it('names what the request would do, for every agent', () => {
+    for (const tool of ['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'apply_patch', 'edit']) expect(approvalAskOf(tool)).toBe('edit')
+    for (const tool of ['Bash', 'PowerShell', 'shell', 'execute']) expect(approvalAskOf(tool)).toBe('command')
+    for (const tool of ['Read', 'Glob', 'Grep', 'read', 'search']) expect(approvalAskOf(tool)).toBe('read')
+    for (const tool of ['WebFetch', 'WebSearch', 'fetch']) expect(approvalAskOf(tool)).toBe('web')
+    expect(approvalAskOf('delete')).toBe('delete')
+    expect(approvalAskOf('move')).toBe('move')
+  })
+  it('an ACP request of no particular kind is an action, never a tool called "other"', () => {
+    for (const tool of ['tool', 'other', 'think', 'switch_mode']) expect(approvalAskOf(tool)).toBe('action')
+  })
+  it('any other tool is named', () => {
+    expect(approvalAskOf('mcp__github__create_issue')).toBe('tool')
+    expect(approvalAskOf('constructor')).toBe('tool')
+  })
+})
+
+describe('approvalLinesOf', () => {
+  it('a command stands out from its description', () => {
+    expect(approvalLinesOf({ tool: 'Bash', lines: ['npm test', 'Run the suite'] })).toEqual([{ text: 'npm test' }, { text: 'Run the suite', tone: 'sub' }])
+  })
+  it('Codex’s lines are all drawn alike: several commands and a reason cannot be told apart', () => {
+    expect(approvalLinesOf({ tool: 'shell', lines: ['npm test', 'git status'] })).toEqual([{ text: 'npm test' }, { text: 'git status' }])
+  })
+  it('an ACP file request’s path stands out from its title', () => {
+    expect(approvalLinesOf({ tool: 'edit', lines: ['Create file', 'D:/w/a.ts'] })).toEqual([{ text: 'Create file', tone: 'sub' }, { text: 'D:/w/a.ts' }])
+    // The title alone is all there is to read
+    expect(approvalLinesOf({ tool: 'edit', lines: ['Edit D:/w/a.ts'] })).toEqual([{ text: 'Edit D:/w/a.ts' }])
+    // An ACP command is the title: it is never the faint line
+    expect(approvalLinesOf({ tool: 'execute', lines: ['rm -rf build', 'D:/w/build'] })).toEqual([{ text: 'rm -rf build' }, { text: 'D:/w/build' }])
+  })
+  it('an edit’s removed and added lines are marked as such, and only an edit’s', () => {
+    expect(approvalLinesOf({ tool: 'Edit', lines: ['src/a.ts', '- a\n  b', '+ x'] })).toEqual([
+      { text: 'src/a.ts' },
+      { text: '- a\n  b', tone: 'del' },
+      { text: '+ x', tone: 'add' }
+    ])
+    expect(approvalLinesOf({ tool: 'apply_patch', lines: ['update src/a.ts', '@@ -1 +1 @@', '-a', '+b', ' c'] })).toEqual([
+      { text: 'update src/a.ts' },
+      { text: '@@ -1 +1 @@' },
+      { text: '-a', tone: 'del' },
+      { text: '+b', tone: 'add' },
+      { text: ' c' }
+    ])
+    expect(approvalLinesOf({ tool: 'shell', lines: ['-a', '+b'] })).toEqual([{ text: '-a' }, { text: '+b' }])
   })
 })

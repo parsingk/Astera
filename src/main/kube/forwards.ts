@@ -1,6 +1,7 @@
 /** The live `kubectl port-forward` processes of the forwards: each reports once that it listens and once when it ends,
  *  and the local port a new forward proposes is checked here, where the network stack is. */
-import { connect, createServer } from 'node:net'
+import { connect } from 'node:net'
+import type { PortProbe } from '../net/localPort'
 import { FORWARD_ADDRESS, forwardArgs, listeningPort, lostCause } from '../../core/kube/cluster/forward'
 import type { ForwardMessage, ForwardSpec } from '../../core/kube/cluster/types'
 import type { KubectlStream, StreamExit } from '../../core/kube/stream'
@@ -163,37 +164,8 @@ export function createForwardRegistry(deps: {
   }
 }
 
-/** True when the port is free on 127.0.0.1 right now (see realPortProbe). */
-export type PortProbe = (port: number) => Promise<boolean>
-
-export async function pickLocalPort(wanted: number, probe: PortProbe, anyFree: () => Promise<number>): Promise<number> {
-  return (await probe(wanted)) ? wanted : await anyFree()
-}
-
-/** True when nothing answers on 127.0.0.1:<port>: a TCP connect there is refused (a timeout counts as busy). */
-const refusesConnections = (port: number): Promise<boolean> =>
-  new Promise((resolve) => {
-    const socket = connect({ host: '127.0.0.1', port })
-    const done = (free: boolean): void => {
-      socket.destroy()
-      resolve(free)
-    }
-    socket.setTimeout(500, () => done(false))
-    socket.once('connect', () => done(false))
-    socket.once('error', (e: NodeJS.ErrnoException) => done(e.code === 'ECONNREFUSED'))
-  })
-
-/** A port is free when 127.0.0.1:<port> can be bound and nothing answers a connect there. The bind alone is not enough:
- *  on Windows it succeeds beside another program's 0.0.0.0 or :: listener, which kubectl's 127.0.0.1 bind would then
- *  shadow. (`exclusive: true` only concerns Node's cluster module, not the operating system.) */
-export const realPortProbe: PortProbe = async (port) => {
-  const bound = await new Promise<boolean>((resolve) => {
-    const server = createServer()
-    server.once('error', () => resolve(false))
-    server.listen({ host: '127.0.0.1', port }, () => server.close(() => resolve(true)))
-  })
-  return bound && (await refusesConnections(port))
-}
+// The port probes live in main/net/localPort.ts, which the remote preview's forwards share
+export { pickLocalPort, realPortProbe, realAnyFreePort, type PortProbe } from '../net/localPort'
 
 /** How long a poke's connection stays open: long enough for kubectl to accept it and open its stream to the Pod. */
 const POKE_HOLD_MS = 1000
@@ -208,15 +180,3 @@ export const realPoke = (port: number): void => {
   socket.setTimeout(POKE_HOLD_MS * 2, end)
   socket.once('connect', () => setTimeout(end, POKE_HOLD_MS))
 }
-
-/** A port the system hands out for 127.0.0.1, read before the socket is closed again. */
-export const realAnyFreePort = (): Promise<number> =>
-  new Promise((resolve, reject) => {
-    const server = createServer()
-    server.once('error', reject)
-    server.listen({ host: '127.0.0.1', port: 0, exclusive: true }, () => {
-      const address = server.address()
-      const port = typeof address === 'object' && address ? address.port : 0
-      server.close(() => resolve(port))
-    })
-  })

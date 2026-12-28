@@ -187,7 +187,7 @@ export interface Job {
   readonly createdAt: string
   readonly concurrency?: number
   readonly coordinatorAccountId?: string
-  /** A registered Antigravity or OpenCode agent (its `ext_` id) that coordinates the Job's Runs instead of an account. */
+  /** A registered agent that opens in a terminal (its `ext_` id), which coordinates the Job's Runs instead of an account. */
   readonly coordinatorAgentId?: string
   /** `'chat'` when that agent coordinates from a chat session; absent, from a terminal. */
   readonly coordinatorAgentKind?: 'chat'
@@ -218,6 +218,20 @@ export interface Job {
   readonly archivedProfiles?: readonly string[]
 }
 
+/** Why a session of a Run waits on its own screen for a person: Claude's consent for skipping permissions, a folder
+ *  trust question, a sign-in, Claude's permission question, or a Codex approval. Astera answers none of them. */
+export type BlockedReason = 'consent' | 'folder-trust' | 'sign-in' | 'permission-question' | 'approval'
+
+/** One session of a Run that waits on its screen: a worker (with its Task) or the Run's coordinator, since `since`. */
+export interface BlockedMark {
+  readonly who: 'worker' | 'coordinator'
+  readonly taskId?: string
+  /** The session whose screen waits: the one to answer on (`sessions read`, `sessions input`). */
+  readonly sessionId: string
+  readonly reason: BlockedReason
+  readonly since: string
+}
+
 export interface Run {
   readonly id: string
   readonly jobId: string
@@ -235,6 +249,8 @@ export interface Run {
   readonly questionsOpen: number
   /** `runs.get` only, and only above zero: Tasks whose worker shows a permission prompt. */
   readonly waitingForApproval?: number
+  /** `runs.get` and `runs.list`, only when there is one: the sessions of the Run that wait on their own screen for a person. */
+  readonly blocked?: readonly BlockedMark[]
   /** A GitHub lifecycle Job's Run only: its pull request and CI, derived on every read. */
   readonly github?: GitHubLifecycle
   /** `runs.get` only: the tokens its Tasks' sessions spent, every attempt and every session a roll moved one to. Absent
@@ -380,6 +396,9 @@ export interface Task {
   readonly agentProfileId?: string
   readonly createdAt: string
   readonly updatedAt: string
+  /** The paired computer the Task runs on, by its name there. Absent for one that runs on this computer, and in the Host's
+   *  events. */
+  readonly computer?: string
   /** `tasks.list({ brief: true })` only: the spec was cut to 160 characters. */
   readonly spec_truncated?: boolean
 }
@@ -406,6 +425,8 @@ export interface CollaborationResult {
   readonly modelProfileId?: string
   readonly modelProfileName?: string
   readonly sessionId?: string
+  /** The paired computer the attempt ran on, by name; there is then no `sessionId`, and its checks ran there. */
+  readonly computer?: string
   /** Astera's reading of the Task, never taken from the report. `unknown` is not a success. */
   readonly status: 'running' | 'succeeded' | 'failed' | 'cancelled' | 'blocked' | 'unknown'
   readonly taskStatus: TaskStatus
@@ -640,6 +661,8 @@ export interface TaskAttempt {
   /** A review attempt made by an external reviewer: its id and name. `provider` and `accountId` are then the
    *  implementer's provider and an empty string, not the reviewer's. */
   readonly externalReviewer?: { readonly id: string; readonly name: string }
+  /** The paired computer this attempt ran on, by name. `accountId` is then an empty string: its account is one there. */
+  readonly computer?: string
   /** The external agent that worked this attempt (Phase 5 A1); `provider` and `accountId` are then placeholders. */
   readonly externalAgent?: { readonly id: string; readonly name: string }
   readonly outcome?: Outcome
@@ -752,6 +775,14 @@ export type RunEventKind =
   | 'resumed'
   | 'runtime-lost'
   | 'recovery'
+  /** A Task on another computer: that computer stopped answering, */
+  | 'remote-lost'
+  /** answered again, */
+  | 'remote-back'
+  /** its result came, */
+  | 'remote-fetched'
+  /** and the Task was started over on another one. */
+  | 'remote-moved'
   | 'github-pr-bound'
   | 'github-pr-created'
   | 'github-pushed'
@@ -778,6 +809,11 @@ export interface RunEvent {
   readonly retry?: boolean
   readonly review?: boolean
   readonly repair?: RepairReason
+  /** The other computer the line is about, and how many commits went there with the work or came back. */
+  readonly computer?: string
+  readonly commits?: number
+  /** `remote-moved`: from which computer to which; a side left out is the Host's own. */
+  readonly moved?: { readonly from?: string; readonly to?: string }
 }
 
 interface WaitBase {
@@ -787,10 +823,12 @@ interface WaitBase {
 }
 
 /** Where a wait ends: the work is done (`completed`, `failed`), or it needs a person (`waiting` on a question,
- *  `paused`), or every worker waits for a usage limit to reset (`limited`). Data, not an error. */
+ *  `paused`, `blocked` on a session's own screen), or every worker waits for a usage limit to reset (`limited`). Data,
+ *  not an error. */
 export type WaitEnding =
   | (WaitBase & { readonly state: 'waiting'; readonly questionId: string; readonly taskId: string })
   | (WaitBase & { readonly state: 'paused' })
+  | (WaitBase & { readonly state: 'blocked'; readonly blocked: readonly BlockedMark[] })
   | (WaitBase & { readonly state: 'limited'; readonly resetsAt: string })
   | (WaitBase & { readonly state: 'completed' | 'failed' })
 
@@ -868,8 +906,8 @@ export type AcpLifecycle =
   | 'failed'
 
 /** A registered agent's session's agent: its catalog id, the `ext_` registration it was started from, and its name then.
- *  `acp` for an ACP conversation (a `chat` row), `pty` for the agent's own terminal screen (a `terminal` row on no account:
- *  Antigravity, OpenCode). */
+ *  `acp` for an ACP conversation (a `chat` row), `pty` for the agent's own terminal screen (a `terminal` row on no
+ *  account). */
 export interface SessionAgent {
   readonly id: string
   readonly instanceId: string
@@ -878,7 +916,7 @@ export interface SessionAgent {
 }
 
 /** Where the Host reads each fact of a session from; `none` means it cannot say. An agent terminal session reads its status
- *  and prompt from Antigravity's OSC 7501 records (`osc7501`) or OpenCode's status plugin (`plugin`), and Antigravity's
+ *  and prompt from the agent's own OSC 7501 records (`osc7501`) or OpenCode's status plugin (`plugin`), and Antigravity's
  *  usage from its statusLine (`agent-statusline`). */
 export interface SessionSources {
   readonly status: 'hooks' | 'rollout' | 'chat' | 'osc7501' | 'plugin' | 'none'
@@ -903,7 +941,7 @@ export interface SessionModel {
 
 /** One session as `astera sessions list` and `sessions create` answer it. An ACP agent session (`--agent`) is a `chat`
  *  row with no account, naming its `agent` and `lifecycle`, and `restartOf` when it was restarted from another; an agent
- *  terminal session (Antigravity, OpenCode) is a `terminal` row with no account naming its `agent`; the other sessions
+ *  terminal session is a `terminal` row with no account naming its `agent`; the other sessions
  *  have none of the three. */
 export interface HostSession {
   readonly id: string

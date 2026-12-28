@@ -55,6 +55,17 @@ const stateWith = (tasks: Task[], dispatches: Dispatch[] = [], j: Job = job()): 
   dispatches
 })
 
+describe('a Task on another computer', () => {
+  const placement = { runtimeId: 'rt_box', accountIds: ['a'], checkIds: ['c1'], review: true as const, by: 'agent' as const }
+  const away = (verdict: 'accepted' | 'rejected') => review('d1', 't1', { review: undefined, remote: { result: { review: { reviewer: 'codex', verdict, blocking: 0 } } } as unknown as Dispatch['remote'] })
+  it('waits for its checks and its review until its result came, then has what that computer said', () => {
+    expect(rowOf(stateWith([task('t1', { placement, status: 'dispatched' })]), 't1')).toMatchObject({ validation: { required: true, status: 'pending' }, review: { required: true, status: 'pending', verdict: null } })
+    const done = task('t1', { placement, checks: [check({ configId: 'c1' })] })
+    expect(rowOf(stateWith([done], [away('accepted')]), 't1')).toMatchObject({ validation: { status: 'passed' }, review: { status: 'passed', verdict: 'accepted' } })
+    expect(rowOf(stateWith([{ ...done, status: 'failed', reviewIssues: [issue({})] }], [away('rejected')]), 't1')).toMatchObject({ review: { status: 'failed', verdict: 'rejected', issues: [{ title: 'missing test' }] } })
+  })
+})
+
 const rowOf = (s: OrchState, id: string) => {
   const r = checksForRun(s, 'run_1')
   if (r === null) throw new Error('run not found')

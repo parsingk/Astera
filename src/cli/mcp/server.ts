@@ -199,6 +199,9 @@ const errorResult = (code: CliErrorCode, message: string, cmd?: string, body?: u
   // The same details the CLI's envelope carries (run.ts), so nextSteps branches the same way: a
   // request in flight points at `requests show`, a repair only the app can make gets none.
   let details = refusalDetailsOf(body)
+  // A Runtime this computer disconnected from names itself, so the next step is the reconnect, as the command line's is
+  const runtime = code === 'RUNTIME_DISCONNECTED' ? (body as { runtime?: unknown } | null | undefined)?.runtime : undefined
+  if (typeof runtime === 'string' && runtime !== '') details = { ...details, runtime }
   const nextSteps = nextStepsFor({ code, cmd, details })
   // A create_pr that failed after its push left the branch on the remote: the Host says so in `pushed`.
   const pushed = cmd === 'github-pr-create' ? (body as { pushed?: unknown } | undefined)?.pushed : undefined
@@ -300,7 +303,8 @@ export type HostRead =
 
 export async function hostRead(link: HostLink, cmd: string, tool: string, args: Record<string, unknown>, request?: string): Promise<HostRead> {
   const r = await link.call(cmd, args, request)
-  if ('code' in r) return { ok: false, code: r.code, message: r.message }
+  // A link failure's reason (managed SSH design §5) reaches the error's details as a refusal body's does
+  if ('code' in r) return { ok: false, code: r.code, message: r.message, ...(r.details && { body: r.details }) }
   if (r.status < 200 || r.status >= 300)
     return { ok: false, code: bodyCodeOf(r.body) ?? codeForStatus(r.status), message: refusalMessage(r.status, r.body), body: r.body }
   return { ok: true, shaped: redactOutput(tool, redact(dropCheckOutput(shapeForTool(tool, publicFor(cmd, r.body))))), replayed: r.replayed === true }
@@ -330,8 +334,8 @@ async function runTool(link: HostLink, t: ToolDef, input: Record<string, unknown
   // coordinator's own planning brief uses. jobs-get takes a Job id or a Run id. An agent profile, the Task's own or
   // its Job's, gives the accounts instead, and the Host copies them (Agent Profiles design §6). An external agent (Phase 5
   // A1) works the Task instead of accounts, so none is defaulted. A Job an agent coordinates (release step 2) has no
-  // coordinator account: its worker account is the default.
-  if (t.name === 'create_task' && input.accountId === undefined && input.agentProfileId === undefined && input.externalAgentId === undefined) {
+  // coordinator account: its worker account is the default. A Task on another computer runs on an account of that one.
+  if (t.name === 'create_task' && input.accountId === undefined && input.on === undefined && input.agentProfileId === undefined && input.externalAgentId === undefined) {
     const job = await link.call('jobs-get', { id: input.jobId ?? input.runId })
     if ('code' in job) return errorResult(job.code, job.message, 'jobs-get')
     if (job.status !== 200)
@@ -481,7 +485,9 @@ async function runtimeTool(runtimes: McpRuntimes | undefined, t: ToolDef, input:
     port: r.port,
     permission: r.permission,
     ...(r.facts && { asteraVersion: r.facts.asteraVersion, platform: r.facts.platform }),
-    lastSeenAt: r.lastSeenAt
+    lastSeenAt: r.lastSeenAt,
+    // Disconnected on this machine on purpose (remote status design §7.8): a tool sent there is refused, so it is said
+    ...(r.disconnected && { disconnected: true })
   }))
   if (t.name === 'list_runtimes') {
     const data = { runtimes: shown }
@@ -508,7 +514,7 @@ async function linkForCall(a: { link: HostLink; runtimes?: McpRuntimes }, t: Too
   const refused = await a.runtimes.refusal(cmd, input)
   if (refused !== null) return errorResult('PERMISSION_DENIED', refused)
   const link = await a.runtimes.linkFor(input.runtimeId)
-  if ('code' in link) return errorResult(link.code, link.message)
+  if ('code' in link) return errorResult(link.code, link.message, undefined, link.details)
   return link
 }
 

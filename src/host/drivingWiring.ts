@@ -19,10 +19,15 @@
 // review).
 //
 // Imports only core modules, node builtins and the Host's own modules: this bundles into the Host.
+import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { DispatchGate, Driver } from '../core/host/driver'
 import { HOST_YIELD_DISPATCH, type HostMessage } from '../core/host/protocol'
 import { createHostChecks, type HostChecks } from './checks'
+import { createRemoteWorks } from '../core/orchestration/exec/remoteWork'
+import { startCommit } from '../core/orchestration/exec/startCommit'
+import { createPlacementFiles } from './placements/store'
+import type { RemoteLinks } from './remoteLinks'
 import type { LaunchGate } from '../core/agents/launchGate'
 import type { DispatchLoopContext } from '../core/orchestration/exec/dispatchLoop'
 import { createHostDriving, type HostDriving } from './driving'
@@ -36,6 +41,9 @@ import type { PtyRegistry } from './registry'
 import type { ProcRegistry } from './procRegistry'
 import type { HostSpawner } from './spawner'
 import type { HostWorktrees } from './worktrees'
+import type { HostAdmission } from './admission'
+import type { OrchServerDeps } from '../core/orchestration/command'
+import type { LoginPathCache } from '../core/sessions/loginPath'
 
 export interface HostDrivingWiring {
   checks: HostChecks
@@ -49,6 +57,13 @@ export interface HostDrivingWiring {
     driverStatus(): { driver: Driver; appAttached: boolean }
     validationStop(runId: string): boolean
     dispatchTask(taskId: string): Promise<{ status: number; body: unknown }>
+    /** The driver of the Tasks other computers work. Absent without links to them. */
+    startRemoteWork?: NonNullable<OrchServerDeps['startRemoteWork']>
+    /** The Runtime's gate, for the three commands that start a Job's work agent (remote short resources design
+     *  §5.2). */
+    gateFigures: NonNullable<OrchServerDeps['gateFigures']>
+    /** What the Runtime is short of right now, for the record of a work agent that just ended (design §5.7). */
+    shortNote: NonNullable<OrchServerDeps['shortNote']>
     /** The armed schedules' next fire times, for `jobs-view` (remote runtime design Phase 6). */
     nextFireOf(runId: string): number | null
     /** The Host's own recovery (remote runtime design §2.6): `onDispatchLost` while it owns recovery. */
@@ -60,6 +75,17 @@ export interface HostDrivingWiring {
    *  `onAppGreeted`, beside the rolling's. Never throws. */
   appGreeted(send: (m: HostMessage) => void): void
   dispose(): void
+}
+
+/** Whether a folder is no longer on disk. Only "it is not there" counts: any other failure (no permission, a disk that
+ *  does not answer) is "still there", so a worktree is never taken for removed on a guess. */
+export async function folderGone(p: string): Promise<boolean> {
+  try {
+    await fs.stat(p)
+    return false
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code === 'ENOENT'
+  }
 }
 
 /** Late-bound on purpose: orch and server do not exist yet when index.ts calls this, so every argument
@@ -89,12 +115,25 @@ export function composeHostDriving(a: {
   /** The Host's Job Journal (remote runtime design §2.6): the recovery reads and writes through it, and recovers
    *  only while it is written. Absent (test rigs): the journal is off, and the lost-worker Gate stands. */
   journal?: Pick<HostJournal, 'reconcilerJournal' | 'writes'>
+  /** The Runtime's gate for a Job's work agent (remote short resources design §5.2), read at the call: host/index.ts
+   *  builds it after this wiring, from the sampler and the Remote settings. Null or absent: nothing is held back. */
+  admission?(): HostAdmission | null
+  /** Whether other computers may connect to this Host now (design §5.8): a worktree that will not be removed is then
+   *  given up for good and listed. Read at each pass. */
+  reapGivesUp?(): boolean
+  /** This Host's links to the paired computers (several-remotes design §11), closed with this wiring. Absent (most test
+   *  rigs): a Task for another computer waits. */
+  remotes?: RemoteLinks
   /** Test seams, passed through to createHostDriving. */
   every?(ms: number, fn: () => void): () => void
   after?(ms: number, fn: () => void): () => void
   readGate?(settingsPath: string): Promise<DispatchGate>
+  /** Test seam: how soon a computer that does not answer is asked again (exec/remoteWork.ts REMOTE_RETRY_MS). */
+  remoteRetryMs?: number
   /** Test seam, passed through to createHostChecks: the tree kill of a foreign validation run. */
   killRunner?: (cmd: { file: string; args: string[] }) => void
+  /** The server user's login shell PATH (server runs design §5.12), passed through to createHostChecks. */
+  loginPath?: Pick<LoginPathCache, 'current'>
 }): HostDrivingWiring {
   const specsDir = path.join(a.profileDir, 'orch', 'specs')
   /** A log line never throws (constraint 14). */
@@ -124,6 +163,9 @@ export function composeHostDriving(a: {
     log,
     now: () => a.now(),
     retiring: () => disposed,
+    // A repair's worker and a reviewer wait at the Runtime's gate for the disk and the memory (remote short resources
+    // design §5.2, 5)
+    ...(a.admission ? { admission: () => a.admission?.() ?? null } : {}),
     lifecycleCiBegin: (args) => a.orch().handle('lifecycle-ci-begin', args),
     handle: (cmd, args) => a.orch().handle(cmd, args),
     // Task K: a check starts without what the Credentials list hides (Q5), and a sandboxed Task's inside its workers'
@@ -131,7 +173,8 @@ export function composeHostDriving(a: {
     ...(a.spawner.checkEnv ? { checkEnv: a.spawner.checkEnv } : {}),
     ...(a.spawner.checkLaunch ? { checkLaunch: a.spawner.checkLaunch } : {}),
     ...(a.spawner.accountName ? { accountName: a.spawner.accountName } : {}),
-    ...(a.killRunner ? { killRunner: a.killRunner } : {})
+    ...(a.killRunner ? { killRunner: a.killRunner } : {}),
+    ...(a.loginPath ? { loginPath: a.loginPath } : {})
   })
 
   /** The driving's own `mayStart`, asked through the driving once it exists: drives, not leaving, loaded. */
@@ -140,6 +183,9 @@ export function composeHostDriving(a: {
   const guard = createLostGateGuard()
   const recovery = createHostRecovery({
     guard,
+    // A lost worker's restart waits at the Runtime's gate, and its Task is noted there (remote short resources
+    // design §5.2, §5.3)
+    ...(a.admission ? { admission: () => a.admission?.() ?? null } : {}),
     journal: a.journal ?? {
       writes: () => false,
       reconcilerJournal: {
@@ -166,6 +212,32 @@ export function composeHostDriving(a: {
     log,
     now: () => a.now()
   })
+
+  const links = a.remotes
+  const works = links
+    ? createRemoteWorks({
+        getState: () => a.orch().state(),
+        setState: (next) => a.orch().internalDeps().setState(next),
+        now: () => a.now(),
+        log,
+        lang: () => checks.langNow(),
+        handle: (cmd, args) => a.orch().handle(cmd, args),
+        call: (runtimeId, cmd, args, o) => links.call(runtimeId, cmd, args, o),
+        versionOf: (runtimeId) => links.versionOf(runtimeId),
+        seenAt: (runtimeId) => links.seenAt(runtimeId),
+        // Not `placements`, where the work of other computers on this one is kept: one computer may be both
+        files: createPlacementFiles(path.join(a.profileDir, 'placed-out')),
+        mayWork: () => mayStart(),
+        ...(a.remoteRetryMs !== undefined ? { retryMs: a.remoteRetryMs } : {}),
+        fits: async (bytes) => {
+          const f = (await a.admission?.()?.figures()) ?? null
+          return !f?.disk || f.disk.free - bytes >= f.limits.freeDiskGb * 1024 ** 3
+        },
+        onAnswer: () => {
+          if (!disposed) driving.kick('a remote answers')
+        }
+      })
+    : null
 
   const driving = createHostDriving({
     profileDir: a.profileDir,
@@ -199,6 +271,22 @@ export function composeHostDriving(a: {
     },
     worktrees: a.worktrees,
     checks,
+    admission: async () => (await a.admission?.()?.ask()) ?? { ok: true, room: Infinity },
+    // On a Host other computers connect to, a worktree that will not go is given up for good; a folder a person
+    // removed by hand is found by one stat (design §5.8)
+    ...(a.reapGivesUp ? { reapGivesUp: () => a.reapGivesUp?.() === true, gone: folderGone } : {}),
+    // What it holds back, for the report this computer's own app reads (design §5.9)
+    ...(a.admission ? { holdNow: async () => (await a.admission?.()?.now()) ?? { hold: null, held: {}, n: 0 } } : {}),
+    ...(links && works
+      ? {
+          remotes: {
+            answers: (runtimeId) => works.answers(runtimeId),
+            nameOf: (runtimeId) => links.nameOf(runtimeId),
+            startCommit: (root, ends) => startCommit({ root, ends }, { log }),
+            resume: () => works.resume()
+          }
+        }
+      : {}),
     startRepair: (x) => checks.startRepair(x),
     registry: a.registry,
     procs: a.procs,
@@ -239,7 +327,10 @@ export function composeHostDriving(a: {
       dispatchTask: (taskId) =>
         disposed
           ? Promise.resolve({ status: 409, body: { error: 'the Host is leaving and places nothing; try again once a Host is up' } })
-          : driving.dispatchOne(taskId)
+          : driving.dispatchOne(taskId),
+      ...(works ? { startRemoteWork: (x) => works.start(x) } : {}),
+      gateFigures: async () => (await a.admission?.()?.figures()) ?? null,
+      shortNote: async () => (await a.admission?.()?.shortNote()) ?? null
     },
     serverHooks: {
       // Isolated here as well as in the server's own `tellAppsChanged` (constraint 14): this runs inside
@@ -263,6 +354,8 @@ export function composeHostDriving(a: {
     dispose: () => {
       if (disposed) return
       disposed = true
+      works?.dispose()
+      links?.close()
       driving.dispose()
       checks.dispose()
     }

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import path from 'node:path'
 import { approvalMessage, approvalOf, configureArgs, configureStdinError, doctorEnd, installPlugin } from './plugins'
+import { USAGE } from '../core/orchestration/cliUsage'
 import { PLUGIN_DECLARATIVE_NOTICE, PLUGIN_RESTRICTED_UI_NOTICE, PLUGIN_TRUST_WARNING } from '../core/plugins/manifest'
 
 const INSPECTION = {
@@ -44,6 +45,19 @@ describe('installPlugin', () => {
       args: { path: path.join(CWD, 'jira'), grant: ['jobs.read', 'jobs.create'], expect: { name: '@acme/astera-jira', version: '1.0.0' } },
       request: 'req-1'
     })
+  })
+
+  // Provider plugin SDK §8: an update of a plugin whose agents are in use ends their sessions first only when asked
+  it('asks the Host to end the sessions of its agents first with --end-sessions, and only then', async () => {
+    const h = host()
+    await installPlugin({ args: { path: 'jira', yes: true, endSessions: true }, cwd: CWD, request: 'req-1', call: h.call })
+    expect(h.calls[1].args.endSessions).toBe(true)
+    const plain = host()
+    await installPlugin({ args: { path: 'jira', yes: true }, cwd: CWD, request: 'req-1', call: plain.call })
+    expect(plain.calls[1].args).not.toHaveProperty('endSessions')
+    // Each change that waits for them takes the flag
+    for (const cmd of ['plugins-install', 'plugins-catalog-install', 'plugins-rollback', 'plugins-disable', 'plugins-remove'] as const)
+      expect(USAGE[cmd].flags?.map((f) => f.name), cmd).toContain('end-sessions')
   })
 
   it('grants exactly the --grant list, trimmed, and it wins over --yes', async () => {
@@ -164,6 +178,47 @@ describe('a source change', () => {
   })
 })
 
+// Provider plugin SDK §6, the approved consent mockup: an install says what each declared agent runs on this computer,
+// whatever is granted, and an update what it changes of that, before and after
+describe('approving a plugin that adds agents', () => {
+  const MOCK = {
+    id: 'mock',
+    name: 'Mock Agent',
+    publisher: 'Acme',
+    command: 'mock-agent',
+    roles: ['interactive'],
+    acp: { args: ['acp'] },
+    terminal: { args: [], prompt: { mode: 'stdin' } },
+    account: { homeEnv: 'MOCK_HOME', secretFiles: [], secretDirs: [], signIn: { in: 'session' } }
+  }
+  const ECHO = { id: 'echo', name: 'Echo Adapter', publisher: 'Acme', script: 'dist/echo.mjs', roles: ['interactive'], acp: { args: [] } }
+  const AGENTS = { ...INSPECTION, apiVersion: '2', trust: 'trusted', permissions: ['agents.register'], contributes: { commands: [], panels: [], agents: [MOCK, ECHO] } }
+
+  it('names each agent with the line each side runs, a script on Astera’s Node, and the folder of each account', () => {
+    expect(approvalMessage(AGENTS)).toContain(
+      ' It adds 2 agents, which run on this computer as you when a session opens (an update that changes what they run asks again): ' +
+        'Mock Agent by Acme, chat: mock-agent acp, terminal: mock-agent, each account in its own folder (MOCK_HOME); ' +
+        'Echo Adapter by Acme, chat: dist/echo.mjs (run on Astera’s Node).'
+    )
+    expect(approvalMessage({ ...AGENTS, contributes: { commands: [], panels: [], agents: [ECHO] } })).toContain(' It adds 1 agent, which runs on this computer as you')
+    // What an update asks again about, an install says first: each permission mode's arguments and a terminal sign in
+    const term = { ...MOCK, acp: undefined, terminal: { args: [], prompt: { args: ['{prompt}'] }, ask: { args: ['--ask'] }, skip: { args: ['--yolo'] } }, account: { ...MOCK.account, signIn: { in: 'terminal', args: ['login'] } } }
+    expect(approvalMessage({ ...AGENTS, contributes: { commands: [], panels: [], agents: [term] } })).toContain(
+      'Mock Agent by Acme, terminal: mock-agent, asking: --ask, without permission checks: --yolo, each account in its own folder (MOCK_HOME), sign in: mock-agent login.'
+    )
+    expect(approvalMessage(INSPECTION)).not.toContain('agent')
+  })
+
+  it('says what an update changes of what an agent runs, the line before and after', () => {
+    const change = { newPermissions: [], removedPermissions: [], newOrigins: [], removedOrigins: [], carried: ['agents.register'] }
+    const agentChanges = { added: ['echo'], removed: ['old'], changed: [{ id: 'mock', before: ['acp: mock-agent acp'], after: ['acp: npx @acme/mock-agent@2 acp'] }] }
+    const update = { ...AGENTS, version: '1.1.0', installed: { version: '1.0.0', enabled: true, source: { kind: 'folder', path: '/a' }, sourceChange: false, change: { ...change, agentChanges } } }
+    expect(approvalMessage(update)).toContain(
+      ' Its agents change what they run: Mock Agent, chat: mock-agent acp becomes chat: npx @acme/mock-agent@2 acp. New agents: Echo Adapter. No longer adds the agents: old.'
+    )
+  })
+})
+
 // PE-D part 2b: an update says what it changes, --yes grants only what was granted before, going back asks about the data
 describe('approving an update', () => {
   const change = (over: Record<string, unknown> = {}) => ({ newPermissions: [], removedPermissions: [], newOrigins: [], removedOrigins: [], carried: ['jobs.read'], ...over })
@@ -191,6 +246,17 @@ describe('approving an update', () => {
     const wider = approvalOf(update({ newOrigins: [{ origin: 'https://a.example', access: 'send', widened: true }] }), { yes: true }) as { body: { error: string } }
     expect(wider.body.error).toContain('send access to https://a.example')
     expect(approvalOf(update({ newPermissions: ['jobs.create'] }), { grant: 'jobs.read' })).toEqual({ grant: ['jobs.read'] })
+  })
+
+  it('refuses --yes on an update that changes what a declared agent runs, naming the line before and after', () => {
+    const agentChanges = { added: [], removed: [], changed: [{ id: 'mock', before: ['acp: mock-agent acp'], after: ['acp: npx @acme/mock-agent@2 acp'] }] }
+    expect(approvalOf(update({ agentChanges }), { yes: true })).toEqual({
+      status: 400,
+      body: {
+        error:
+          '--yes grants only what was granted before, and this update changes that: agent mock runs acp: npx @acme/mock-agent@2 acp (was acp: mock-agent acp); approve with --grant <list>, naming what to grant'
+      }
+    })
   })
 
   it('a withheld permission is not in the grant --yes sends', () => {
@@ -267,7 +333,7 @@ describe('approvalMessage', () => {
   // Final review m6: inside an agent session the approval is refused, so the message says who can give it.
   it('tells an agent session that a person installs it', () => {
     expect(approvalMessage(INSPECTION, { agent: true })).toBe(
-      `Jira 1.0.0 (@acme/astera-jira) asks for: jobs.read, jobs.create. ${PLUGIN_TRUST_WARNING} Installing it is for a person at their own shell or in the Astera app, not an agent session (ASTERA_SESSION is set): ask them to run astera plugins install with --yes.`
+      `Jira 1.0.0 (@acme/astera-jira) asks for: jobs.read, jobs.create. ${PLUGIN_TRUST_WARNING} Installing it is for a person at their own shell or in the Astera app, not an agent session (an Astera agent session or agent shell): ask them to run astera plugins install with --yes.`
     )
   })
 
@@ -425,6 +491,18 @@ describe('installPlugin with an approval held', () => {
     const r = await installPlugin({ args: { path: 'jira', grant: 'jobs.read' }, cwd: CWD, request: undefined, call: h.call, approved: { trust: 'restricted-ui', permissions: ['jobs.read', 'jobs.create'], capabilities: [] } })
     expect(r).toMatchObject({ status: 409, body: { error: expect.stringMatching(/to ask for something other than what was approved; dev asks about it in the next round/) } })
     expect(h.calls.map((c) => c.cmd)).toEqual(['plugins-inspect'])
+  })
+
+  it('refuses a folder whose declared agent now runs something other than what was approved', async () => {
+    const agent = { id: 'mock', name: 'Mock', publisher: 'Acme', command: 'mock-agent', roles: ['interactive'], acp: { args: ['acp', '--x'] } }
+    const h = host({ status: 200, body: { ...INSPECTION, trust: 'trusted', permissions: ['agents.register'], contributes: { commands: [], panels: [], agents: [agent] } } })
+    const held = { trust: 'trusted', permissions: ['agents.register'], capabilities: [], agents: ['mock acp: mock-agent acp'] }
+    const r = await installPlugin({ args: { path: 'jira', grant: 'agents.register' }, cwd: CWD, request: undefined, call: h.call, approved: held })
+    expect(r).toMatchObject({ status: 409, body: { error: expect.stringMatching(/to ask for something other than what was approved/) } })
+    expect(h.calls.map((c) => c.cmd)).toEqual(['plugins-inspect'])
+    const same = host({ status: 200, body: { ...INSPECTION, trust: 'trusted', permissions: ['agents.register'], contributes: { commands: [], panels: [], agents: [agent] } } })
+    await installPlugin({ args: { path: 'jira', grant: 'agents.register' }, cwd: CWD, request: undefined, call: same.call, approved: { ...held, agents: ['mock acp: mock-agent acp --x'] } })
+    expect(same.calls.map((c) => c.cmd)).toEqual(['plugins-inspect', 'plugins-install'])
   })
 
   it('sends the approved trust as what the Host must find', async () => {

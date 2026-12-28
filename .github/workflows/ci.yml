@@ -41,6 +41,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       # 22.12 is a hard floor (the Node 22 leg uses the latest 22.x), not a preference: @electron/rebuild and node-abi — which
       # `electron-builder install-app-deps` runs from postinstall — declare >=22.12.0.
@@ -67,6 +69,11 @@ jobs:
       - run: npm test
 
       - run: npm run build
+
+      # What a Windows release ships for the Host (scripts/host-runtime.mjs), made here so that a bundle it cannot be made
+      # from fails before a release does.
+      - run: npm run host-runtime
+        if: runner.os == 'Windows'
 
       # The official plugins (plugins/README.md): each installs its own dependencies with no install scripts, builds when
       # it has a build script, and is validated and packed by this build's CLI, as an outside author's plugin would be.
@@ -138,6 +145,66 @@ jobs:
         run: |
           npx vitest run "$E2E_FILE" --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/e2e.json"
           node -e 'const r = require(process.argv[1]); const want = Number(process.argv[2]); if (r.numTotalTests !== want || r.numPassedTests !== want) { console.error(`expected ${want} of ${want} e2e tests to pass, got ${r.numPassedTests} passed of ${r.numTotalTests} (${r.numPendingTests} skipped)`); process.exit(1) }' "$RUNNER_TEMP/e2e.json" "$E2E_EXPECT"
+
+      # Pairing with and reaching a Runtime through a real sshd (docs/remote-runtime.md, Connect over SSH). The test runs a
+      # user-level sshd on 127.0.0.1 and an ssh-agent of its own, with this build's CLI on both sides in profiles of its
+      # own; gated on ASTERA_SSH_E2E=1, so `npm test` skips it, and the JSON report must show all five passed.
+      - name: SSH Runtime e2e (Linux)
+        if: runner.os == 'Linux'
+        timeout-minutes: 10
+        shell: bash
+        env:
+          ASTERA_SSH_E2E: '1'
+          E2E_FILE: src/cli/sshRuntime.e2e.test.ts
+          E2E_EXPECT: '5'
+        run: |
+          sudo apt-get install -y --no-install-recommends openssh-server openssh-client
+          npx vitest run "$E2E_FILE" --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/ssh-e2e.json"
+          node -e 'const r = require(process.argv[1]); const want = Number(process.argv[2]); if (r.numTotalTests !== want || r.numPassedTests !== want) { console.error(`expected ${want} of ${want} e2e tests to pass, got ${r.numPassedTests} passed of ${r.numTotalTests} (${r.numPendingTests} skipped)`); process.exit(1) }' "$RUNNER_TEMP/ssh-e2e.json" "$E2E_EXPECT"
+
+      # A real language server and a real test run on a remote: this build's Host fetches Astera's pinned TypeScript server
+      # from npm and runs this repository's vitest, and what they say reaches the app's own client through a Gateway. Gated
+      # on ASTERA_LSP_E2E=1, so `npm test` skips it, and the JSON report must show both passed.
+      - name: Language server and test run on a remote (Linux)
+        if: runner.os == 'Linux' && matrix.node == 24
+        timeout-minutes: 10
+        shell: bash
+        env:
+          ASTERA_LSP_E2E: '1'
+          E2E_FILE: src/main/remote/serverTools.e2e.test.ts
+          E2E_EXPECT: '2'
+        run: |
+          npx vitest run "$E2E_FILE" --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/tools-e2e.json"
+          node -e 'const r = require(process.argv[1]); const want = Number(process.argv[2]); if (r.numTotalTests !== want || r.numPassedTests !== want) { console.error(`expected ${want} of ${want} e2e tests to pass, got ${r.numPassedTests} passed of ${r.numTotalTests} (${r.numPendingTests} skipped)`); process.exit(1) }' "$RUNNER_TEMP/tools-e2e.json" "$E2E_EXPECT"
+
+      # The app on a remote, the flow linux-package.yml plays on Linux and on Windows
+      # (docs/superpowers/specs/2026-12-27-remote-verification-design.md §5). A macOS runner has no Linux beside it, so the
+      # remote is the runner itself: a user's own sshd, and this commit's command line in a home and a profile of its own.
+      - name: The app on a remote (macOS)
+        if: runner.os == 'macOS' && matrix.node == 24
+        timeout-minutes: 20
+        run: |
+          brew install --quiet ffmpeg || brew install --quiet ffmpeg
+          node scripts/app-check/flow.mjs --on macos --logs "$RUNNER_TEMP/app-check"
+
+      - name: Keep the logs of a failure
+        if: failure() && runner.os == 'macOS'
+        uses: actions/upload-artifact@v7
+        with:
+          name: check-logs-app-macos-node${{ matrix.node }}
+          path: ${{ runner.temp }}/app-check/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The Linux packages, built as a release builds them, and what they are held to: installed in clean containers, run under
+  # a real service through a crash, a reboot and a change of version, and driven from a real Windows
+  # (linux-package.yml; docs/superpowers/specs/2026-12-26-release-checks-design.md). On every run, so that a change that
+  # breaks one is found before it is merged and not when a tag is pushed. `app`: the app itself is played on such a remote
+  # too, from Linux and from Windows, which a release does not do again.
+  linux-package:
+    uses: ./.github/workflows/linux-package.yml
+    with:
+      app: true
 
   # PE-J design §3: each official plugin installed, started, tested and removed on a scratch Host, on three OS, in this
   # commit's build and in the release its minimum names (plugin-compat.yml). Only in a run started by hand, never on a

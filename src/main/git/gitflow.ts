@@ -10,7 +10,7 @@ import { flowRemote, flowSetupPlan, flowTargets, parseFlowConfig, readFlowKeys }
 import type { GitFlowConfig, GitFlowFinish, GitFlowKind, GitFlowStart, GitFlowState, GitWriteReply } from '../../core/git/panelTypes'
 import { merge } from './operations'
 import { readOperation } from './reads'
-import { thrown, write, type Run } from './writes'
+import { thrown, write, type Run } from '../../core/git/writes'
 
 const READ = { timeoutMs: 30_000 }
 const MARKER = 'astera-flow-finish.json'

@@ -1,6 +1,6 @@
 # ADR-010: OpenCode stays an ACP agent until a provider contract exists
 
-**Status:** accepted, 2026-12-07
+**Status:** accepted, 2026-12-07; amended 2026-12-19 (OpenCode stays built in, see the end)
 
 ## Context
 
@@ -51,3 +51,11 @@ plugin that declares the preset, the version rule and its capability table throu
   the list would have to track OpenCode's provider list.
 
 Design: `docs/superpowers/specs/2026-12-07-batch-c-gitlab-opencode-design.md` (local), section 9.
+
+## Amendment, 2026-12-19
+
+The provider contract this record waited for exists: a plugin declares agents in `astera.contributes.agents`
+(ADR-011). OpenCode does not move to it. The person decided (2026-12-19) that OpenCode stays built in: its model
+profiles are code no declaration expresses, and the agents people added from its preset would lose what the preset
+gives them. A plugin that declares OpenCode, by its program or its package, is refused as any built-in
+agent is, so it is never listed twice. "Revisit when" above is closed.

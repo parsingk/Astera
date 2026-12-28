@@ -9,7 +9,7 @@
 // it was asked about), `crash` (ended from outside, it starts again and answers again), `denied` (started with only what
 // its capabilities need, it lives through its other calls being refused), `stops`. A restricted UI plugin's page is
 // checked against what its panel loads instead (`page`). A source's or a check's calls are its real code: a job source
-// that reads a service needs that service.
+// that reads a service needs that service. The agents a plugin declares are checked last (cli/pluginTestAgents.ts).
 import { execFile } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
@@ -26,6 +26,7 @@ import { notificationOf } from '../core/plugins/notifications'
 import { coerceSetting, missingRequired, type SettingValue } from '../core/plugins/settings'
 import { itemDetail, itemsPage, jobContext } from '../core/sources/answers'
 import { checkPluginFolder, type FolderProblem } from '../host/plugins/folderCheck'
+import { agentChecks } from './pluginTestAgents'
 import { PluginRequestFailed, createPluginRuntime, type PluginLaunch, type PluginRuntime } from '../host/plugins/runtime'
 
 export interface TestCheck {
@@ -440,12 +441,17 @@ export async function testPlugin(a: {
       ...(checked.warnings.length > 0 ? { warnings: checked.warnings } : {})
     })
 
+    // Provider plugin SDK §9: each agent it declares, after whatever else it is checked for
+    const agents = m.contributes.agents ?? []
+    const agentRun = (): Promise<TestCheck[]> => agentChecks(agents, copy, { version: a.version, platform: process.platform, startMs: t.startMs })
     if (m.entry === undefined && m.ui === undefined) {
       // A themes-only plugin runs no code and shows no page: its themes passed the theme rules to get here (final review M4)
       const n = m.contributes.themes?.length ?? 0
-      return done([{ name: 'themes', ok: true, detail: `${n} ${n === 1 ? 'theme keeps' : 'themes keep'} the theme rules: it runs no code and shows no page` }])
+      const kept = `${n} ${n === 1 ? 'theme keeps' : 'themes keep'} the theme rules`
+      const themes = agents.length === 0 ? [{ name: 'themes', ok: true, detail: `${kept}: it runs no code and shows no page` }] : n > 0 ? [{ name: 'themes', ok: true, detail: kept }] : []
+      return done([...themes, ...(await agentRun())])
     }
-    if (m.entry === undefined) return done(m.ui !== undefined ? [await pageCheck(copy, m.ui)] : [])
+    if (m.entry === undefined) return done([...(m.ui !== undefined ? [await pageCheck(copy, m.ui)] : []), ...(await agentRun())])
 
     const settings = settingsOf(m, a.settings ?? {})
     if (!settings.ok) return done([{ name: 'starts', ok: false, detail: settings.problem }])
@@ -560,7 +566,7 @@ export async function testPlugin(a: {
         ? { name: 'stops', ok: false, detail: `it did not stop within ${t.stopGraceMs} ms of being asked; Astera ended it${note}` }
         : { name: 'stops', ok: true, detail: `stopped when asked${note}` }
     )
-    return done(checks)
+    return done([...checks, ...(await agentRun())])
   } finally {
     await runtime?.stopAll().catch(() => {})
     // Its log released before the folder goes, which Windows will not remove with a file open in it (final review M2)

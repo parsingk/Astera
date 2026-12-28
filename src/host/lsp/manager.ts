@@ -89,6 +89,8 @@ export interface LspManager {
   refresh(): void
   /** Starts a server for a root again, a failed one included. */
   restart(server: LspServerId, root: string): void
+  /** Every server that runs for the root, started again with its open files: what changed there was not all heard. */
+  restartRoot(root: string): Promise<void>
   /** Runs `fn` (a removal) once that server is stopped everywhere, before anything queued after it. */
   withServerStopped(id: LspServerId, fn: () => Promise<void>): Promise<void>
   status(): LspServerStatus[]
@@ -483,6 +485,8 @@ export function createLspManager(d: {
           }
           if (open) return
           if (skipped.has(k)) reapply = true
+          // One the open set names came back after it was deleted (renamed away and back, a branch switched): opened again
+          if (!gone && lastOpen.some((f) => fold(f.path) === k)) reapply = true
           // A Python file it has not open: pyright is told, since it watches nothing itself (final review I3)
           if (!pythonWatched(p)) return
           for (const srv of servers.values()) if (srv.language === 'python' && srv.session !== null && within(srv.root, p)) srv.session.changed(p, gone ? 'deleted' : 'changed')
@@ -526,6 +530,12 @@ export function createLspManager(d: {
       void enqueue(async () => {
         const srv = [...servers.values()].find((s) => s.server === server && fold(s.root) === fold(root))
         if (srv) await stopSrv(srv, { remove: true })
+        await apply(lastOpen)
+      })
+    },
+    restartRoot(root) {
+      return enqueue(async () => {
+        for (const srv of [...servers.values()]) if (srv.session !== null && fold(srv.root) === fold(root)) await stopSrv(srv, { remove: true })
         await apply(lastOpen)
       })
     },

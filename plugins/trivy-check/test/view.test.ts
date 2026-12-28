@@ -1,6 +1,9 @@
 // The Trivy panel's models (batch D design §12): the database's age in words, the findings counted by severity worst
 // first, why an ignore entry is or is not honoured, a refusal in words, and what a scan means for a completion check.
 import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { loadUi } from './loadUi'
 
 const { text, view } = loadUi(['lib/text.js', 'lib/view.js'])
@@ -63,5 +66,22 @@ describe('refusals', () => {
     expect(view.problemText('stale', {}, ko)).toBe(ko('pStale'))
     expect(view.problemText('folder', {}, en)).toBe(en('pFolder'))
     expect(view.problemText('NETWORK: down', {}, en)).toBe(en('problem', { detail: 'NETWORK: down' }))
+  })
+})
+
+// Plugin results in tabs: the sidebar counts, and Show results opens the findings and the ignore list in a tab
+describe('where the panel is drawn', () => {
+  it('reads the sidebar, the results’ tab, and the whole panel', () => {
+    expect(view.placeOf({ view: 'sidebar' })).toBe('side')
+    expect(view.placeOf({ view: 'tab', tab: { key: 'results' } })).toBe('tab')
+    for (const ctx of [null, undefined, {}, { view: 'tab' }, { view: 'tab', tab: { key: 'other' } }]) expect(view.placeOf(ctx), JSON.stringify(ctx)).toBe('both')
+  })
+
+  it('opens the results under the key the page reads', () => {
+    const js = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui', 'panel.js'), 'utf8')
+    expect(js).toContain("await bridge.panels.open({ key: 'results', title: t('resultsTab'), hint: 'Trivy' })")
+    expect(js).toContain("body.push(place === 'tab' ? null : renderCards(), renderScan(), place === 'side' ? null : renderIgnore(),")
+    // The list is cut from the sidebar's view, its counts and verdict are not
+    expect(js).toContain("if (place !== 'side') body.push(el('div', { class: 'box' }")
   })
 })

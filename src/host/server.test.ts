@@ -52,6 +52,7 @@ const server = async (
     maxQueuedBytes?: HostServerDeps['maxQueuedBytes']
     maxAppQueuedBytes?: HostServerDeps['maxAppQueuedBytes']
     onTokenCall?: HostServerDeps['onTokenCall']
+    onAuthSock?: HostServerDeps['onAuthSock']
   } = {}
 ): Promise<{
   s: HostServer
@@ -83,6 +84,7 @@ const server = async (
     onClientGone: over.onClientGone,
     onAppsChanged: over.onAppsChanged,
     onAppGreeted: over.onAppGreeted,
+    onAuthSock: over.onAuthSock,
     // Every pid lives unless a test says otherwise: the tests' made-up pids must not be forgotten by a
     // real probe of whatever this machine runs under them.
     pidLives: over.pidLives ?? ((): boolean => true),
@@ -254,7 +256,7 @@ describe('startHostServer', () => {
   it('answers a hello on the same protocol with its own version and pid', async () => {
     const h = await server()
     const [reply] = await talk(h.address, [{ t: 'hello', protocol: HOST_PROTOCOL, app: '1.0.0' }])
-    expect(reply).toMatchObject({ t: 'hello', protocol: HOST_PROTOCOL, host: '9.9.9', pid: process.pid, features: ['proc', 'ping', 'pty-seq', 'orch', 'requests', 'mcp'] })
+    expect(reply).toMatchObject({ t: 'hello', protocol: HOST_PROTOCOL, host: '9.9.9', pid: process.pid, features: ['proc', 'ping', 'pty-seq', 'orch', 'requests', 'request-retry', 'mcp'] })
     expect((reply as { startedAt: string }).startedAt).toMatch(/^\d{4}-/)
   })
 
@@ -364,6 +366,16 @@ describe('startHostServer', () => {
     const client = await h.connect()
     client.send({ t: 'retire' })
     await new Promise((r) => setTimeout(r, 100))
+    expect(h.stopped).toBe(true)
+  })
+
+  // Remote status design §7.10: `astera runtime shutdown` asked first what runs and was told to go on (or found
+  // nothing), so its retire is not asked again here
+  it('a retire for a shutdown is never refused, whatever runs', async () => {
+    const h = await start({ liveCounts: () => ({ sessions: 3, runs: 1 }) })
+    const client = await h.connect()
+    client.send({ t: 'retire', reason: 'shutdown' })
+    expect(await client.next(150)).toBeUndefined()
     expect(h.stopped).toBe(true)
   })
 
@@ -938,6 +950,22 @@ describe('startHostServer', () => {
     expect(clients).toEqual([{ name: 'claude-codex', version: '1.2.3' }, undefined, undefined])
   })
 
+  // R3 gap 3 (2026-12-22 design): a call the CLI marks as a retry reaches the command layer as one, so a restarted Host
+  // answers it "may or may not have run" instead of running it again
+  it("hands an orch-call's retry mark to the command layer, and none when it carries none", async () => {
+    const seen: unknown[] = []
+    const base = versionOnlyOrchCall({ version: '9.9.9' })
+    const h = await start({ orch: { ...base, call: async (c) => (seen.push((c as { retry?: unknown }).retry), base.call(c)) } })
+    const chan = messageChannel(await h.connectSilent())
+    chan.send({ t: 'hello', protocol: HOST_PROTOCOL, app: '1.0.0' })
+    await chan.next()
+    chan.send({ t: 'orch-call', call: 'c1', cmd: 'version', args: {}, request: 'r1', retry: true } as ClientMessage)
+    await chan.next()
+    chan.send({ t: 'orch-call', call: 'c2', cmd: 'version', args: {}, request: 'r2' })
+    await chan.next()
+    expect(seen).toEqual([true, undefined])
+  })
+
   // MCP HTTP design §5: the HTTP caller's address an mcp hello carries reaches the command layer, cleaned,
   // and only from an mcp socket.
   it("hands an mcp hello's remote to the command layer, and no remote from a cli hello or a stdio mcp hello", async () => {
@@ -969,7 +997,7 @@ describe('startHostServer', () => {
   it('announces the extra features it was given, after the built-in ones', async () => {
     const h = await server({ features: ['spawn'] })
     const [reply] = await talk(h.address, [{ t: 'hello', protocol: HOST_PROTOCOL, app: '1.0.0' }])
-    expect((reply as { features: string[] }).features).toEqual(['proc', 'ping', 'pty-seq', 'orch', 'requests', 'mcp', 'spawn'])
+    expect((reply as { features: string[] }).features).toEqual(['proc', 'ping', 'pty-seq', 'orch', 'requests', 'request-retry', 'mcp', 'spawn'])
   })
   // MCP HTTP §3 (Ruling 2): the hello of a Host built as index.ts builds it tells the app it answers mcp-http-*.
   // One Host per test (one address); features.test.ts covers the spawner half.
@@ -1034,6 +1062,22 @@ describe('startHostServer', () => {
       client.send({ t: 'orch-call', call: 'c1', cmd: 'status', args: {}, session: 'sess-claimed', token: 'live-token' })
       expect(await client.next()).toMatchObject({ t: 'orch-result', call: 'c1', status: 200, body: { sessionId: 'sess-real' } })
       expect(seen).toEqual([{ sessionId: 'sess-real', byToken: true }])
+    })
+
+    // Hermes's shell (spec 2026-12-19 decision 7): the mark reaches the command layer for a CLI, and for nobody else
+    it('passes a CLI call’s agent-shell mark on, and no other caller’s', async () => {
+      const marks: Array<boolean | undefined> = []
+      const orch: HostServerDeps['orch'] = { call: async (a) => (marks.push(a.from?.agentShell), { status: 200, body: {} }) }
+      const h = await start({ orch, sessionOfToken })
+      const cli = await h.connect('cli')
+      cli.send({ t: 'orch-call', call: 'c1', cmd: 'status', args: {}, session: '', agentShell: true } as never)
+      await cli.next()
+      cli.send({ t: 'orch-call', call: 'c2', cmd: 'status', args: {}, session: '', agentShell: 'yes' } as never)
+      await cli.next()
+      const mcp = await h.connect('mcp')
+      mcp.send({ t: 'orch-call', call: 'c3', cmd: 'status', args: {}, session: '', agentShell: true } as never)
+      await mcp.next()
+      expect(marks).toEqual([true, undefined, undefined])
     })
 
     it('tells who made a recognised token call, and never the token', async () => {
@@ -1845,6 +1889,38 @@ describe.runIf(process.platform !== 'win32')('a socket file left behind', () => 
     expect(logs.some((l) => l.includes(addr.dirToPrepare!))).toBe(true)
     // Nothing was bound: the refusal happens before listen.
     await expect(fs.stat(addr.address)).rejects.toThrow()
+  })
+})
+
+describe('the ssh-agent a client names in its hello', () => {
+  it('is told to the Host when it is a path, whoever says it', async () => {
+    const onAuthSock = vi.fn()
+    const h = await server({ onAuthSock })
+    const at = path.resolve('agent.sock')
+    for (const sshAuthSock of [at, 'agent.sock', 7, undefined]) {
+      const sock = net.connect(h.address)
+      await new Promise((r) => sock.once('connect', r))
+      const ch = messageChannel(sock)
+      ch.send({ t: 'hello', protocol: HOST_PROTOCOL, app: '1.0.0', sshAuthSock } as ClientMessage)
+      expect(await ch.next()).toMatchObject({ t: 'hello' })
+      sock.end()
+    }
+    expect(onAuthSock.mock.calls).toEqual([[at, false]])
+  })
+
+  it('is told as the app’s once the app proved it is the app', async () => {
+    const onAuthSock = vi.fn()
+    const h = await server({ onAuthSock })
+    const at = path.resolve('agent.sock')
+    const sock = net.connect(h.address)
+    await new Promise((r) => sock.once('connect', r))
+    const ch = messageChannel(sock, { prove: false })
+    ch.send({ t: 'hello', protocol: HOST_PROTOCOL, app: '1.0.0', role: 'app', sshAuthSock: at } as ClientMessage)
+    const { challenge } = (await ch.next()) as { challenge?: string }
+    ch.send({ t: 'app-proof', proof: appProof(TEST_APP_KEY, challenge ?? '') } as ClientMessage)
+    expect(await ch.next()).toMatchObject({ t: 'app-proven', ok: true })
+    expect(onAuthSock.mock.calls).toEqual([[at, false], [at, true]])
+    sock.end()
   })
 })
 

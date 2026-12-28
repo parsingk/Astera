@@ -72,6 +72,7 @@ export function gateChoicesOf(gate: Gate, t: Translate): { choices: GateChoice[]
 
 export function GateAnswer({
   gate,
+  from,
   answer,
   busy,
   error,
@@ -80,6 +81,8 @@ export function GateAnswer({
   onCancel
 }: {
   gate: Gate
+  /** The Task and the computer that asked, when it was another one (several-remotes design §17) */
+  from?: string
   /** The answer in words being written */
   answer: string
   /** An answer is on its way: the buttons wait */
@@ -95,7 +98,7 @@ export function GateAnswer({
   return (
     <>
       <div className="detail-filter">
-        <b>{t('jobs.node.answer')}</b>
+        <b>{from ?? t('jobs.node.answer')}</b>
         <button className="detail-clear" title={t('common.cancel')} aria-label={t('common.cancel')} onClick={onCancel}>
           <X size={12} />
         </button>

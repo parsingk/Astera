@@ -114,8 +114,8 @@ export function workerBaseFailure(opts: {
 }): string | null {
   if (!opts.repoReachable)
     return (
-      `NO_REPO: cannot run git in ${opts.repoPath}: the project folder of this job is gone or is ` +
-      `not a git repository${opts.stderr ? `: ${opts.stderr}` : ''}`
+      `NO_REPO: cannot run git in ${opts.repoPath}: the folder is gone or is not a git ` +
+      `repository${opts.stderr ? `: ${opts.stderr}` : ''}`
     )
   if (!opts.onBranch)
     return `NO_BASE: HEAD is not on a branch (detached); cannot fork a worker worktree from ${opts.repoPath}`

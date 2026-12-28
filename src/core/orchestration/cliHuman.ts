@@ -7,6 +7,8 @@
 // 너비가 바뀌는 것이 정상이다. 기계가 읽을 것은 `--json` 의 봉투다.
 
 import { jobNameOf } from './jobName'
+import { blockedAdvice } from './blockedScreen'
+import type { BlockedReason } from '../publicContract'
 import { diagnosticLine, findingsCountOf, oneLine } from './pluginChecks'
 import type { CheckResult, JobSourceRef } from './types'
 import type { AuditAction, CoverageNote, SandboxCoverageRow } from '../audit/types'
@@ -16,6 +18,11 @@ import { t, type MessageKey } from '../i18n'
 import { observeNote, unreadLine } from '../findings/note'
 import type { FindingSource, ObserveHistory } from '../findings/types'
 import type { RuntimeDetail } from '../types'
+import { limitsRead } from '../remote/overview'
+import { sizeText } from '../remote/outputs'
+import { updateOf } from '../remote/update'
+import { holdOf } from '../remote/limits'
+import { holdFigure } from '../remote/holdText'
 import type { ComparisonRow, ComparisonState } from '../controlPlane/compare'
 import { trustWords } from '../plugins/manifest'
 
@@ -30,6 +37,7 @@ export function stateWord(o: {
   paused?: boolean
   pendingStart?: boolean
   schedule?: unknown
+  blocked?: unknown
 }): string {
   if (o.pendingStart === true) return 'PENDING'
   // A Job whose latest Run is paused says so in its outcome (command.ts jobView); the Job's own
@@ -37,6 +45,8 @@ export function stateWord(o: {
   if (o.paused === true || o.outcome === 'paused') return 'PAUSED'
   if (o.schedule !== undefined && o.schedule !== null) return 'SCHEDULED'
   if ((o.questionsOpen ?? 0) > 0) return 'WAITING'
+  // A session of the Run waits on its own screen for a person (headless runtime design §4)
+  if (Array.isArray(o.blocked) && o.blocked.length > 0) return 'BLOCKED'
   if (o.outcome === 'completed') return 'COMPLETE'
   if (o.outcome === 'failed') return 'FAILED'
   if (o.outcome === 'running') return 'RUNNING'
@@ -48,9 +58,11 @@ export function stateWord(o: {
 /** 마지막 칸. 사람을 기다리는 중이면 그 수가 진행률보다 급한 소식이다(설계 §6 의 예시).
  *  A schedule that waits on an archived agent profile says which ahead of its progress (lifecycle design §5): its fires
  *  make no Run until the profile is restored. */
-function progressWord(o: { questionsOpen?: number; progress?: { done: number; total: number }; archivedProfiles?: unknown }): string {
+function progressWord(o: { questionsOpen?: number; progress?: { done: number; total: number }; archivedProfiles?: unknown; blocked?: unknown }): string {
   const open = o.questionsOpen ?? 0
   if (open > 0) return open === 1 ? '1 question' : `${open} questions`
+  // What the first waiting session waits at, as `runs get` lists them all
+  if (Array.isArray(o.blocked) && o.blocked.length > 0) return `blocked: ${str((o.blocked[0] as { reason?: unknown }).reason)}`
   if (Array.isArray(o.archivedProfiles) && o.archivedProfiles.length > 0) return `archived profile: ${o.archivedProfiles.map(String).join(', ')}`
   const p = o.progress
   return p ? `${p.done}/${p.total}` : ''
@@ -125,6 +137,7 @@ export function columns(rows: readonly (readonly string[])[]): string {
 }
 
 const str = (v: unknown): string => (v === undefined || v === null ? '' : String(v))
+const bytesOf = (v: unknown): string => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? sizeText(v) : '')
 
 /** 한 개체를 이름과 값의 줄로. **목록을 따로 두지 않는다** — 무엇을 내보낼지는 가림막이 이미
  *  정했고(packages/client/src/shape.ts 의 publicFor), 여기서 또 고르면 두 곳이 갈라진다. */
@@ -208,7 +221,10 @@ function autoUpdateMarks(p: Record<string, unknown>): string[] {
           ? 'it failed its check before'
           : w.why === 'failed'
             ? `the last try failed: ${str(w.detail)}`
-            : str(w.detail)
+            : // Provider plugin SDK §8: what uses its agents
+              w.why === 'in-use'
+              ? `its agents are in use by ${str(w.detail)}`
+              : str(w.detail)
   return [
     ...(p.autoUpdate === true ? ['auto-update on'] : []),
     ...(wait !== null && typeof wait.why === 'string' ? [`auto-update waits${typeof wait.version === 'string' ? ` for ${wait.version}` : ''}: ${why(wait)}`] : []),
@@ -673,6 +689,129 @@ export function humanFor(
       return asList(data, 'lines')
         .map((l) => `${str(l.level).padEnd(6)}${str(l.text)}`)
         .join('\n')
+    // Remote short resources design §5.5: the three limits in a column, then what waits now and why when a Host said,
+    // then whether a change reached a running Host. A body with no limits it can read keeps the envelope.
+    case 'runtime-limits': {
+      const limits = limitsRead(data.limits)
+      if (!limits) return null
+      const line = (label: string, value: string): string => `${label.padEnd(22)}${value}`
+      const lines = [
+        line('job workers at once', String(limits.jobWorkers)),
+        line('free disk kept', `${limits.freeDiskGb} GB${limits.freeDiskGb === 0 ? ' (never waits for disk)' : ''}`),
+        line('free memory kept', `${limits.freeMemoryPercent}%${limits.freeMemoryPercent === 0 ? ' (never waits for memory)' : ''}`)
+      ]
+      const waiting = (data.waiting ?? null) as { n?: unknown; hold?: unknown } | null
+      if (waiting !== null && typeof waiting === 'object' && typeof waiting.n === 'number') {
+        const hold = holdOf(waiting.hold)
+        lines.push(line('waiting now', `${waiting.n}${hold ? ` (${hold.why}: ${holdFigure(hold)})` : ''}`))
+      }
+      if (data.host === 'running') lines.push('the running Host read them')
+      if (data.host === 'not running') lines.push('no Host is running; the next one reads them')
+      if (data.enabled === false) lines.push('Remote Runtime is off: the limits apply only while other computers may connect (astera runtime start)')
+      return lines.join('\n')
+    }
+    // Remote update design §6: what a change waits for and ends, or what became of it.
+    case 'runtime-update': {
+      const line = (label: string, value: string): string => `${label.padEnd(14)}${value}`
+      if (data.state === 'changed') return `changed to ${str(data.installed)}`
+      if (data.state === 'none')
+        return data.host === 'not running'
+          ? `no Host is running; the next one is ${str(data.installed)}`
+          : typeof data.running === 'string' ? `not changing; ${data.running} goes on running` : 'not changing'
+      const update = updateOf({ ...data, waiting: true })
+      if (!update) return null
+      const many = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
+      const some = (parts: Array<[number | null, string]>): string => parts.filter(([n]) => n !== null && n > 0).map(([n, word]) => many(n!, word)).join(', ')
+      const ends = [
+        some([[update.ends.sessions, 'idle session'], [update.ends.terminals, 'terminal']]),
+        update.ends.coordinated > 0 ? `${many(update.ends.coordinated, 'coordinator')} (start ${update.ends.coordinated === 1 ? 'it' : 'them'} again after it)` : ''
+      ].filter((x) => x !== '')
+      return [
+        line('installed', update.installed),
+        line('running', update.running),
+        line('waiting for', some([[update.counts.job, 'job'], [update.counts.session, 'session'], [update.counts.run, 'run']])),
+        ...(ends.length > 0 ? [line('ends', ends.join(', '))] : []),
+        `new Job work starts on ${update.installed}`
+      ].join('\n')
+    }
+    case 'runtime-restore': {
+      const line = (label: string, value: string): string => `${label.padEnd(14)}${value}`
+      const by = (v: unknown): string => (typeof v === 'string' ? v : 'an earlier version')
+      if (typeof data.restored === 'string')
+        return [
+          line('put back', `${data.restored}, written by ${by(data.writtenBy)}`),
+          line('kept', `what was there, as ${str(data.keptAs)}`),
+          ...(Array.isArray(data.without) ? [line('without', `${data.without.join(', ')}, which stays as it is`)] : []),
+          line('not undone', str(data.notUndone)),
+          'start it with `astera runtime start`, or `systemctl --user start astera-runtime` for the service'
+        ].join('\n')
+      const copies = asList(data, 'copies')
+      if (copies.length === 0) return 'no copy yet: one is made the first time a newer version starts'
+      const wide = (key: string): number => Math.max(...copies.map((c) => str(c[key]).length)) + 3
+      return copies.map((c) => `${str(c.name).padEnd(wide('name'))}${str(c.madeFor).padEnd(wide('madeFor'))}written by ${by(c.writtenBy)}${Array.isArray(c.without) ? `, without ${c.without.join(', ')}` : ''}`).join('\n')
+    }
+    // Remote logs and diagnosis design §5.8: a log's lines as they are, or the list of logs in columns.
+    case 'runtime-logs': {
+      if (typeof data.text === 'string') {
+        const unchecked = Array.isArray(data.unchecked) && data.unchecked.length > 0 ? [`(could not be read, so not looked for in these lines: the secrets of ${data.unchecked.map(str).join(', ')})`] : []
+        const text = data.text.endsWith('\n') ? data.text.slice(0, -1) : data.text
+        return [text === '' ? 'nothing was written to it' : text, ...unchecked].join('\n')
+      }
+      if (!Array.isArray(data.logs)) return null
+      const logs = asList(data, 'logs')
+      if (logs.length === 0) return 'no log yet'
+      const wide = Math.max(...logs.map((l) => str(l.name).length)) + 5
+      const at = (v: unknown): string => (Number.isFinite(Date.parse(str(v))) ? localTime(str(v)) : str(v))
+      return logs.map((l) => `${str(l.name).padEnd(wide)}${bytesOf(l.size).padEnd(12)}${at(l.at)}${typeof l.label === 'string' ? `   ${l.label}` : ''}`).join('\n')
+    }
+    case 'runtime-diagnose': {
+      if (typeof data.file !== 'string') return null
+      const left = Array.isArray(data.leftOut) ? data.leftOut.map(str) : []
+      return [
+        `wrote ${data.file} (${bytesOf(data.size)})`,
+        ...(typeof data.why === 'string' ? [`made by this command: ${data.why}`] : []),
+        ...(left.length > 0 ? ['not in it, or not all of it:', ...left.map((l) => `  ${l}`)] : [])
+      ].join('\n')
+    }
+    // Headless Host package design §4: the Runtime's own fields (what Remote listens on, its identity, the Host and its
+    // Gateway, the paired clients, the health counters that are not zero), then one line per check and its fix under it.
+    // A body with no checks (an older CLI's shape) keeps the envelope.
+    case 'runtime-status': {
+      if (!Array.isArray(data.checks)) return null
+      const gw = (data.gateway ?? null) as Record<string, unknown> | null
+      const inst = (data.install ?? null) as Record<string, unknown> | null
+      const health = (data.health ?? null) as Record<string, unknown> | null
+      const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`
+      const gateway =
+        gw === null || typeof gw.state !== 'string'
+          ? ''
+          : gw.state === 'failed'
+            ? `, gateway failed: ${str(gw.code)}: ${str(gw.message)}`
+            : `, gateway ${gw.state}`
+      const burned = health && typeof health.burnedCodes === 'number' ? health.burnedCodes : 0
+      const unsaved = health && Array.isArray(health.unsavedRevocations) ? health.unsavedRevocations.length : 0
+      const lines = [
+        data.enabled === true ? `remote: on, listening on ${str(data.listen)}:${str(data.port)}` : 'remote: off',
+        // Remote status design §7.10: shut down from another computer
+        ...(data.shutDown === true ? ['shut down: nothing connects and the service starts no Host until `astera runtime start`'] : []),
+        ...(typeof data.runtimeId === 'string' ? [`runtime: ${str(data.displayName)} (${data.runtimeId}), fingerprint ${str(data.fingerprint)}`] : []),
+        ...(typeof data.identityError === 'string' ? [`runtime: the identity cannot be read: ${data.identityError}`] : []),
+        `host: ${str(data.host)}${gateway}`,
+        ...(Array.isArray(data.clients)
+          ? [`clients: ${data.clients.length === 0 ? 'none paired' : asList(data, 'clients').map((c) => str(c.name ?? c.id)).join(', ')}`]
+          : []),
+        ...(Array.isArray(data.pairings) && data.pairings.length > 0 ? [`pairing codes waiting: ${data.pairings.length}`] : []),
+        ...(burned + unsaved > 0
+          ? [`health: ${[...(burned > 0 ? [plural(burned, 'burned code')] : []), ...(unsaved > 0 ? [plural(unsaved, 'unsaved revocation')] : [])].join(', ')}`]
+          : []),
+        ...(inst ? [`install: ${str(inst.kind)} ${str(inst.version)} (node ${str(inst.node)}, ${str(inst.arch)})`] : [])
+      ]
+      for (const c of asList(data, 'checks')) {
+        lines.push(`${str(c.status).padEnd(9)}${str(c.id).padEnd(10)}${str(c.message)}`)
+        if (typeof c.fix === 'string') lines.push(`${' '.repeat(19)}fix: ${c.fix}`)
+      }
+      return lines.join('\n')
+    }
     // Remote governance design §8.2 to §8.4: what the unpairing did to the controller's scheduled Jobs, in the catalog's
     // English, then each Job whose pause was refused. An older Host answers without the counts: the envelope as before
     case 'runtime-revoke': {
@@ -734,6 +873,8 @@ export function humanFor(
         const n = typeof data.asked === 'number' ? data.asked : 0
         return `asked task ${str(data.taskId)} to fix ${n} finding${n === 1 ? '' : 's'} (attempt ${data.repairDispatchId})`
       }
+      // A Task on another computer: its next attempt there (several-remotes design §12)
+      if (typeof data.revision === 'number') return `sent task ${str(data.taskId)} back to its computer to fix ${String(data.asked)} finding${data.asked === 1 ? '' : 's'} (revision ${data.revision})`
       const how =
         data.via === 'failed'
           ? 'it failed'
@@ -741,7 +882,9 @@ export function humanFor(
             ? 'it is completed and nothing has moved on from it'
             : data.via === 'exhausted-gate'
               ? 'through its exhausted repairs question'
-              : str(data.via)
+              : data.via === 'revision'
+                ? 'by another attempt on its computer'
+                : str(data.via)
       const would = typeof data.asked === 'number' ? ` (${data.asked} finding${data.asked === 1 ? '' : 's'} would go)` : ''
       return `task ${str(data.taskId)} can take a repair: ${how}${would}`
     }
@@ -1027,7 +1170,9 @@ export function humanFor(
         asList(data, 'tasks').map((t) => [
           String(t.status ?? '-').toUpperCase(),
           str(t.id),
-          str(t.title)
+          str(t.title),
+          // Of a Task on another computer
+          ...(typeof t.computer === 'string' ? [`on ${t.computer}`] : [])
         ])
       )
     // One row per Task, and under a row that failed, what failed: that line is what a person reads
@@ -1066,6 +1211,16 @@ export function humanFor(
       return columns(
         asList(data, 'accounts').map((a) => [str(a.id), str(a.provider), str(a.label)])
       )
+    // Several-remotes design §16: each computer, whether it can be given a task, and the ids it is given one with
+    case 'computers-list':
+    case 'jobs-computers': {
+      const remotes = asList(data, 'remotes')
+      const idsOf = (v: unknown): string => (Array.isArray(v) ? v.map((x) => str((x as { id?: unknown } | null)?.id)).join(',') : '')
+      return columns([
+        ...(data.here === true ? [['here', 'ready', '', '', '', '']] : []),
+        ...remotes.map((c) => [str(c.name), str(c.state), str(c.os), str((c.project as { path?: unknown } | null | undefined)?.path), idsOf(c.accounts), idsOf(c.checks)])
+      ])
+    }
     case 'run-configs-list':
       return columns(
         asList(data, 'runConfigs').map((c) => [str(c.id), str(c.type), str(c.name)])
@@ -1212,6 +1367,10 @@ ${data.deduplicated === true ? 'delegated before with this key: nothing was star
       return `${fields(task)}
 ${data.deduplicated === true ? `revised before with this key: still revision ${String(data.revision)}, nothing changed` : `sent back as revision ${String(data.revision)}`}${typeof data.note === 'string' ? `\n${data.note}` : ''}`
     }
+    case 'tasks-move': {
+      const task = data.task !== null && typeof data.task === 'object' ? (data.task as Record<string, unknown>) : {}
+      return `${fields(task)}\nstarts over on ${str(data.computer)}`
+    }
     // Universal agents Task 13: the Task, then who reviews it, how that reviewer stands to the agent that did the work, and
     // whether the review starts now or waits for the one still to come
     case 'tasks-review': {
@@ -1278,13 +1437,24 @@ left pending: ${dependents.join(', ')}` : ''
     }
     // Model profiles Task 9 (design 3.9): a Run's external usage, a line per agent and the model it ran on, under its fields
     case 'runs-get': {
-      const { externalUsage, ...run } = data
+      const { externalUsage, blocked, ...run } = data
       const usage = Array.isArray(externalUsage) ? (externalUsage as Record<string, unknown>[]) : []
-      if (usage.length === 0) return fields(data)
-      return [fields(run), '', 'external usage:', ...columns(usage.map(usageRow)).split('\n').map((l) => `  ${l}`)].join('\n')
+      // Who waits on their own screen for a person, in which session, at what, since when, then what to do for each
+      // reason (headless runtime design §4)
+      const marks = Array.isArray(blocked) ? (blocked as Record<string, unknown>[]) : []
+      const parts = [fields(run)]
+      if (marks.length > 0) {
+        const rows = marks.map((m) => [`${str(m.who)} ${m.taskId === undefined ? '' : str(m.taskId)}`.trimEnd(), str(m.sessionId ?? ''), str(m.reason), `since ${localTime(m.since)}`])
+        // An Astera newer than this one can send a reason this one has no sentence for: its code stays in the row.
+        const advice = [...new Set(marks.map((m) => str(m.reason)))].map((r) => blockedAdvice(r as BlockedReason) as string | undefined).filter((a): a is string => typeof a === 'string')
+        parts.push('', 'blocked:', ...columns(rows).split('\n').map((l) => `  ${l}`), ...advice.map((a) => `  ${a}`))
+      }
+      if (usage.length > 0) parts.push('', 'external usage:', ...columns(usage.map(usageRow)).split('\n').map((l) => `  ${l}`))
+      return parts.join('\n')
     }
     case 'projects-find':
     case 'questions-get':
+    case 'runs-delete':
     case 'jobs-create':
     case 'jobs-create-from-source':
     case 'tasks-add':
@@ -1406,6 +1576,10 @@ export function quietFor(data: Record<string, unknown>, cmd?: string): string {
     return asList(data, 'agents')
       .flatMap((a) => (typeof a.agentId === 'string' ? [a.agentId] : []))
       .join('\n')
+  if (cmd === 'computers-list' || cmd === 'jobs-computers')
+    return asList(data, 'remotes')
+      .flatMap((c) => (typeof c.runtimeId === 'string' ? [c.runtimeId] : []))
+      .join('\n')
   const ids: string[] = []
   const take = (v: unknown): void => {
     if (v === null || typeof v !== 'object') return
@@ -1414,7 +1588,7 @@ export function quietFor(data: Record<string, unknown>, cmd?: string): string {
   }
   // The Task it made or found again (universal agents Task 10), sent back (Task 12), put before a reviewer (Task 13) or
   // cancelled (Task 14)
-  if (cmd === 'tasks-delegate' || cmd === 'tasks-revise' || cmd === 'tasks-review' || cmd === 'tasks-cancel') {
+  if (cmd === 'tasks-delegate' || cmd === 'tasks-revise' || cmd === 'tasks-move' || cmd === 'tasks-review' || cmd === 'tasks-cancel') {
     take(data.task)
     return ids.join('\n')
   }

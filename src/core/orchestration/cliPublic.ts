@@ -85,8 +85,10 @@ const RUN_HIDDEN = [
 /** A Job's mark that a sandboxed session made it (final fix pass, C3): the Host's own rule for what its work starts in,
  *  not part of the SDK's contract. So are the remote controller that made it and a revoke's pause (remote governance
  *  design §8.1, §8.2): the Host's own rule for who may resume it. And the person's limit auto-resume choice for an
- *  Antigravity coordinator (release step 9): the app's own argument, which no CLI or MCP flag sets. */
-const JOB_HIDDEN = ['sandboxed', 'createdBy', 'pausedBy', 'coordinatorLimitResume'] as const
+ *  Antigravity coordinator (release step 9): the app's own argument, which no CLI or MCP flag sets. And the computers its
+ *  Tasks may run on, which `jobs computers` answers by name, and the mark of a Job another computer handed over
+ *  (several-remotes design §7). */
+const JOB_HIDDEN = ['sandboxed', 'createdBy', 'pausedBy', 'coordinatorLimitResume', 'computers', 'placed'] as const
 
 /**
  * A Task's fields kept back on purpose: all of them **the ledger the app keeps to drive convergence**. The guide
@@ -121,7 +123,10 @@ const TASK_HIDDEN = [
   // Removed review Dispatches whose process end was not seen (universal agents Task 14): what holds a cancel unconfirmed
   'reviewEndsUnseen',
   // The outcomes already told to the coordinator (universal agents Task 15): the Host's own dedup record
-  'resultsDelivered'
+  'resultsDelivered',
+  // Where it runs when that is a remote, by ids only that remote knows (several-remotes design §7): `tasks result` says the
+  // computer by name
+  'placement'
 ] as const
 
 /** A question's fields kept back on purpose: who answered it, the Host's own record for its run report; and the chosen

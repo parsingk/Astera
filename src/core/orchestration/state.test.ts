@@ -452,6 +452,30 @@ describe('closeDispatch — 세션 exit 반영', () => {
     const msg = closed.state.messages.find((m) => m.type === 'status')!
     expect(msg.body).toContain('137')
   })
+  // Remote short resources design §5.7: what the Runtime was short of goes into the Task's own record
+  describe('a note of what the Runtime was short of', () => {
+    const NOTE = "the Runtime's disk was full (12 MB free)"
+    const bodyOf = (a: { exitCode: number; note?: string; limitResetsAt?: number }): string => {
+      const { s } = seed()
+      const closed = unwrap<unknown>(closeDispatch(s, { sessionId: 'sess1', ...a }, NOW) as never)
+      return closed.state.messages.find((m) => m.type === 'status')!.body
+    }
+    it('ends the record of an exit with no report', () => {
+      expect(bodyOf({ exitCode: 1, note: NOTE })).toBe(`exitCode=1. No worker_done was received; ${NOTE}.`)
+    })
+    it('ends the record of an exit at a usage limit too', () => {
+      const body = bodyOf({ exitCode: 1, note: NOTE, limitResetsAt: 1_700_000_000_000 })
+      expect(body).toBe(`exitCode=1. limitResetsAt=2023-11-14T22:13:20.000Z. After that time, a --retry-of on the same account can proceed; ${NOTE}.`)
+    })
+    it('with no note, or an empty one, the record is the words it always was', () => {
+      expect(bodyOf({ exitCode: 1 })).toBe('exitCode=1. No worker_done was received.')
+      expect(bodyOf({ exitCode: 1, note: '' })).toBe('exitCode=1. No worker_done was received.')
+      expect(bodyOf({ exitCode: 1, limitResetsAt: 1_700_000_000_000 })).toBe(
+        'exitCode=1. limitResetsAt=2023-11-14T22:13:20.000Z. After that time, a --retry-of on the same account can proceed.'
+      )
+    })
+  })
+
   it('이미 닫힌 Dispatch면 null을 돌려주고 상태를 바꾸지 않는다', () => {
     const { s, taskId, dispatchId } = seed()
     const done = unwrap<unknown>(
@@ -3660,6 +3684,21 @@ describe('interruptStalledTask — convergence Run 은 다시 돌린다', () => 
     const v = unwrap(applyWorkerDone(on, { taskId, dispatchId, outcome: 'succeeded', subject: 's', body: 'b' }, NOW) as never)
     expect(interruptStalledTask(v.state, { taskId }, LATER)).toMatchObject({ interrupted: null, resume: 'review' })
   })
+  // Asked, whoever handed it over can only answer, and an answer does the finished work again from the start
+  it('work another computer handed over is checked and reviewed again without a question, in no convergence Run too', () => {
+    const asks: [Partial<Task>, string][] = [[{ validateConfigIds: ['cfg1'] }, 'validation'], [{ reviewRequested: true }, 'review']]
+    for (const [ask, resume] of asks) {
+      const { s, taskId, dispatchId } = seed()
+      const on: OrchState = {
+        ...s,
+        jobs: s.jobs.map((j) => ({ ...j, placed: { key: 'k', from: 'laptop', base: 'b' } })),
+        tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, ...ask } : t))
+      }
+      const v = unwrap(applyWorkerDone(on, { taskId, dispatchId, outcome: 'succeeded', subject: 's', body: 'b' }, NOW) as never)
+      const r = interruptStalledTask(v.state, { taskId }, LATER)
+      expect(r).toEqual({ state: v.state, interrupted: null, resume, stuck: false })
+    }
+  })
   it('꺼진 Run 은 지금처럼 Gate 를 연다', () => {
     const { s, taskId, dispatchId } = seed()
     const old: OrchState = { ...s, tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, validateConfigIds: ['cfg1'] } : t)) }
@@ -3676,6 +3715,54 @@ describe('interruptStalledTask — convergence Run 은 다시 돌린다', () => 
     const r = interruptStalledTask(v.state, { taskId }, LATER)
     expect(r).toMatchObject({ interrupted: 'review', resume: null })
     expect(r.state.gates).toHaveLength(1)
+  })
+})
+
+// Remote short resources, final review (Review Focus 4): a review held at a Runtime's gate opened nothing, and nothing
+// of a hold is persisted. A restart finds its Task under review with the work ended and no reviewer ever started. No
+// reviewer was lost, so there is nothing to ask a person: the review is owed, and the load and the sweep say so
+describe('interruptStalledTask: a review that never started, outside a convergence Run', () => {
+  const underReview = (): { state: OrchState; taskId: string } => {
+    const { s, taskId, dispatchId } = seed()
+    const old: OrchState = { ...s, tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, reviewRequested: true } : t)) }
+    const v = unwrap(applyWorkerDone(old, { taskId, dispatchId, outcome: 'succeeded', subject: 's', body: 'b' }, NOW) as never)
+    return { state: v.state, taskId }
+  }
+
+  it('is owed the review when the asker resumes one: no Gate, and the Task stays under review', () => {
+    const { state, taskId } = underReview()
+    const r = interruptStalledTask(state, { taskId, unstartedReview: 'resume' }, LATER)
+    expect(r).toEqual({ state, interrupted: null, resume: 'review', stuck: false })
+    expect(r.state.tasks.find((x) => x.id === taskId)?.status).toBe('reviewing')
+  })
+
+  it('is asked about as before by an asker that does not say so (a live Host that finds nothing checking it)', () => {
+    const { state, taskId } = underReview()
+    expect(interruptStalledTask(state, { taskId }, LATER)).toMatchObject({ interrupted: 'review', resume: null })
+  })
+
+  it('a review whose reviewer did start is still a question: that reviewer is gone', () => {
+    const { state, taskId } = underReview()
+    const opened = unwrap<Dispatch>(openReviewDispatch(state, { taskId, provider: 'claude', accountId: 'accC', sessionId: 'rev1', cwd: 'D:/p', specPath: '' }, NOW) as never)
+    const ended: OrchState = { ...opened.state, dispatches: opened.state.dispatches.map((d) => (d.id === opened.value.id ? { ...d, endedAt: LATER } : d)) }
+    const r = interruptStalledTask(ended, { taskId, unstartedReview: 'resume' }, LATER)
+    expect(r).toMatchObject({ interrupted: 'review', resume: null })
+    expect(r.state.gates).toHaveLength(1)
+  })
+
+  it('a Task under review with no work that ended succeeded is still a question: nothing says what to review', () => {
+    const { state, taskId } = underReview()
+    const none: OrchState = { ...state, dispatches: state.dispatches.filter((d) => d.taskId !== taskId) }
+    expect(interruptStalledTask(none, { taskId, unstartedReview: 'resume' }, LATER)).toMatchObject({ interrupted: 'review', resume: null })
+    const failed: OrchState = { ...state, dispatches: state.dispatches.map((d) => (d.taskId === taskId ? { ...d, outcome: 'failed' as const } : d)) }
+    expect(interruptStalledTask(failed, { taskId, unstartedReview: 'resume' }, LATER)).toMatchObject({ interrupted: 'review', resume: null })
+  })
+
+  it('a check that was interrupted is asked about either way', () => {
+    const { s, taskId, dispatchId } = seed()
+    const old: OrchState = { ...s, tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, validateConfigIds: ['cfg1'] } : t)) }
+    const v = unwrap(applyWorkerDone(old, { taskId, dispatchId, outcome: 'succeeded', subject: 's', body: 'b' }, NOW) as never)
+    expect(interruptStalledTask(v.state, { taskId, unstartedReview: 'resume' }, LATER)).toMatchObject({ interrupted: 'validation', resume: null })
   })
 })
 
@@ -3822,7 +3909,7 @@ describe('없는 id 의 거절은 missing 을 싣는다 (R4)', () => {
 
   it('resumeRun·setRunWorktree: 없는 회차는 missing, 이미 있는 worktree 는 아니다', () => {
     const { s, runId } = seed()
-    expect(refusal(resumeRun(s, 'run_nope'))).toEqual({ ok: false, error: 'unknown run: run_nope', missing: true })
+    expect(refusal(resumeRun(s, 'run_nope', NOW))).toEqual({ ok: false, error: 'unknown run: run_nope', missing: true })
     expect(refusal(setRunWorktree(s, 'run_nope', 'D:/w'))).toEqual({ ok: false, error: 'unknown run: run_nope', missing: true })
     const once = unwrap(setRunWorktree(s, runId, 'D:/w') as never)
     expect(refusal(setRunWorktree(once.state, runId, 'D:/w2')).missing).toBeUndefined()

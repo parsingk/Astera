@@ -10,6 +10,14 @@ const task = (over: Partial<JobTask> = {}): JobTask => ({ id: 't1', title: 't', 
 /** 셋 중 둘째가 막힌 라운드 — 첫 실패 뒤는 not-run 이다(validator) */
 const failing = [check('Typecheck', 'passed'), check('Tests', 'failed'), check('Build', 'not-run')]
 
+// R3 gap 1: a worker that waits on a person is the first thing its node says
+describe('nodeMetaOf: a worker waiting on a person', () => {
+  it('says a person is needed before anything else', () => {
+    const t = task({ needsPerson: { kind: 'permission' }, gate: { id: 'g', question: 'q?' } })
+    expect(nodeMetaOf(t)).toEqual({ kind: 'needs-person', ask: 'permission' })
+  })
+})
+
 // G7b (design §8): the lifecycle Task's node says it waits for GitHub CI while its round does
 describe('nodeMetaOf: the lifecycle Task', () => {
   it('waits for GitHub CI while its round waits, after a question and a repair', () => {

@@ -12,6 +12,7 @@ import type { InstallOutcome, UpdateStatus } from '../types'
 export function installOutcomeNotice(outcome: InstallOutcome): Message | null {
   switch (outcome.mode) {
     case 'auto':
+    case 'cancelled':
       return null
     case 'manual':
       return { key: 'update.manual.done', params: { path: outcome.appPath } }

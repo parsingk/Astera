@@ -12,7 +12,7 @@ import { useTheme } from '../lib/theme'
 import { attachConsoleLinks } from '../terminalLinks'
 import { copyTextFor } from '../../../core/terminal/copy'
 import { RunFindBar } from './RunFindBar'
-import { createReplayJoin } from '../lib/runReplay'
+import type { RunConsoleSource } from '../lib/runConsoleSource'
 import { bufferTail, registerRunConsole } from '../lib/runConsoleText'
 import { CONTEXT_EXCERPT_LINES } from '../../../core/context/contextRef'
 
@@ -51,6 +51,7 @@ export function searchDecorations(theme: Theme): ISearchOptions['decorations'] {
  *  clearNonce / scrollToEndNonce: counters BottomPanel bumps for this run. */
 export function RunPanel({
   runId,
+  source,
   clearNonce,
   scrollToEndNonce,
   findOpen,
@@ -59,12 +60,15 @@ export function RunPanel({
   onOpenUrl
 }: {
   runId: string
+  /** Where the output comes from and the keys go: this app's run, or a server run (lib/runConsoleSource.ts). */
+  source: RunConsoleSource
   clearNonce: number
   scrollToEndNonce: number
   /** Whether this run's find bar is shown. Owned by BottomPanel so it is per run and survives a tab switch. */
   findOpen: boolean
   onFindOpenChange: (open: boolean) => void
-  /** A path link was activated — resolved by main already, so `path` is absolute and exists */
+  /** A path link was activated, resolved by the source already: absolute for this app's run, relative to the project
+   *  root for a server run's */
   onOpenFile: (path: string, at: { line?: number; col?: number }) => void
   /** A URL link was activated. App's link rule decides preview or outside; the event carries Ctrl/Cmd. */
   onOpenUrl: (url: string, ev: MouseEvent) => void
@@ -84,9 +88,14 @@ export function RunPanel({
   onOpenFileRef.current = onOpenFile
   const onOpenUrlRef = useRef(onOpenUrl)
   onOpenUrlRef.current = onOpenUrl
+  const sourceRef = useRef(source)
+  sourceRef.current = source
+  /** The line a server run's console ends on when nothing of it is left to show. */
+  const [endedNote, setEndedNote] = useState<string | null>(null)
 
-  // One xterm per run — a new one is created when runId changes
+  // One xterm per run — a new one is created when runId changes, or when the source must connect again
   useEffect(() => {
+    setEndedNote(null)
     const host = hostRef.current!
     const term = new Terminal(
       consoleTerminalOptions({ fontFamily: family, theme: xtermThemeOf(theme), findHighlight: findHighlightColor() })
@@ -161,33 +170,32 @@ export function RunPanel({
     })
     const disposeLinks = attachConsoleLinks(term, {
       onUrl: (url, ev) => onOpenUrlRef.current(url, ev),
-      resolvePath: (target) => window.api.run.resolveLink(runId, target).then((r) => r?.path ?? null, () => null),
+      resolvePath: (target) => sourceRef.current.resolveLink(target),
       onOpenFile: (path, at) => onOpenFileRef.current(path, at)
     })
-    // Reconnect: replay the buffered output first (the cancelled guard prevents a write after a switch or unmount). Live
-    // output that raced the replay is held and written past where the replay ends (second pass R2-7: it was written
-    // twice, out of order).
+    // The output from the source: drawn from scratch on a reset (a server run's checkpoint or kept tail), streamed after
     let cancelled = false
-    const join = createReplayJoin((s) => term.write(s))
-    void window.api.run.replay(runId).then(
-      (r) => {
-        if (!cancelled) join.replay(r.text, r.end)
+    const off = sourceRef.current.connect({
+      reset: (text) => {
+        if (cancelled) return
+        term.reset()
+        term.write(text)
       },
-      () => {
-        if (!cancelled) join.replay('', 0)
+      data: (chunk) => {
+        if (!cancelled) term.write(chunk)
+      },
+      ended: (note) => {
+        if (!cancelled) setEndedNote(note)
       }
-    )
-    const off = window.api.on('run:data', (e) => {
-      if (e.runId === runId) join.live(e.data, e.end)
     })
-    const input = term.onData((d) => window.api.run.write(runId, d))
+    const input = term.onData((d) => sourceRef.current.write(d))
     let resizeTimer: ReturnType<typeof setTimeout> | undefined
     const observer = new ResizeObserver(() => {
       clearTimeout(resizeTimer)
       resizeTimer = setTimeout(() => {
         if (host.clientWidth === 0 || host.clientHeight === 0) return
         fit.fit()
-        window.api.run.resize(runId, term.cols, term.rows)
+        sourceRef.current.resize(term.cols, term.rows)
       }, 60)
     })
     observer.observe(host)
@@ -209,7 +217,7 @@ export function RunPanel({
       searchRef.current = null
       term.dispose()
     }
-  }, [runId])
+  }, [runId, source.key])
 
   // Same rationale as TerminalView's font effect: mutate options rather than widen the construction
   // effect's deps, then refit. This file has no onResize wiring — the ResizeObserver above sends the
@@ -224,7 +232,7 @@ export function RunPanel({
     // PTY on every font change and every mount.
     if (host.clientWidth === 0 || host.clientHeight === 0) return
     fitRef.current?.fit()
-    window.api.run.resize(runId, term.cols, term.rows)
+    sourceRef.current.resize(term.cols, term.rows)
   }, [family, runId])
 
   // Recolour only when the theme changes. Recreating would wipe the scrollback — this file's convention.
@@ -299,6 +307,7 @@ export function RunPanel({
   return (
     <div className="run-panel-body">
       <div className="run-panel-host" ref={hostRef} />
+      {endedNote !== null && <div className="run-panel-ended">{endedNote}</div>}
       {findOpen && (
         <RunFindBar
           query={query}

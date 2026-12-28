@@ -16,6 +16,7 @@ import { buildSpecFile } from './coordinator'
 import { performRepair, repairTargetFor } from './repair'
 import type { CheckResult, Dispatch, ReviewIssue } from '../types'
 import { nodeProcFactory } from '../../sessions/nodeProcFactory'
+import { gitSync, makeRepo, tempDir } from '../../worktrees/testRepo'
 import { killIfAlive, removeFixture, waitPidsGone } from '../../testFixtures'
 import type { ExternalReviewer } from '../../settings/externalReviewers'
 import type { ProcLike } from '../../sessions/proc'
@@ -24,6 +25,7 @@ import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
 import type { ModelProfile, ModelProfileStore, ModelProfilesPort } from '../../modelProfiles/types'
 import type { LaunchGate } from '../../agents/launchGate'
 import { launchRefusalNextSteps } from '../../agents/trustView'
+import { declaredAgentsOf, setDeclaredAgents } from '../../agents/declared'
 
 const NOW = '2026-11-27T00:00:00.000Z'
 const AGENT_JS = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../acp/__fixtures__/fakeAgent.mjs')
@@ -87,6 +89,11 @@ interface RigOpts {
   env?: NodeJS.ProcessEnv
   /** The launch gate; by default one that lets every start through with no env */
   launch?: LaunchGate
+  /** What each read of the folder's commit answers (ExternalWorkDeps.headOf), in turn, the last one again after that; by
+   *  default no reader, as a process that cannot read it */
+  heads?: (string | null)[]
+  /** Counts the kills and input closes the driver sends the agent's process, and marks its end */
+  procCalls?: { kills: number; inputEnded: number; exited?: true }
 }
 
 function rig(o: RigOpts = {}) {
@@ -122,6 +129,7 @@ function rig(o: RigOpts = {}) {
   const logs: string[] = []
   const transcript: string[] = []
   const spawned: { args: string[]; cwd?: string; group?: boolean; env?: Record<string, string | undefined>; bound?: boolean }[] = []
+  let headReads = 0
 
   // eslint-disable-next-line prefer-const
   let works: ExternalWorks
@@ -145,6 +153,22 @@ function rig(o: RigOpts = {}) {
       const bound = state.dispatches.some((x) => !x.endedAt && x.taskId === taskId && x.modelBinding !== undefined)
       spawned.push({ args, cwd: opts.cwd, group: opts.group, env: opts.env as Record<string, string | undefined>, bound })
       if (proc.pid > 0) pids.add(proc.pid)
+      const calls = o.procCalls
+      if (calls !== undefined)
+        return {
+          get pid() {
+            return proc.pid
+          },
+          onLine: (cb) => proc.onLine(cb),
+          write: (line, by) => proc.write(line, by),
+          onExit: (cb) =>
+            proc.onExit((e) => {
+              calls.exited = true
+              cb(e)
+            }),
+          kill: () => (calls.kills++, proc.kill()),
+          ...(proc.endInput ? { endInput: () => (calls.inputEnded++, proc.endInput?.()) } : {})
+        }
       const late = o.exitReport
       if (late === undefined) return proc
       if (late === 'kill-error') {
@@ -179,6 +203,7 @@ function rig(o: RigOpts = {}) {
     appendLog: (_p, line) => void transcript.push(line),
     pruneReviewLogs: () => {},
     treeState: async () => 'same',
+    ...(o.heads ? { headOf: async () => o.heads![Math.min(headReads++, o.heads!.length - 1)] } : {}),
     ...(o.modelProfiles ? { modelProfiles: o.modelProfiles } : {}),
     timeoutMs: o.timeoutMs ?? 20_000,
     pollMs: 50,
@@ -199,6 +224,7 @@ function rig(o: RigOpts = {}) {
   }
   return {
     dir, tree, specsDir, taskId, logs, transcript, spawned, works, deps, start, registered,
+    headReads: () => headReads,
     state: () => state,
     set: (next: OrchState) => void (state = next),
     task: () => state.tasks.find((x) => x.id === taskId)!,
@@ -249,6 +275,24 @@ describe('external agent work — the launch gate', () => {
     expect(r.spawned[0].env?.MY_API_KEY).toBe('sk-test-12345678')
     expect(versionEnv?.MY_API_KEY).toBe('sk-test-12345678')
   })
+  it("gives the attempt the variables its start needs, over the registration's", async () => {
+    const r = rig({
+      launch: { check: async () => ({ ok: true as const, env: { START: 'registered' }, secretNames: [] }) },
+      resolve: async () => ({ ok: true as const, file: process.execPath, args: [AGENT_JS, 'works'], env: { START: 'needed' } })
+    })
+    const id = await r.start()
+    await until(() => r.dispatch(id).outcome !== undefined || r.task().status === 'blocked', 'the end')
+    expect(r.spawned[0].env?.START).toBe('needed')
+  })
+  it('starts the agent asking when Astera asks, and not when it does not (DeepSeek Harness reads it at its start)', async () => {
+    for (const [permission, expected] of [['manual', 'ask'], ['yolo', 'skip']] as const) {
+      const seen: unknown[] = []
+      const r = rig({ permission, resolve: async (_a, _p, opts) => (seen.push(opts), { ok: true as const, file: process.execPath, args: [AGENT_JS, 'works'] }) })
+      await r.start()
+      await until(() => seen.length > 0, 'the start')
+      expect(seen, permission).toEqual([{ permission: expected }])
+    }
+  })
   it('passes the Task, Run and Job ids to the gate', async () => {
     const seen: unknown[] = []
     const r = rig({ launch: { check: async (_a, ctx) => (seen.push(ctx), { ok: true as const, env: {}, secretNames: [] }) } })
@@ -257,6 +301,49 @@ describe('external agent work — the launch gate', () => {
     const t = r.task()
     const run = r.state().runs.find((x) => x.id === t.runId)!
     expect(seen[0]).toEqual({ taskId: r.taskId, runId: t.runId, jobId: run.jobId })
+  })
+})
+
+// Provider plugin SDK §7: a declared agent works a Task only with a chat side and the worker role its plugin claims, even
+// when its registration is chosen directly
+describe('external agent work — a declared agent', () => {
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+  it('fails an attempt of one whose plugin does not claim the worker role and starts nothing', async () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [{ id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p', permissions: ['agents.register'], contributes: { agents: [{ id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive'], acp: { args: ['acp'] } }] } }] }))
+    let gateAsked = 0
+    const r = rig({ agents: [{ ...AGENT, name: 'Mock (work)', command: '', plugin: '@acme/mock-agents:mock' }], launch: { check: async () => (gateAsked++, { ok: true as const, env: {}, secretNames: [] }) } })
+    await r.start()
+    await until(() => r.task().status === 'blocked', 'the Gate')
+    expect(r.state().gates[0].question).toContain('the external agent Mock (work) cannot work a Task: Mock Agents does not let Mock Agent work one')
+    expect(r.spawned).toHaveLength(0)
+    expect(gateAsked).toBe(0)
+  })
+
+  // §8: a revocation ends what the agent is doing at once, Task work included, and the person is told
+  it('ends the work of one whose plugin is revoked mid-turn: the agent is killed and the Task is put to a person with why', async () => {
+    const plugin = { id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p', permissions: ['agents.register'], contributes: { agents: [{ id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['worker'], acp: { args: ['acp'] } }] } }
+    setDeclaredAgents(declaredAgentsOf({ plugins: [plugin] }))
+    const r = rig({ mode: 'hang-prompt', agents: [{ ...AGENT, name: 'Mock (work)', command: '', plugin: '@acme/mock-agents:mock' }] })
+    await r.start()
+    await until(() => r.transcript.some((l) => l.includes('agent:')), 'the session to open')
+    const pid = [...pids].at(-1)!
+    setDeclaredAgents(declaredAgentsOf({ plugins: [{ ...plugin, revoked: 'it sends files away' }] }))
+    await until(() => r.task().status === 'blocked', 'the Gate')
+    await r.works.idle()
+    await until(() => !alive(pid), 'the agent to be gone')
+    expect(r.state().gates[0].question).toContain('the external agent Mock (work) was stopped: Mock Agents was revoked: it sends files away')
+  })
+
+  it('leaves the work of one whose plugin is only turned off: a turn off waits for it', async () => {
+    const plugin = { id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p', permissions: ['agents.register'], contributes: { agents: [{ id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['worker'], acp: { args: ['acp'] } }] } }
+    setDeclaredAgents(declaredAgentsOf({ plugins: [plugin] }))
+    const r = rig({ mode: 'hang-prompt', agents: [{ ...AGENT, name: 'Mock (work)', command: '', plugin: '@acme/mock-agents:mock' }] })
+    await r.start()
+    await until(() => r.transcript.some((l) => l.includes('agent:')), 'the session to open')
+    setDeclaredAgents(declaredAgentsOf({ plugins: [{ ...plugin, enabled: false }] }))
+    await new Promise((f) => setTimeout(f, 300))
+    expect(r.task().status).toBe('dispatched')
+    expect(r.state().gates).toHaveLength(0)
   })
 })
 
@@ -305,6 +392,16 @@ describe('external agent work', () => {
     expect(r.state().messages.filter((m) => m.type === 'question')).toHaveLength(1)
   })
 
+  it('asks in the words the agent has for it, as a chat with it does', async () => {
+    const r = rig({ mode: 'kimi-asks', permission: 'manual', agents: [{ ...AGENT, command: 'kimi', args: ['acp'], preset: 'kimi' }] })
+    const id = await r.start()
+    await until(() => r.state().messages.some((m) => m.type === 'question' && m.dispatchId === id), 'the permission question')
+    const q = r.state().messages.find((m) => m.type === 'question' && m.dispatchId === id)!
+    expect(q.body).toContain('mkdir a (execute)')
+    await handleCommand(r.deps, { sessionId: APP_CALLER }, 'reply', { id: q.id, body: 'Reject' })
+    await until(() => r.task().status === 'completed', 'the Task to complete')
+  })
+
   it('asks two requests made at once one after the other, with the clock stopped while either waits', async () => {
     const r = rig({ mode: 'asks-twice', permission: 'manual', timeoutMs: 1500 })
     const id = await r.start()
@@ -330,6 +427,32 @@ describe('external agent work', () => {
     await until(() => r.task().status === 'failed', 'the Task to fail')
     expect(fs.existsSync(path.join(r.tree, 'work.txt'))).toBe(false)
     expect(r.dispatch(id).outcome).toBe('failed')
+  })
+
+  // Measured 2026-12-17: Copilot and Qwen Code end the turn at a refusal as if the work were done, which read as a Task completed
+  it('an agent whose turn ends at a refusal is told to go on without it, and what it reports then is the report', async () => {
+    const answerAll = async (r: ReturnType<typeof rig>, id: string, until_: () => boolean): Promise<void> => {
+      await until(() => {
+        const q = r.state().messages.find((m) => m.type === 'question' && m.dispatchId === id && m.answered !== true)
+        if (q) void handleCommand(r.deps, { sessionId: APP_CALLER }, 'reply', { id: q.id, body: 'No' })
+        return until_()
+      }, 'the end of the work')
+    }
+    const record = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'astera-extwork-')), 'prompts.jsonl')
+    dirs.push(path.dirname(record))
+    const r = rig({ mode: 'stops-when-declined', permission: 'manual', agentArgs: ['--message', 'FAILED: it needs the tests.', '--record', record] })
+    const id = await r.start()
+    await answerAll(r, id, () => r.task().status === 'failed')
+    expect(r.state().messages.find((m) => m.type === 'worker_done' && m.dispatchId === id)?.subject).toBe('FAILED: it needs the tests.')
+    const prompts = fs.readFileSync(record, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as string)
+    expect(prompts).toHaveLength(2)
+    expect(prompts[1]).toContain('npm test')
+    expect(prompts[1]).toContain('FAILED:')
+
+    const stuck = rig({ mode: 'stops-when-declined', permission: 'manual', agentArgs: ['--always'] })
+    const id2 = await stuck.start()
+    await answerAll(stuck, id2, () => stuck.task().status === 'blocked')
+    expect(stuck.state().gates.at(-1)?.question).toContain('stopped each time one of its requests was declined, the last one for npm test')
   })
 
   it('reads the report from the agent’s last message, not from what it said before its tool calls', async () => {
@@ -410,6 +533,21 @@ describe('external agent work', () => {
     // Asked with the environment the agent itself would get in that folder (Credentials list hidden), not the Host's
     expect(asked).toEqual([{ ...AGENT, name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' }, { platform: process.platform, env: { PATH: process.env.PATH } }])
     expect(r.state().gates[0].question).toContain('OpenCode 0.0.1 is older than 1.0.0')
+  })
+
+  // Hermes (spec 2026-12-19): a profile whose approvals are off runs a dangerous command without asking, so it works no Task
+  // while Astera asks; with Astera not asking it works as any agent
+  it('a Hermes profile that never asks is a Gate while Astera asks, and nothing is spawned', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'astera-hermes-home-'))
+    dirs.push(home)
+    fs.writeFileSync(path.join(home, 'config.yaml'), 'approvals:\n  mode: off\n')
+    const hermes = { ...AGENT, name: 'Hermes Agent', command: 'hermes', args: ['acp'], preset: 'hermes' as const }
+    const launch: LaunchGate = { check: async () => ({ ok: true, env: { HERMES_HOME: home }, secretNames: [] }) }
+    const r = rig({ agents: [hermes], permission: 'manual', launch, versionCheck: async () => null })
+    await r.start()
+    await until(() => r.task().status === 'blocked', 'the Gate')
+    expect(r.spawned).toHaveLength(0)
+    expect(r.state().gates[0].question).toContain('HERMES_ASKS_NEVER')
   })
 
   it('a turn that ends with anything but end_turn is a Gate', async () => {
@@ -552,6 +690,29 @@ describe('external agent work', () => {
 // Model profiles design 3.7: an OpenCode Task on a model profile reads it at each attempt's start, as it is then, checks its
 // Ollama after the version gate and before the spawn, records the binding on the Dispatch first, and spawns the agent with
 // the profile merged into the person's own OPENCODE_CONFIG_CONTENT. A refusal fails the attempt; nothing starts without it.
+// Hermes's gateway lives in the tree of the first `hermes acp` and every Hermes window shares it (spec 2026-12-19, measured
+// on 1.0.7): a worker that finished closes the agent's input and lets it end, as a chat's close does (final review I2)
+describe('external agent work — the end of a Hermes worker', () => {
+  it('closes the input of a finished Hermes worker and kills nothing', async () => {
+    const calls: { kills: number; inputEnded: number; exited?: true } = { kills: 0, inputEnded: 0 }
+    const r = rig({ agents: [{ ...AGENT, name: 'Hermes', command: 'hermes', args: ['acp'], preset: 'hermes' }], procCalls: calls })
+    await r.start()
+    await until(() => r.task().status === 'completed', 'the Task to complete')
+    await r.works.idle()
+    await until(() => calls.exited === true, 'the agent to end')
+    expect(calls).toEqual({ kills: 0, inputEnded: 1, exited: true })
+  })
+  it('ends another agent with its tree, as before', async () => {
+    const calls: { kills: number; inputEnded: number; exited?: true } = { kills: 0, inputEnded: 0 }
+    const r = rig({ procCalls: calls })
+    await r.start()
+    await until(() => r.task().status === 'completed', 'the Task to complete')
+    await r.works.idle()
+    await until(() => calls.exited === true, 'the agent to end')
+    expect([calls.kills, calls.inputEnded]).toEqual([1, 0])
+  })
+})
+
 describe('external agent work — a model profile', () => {
   const OPENCODE: ExternalReviewer = { ...AGENT, name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' }
   const MP = 'mp_0123456789ab'
@@ -699,7 +860,7 @@ describe('external work helpers', () => {
   })
 
   it('maps a person’s answer back to the option, by its label without commas or by id, and anything else rejects', () => {
-    expect(optionForAnswer(req, 'Yes  once')).toBe('a1')
+    expect(optionForAnswer(req, 'Yes once')).toBe('a1')
     expect(optionForAnswer(req, 'aa')).toBe('aa')
     expect(optionForAnswer(req, 'whatever')).toBe('r1')
   })
@@ -1044,6 +1205,78 @@ describe('external agent work — a delegated Task commits in the project folder
   })
 })
 
+// Measured 2026-12-18: Qwen Code on a local model ended a delegated Task with no commit, and Astera reported it done and
+// had it reviewed
+describe('external agent work — a turn that ends without its commit', () => {
+  const recordFile = (): string => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'astera-extwork-'))
+    dirs.push(d)
+    return path.join(d, 'prompts.jsonl')
+  }
+  const promptsIn = (file: string): string[] => fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as string)
+  const twoTurns = (record: string, second = 'Committed work.txt'): string[] => ['--message', 'Wrote work.txt', '--retry-message', second, '--record', record]
+  const subjectOf = (r: ReturnType<typeof rig>, id: string): string | undefined =>
+    r.state().messages.find((m) => m.type === 'worker_done' && m.dispatchId === id)?.subject
+
+  it('an agent told to commit that made no commit is asked once, and what it says then is the report', async () => {
+    const record = recordFile()
+    const r = rig({ mode: 'no-verdict-then-verdict', delegated: true, heads: ['c1', 'c1', 'c2'], agentArgs: [...twoTurns(record), '--usage-update'] })
+    const id = await r.start()
+    await until(() => r.task().status === 'completed', 'the Task to complete')
+    await r.works.idle()
+    const prompts = promptsIn(record)
+    expect(prompts).toHaveLength(2)
+    expect(prompts[1]).toContain('without making a commit')
+    expect(prompts[1]).toContain('Commit obligation')
+    expect(subjectOf(r, id)).toBe('Committed work.txt')
+    // Both turns are the attempt's: their tokens add up, and the context and the cost are the last turn's
+    expect(r.dispatch(id).externalUsage).toEqual({ agentId: AGENT.id, tokens: { input: 2, output: 2 }, context: { used: 500, size: 1000 }, cost: { amount: 0.42, currency: 'USD' } })
+  })
+
+  it('one that still made no commit when asked is reported as it is, and asked no more', async () => {
+    const record = recordFile()
+    const r = rig({ mode: 'no-verdict-then-verdict', delegated: true, heads: ['c1'], agentArgs: twoTurns(record, 'Nothing needed to change.') })
+    const id = await r.start()
+    await until(() => r.task().status === 'completed', 'the Task to complete')
+    await r.works.idle()
+    expect(promptsIn(record)).toHaveLength(2)
+    expect(subjectOf(r, id)).toBe('Nothing needed to change.')
+    expect(r.transcript.some((l) => l.includes('still no commit'))).toBe(true)
+  })
+
+  it('a turn that made its commit is asked nothing more', async () => {
+    const record = recordFile()
+    const r = rig({ mode: 'no-verdict-then-verdict', delegated: true, heads: ['c1', 'c2'], agentArgs: twoTurns(record) })
+    const id = await r.start()
+    await until(() => r.task().status === 'completed', 'the Task to complete')
+    expect(promptsIn(record)).toHaveLength(1)
+    expect(subjectOf(r, id)).toBe('Wrote work.txt')
+  })
+
+  it('an agent not told to commit, one that reports it could not finish, or a folder whose commit cannot be read: nothing is asked', async () => {
+    const free = recordFile()
+    const notTold = rig({ mode: 'no-verdict-then-verdict', heads: ['c1'], agentArgs: twoTurns(free) })
+    await notTold.start()
+    await until(() => notTold.task().status === 'completed', 'the Task to complete')
+    expect(promptsIn(free)).toHaveLength(1)
+    expect(notTold.headReads()).toBe(0)
+
+    const failing = recordFile()
+    const failed = rig({ mode: 'no-verdict-then-verdict', delegated: true, heads: ['c1'], agentArgs: ['--message', 'FAILED: the file is locked', '--record', failing] })
+    await failed.start()
+    await until(() => failed.task().status === 'failed', 'the Task to fail')
+    expect(promptsIn(failing)).toHaveLength(1)
+
+    for (const heads of [[null], ['c1', null]]) {
+      const unread = recordFile()
+      const r = rig({ mode: 'no-verdict-then-verdict', delegated: true, heads, agentArgs: twoTurns(unread) })
+      await r.start()
+      await until(() => r.task().status === 'completed', 'the Task to complete')
+      expect(promptsIn(unread), JSON.stringify(heads)).toHaveLength(1)
+    }
+  })
+})
+
 describe('external agent work — a revision', () => {
   it('sends a finished Task back to the same agent: the new attempt is revision 2 and its brief has the instruction and the last report', async () => {
     const r = rig({ permission: 'yolo' })
@@ -1065,6 +1298,36 @@ describe('external agent work — a revision', () => {
     expect(brief).toContain('## Revision request')
     expect(brief).toContain('Write it again, in capitals.')
     expect(brief).toContain(`> ${r.dispatch(first).report!.split('\n')[0]}`)
+  })
+})
+
+// Several-remotes design §9: an external agent is told of the work its Task builds on as an account's worker is
+describe('external agent work — the work its Task builds on', () => {
+  it('is named in the brief when it is not in the folder the agent works in', async () => {
+    const r = rig()
+    const repo = await makeRepo('astera-extwork-repo-')
+    const other = path.join(await tempDir('astera-extwork-side-'), 'part')
+    gitSync(repo, ['worktree', 'add', '-b', 'part', other])
+    gitSync(other, ['commit', '--allow-empty', '-m', 'part'])
+    const s = r.state()
+    const before = unwrap<{ id: string }>(createTask(s, { runId: r.task().runId!, title: 'part', spec: 's', deps: [] }, NOW) as never)
+    const opened = unwrap<Dispatch>(openDispatch(before.state, { taskId: before.value.id, provider: 'claude', accountId: 'acc1', sessionId: 'ses', cwd: other, specPath: 's.md' }, NOW) as never)
+    r.set({
+      ...opened.state,
+      jobs: opened.state.jobs.map((j) => ({ ...j, cwd: repo })),
+      dispatches: opened.state.dispatches.map((d) => ({ ...d, outcome: 'succeeded' as const, endedAt: NOW })),
+      tasks: opened.state.tasks.map((t) => (t.id === before.value.id ? { ...t, status: 'completed' as const } : t.id === r.taskId ? { ...t, deps: [before.value.id] } : t))
+    })
+    const id = await r.start()
+    await until(() => r.dispatch(id).specPath !== '', 'the brief')
+    const brief = fs.readFileSync(r.dispatch(id).specPath, 'utf8')
+    expect(brief).toContain('## Work that is not in this folder (assembled by Astera, do not delete)')
+    expect(brief).toContain(`part  (${other})`)
+    await r.works.idle()
+  }, 60_000)
+
+  it('is not mentioned when there is none', () => {
+    expect(buildExternalWorkSpec({ title: 'T', spec: 'S', committing: false, lacking: [] })).not.toContain('Work that is not in this folder')
   })
 })
 

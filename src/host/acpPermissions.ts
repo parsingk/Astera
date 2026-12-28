@@ -30,6 +30,9 @@ import { createChatPolicy, UNATTENDED_DENY_MESSAGE, UNATTENDED_DENY_MS } from '.
 
 const NAME_MAX = 100
 const TITLE_MAX = 300
+const PATH_MAX = 1_000
+/** The files a card names; the rest are counted. */
+const PATHS_MAX = 10
 /** The options journaled per request; the agent's list is already bounded by its line. */
 const OPTIONS_MAX = 20
 
@@ -45,6 +48,17 @@ const firstOf = (options: Options, kind: string): string | null => options.find(
 const refusalOf = (options: Options): AcpPermissionOutcome => {
   const reject = firstOf(options, 'reject_once')
   return reject !== null ? { outcome: 'selected', optionId: reject } : { outcome: 'cancelled' }
+}
+
+/** What a card says it is about: the request's title, and the files it names that the title does not. */
+function linesOf(t: AcpPermissionAsk['toolCall']): string[] {
+  const title = t.title ?? ''
+  const paths = [...new Set(t.paths ?? [])].filter((p) => !title.includes(p))
+  return [
+    ...(title !== '' ? [redactAgentText(title, TITLE_MAX)] : []),
+    ...paths.slice(0, PATHS_MAX).map((p) => redactAgentText(p, PATH_MAX)),
+    ...(paths.length > PATHS_MAX ? [`+${paths.length - PATHS_MAX}`] : [])
+  ]
 }
 
 /** The option yolo answers with: allow_once, else allow_always, else none. */
@@ -284,11 +298,10 @@ export function createAcpPermissionGate(d: AcpPermissionGateDeps): AcpPermission
         return Promise.resolve(answeredAtOnce(sid, ask, CANCELLED, 'policy'))
       }
       const requestId = newId()
-      const title = ask.toolCall.title !== undefined && ask.toolCall.title !== '' ? redactAgentText(ask.toolCall.title, TITLE_MAX) : null
       const request: Approval = {
         id: requestId,
         kind: 'approval',
-        about: { tool: ask.toolCall.kind !== undefined && ask.toolCall.kind !== '' ? redactAgentText(ask.toolCall.kind, NAME_MAX) : 'tool', lines: title === null ? [] : [title] },
+        about: { tool: ask.toolCall.kind !== undefined && ask.toolCall.kind !== '' ? redactAgentText(ask.toolCall.kind, NAME_MAX) : 'tool', lines: linesOf(ask.toolCall) },
         decisions
       }
       // An expiry only where the unattended deny is armed now; a later one (an app leaving) is not foretold

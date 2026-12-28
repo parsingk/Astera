@@ -13,17 +13,22 @@ import { promises as fs, existsSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createLostGateGuard, type LostGateGuard } from './lostGateGuard'
-import { APP_LEFT_GRACE_MS, TICKS_SKIPPED_BEFORE_SAYING, createHostDriving, chatBusy, hostSessionAlive, type HostDriving } from './driving'
+import { APP_LEFT_GRACE_MS, LEFTOVER_RETRY_WAIT_MS, TICKS_SKIPPED_BEFORE_SAYING, createHostDriving, chatBusy, hostSessionAlive, type HostDriving } from './driving'
 import { createHostOrch, type HostOrch } from './orch'
 import type { HostLocal } from './spawner'
 import { emptyState, type OrchState } from '../core/orchestration/state'
 import type { Dispatch, Job, Task } from '../core/orchestration/types'
 import { readDispatchGate, type DispatchGate } from '../core/host/driver'
-import { ORCH_FIRE_TICK_MS } from '../core/orchestration/exec/dispatchLoop'
+import { COORDINATOR_STOP_RETRY_MAX_MS, ORCH_FIRE_TICK_MS } from '../core/orchestration/exec/dispatchLoop'
 import { pendingReportFileName, pendingReportsDirIn, serializePendingReport } from '../core/orchestration/pendingReports'
 import type { Lang } from '../core/i18n'
 import type { Account } from '../core/types'
 import { ENTER_QUIET_MS } from '../core/sessions/sessionDriver'
+import type { HeldNow } from './admission'
+
+/** Waits for what a pass over the real orch and the disk comes to. `vi.waitFor` gives up after one second, which these
+ *  passes outlast on a machine that runs the whole suite at once: two tests of this file failed that way. */
+const settled = <T>(look: () => T | Promise<T>): Promise<T> => vi.waitFor(look, { timeout: 15_000 })
 
 const NOW = '2026-09-25T00:00:00.000Z'
 const NOW_MS = Date.parse(NOW)
@@ -110,6 +115,14 @@ interface RigOpts {
   /** Phase 3R: a Host recovery (remote runtime design §2.6); none means the journal is off. */
   recovery?: { owns(): boolean; sweep(why: string): Promise<void>; catchUp(): Promise<void> }
   guard?: LostGateGuard
+  /** The Runtime's gate for a Job's work agent (remote short resources design §5.2), as host/index.ts gives it. */
+  admission?: Parameters<typeof createHostDriving>[0]['admission']
+  /** What the Runtime holds back now (design §5.3, §5.9), for the report to its own app. */
+  holdNow?: Parameters<typeof createHostDriving>[0]['holdNow']
+  remotes?: Parameters<typeof createHostDriving>[0]['remotes']
+  /** Other computers may connect to this Host, so a worktree that will not go is given up for good (design §5.8). */
+  reapGivesUp?: Parameters<typeof createHostDriving>[0]['reapGivesUp']
+  gone?: Parameters<typeof createHostDriving>[0]['gone']
   /** The loop's `acp` and `chat` deps, as host/index.ts gives them: the ACP manager's record and turn, and the chat news door. */
   acp?: ReturnType<NonNullable<Parameters<typeof createHostDriving>[0]['acp']>>
   chat?: Parameters<typeof createHostDriving>[0]['chat']
@@ -277,6 +290,10 @@ async function rig(o: RigOpts = {}) {
     return foreign.hold ?? Promise.resolve(0)
   })
   const startRepair = vi.fn()
+  /** HostChecks.retryHeld: the repairs and reviews the Runtime's gate held, asked about again. Resolves at once unless a
+   *  test holds it. */
+  const retry = { hold: null as Promise<void> | null }
+  const retryHeld = vi.fn(() => retry.hold ?? Promise.resolve())
   /** HostChecks.checking: the Tasks this Host's checks hold (a queued or running validation, a review
    *  start in flight, or a foreign validation run still alive in its folder). */
   const checkingIds = new Set<string>()
@@ -295,9 +312,9 @@ async function rig(o: RigOpts = {}) {
   /** While `hold` is set, the app-left grace waits in `pending` until `fireGrace`. */
   const grace = { hold: false, pending: [] as Array<{ ms: number; fn: () => void; cancelled: boolean }> }
   const reaped: string[] = []
-  const reapHook = { onReap: (_p: string): void => {} }
+  const reapHook = { onReap: (_p: string): void => {}, answer: async (_p: string): Promise<boolean> => true }
   /** Every report the driving made (limits L3), in order. */
-  const reports: Array<{ driver: string; gate: string | null }> = []
+  const reports: Array<{ driver: string; gate: string | null; hold?: unknown; held?: Record<string, number> }> = []
   const driving = createHostDriving({
     profileDir: dir,
     orch: { handle, internalDeps: () => orch.internalDeps(), loaded: () => orch.loaded(), drainOnce, state: () => orch.state() },
@@ -315,11 +332,11 @@ async function rig(o: RigOpts = {}) {
       reap: async (p) => {
         reaped.push(p)
         reapHook.onReap(p)
-        return true
+        return reapHook.answer(p)
       },
       isRegistered: (p) => childWorktrees().includes(p)
     },
-    checks: { resumeSweep, stopForeignValidations, closeOrphanedExternalReviews, checking, accounts: async () => [ACCOUNT], loginStatus: async () => true, langNow: () => langNow, lang },
+    checks: { resumeSweep, stopForeignValidations, closeOrphanedExternalReviews, checking, retryHeld, accounts: async () => [ACCOUNT], loginStatus: async () => true, langNow: () => langNow, lang },
     startRepair,
     registry: {
       ...lastOutput,
@@ -334,6 +351,11 @@ async function rig(o: RigOpts = {}) {
     onReport: (r) => reports.push(r),
     ...(o.recovery ? { recovery: o.recovery } : {}),
     ...(o.guard ? { guard: o.guard } : {}),
+    ...(o.admission ? { admission: o.admission } : {}),
+    ...(o.holdNow ? { holdNow: o.holdNow } : {}),
+    ...(o.remotes ? { remotes: o.remotes } : {}),
+    ...(o.reapGivesUp ? { reapGivesUp: o.reapGivesUp } : {}),
+    ...(o.gone ? { gone: o.gone } : {}),
     ...(o.refuseGates
       ? { interruptStalled: (st: OrchState) => ({ state: st, interrupted: null, resume: null, stuck: true }) }
       : {}),
@@ -418,6 +440,8 @@ async function rig(o: RigOpts = {}) {
     reapHook,
     reports,
     workerStarts: () => starts,
+    retryHeld,
+    retry,
     handled: () => handled,
     settle,
     load: async () => {
@@ -444,10 +468,11 @@ async function rig(o: RigOpts = {}) {
     checkingIds,
     /** A non-convergence Task left `validating` or `reviewing` after the load, its implementation
      *  Dispatch reported and closed: what a closed app's check, or a forwarded start nobody ran, leaves. */
-    putStalled: async (id: string, status: 'validating' | 'reviewing'): Promise<void> => {
+    putStalled: async (id: string, status: 'validating' | 'reviewing', placed?: Job['placed']): Promise<void> => {
       const s = orch.state()
       await orch.internalDeps().setState({
         ...s,
+        ...(placed ? { jobs: s.jobs.map((j) => ({ ...j, placed })) } : {}),
         tasks: [...s.tasks, task({ id, status })],
         dispatches: [...s.dispatches, dispatch({ id: `dsp_${id}`, taskId: id, outcome: 'succeeded', endedAt: NOW, workerState: 'stopped' })]
       })
@@ -469,8 +494,67 @@ describe('createHostDriving', () => {
     await h.settle()
     expect(h.workerStarts()).toBe(0)
     await h.orch.call({ cmd: 'jobs-list', args: {}, sessionId: '' }) // a CLI call loads
-    await vi.waitFor(() => expect(h.workerStarts()).toBe(1))
+    await settled(() => expect(h.workerStarts()).toBe(1))
     expect(h.resumeSweep).toHaveBeenCalledWith(expect.stringMatching(/loaded/))
+  })
+  // Remote short resources design §5.2: on a computer used as a remote the loop asks the gate before a start
+  it('starts no work agent while the Runtime’s gate holds, fails nothing, and starts it at the tick after there is room', async () => {
+    let short = true
+    const admission = vi.fn(async () =>
+      short ? { ok: false as const, hold: { why: 'disk' as const, free: 3, keep: 5 } } : { ok: true as const, room: 6 }
+    )
+    const h = await rig({ readyTasks: 1, admission })
+    await h.orch.call({ cmd: 'jobs-list', args: {}, sessionId: '' })
+    await settled(() => expect(admission).toHaveBeenCalled())
+    await h.settle()
+    expect(h.workerStarts()).toBe(0)
+    expect(h.orch.state().tasks.map((t) => t.status)).toEqual(['ready'])
+    expect(h.orch.state().gates).toEqual([])
+    short = false
+    await h.tickNow()
+    await settled(() => expect(h.workerStarts()).toBe(1))
+  })
+  // Remote short resources design §5.2 (5): a repair or a reviewer held at the gate is asked about again at each pass
+  it('asks the checks about what the Runtime’s gate held before each pass fills a slot, and not while it does not drive', async () => {
+    let release!: () => void
+    const h = await rig({ readyTasks: 1 })
+    h.retry.hold = new Promise<void>((r) => (release = r))
+    await h.orch.call({ cmd: 'jobs-list', args: {}, sessionId: '' })
+    await settled(() => expect(h.retryHeld).toHaveBeenCalled())
+    await h.settle()
+    // the pass waits for it: a held repair is started before the loop takes the room for something new
+    expect(h.workerStarts()).toBe(0)
+    h.retry.hold = null
+    release()
+    await settled(() => expect(h.workerStarts()).toBe(1))
+    const before = h.retryHeld.mock.calls.length
+    await h.tickNow()
+    await settled(() => expect(h.retryHeld.mock.calls.length).toBeGreaterThan(before))
+  })
+  // several-remotes design §11
+  it('goes on with the work on other computers at each pass, and leaves it to nobody while an app keeps the dispatch', async () => {
+    let resumed = 0
+    const h = await rig({ readyTasks: 0, remotes: { answers: () => false, nameOf: async (id) => id, startCommit: async () => 'c', resume: () => void resumed++ } })
+    await h.orch.call({ cmd: 'jobs-list', args: {}, sessionId: '' })
+    await settled(() => expect(resumed).toBeGreaterThan(0))
+    await h.settle()
+    const before = resumed
+    await h.tickNow()
+    expect(resumed).toBeGreaterThan(before)
+    h.server.app = true
+    h.server.keeps = true
+    h.driving.appsChanged()
+    await h.settle()
+    const then = resumed
+    await h.tickNow()
+    expect(resumed).toBe(then)
+  })
+  it('a retry of what was held that throws costs the pass nothing', async () => {
+    const h = await rig({ readyTasks: 1 })
+    h.retryHeld.mockImplementation(() => Promise.reject(new Error('boom')))
+    await h.orch.call({ cmd: 'jobs-list', args: {}, sessionId: '' })
+    await settled(() => expect(h.workerStarts()).toBe(1))
+    expect(h.logs.some((m) => /the Runtime held.*boom/.test(m))).toBe(true)
   })
   it('the tick runs the loop too, so a ready Task is picked up with nobody committing (B2)', async () => {
     const h = await rig({ readyTasks: 0 })
@@ -479,7 +563,7 @@ describe('createHostDriving', () => {
     await h.settle()
     expect(h.workerStarts()).toBe(0)
     await h.tickNow()
-    await vi.waitFor(() => expect(h.workerStarts()).toBe(1))
+    await settled(() => expect(h.workerStarts()).toBe(1))
   })
   // Audit OR-5: every commit's kick read the settings twice and ran a whole pass of its own, so a burst of commits ran
   // that many passes side by side; and a tick that took longer than the interval overlapped the next one.
@@ -492,7 +576,7 @@ describe('createHostDriving', () => {
     expect(h.heldReads()).toBe(1)
     // Final review M2: the joined kicks run one more pass, held here like the first, and no third.
     h.releaseRead(0)
-    await vi.waitFor(() => expect(h.heldReads()).toBe(2))
+    await settled(() => expect(h.heldReads()).toBe(2))
     h.gateReads.hold = false
     h.releaseRead(1)
     await h.settle()
@@ -546,7 +630,7 @@ describe('createHostDriving', () => {
     await h.load()
     await h.writeSettings({ orchAlwaysOnMigrated: true })
     await h.tickNow()
-    await vi.waitFor(() => expect(h.workerStarts()).toBe(1))
+    await settled(() => expect(h.workerStarts()).toBe(1))
     expect(h.drainOnce).not.toHaveBeenCalled()
     expect(await h.queuedReports()).toHaveLength(1)
   })
@@ -562,7 +646,7 @@ describe('createHostDriving', () => {
     h.server.keeps = false
     h.server.app = false
     h.driving.appsChanged()
-    await vi.waitFor(() => expect(h.workerStarts()).toBe(1))
+    await settled(() => expect(h.workerStarts()).toBe(1))
     expect(h.drainOnce).toHaveBeenCalledTimes(1)
     expect(h.resumeSweep).toHaveBeenCalledWith(expect.stringMatching(/Host/))
   })
@@ -591,7 +675,7 @@ describe('createHostDriving', () => {
     h.server.keeps = false
     h.server.app = false
     h.driving.appsChanged()
-    await vi.waitFor(() => expect(h.startRepair).toHaveBeenCalledWith({ dispatchId: h.repairDispatchId }))
+    await settled(() => expect(h.startRepair).toHaveBeenCalledWith({ dispatchId: h.repairDispatchId }))
     expect(h.startRepair).toHaveBeenCalledTimes(1)
   })
   // The belt starts nothing with an app still attached: that repair may be a person's retry-once the
@@ -639,7 +723,7 @@ describe('createHostDriving', () => {
       from: { role: 'app', toOthers: () => {} }
     })
     expect(put.status).toBe(200)
-    await vi.waitFor(() => expect(h.workerStarts()).toBe(1))
+    await settled(() => expect(h.workerStarts()).toBe(1))
     expect(h.drainOnce).toHaveBeenCalledTimes(1)
     expect(h.resumeSweep).toHaveBeenCalledTimes(1)
   })
@@ -647,7 +731,7 @@ describe('createHostDriving', () => {
   it('reads the language at each computation, so the Gate it writes next is in the profile’s language', async () => {
     const h = await rig({ lostDispatch: true, langOnRead: 'ko' })
     await h.load()
-    await vi.waitFor(() => expect(h.taskStatus()).toBe('blocked'))
+    await settled(() => expect(h.taskStatus()).toBe('blocked'))
     expect(h.lang).toHaveBeenCalled()
     expect(h.openGateQuestion()).toContain('Astera 가 열려 있지 않은 동안')
   })
@@ -655,7 +739,7 @@ describe('createHostDriving', () => {
   it('gates a Task whose worker was lost, when no app is attached and its Run has no coordinator, with the journal off', async () => {
     const h = await rig({ lostDispatch: true })
     await h.load()
-    await vi.waitFor(() => expect(h.taskStatus()).toBe('blocked'))
+    await settled(() => expect(h.taskStatus()).toBe('blocked'))
     expect(h.openGateQuestion()).toMatch(/lost/i)
     expect(h.openGateQuestion()).toContain('dsp_lost')
   })
@@ -664,7 +748,7 @@ describe('createHostDriving', () => {
     const sweeps: string[] = []
     const h = await rig({ lostDispatch: true, recovery: { owns: () => true, sweep: async (w) => { sweeps.push(w) }, catchUp: async () => {} } })
     await h.load()
-    await vi.waitFor(() => expect(sweeps.length).toBeGreaterThan(0))
+    await settled(() => expect(sweeps.length).toBeGreaterThan(0))
     h.driving.kick('test')
     await h.settle()
     expect(h.taskStatus()).toBe('dispatched')
@@ -672,7 +756,7 @@ describe('createHostDriving', () => {
   it('with a Host recovery that does not own recovery (the journal not written), the Gate opens as before', async () => {
     const h = await rig({ lostDispatch: true, recovery: { owns: () => false, sweep: async () => {}, catchUp: async () => {} } })
     await h.load()
-    await vi.waitFor(() => expect(h.taskStatus()).toBe('blocked'))
+    await settled(() => expect(h.taskStatus()).toBe('blocked'))
   })
   // Final review C1: recovery first, so the scheduler does not fill a lost worker's slot while it is decided.
   it('the pass waits for the Host recovery to catch up before it fills a slot', async () => {
@@ -683,7 +767,7 @@ describe('createHostDriving', () => {
     await h.settle()
     expect(h.workerStarts()).toBe(0)
     release()
-    await vi.waitFor(() => expect(h.workerStarts()).toBe(1))
+    await settled(() => expect(h.workerStarts()).toBe(1))
   })
   it('leaves that Task to the app’s reconciler while an attached app keeps recovery (D8)', async () => {
     const h = await rig({ lostDispatch: true })
@@ -699,7 +783,7 @@ describe('createHostDriving', () => {
     const h = await rig({ lostDispatch: true })
     h.server.app = true
     await h.load()
-    await vi.waitFor(() => expect(h.taskStatus()).toBe('blocked'))
+    await settled(() => expect(h.taskStatus()).toBe('blocked'))
   })
   it('does not gate a Task the Host recovery is already gating', async () => {
     const guard = createLostGateGuard()
@@ -740,7 +824,7 @@ describe('createHostDriving', () => {
     // load a fixed settle() is not always enough for it to land, so this waits for it instead. Waits
     // on the startWorker call itself, not the Task's status: openDispatch commits 'dispatched' before
     // startWorker is even called (command.ts), so status alone would resolve one microtask early.
-    await vi.waitFor(() => expect(h.local.startWorker).toHaveBeenCalled())
+    await settled(() => expect(h.local.startWorker).toHaveBeenCalled())
     const copy = h.orch.state().tasks.find((t) => t.runId === child.id)!
     expect(h.local.startWorker).toHaveBeenCalledWith(expect.objectContaining({ taskId: copy.id }))
     expect(copy.status).toBe('dispatched')
@@ -831,7 +915,7 @@ describe('createHostDriving', () => {
       h.driving.appsChanged()
     }
     await h.load()
-    await vi.waitFor(() => expect(h.reaped()).toHaveLength(1))
+    await settled(() => expect(h.reaped()).toHaveLength(1))
     await h.settle()
     expect(h.reaped()).toEqual([childWorktrees()[0]])
     expect(h.logs.join('\n')).toMatch(/left for the process that drives now/)
@@ -839,7 +923,7 @@ describe('createHostDriving', () => {
   it('reaps every finished child worktree while it keeps the drive', async () => {
     const h = await rig({ reapableChildren: true })
     await h.load()
-    await vi.waitFor(() => expect([...new Set(h.reaped())].sort()).toEqual([...childWorktrees()].sort()))
+    await settled(() => expect([...new Set(h.reaped())].sort()).toEqual([...childWorktrees()].sort()))
   })
   // B6: the seam is what can make the body throw.
   it('a tick whose body throws is logged, and the next tick still runs (constraint 14)', async () => {
@@ -879,9 +963,9 @@ describe('createHostDriving — review round 1', () => {
     await h.writeSettings({ orchAlwaysOnMigrated: false }) // now the profile is parked
     h.gateReads.hold = true
     const loading = h.orch.call({ cmd: 'jobs-list', args: {}, sessionId: '' }) // the load asks mayDrain → driver()
-    await vi.waitFor(() => expect(h.heldReads()).toBe(1))
+    await settled(() => expect(h.heldReads()).toBe(1))
     h.driving.appsChanged() // a yielding app's hello: last = host from the gate read before, then a kick reads again
-    await vi.waitFor(() => expect(h.heldReads()).toBe(2))
+    await settled(() => expect(h.heldReads()).toBe(2))
     h.gateReads.hold = false
     h.releaseRead(0) // the load's read finishes first, superseded by the kick's
     await loading
@@ -905,7 +989,7 @@ describe('createHostDriving — review round 1', () => {
     h.server.keeps = false
     h.server.app = false
     h.driving.appsChanged()
-    await vi.waitFor(() => expect(h.drainOnce).toHaveBeenCalledTimes(1))
+    await settled(() => expect(h.drainOnce).toHaveBeenCalledTimes(1))
     await h.settle()
     expect(h.resumeSweep).not.toHaveBeenCalled()
     expect(h.workerStarts()).toBe(0)
@@ -922,7 +1006,7 @@ describe('createHostDriving — review round 1', () => {
     h.server.keeps = false
     h.server.app = false
     h.driving.appsChanged()
-    await vi.waitFor(() => expect(h.drainOnce).toHaveBeenCalledTimes(1))
+    await settled(() => expect(h.drainOnce).toHaveBeenCalledTimes(1))
     await h.settle()
     expect(h.startRepair).not.toHaveBeenCalled()
     expect(h.resumeSweep).not.toHaveBeenCalled()
@@ -932,7 +1016,7 @@ describe('createHostDriving — review round 1', () => {
   it('hands over again after a host → app → host flap: a second sweep and a second belt start (I3)', async () => {
     const h = await rig({ openRepairWithoutSpec: true })
     await h.load()
-    await vi.waitFor(() => expect(h.startRepair).toHaveBeenCalledTimes(1))
+    await settled(() => expect(h.startRepair).toHaveBeenCalledTimes(1))
     expect(h.resumeSweep).toHaveBeenCalledTimes(1)
     h.server.keeps = true
     h.server.app = true
@@ -940,7 +1024,7 @@ describe('createHostDriving — review round 1', () => {
     h.server.keeps = false
     h.server.app = false
     h.driving.appsChanged() // and leaves
-    await vi.waitFor(() => expect(h.startRepair).toHaveBeenCalledTimes(2))
+    await settled(() => expect(h.startRepair).toHaveBeenCalledTimes(2))
     expect(h.resumeSweep).toHaveBeenCalledTimes(2)
   })
   // Task 14 review I3: a yielding app leaving does not change the driver, so no handover runs; the
@@ -948,14 +1032,14 @@ describe('createHostDriving — review round 1', () => {
   it('runs the resume sweep once when a yielding app leaves while the Host drives (Task 14 I3)', async () => {
     const h = await rig({ readyTasks: 0 })
     await h.load()
-    await vi.waitFor(() => expect(h.resumeSweep).toHaveBeenCalledTimes(1))
+    await settled(() => expect(h.resumeSweep).toHaveBeenCalledTimes(1))
     h.server.app = true // a new app attaches and yields: the driver stays host
     h.driving.appsChanged()
     await h.settle()
     expect(h.resumeSweep).toHaveBeenCalledTimes(1)
     h.server.app = false // and leaves
     h.driving.appsChanged()
-    await vi.waitFor(() => expect(h.resumeSweep).toHaveBeenCalledTimes(2))
+    await settled(() => expect(h.resumeSweep).toHaveBeenCalledTimes(2))
     expect(h.resumeSweep).toHaveBeenLastCalledWith('an app left')
     await h.settle()
     expect(h.resumeSweep).toHaveBeenCalledTimes(2)
@@ -966,7 +1050,7 @@ describe('createHostDriving — review round 1', () => {
   it('kills the app’s leftover validation runs and waits for them before the sweep (Task 14 round 2)', async () => {
     const h = await rig({ readyTasks: 0 })
     await h.load()
-    await vi.waitFor(() => expect(h.resumeSweep).toHaveBeenCalledTimes(1))
+    await settled(() => expect(h.resumeSweep).toHaveBeenCalledTimes(1))
     h.server.app = true
     h.driving.appsChanged()
     await h.settle()
@@ -977,18 +1061,18 @@ describe('createHostDriving — review round 1', () => {
     })
     h.server.app = false
     h.driving.appsChanged()
-    await vi.waitFor(() => expect(h.stopForeignValidations).toHaveBeenCalledTimes(2))
+    await settled(() => expect(h.stopForeignValidations).toHaveBeenCalledTimes(2))
     await h.settle()
     expect(h.resumeSweep).toHaveBeenCalledTimes(1)
     release(1)
-    await vi.waitFor(() => expect(h.resumeSweep).toHaveBeenCalledTimes(2))
+    await settled(() => expect(h.resumeSweep).toHaveBeenCalledTimes(2))
     expect(h.resumeSweep).toHaveBeenLastCalledWith('an app left')
   })
   it('kills nothing when an app is attached again by the time the sweep runs (Task 14 round 2)', async () => {
     const h = await rig({ readyTasks: 0 })
     h.appPid.value = 4242 // the same app, by app.pid (the tidy's review)
     await h.load()
-    await vi.waitFor(() => expect(h.resumeSweep).toHaveBeenCalledTimes(1))
+    await settled(() => expect(h.resumeSweep).toHaveBeenCalledTimes(1))
     h.server.app = true
     h.driving.appsChanged()
     await h.settle()
@@ -1001,7 +1085,7 @@ describe('createHostDriving — review round 1', () => {
   it('runs no such sweep when the Host is retiring as the app leaves (Task 14 I3)', async () => {
     const h = await rig({ readyTasks: 0 })
     await h.load()
-    await vi.waitFor(() => expect(h.resumeSweep).toHaveBeenCalledTimes(1))
+    await settled(() => expect(h.resumeSweep).toHaveBeenCalledTimes(1))
     h.server.app = true
     h.driving.appsChanged()
     await h.settle()
@@ -1128,11 +1212,11 @@ describe('createHostDriving — the handover stops a gone app’s checks (final 
     h.server.keeps = false
     h.server.app = false
     h.driving.appsChanged()
-    await vi.waitFor(() => expect(h.stopForeignValidations).toHaveBeenCalledTimes(1))
+    await settled(() => expect(h.stopForeignValidations).toHaveBeenCalledTimes(1))
     await h.settle()
     expect(h.resumeSweep).not.toHaveBeenCalled()
     release(1)
-    await vi.waitFor(() => expect(h.resumeSweep).toHaveBeenCalledTimes(1))
+    await settled(() => expect(h.resumeSweep).toHaveBeenCalledTimes(1))
   })
 
   it('kills nothing at a handover with an app still attached (I2)', async () => {
@@ -1144,7 +1228,7 @@ describe('createHostDriving — the handover stops a gone app’s checks (final 
     await h.settle()
     h.server.keeps = false // the old app left, a new one that yields stays
     h.driving.appsChanged()
-    await vi.waitFor(() => expect(h.resumeSweep).toHaveBeenCalledTimes(1))
+    await settled(() => expect(h.resumeSweep).toHaveBeenCalledTimes(1))
     expect(h.stopForeignValidations).not.toHaveBeenCalled()
     expect(h.closeOrphanedExternalReviews).not.toHaveBeenCalled()
   })
@@ -1161,7 +1245,7 @@ describe('createHostDriving — a yielding app leaving (final review M1)', () =>
     expect(h.startRepair).not.toHaveBeenCalled()
     h.server.app = false
     h.driving.appsChanged()
-    await vi.waitFor(() => expect(h.startRepair).toHaveBeenCalledWith({ dispatchId: h.repairDispatchId }))
+    await settled(() => expect(h.startRepair).toHaveBeenCalledWith({ dispatchId: h.repairDispatchId }))
     expect(h.startRepair).toHaveBeenCalledTimes(1)
   })
 })
@@ -1183,7 +1267,7 @@ describe('createHostDriving — a Task nobody is checking (final review I1)', ()
     h.server.keeps = false
     h.server.app = false
     h.driving.appsChanged()
-    await vi.waitFor(() => expect(h.resumeSweep).toHaveBeenCalled())
+    await settled(() => expect(h.resumeSweep).toHaveBeenCalled())
     await h.settle()
     await h.tickNow()
     expect(h.gates()).toHaveLength(0) // armed, not yet confirmed
@@ -1194,6 +1278,22 @@ describe('createHostDriving — a Task nobody is checking (final review I1)', ()
     expect(h.openGateQuestion()).toMatch(/검증이 중단되었습니다/)
     await h.tickNow()
     expect(h.gates()).toHaveLength(1) // once
+  })
+
+  it('asks nothing about work another computer handed over: the resume sweep runs its check again', async () => {
+    const h = await rig({ readyTasks: 0 })
+    h.server.app = true
+    await h.load()
+    h.driving.appsChanged()
+    await h.putStalled('tsk_v', 'validating', { key: 'k', from: 'laptop', base: 'b' })
+    h.server.app = false
+    h.driving.appsChanged()
+    await settled(() => expect(h.resumeSweep).toHaveBeenLastCalledWith('an app left'))
+    await h.settle()
+    h.clock = NOW_MS + 12_000
+    await h.tickNow()
+    expect(h.gates()).toHaveLength(0)
+    expect(h.statusOf('tsk_v')).toBe('validating')
   })
 
   it('gates a Task left reviewing when a yielding app leaves (the app-left path)', async () => {
@@ -1208,7 +1308,7 @@ describe('createHostDriving — a Task nobody is checking (final review I1)', ()
     expect(h.gates()).toHaveLength(0) // nothing armed while an app is attached
     h.server.app = false
     h.driving.appsChanged()
-    await vi.waitFor(() => expect(h.resumeSweep).toHaveBeenLastCalledWith('an app left'))
+    await settled(() => expect(h.resumeSweep).toHaveBeenLastCalledWith('an app left'))
     await h.settle()
     h.clock = NOW_MS + 12_000
     await h.tickNow()
@@ -1225,7 +1325,7 @@ describe('createHostDriving — a Task nobody is checking (final review I1)', ()
     h.checkingIds.add('tsk_v')
     h.server.app = false
     h.driving.appsChanged()
-    await vi.waitFor(() => expect(h.resumeSweep).toHaveBeenLastCalledWith('an app left'))
+    await settled(() => expect(h.resumeSweep).toHaveBeenLastCalledWith('an app left'))
     await h.settle()
     h.clock = NOW_MS + 6_000
     await h.tickNow()
@@ -1242,7 +1342,7 @@ describe('createHostDriving — a Task nobody is checking (final review I1)', ()
     await h.putStalled('tsk_b', 'validating')
     h.server.app = false
     h.driving.appsChanged()
-    await vi.waitFor(() => expect(h.resumeSweep).toHaveBeenLastCalledWith('an app left'))
+    await settled(() => expect(h.resumeSweep).toHaveBeenLastCalledWith('an app left'))
     await h.settle()
     await h.touch('tsk_a')
     h.checkingIds.add('tsk_b')
@@ -1259,7 +1359,7 @@ describe('createHostDriving — a Task nobody is checking (final review I1)', ()
     await h.putStalled('tsk_v', 'validating')
     h.server.app = false
     h.driving.appsChanged()
-    await vi.waitFor(() => expect(h.resumeSweep).toHaveBeenLastCalledWith('an app left'))
+    await settled(() => expect(h.resumeSweep).toHaveBeenLastCalledWith('an app left'))
     await h.settle()
     h.server.app = true
     h.driving.appsChanged()
@@ -1282,7 +1382,7 @@ describe('createHostDriving — the restart Gate is armed again on a driving tic
     await h.putStalled('tsk_v', 'validating')
     h.server.app = false
     h.driving.appsChanged()
-    await vi.waitFor(() => expect(h.resumeSweep).toHaveBeenLastCalledWith('an app left'))
+    await settled(() => expect(h.resumeSweep).toHaveBeenLastCalledWith('an app left'))
     await h.settle()
     h.spawner.retiring = true // a tick that does not drive: the armed Task is dropped
     h.clock = NOW_MS + 6_000
@@ -1304,7 +1404,7 @@ describe('createHostDriving — the restart Gate is armed again on a driving tic
   it('arms a Task that stalls while the Host drives with no drive change at all', async () => {
     const h = await rig({ readyTasks: 0 })
     await h.load()
-    await vi.waitFor(() => expect(h.resumeSweep).toHaveBeenCalledTimes(1))
+    await settled(() => expect(h.resumeSweep).toHaveBeenCalledTimes(1))
     await h.putStalled('tsk_r', 'reviewing') // after the handover's arming
     await h.settle()
     await h.tickNow()
@@ -1341,7 +1441,7 @@ describe('createHostDriving — the restart Gate is armed again on a driving tic
     h.checkingIds.add('tsk_v') // the foreign run in its folder is still alive
     h.server.app = false
     h.driving.appsChanged()
-    await vi.waitFor(() => expect(h.resumeSweep).toHaveBeenLastCalledWith('an app left'))
+    await settled(() => expect(h.resumeSweep).toHaveBeenLastCalledWith('an app left'))
     await h.settle()
     h.clock = NOW_MS + 6_000
     await h.tickNow()
@@ -1395,7 +1495,7 @@ describe('createHostDriving — the app-left grace (S4+S5 tidy)', () => {
     await h.settle()
     expect(h.startRepair).not.toHaveBeenCalled() // not before the grace
     expect(h.fireGrace()).toBe(1)
-    await vi.waitFor(() => expect(h.startRepair).toHaveBeenCalledWith({ dispatchId: h.repairDispatchId }))
+    await settled(() => expect(h.startRepair).toHaveBeenCalledWith({ dispatchId: h.repairDispatchId }))
     expect(h.startRepair).toHaveBeenCalledTimes(1)
     expect(h.stopForeignValidations).toHaveBeenCalledTimes(1)
     expect(h.resumeSweep).toHaveBeenLastCalledWith('an app left')
@@ -1415,7 +1515,7 @@ describe('createHostDriving — the app-left grace (S4+S5 tidy)', () => {
     await h.settle()
     expect(h.closeOrphanedExternalReviews).not.toHaveBeenCalled() // not before the grace
     expect(h.fireGrace()).toBe(1)
-    await vi.waitFor(() => expect(h.handoverOrder).toContain('sweep'))
+    await settled(() => expect(h.handoverOrder).toContain('sweep'))
     expect(h.handoverOrder).toEqual(['stop', 'close', 'sweep'])
     expect(h.closeOrphanedExternalReviews).toHaveBeenCalledTimes(1)
     expect(h.closeOrphanedExternalReviews).toHaveBeenCalledWith()
@@ -1437,7 +1537,7 @@ describe('createHostDriving — the app-left grace (S4+S5 tidy)', () => {
     h.appPid.value = 5151
     h.server.app = true
     h.driving.appsChanged()
-    await vi.waitFor(() => expect(h.closeOrphanedExternalReviews).toHaveBeenCalledTimes(1))
+    await settled(() => expect(h.closeOrphanedExternalReviews).toHaveBeenCalledTimes(1))
     expect(h.closeOrphanedExternalReviews).toHaveBeenCalledWith({ startedBefore: NOW_MS })
   })
 
@@ -1459,7 +1559,7 @@ describe('createHostDriving — the app-left grace (S4+S5 tidy)', () => {
     h.appPid.value = 5151 // the relaunched instance
     h.server.app = true
     h.driving.appsChanged()
-    await vi.waitFor(() => expect(h.startRepair).toHaveBeenCalledWith({ dispatchId: h.repairDispatchId }))
+    await settled(() => expect(h.startRepair).toHaveBeenCalledWith({ dispatchId: h.repairDispatchId }))
     expect(h.stopForeignValidations).toHaveBeenCalledTimes(1)
     expect(h.stopForeignValidations).toHaveBeenCalledWith({ startedBefore: NOW_MS })
     expect(h.resumeSweep).toHaveBeenCalledTimes(sweepsBefore + 1)
@@ -1482,7 +1582,7 @@ describe('createHostDriving — the app-left grace (S4+S5 tidy)', () => {
     await h.settle()
     expect(h.startRepair).not.toHaveBeenCalled()
     expect(h.fireGrace()).toBe(1)
-    await vi.waitFor(() => expect(h.startRepair).toHaveBeenCalledTimes(1))
+    await settled(() => expect(h.startRepair).toHaveBeenCalledTimes(1))
     expect(h.stopForeignValidations).toHaveBeenCalledWith()
   })
 
@@ -1559,7 +1659,7 @@ describe('createHostDriving — the app-left grace (S4+S5 tidy)', () => {
     expect(h.startRepair).not.toHaveBeenCalled()
     h.appPid.value = null // it quits
     await h.tickNow()
-    await vi.waitFor(() => expect(h.startRepair).toHaveBeenCalledTimes(1))
+    await settled(() => expect(h.startRepair).toHaveBeenCalledTimes(1))
     expect(h.stopForeignValidations).toHaveBeenCalledTimes(1)
     expect(h.stopForeignValidations).toHaveBeenCalledWith()
     expect(h.resumeSweep).toHaveBeenLastCalledWith('an app left')
@@ -1589,7 +1689,7 @@ describe('createHostDriving — the app-left grace (S4+S5 tidy)', () => {
     h.driving.appsChanged()
     await h.settle()
     expect(h.fireGrace()).toBe(1)
-    await vi.waitFor(() => expect(h.startRepair).toHaveBeenCalledTimes(1))
+    await settled(() => expect(h.startRepair).toHaveBeenCalledTimes(1))
     await h.tickNow()
     await h.settle()
     expect(h.startRepair).toHaveBeenCalledTimes(1)
@@ -1599,7 +1699,7 @@ describe('createHostDriving — the app-left grace (S4+S5 tidy)', () => {
   it('drops the arming when an app attaches, so a later grace gates nothing armed before it', async () => {
     const h = await rig({ readyTasks: 0 })
     await h.load()
-    await vi.waitFor(() => expect(h.resumeSweep).toHaveBeenCalledTimes(1))
+    await settled(() => expect(h.resumeSweep).toHaveBeenCalledTimes(1))
     await h.putStalled('tsk_v', 'validating')
     await h.tickNow() // armed at NOW
     h.server.app = true
@@ -1621,7 +1721,7 @@ describe('createHostDriving — a refused restart Gate (S4+S5 tidy)', () => {
   it('asks once for a Task whose Gate was refused, and again only once the Task changes', async () => {
     const h = await rig({ readyTasks: 0, refuseGates: true })
     await h.load()
-    await vi.waitFor(() => expect(h.resumeSweep).toHaveBeenCalledTimes(1))
+    await settled(() => expect(h.resumeSweep).toHaveBeenCalledTimes(1))
     await h.putStalled('tsk_v', 'validating')
     const refusals = () => h.logs.filter((m) => m.includes('task=tsk_v') && m.includes('was refused')).length
     await h.tickNow()
@@ -1667,6 +1767,94 @@ describe('createHostDriving — the driver report (L3)', () => {
     h.server.keeps = true
     h.driving.appsChanged()
     expect(h.reports[0]).toEqual({ driver: 'app', gate: null })
+  })
+  // Remote short resources design §5.9: the remote's own app is told what its Host holds back, in the report it already reads
+  describe('what the Runtime holds back', () => {
+    const DISK = { why: 'disk' as const, free: 3, keep: 5 }
+    const holding = () => {
+      const box = { now: { hold: DISK as typeof DISK | null, held: { run_1: 2 } as Record<string, number>, n: 2 } as HeldNow }
+      return { box, holdNow: vi.fn(async () => box.now) }
+    }
+    /** A Host that already drives, then its own app attaches and is told (the attach asks without waiting for a tick). */
+    const withApp = async (o: RigOpts) => {
+      const h = await rig(o)
+      await h.tickNow()
+      h.server.app = true
+      h.driving.appsChanged()
+      await settled(() => expect(h.driving.report().driver).toBe('host'))
+      if (o.holdNow) await settled(() => expect(o.holdNow).toHaveBeenCalled())
+      await h.settle()
+      return h
+    }
+
+    it('tells an attached app once per change, and not again while it is the same', async () => {
+      const g = holding()
+      const h = await withApp({ readyTasks: 0, holdNow: g.holdNow })
+      await h.tickNow()
+      await h.tickNow()
+      const held = h.reports.filter((r) => r.hold !== undefined)
+      expect(held).toEqual([{ driver: 'host', gate: 'migrated', hold: DISK, held: { run_1: 2 } }])
+      expect(h.driving.report()).toEqual({ driver: 'host', gate: 'migrated', hold: DISK, held: { run_1: 2 } })
+      g.box.now = { hold: DISK, held: { run_1: 3 }, n: 3 }
+      await h.tickNow()
+      expect(h.reports.at(-1)).toEqual({ driver: 'host', gate: 'migrated', hold: DISK, held: { run_1: 3 } })
+      g.box.now = { hold: null, held: {}, n: 0 }
+      await h.tickNow()
+      expect(h.reports.at(-1)).toEqual({ driver: 'host', gate: 'migrated' })
+      expect(h.driving.report()).toEqual({ driver: 'host', gate: 'migrated' })
+      const n = h.reports.length
+      await h.tickNow()
+      expect(h.reports).toHaveLength(n)
+    })
+
+    it('names the Runs that wait for the computer that handed them over, once per change', async () => {
+      const g = holding()
+      g.box.now = { hold: null, held: {}, n: 0, away: ['run_2', 'run_1'] }
+      const h = await withApp({ readyTasks: 0, holdNow: g.holdNow })
+      expect(h.reports.at(-1)).toEqual({ driver: 'host', gate: 'migrated', away: ['run_2', 'run_1'] })
+      const n = h.reports.length
+      g.box.now = { hold: null, held: {}, n: 0, away: ['run_1', 'run_2'] }
+      await h.tickNow()
+      expect(h.reports).toHaveLength(n)
+      g.box.now = { hold: null, held: {}, n: 0 }
+      await h.tickNow()
+      expect(h.reports.at(-1)).toEqual({ driver: 'host', gate: 'migrated' })
+    })
+
+    it('is told at once to an app that attaches, without waiting for a tick', async () => {
+      const g = holding()
+      const h = await rig({ readyTasks: 0, holdNow: g.holdNow })
+      await h.tickNow()
+      h.server.app = true
+      h.driving.appsChanged()
+      await settled(() => expect(h.driving.report()).toMatchObject({ hold: DISK, held: { run_1: 2 } }))
+    })
+
+    it('asks nothing with no app attached, and forgets what it said once the app is gone', async () => {
+      const g = holding()
+      const h = await rig({ readyTasks: 0, holdNow: g.holdNow })
+      await h.tickNow()
+      await h.tickNow()
+      expect(g.holdNow).not.toHaveBeenCalled()
+      h.server.app = true
+      h.driving.appsChanged()
+      await h.tickNow()
+      expect(h.driving.report()).toMatchObject({ hold: DISK })
+      h.server.app = false
+      h.driving.appsChanged()
+      await h.tickNow()
+      expect(h.driving.report()).not.toHaveProperty('hold')
+      expect(h.driving.report()).not.toHaveProperty('held')
+    })
+
+    it('a read that fails keeps the last report and costs the tick nothing', async () => {
+      const g = holding()
+      const h = await withApp({ readyTasks: 0, holdNow: g.holdNow })
+      await h.tickNow()
+      g.holdNow.mockRejectedValueOnce(new Error('EIO'))
+      await expect(h.tickNow()).resolves.toBeUndefined()
+      expect(h.driving.report()).toMatchObject({ hold: DISK })
+    })
   })
   it('a report hook that throws costs nothing but a log line (constraint 14)', async () => {
     const h = await rig({ readyTasks: 0 })
@@ -1765,5 +1953,125 @@ describe('hostSessionAlive', () => {
     expect(chatBusy({ alive: true, status: 'idle', error: null, prompt: { kind: 'permission' } as never })).toBe(true)
     expect(chatBusy({ alive: false, status: 'idle', error: null, prompt: null })).toBe(true)
     expect(chatBusy(undefined)).toBe(true)
+  })
+})
+
+// Remote short resources design §5.8, §5.10: the worktrees a Runtime gave up removing, for its checks
+describe('createHostDriving — worktrees left behind on a Runtime', () => {
+  /** A Host other computers connect to, whose two finished child worktrees will not be removed, after it gave up. */
+  const givenUp = async () => {
+    const h = await rig({ reapableChildren: true, reapGivesUp: () => true })
+    h.reapHook.answer = async () => false
+    await h.load()
+    await h.tickNow()
+    for (let i = 0; i < 40; i++) {
+      h.clock += COORDINATOR_STOP_RETRY_MAX_MS
+      await h.tickNow()
+    }
+    // A tick joins a pass under way instead of making one, so on a busy machine forty of them are fewer tries
+    await settled(async () => {
+      h.clock += COORDINATOR_STOP_RETRY_MAX_MS
+      await h.tickNow()
+      expect(h.driving.leftover().sort()).toEqual([...childWorktrees()].sort())
+    })
+    return h
+  }
+
+  it('lists nothing while nothing was given up, and asking again then does nothing', async () => {
+    const h = await rig({ reapableChildren: true, reapGivesUp: () => true })
+    await h.load()
+    await h.tickNow()
+    expect(h.driving.leftover()).toEqual([])
+    await expect(h.driving.retryLeftover()).resolves.toBeUndefined()
+  })
+
+  it('a Host that is no remote lists nothing, though it gave up the same way', async () => {
+    const h = await rig({ reapableChildren: true })
+    h.reapHook.answer = async () => false
+    await h.load()
+    // As above: ticked until it gave up on both, however many tries a busy machine makes of the ticks
+    await settled(async () => {
+      h.clock += COORDINATOR_STOP_RETRY_MAX_MS
+      await h.tickNow()
+      expect(h.logs.filter((m) => /gave up removing/.test(m))).toHaveLength(2)
+    })
+    expect(h.driving.leftover()).toEqual([])
+  })
+
+  it('asking tries each once more, and one that goes leaves the list', async () => {
+    const h = await givenUp()
+    const before = h.reaped().length
+    h.reapHook.answer = async (p) => p === childWorktrees()[0]
+    await h.driving.retryLeftover()
+    expect(h.reaped().slice(before).sort()).toEqual([...childWorktrees()].sort())
+    expect(h.driving.leftover()).toEqual([childWorktrees()[1]])
+  })
+
+  it('asking waits for the retry at most ten seconds, and the list is read then as it is', async () => {
+    const h = await givenUp()
+    let release!: (gone: boolean) => void
+    h.reapHook.answer = () => new Promise<boolean>((resolve) => (release = resolve))
+    h.grace.hold = true
+    let answered = false
+    const asked = h.driving.retryLeftover().then(() => (answered = true))
+    await settled(() => expect(h.grace.pending.map((e) => e.ms)).toEqual([LEFTOVER_RETRY_WAIT_MS]))
+    await h.settle()
+    expect(answered).toBe(false)
+    expect(h.fireGrace()).toBe(1)
+    await asked
+    expect(h.driving.leftover().sort()).toEqual([...childWorktrees()].sort())
+    // The retry itself goes on, and what it removes leaves the list
+    h.reapHook.answer = async () => true
+    release(true)
+    await settled(() => expect(h.driving.leftover()).toEqual([]))
+  })
+
+  // Final review, Minor 4: a pass that arrives while the retry holds the loop runs nothing. As after a placement on
+  // request, it runs when the retry lets go, and not at the next commit or tick
+  it('a pass that arrived while the retry held the loop runs once the retry ends', async () => {
+    const h = await givenUp()
+    let release: ((gone: boolean) => void) | null = null
+    h.reapHook.answer = () => new Promise<boolean>((resolve) => (release = resolve))
+    const asked = h.driving.retryLeftover()
+    await settled(() => expect(release).not.toBeNull())
+    const before = h.workerStarts()
+    await h.addReadyTaskBehindTheHostsBack()
+    await h.tickNow()
+    await h.settle()
+    expect(h.workerStarts()).toBe(before)
+    h.reapHook.answer = async () => true
+    release!(true)
+    await asked
+    await settled(() => expect(h.workerStarts()).toBe(before + 1))
+  })
+
+  it('a quick retry answers without waiting out the ten seconds, and cancels its timer', async () => {
+    const h = await givenUp()
+    h.reapHook.answer = async () => true
+    h.grace.hold = true
+    await h.driving.retryLeftover()
+    expect(h.driving.leftover()).toEqual([])
+    expect(h.grace.pending.every((e) => e.cancelled)).toBe(true)
+  })
+
+  it('a folder removed by hand is looked for, reaped once and forgotten', async () => {
+    const gone = vi.fn(async () => true)
+    const h = await rig({ reapableChildren: true, reapGivesUp: () => true, gone })
+    h.reapHook.answer = async () => false
+    await h.load()
+    // Given up at the cap, then the look found it gone and the reap still failed: it stays listed and looked for. Ticked
+    // until then, as above
+    await settled(async () => {
+      h.clock += COORDINATOR_STOP_RETRY_MAX_MS
+      await h.tickNow()
+      expect(gone).toHaveBeenCalled()
+      expect(h.driving.leftover()).toHaveLength(2)
+    })
+    h.reapHook.answer = async () => true
+    await settled(async () => {
+      h.clock += 61_000
+      await h.tickNow()
+      expect(h.driving.leftover()).toEqual([])
+    })
   })
 })

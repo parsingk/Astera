@@ -9,10 +9,11 @@
 // agent terminal session's (S5b Task 9) the same way, through the same list, ended or not (it is resumed from its tab).
 
 import { savedLeaves, type SavedLayout, type SavedTabs } from '../../../core/panes/savedLayout'
-import { parseKubeTab, parsePluginTab, parseTab, sessionTab } from '../../../core/panes/tabId'
+import { parseKubeTab, parsePluginTab, parseRemoteMediaTab, parseTab, sessionTab } from '../../../core/panes/tabId'
 import { panelInfo, pluginRowsOf, type PluginRow } from '../../../core/plugins/pluginRows'
 import { isAcpSessionId } from '../../../core/acpSessions/ids'
 import { isAgentTerminalId, TERMINAL_PRESETS } from '../../../core/agentTerminals/ids'
+import { DECLARED_AGENT_KEY } from '../../../core/agents/declaredKey'
 import type { PresetKey } from '../../../core/settings/externalReviewers'
 import { acpRowsOf, localAcpCall, type AcpTabRef } from './acpSessions'
 import { agentTerminalRowsOf, type AgentTerminalPreset, type AgentTerminalTab } from './agentTerminals'
@@ -96,8 +97,14 @@ export async function checkSavedTabs(saved: SavedLayout | null): Promise<Set<str
   return new Set((await Promise.all(asks)).filter((id): id is string => id !== null))
 }
 
-/** Whether a saved tab comes back, given what main answered (`checked`) and the sessions still running. */
-export function keepSavedTab(saved: SavedLayout | null, checked: ReadonlySet<string>, liveSessions: ReadonlySet<string>): (tabId: string) => boolean {
+/** Whether a saved tab comes back, given what main answered (`checked`), the sessions still running, and the ids of
+ *  the paired Runtimes (`paired`; without it no remote media tab comes back). */
+export function keepSavedTab(
+  saved: SavedLayout | null,
+  checked: ReadonlySet<string>,
+  liveSessions: ReadonlySet<string>,
+  paired?: ReadonlySet<string>
+): (tabId: string) => boolean {
   return (tabId) => {
     const ref = parseTab(tabId)
     switch (ref?.kind) {
@@ -114,6 +121,15 @@ export function keepSavedTab(saved: SavedLayout | null, checked: ReadonlySet<str
         return parseKubeTab(ref.id) !== null
       case 'plugin':
         return checked.has(tabId)
+      // A server file: not asked about here, since its Runtime may be down at start; the tab says it opens once connected
+      case 'rfile':
+        return saved?.tabs.remoteFiles?.[tabId] !== undefined
+      // A remote video or image (remote render and outputs design §7.2): its id is its whole record, so it comes back
+      // while its Runtime is still paired. Not asked about either: the viewer's own first look says what it shows
+      case 'rmedia': {
+        const target = parseRemoteMediaTab(ref.id)
+        return target !== null && paired?.has(target.runtimeId) === true
+      }
       default:
         return false
     }
@@ -161,13 +177,16 @@ export function restoredAgentTerminalTabs(saved: SavedLayout | null, kept: reado
   for (const tabId of kept) {
     const ref = parseTab(tabId)
     const info = saved?.tabs.agentTerminals?.[tabId]
-    if (ref?.kind !== 'session' || !isAgentTerminalId(ref.id) || !info || !TERMINAL_PRESETS.has(info.preset as PresetKey)) continue
+    if (ref?.kind !== 'session' || !isAgentTerminalId(ref.id) || !info) continue
+    // A declared agent's (provider plugin SDK §7) comes back with the plugin key it was saved with, and not without one
+    const declared = info.preset === 'plugin' && info.plugin !== undefined && DECLARED_AGENT_KEY.test(info.plugin)
+    if (!declared && !TERMINAL_PRESETS.has(info.preset as PresetKey)) continue
     out.push({
       key: tabId,
       sessionId: ref.id,
       termId: ref.id,
       name: info.name,
-      preset: info.preset as AgentTerminalPreset,
+      ...(declared ? { preset: 'plugin' as const, plugin: info.plugin } : { preset: info.preset as AgentTerminalPreset }),
       cwd: info.cwd,
       title: info.title || null,
       alive: true,
@@ -186,7 +205,7 @@ export function savedAgentTerminalTabs(tabs: readonly AgentTerminalTab[]): NonNu
   return Object.fromEntries(
     tabs.map((a) => [
       a.key,
-      { route: a.route, cwd: a.cwd, title: a.title ?? '', name: a.name, preset: a.preset, ...(a.customTitle ? { customTitle: a.customTitle } : {}) }
+      { route: a.route, cwd: a.cwd, title: a.title ?? '', name: a.name, preset: a.preset, ...(a.plugin !== undefined ? { plugin: a.plugin } : {}), ...(a.customTitle ? { customTitle: a.customTitle } : {}) }
     ])
   )
 }

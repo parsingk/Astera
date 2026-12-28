@@ -19,8 +19,9 @@ const GIVE_UP = 10
  * @typedef {object} Job
  * @property {string} id
  * @property {string} view
- * @property {'statement' | 'transaction' | 'export' | 'import'} kind an import is never stopped by its lease (schema export
- *   and import design: a half-applied MySQL structure is worse than a finished one); it has its own time limit
+ * @property {'statement' | 'transaction' | 'export' | 'import' | 'structure'} kind an import and a change of structure are
+ *   never stopped by their lease (schema export and import design: a half-applied MySQL structure is worse than a finished
+ *   one); each has its own time limit
  * @property {() => Promise<void> | void} stop
  * @property {number} renewedAt
  * @property {number} leaseMs
@@ -91,7 +92,7 @@ export function createJobs(deps) {
   const sweep = () => {
     const t = deps.now()
     for (const job of [...jobs.values()]) {
-      if (job.kind !== 'import' && job.ended === null && job.stoppedFor === null && t - job.renewedAt > job.leaseMs) stopJob(job, 'lease')
+      if (job.kind !== 'import' && job.kind !== 'structure' && job.ended === null && job.stoppedFor === null && t - job.renewedAt > job.leaseMs) stopJob(job, 'lease')
       else postEnd(job)
     }
   }
@@ -123,7 +124,7 @@ export function createJobs(deps) {
 
     /**
      * Renews the jobs `view` started, for LEASE_HIDDEN_MS when it says it is hidden; answers the ones still going (an end
-     * not yet delivered included).
+     * not yet delivered, and a structure change another view started, included).
      * @param {string} view
      * @param {string[]} ids
      * @param {boolean} hidden
@@ -135,7 +136,8 @@ export function createJobs(deps) {
       const alive = []
       for (const id of ids) {
         const job = jobs.get(id)
-        if (job === undefined || job.view !== view) continue
+        // A structure change is held by no view: one that opens after it started follows it too
+        if (job === undefined || (job.view !== view && job.kind !== 'structure')) continue
         // One whose end is decided and not yet delivered is still going: the panel waits for its end
         if (job.ended === null && job.stoppedFor === null) {
           job.renewedAt = t

@@ -459,7 +459,7 @@ describe('createLifecycleCi', () => {
       { taskId: 'tsk_l', since: ISO, kind: 'github-external-head', question: expect.stringContaining('(fetch first)'), options: ['continue', 'mark-failed'] }
     ])
     // G3b2 final review M6: history that parted cannot fast-forward; the question says so
-    expect(r.githubGates[0].question).toContain('손으로 합친 뒤')
+    expect(r.githubGates[0].question).toContain('직접 병합한 뒤')
     expect(r.gates).toEqual([])
     expect(r.calls).not.toContain('findOpenPrs')
   })

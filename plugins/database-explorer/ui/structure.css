@@ -1,0 +1,435 @@
+/* ---- The structure editor (structure editor design): a table's columns, indexes and foreign keys as rows to edit, its
+   changes counted at the foot and approved as statements before they run */
+.structure {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+/* Never less than it holds: what went past its end would lie under the status line, which takes the clicks */
+.view-tab .structure {
+  flex: 1 0 auto;
+}
+/* The table itself: its name, comment and character set, two fields to a line while there is room */
+.st-head {
+  display: grid;
+  gap: 8px;
+}
+.st-table {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 8px 10px;
+  align-items: center;
+}
+.st-table > .label {
+  font-size: 11.5px;
+  color: var(--astera-text-dim, #a1a1a1);
+}
+.st-table .wide {
+  grid-column: 2 / -1;
+}
+.st-table .pair {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 6px;
+}
+.st-table button.select {
+  height: 28px;
+}
+.st-facts {
+  font-size: 11.5px;
+  color: var(--astera-text-faint, #7c7c7c);
+  font-variant-numeric: tabular-nums;
+}
+.st-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+}
+.st-tabs .st-facts {
+  align-self: center;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.st-tabs button {
+  flex: none;
+  padding: 6px 10px 7px;
+  font-size: 12.5px;
+  color: var(--astera-text-dim, #a1a1a1);
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+}
+.st-tabs button:hover {
+  background: none;
+  color: var(--astera-text, #fafafa);
+}
+.st-tabs button[aria-selected='true'] {
+  color: var(--astera-text, #fafafa);
+  border-bottom-color: var(--astera-accent, #4c7ef3);
+}
+.st-tabs .n {
+  color: var(--astera-text-faint, #7c7c7c);
+  font-variant-numeric: tabular-nums;
+}
+.st-pane {
+  flex: 1 1 0;
+  min-height: 120px;
+  overflow: auto;
+  border: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+  border-radius: var(--astera-radius, 10px);
+}
+.st-grid {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12px;
+}
+.st-grid th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 6px 8px;
+  font: 600 11.5px var(--astera-font-sans, system-ui, sans-serif);
+  text-align: left;
+  white-space: nowrap;
+  color: var(--astera-text-dim, #a1a1a1);
+  background: var(--astera-panel, #171717);
+  border-bottom: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+}
+.st-grid td {
+  padding: 2px 4px;
+  border-bottom: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+}
+/* A choice's list lies over the page (structure.js places it): the rows scroll, and would cut it */
+.structure .st-list {
+  position: fixed;
+  right: auto;
+  z-index: 20;
+  width: max-content;
+  max-width: 420px;
+}
+.structure .picker {
+  display: block;
+}
+.st-grid .w-name {
+  width: 20%;
+}
+.st-grid .w-type {
+  width: 18%;
+}
+/* Narrower than this its cells would run into each other: the pane scrolls */
+.st-grid.mysql {
+  min-width: 660px;
+}
+.st-grid.postgres {
+  min-width: 600px;
+}
+.st-grid.indexes {
+  min-width: 480px;
+}
+.st-grid.foreign {
+  min-width: 660px;
+}
+/* PostgreSQL's types have long names, and fewer boxes after them */
+.st-grid.postgres .w-type {
+  width: 33%;
+}
+.st-grid .w-index {
+  width: 30%;
+}
+.st-grid .w-kind {
+  width: 18%;
+}
+.st-grid .w-foreign {
+  width: 22%;
+}
+.st-grid .flag {
+  width: 28px;
+  padding: 0;
+  text-align: center;
+}
+.st-grid .flag input {
+  vertical-align: middle;
+}
+.st-grid .flag input:disabled {
+  opacity: 0.28;
+  cursor: default;
+}
+.st-grid .mark {
+  width: 14px;
+  padding: 0 0 0 8px;
+  font: 700 13px/1 var(--astera-font-mono, ui-monospace, monospace);
+}
+/* A row's state is a shape first and a colour second: in some themes the accent and the "ok" colour are the same green */
+.st-grid tr.new .mark span::before {
+  content: '+';
+  color: var(--astera-ok, #79c98f);
+}
+.st-grid tr.changed .mark span::before {
+  content: '\2022';
+  color: var(--astera-accent, #4c7ef3);
+}
+.st-grid tr.dropped .mark span::before {
+  content: '\2212';
+  color: var(--astera-danger, #e5534b);
+}
+.st-grid input.cell,
+.st-grid button.cell {
+  width: 100%;
+  height: 26px;
+  padding: 0 6px;
+  font: 12px var(--astera-font-mono, ui-monospace, monospace);
+  color: var(--astera-text, #fafafa);
+  background: none;
+  border-color: transparent;
+  border-radius: var(--astera-radius-sm, 6px);
+}
+.st-grid button.cell {
+  justify-content: flex-start;
+}
+.st-grid button.cell:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.st-grid button.cell:disabled .chev {
+  visibility: hidden;
+}
+.st-fixed {
+  display: block;
+  padding: 3px 7px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.st-fixed.mono {
+  font: 12px var(--astera-font-mono, ui-monospace, monospace);
+}
+.st-grid button.cell .v {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+.st-grid button.cell .chev {
+  width: 12px;
+  height: 12px;
+  color: var(--astera-text-faint, #7c7c7c);
+}
+.st-grid input.cell:hover,
+.st-grid button.cell:hover {
+  border-color: var(--astera-line, rgba(255, 255, 255, 0.07));
+}
+.st-grid input.cell:focus {
+  outline: none;
+  background: var(--astera-bg, #0a0a0a);
+  border-color: var(--astera-accent, #4c7ef3);
+  box-shadow: 0 0 0 2px var(--astera-ring, rgba(76, 126, 243, 0.35));
+}
+.st-grid input.cell::placeholder {
+  color: var(--astera-text-faint, #7c7c7c);
+}
+.st-grid tbody tr:hover td {
+  background: var(--astera-surface-hover, #1f1f1f);
+}
+.st-grid tr[aria-selected='true'] td {
+  background: color-mix(in srgb, var(--astera-accent, #4c7ef3) 12%, transparent);
+}
+/* What cannot be typed in does not look as if it could */
+.st-grid input.cell:read-only:hover,
+.st-grid button.cell:disabled:hover {
+  border-color: transparent;
+}
+.st-grid input.cell:read-only:focus {
+  background: none;
+}
+.st-table input:read-only,
+.st-detail input:read-only {
+  color: var(--astera-text-dim, #a1a1a1);
+}
+.st-grid tr.dropped input.cell,
+.st-grid tr.dropped .cell {
+  color: var(--astera-text-faint, #7c7c7c);
+  text-decoration: line-through;
+}
+.st-grid .act {
+  width: 1%;
+  padding-right: 6px;
+  text-align: right;
+  white-space: nowrap;
+}
+.st-grid .act .icon-btn {
+  width: 22px;
+  vertical-align: middle;
+}
+.st-add {
+  padding: 4px 6px;
+}
+.st-detail {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 8px 10px;
+  align-items: center;
+  padding: 10px 12px;
+  background: var(--astera-panel, #171717);
+  border: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+  border-radius: var(--astera-radius, 10px);
+}
+/* An index's or a key's parts are a table of their own, no wider than they need */
+.st-detail .st-grid {
+  width: auto;
+}
+.st-detail .st-grid .picker {
+  min-width: 150px;
+}
+.st-detail pre {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font: 11.5px/1.55 var(--astera-font-mono, ui-monospace, monospace);
+  color: var(--astera-text-dim, #a1a1a1);
+}
+.st-detail h3 {
+  grid-column: 1 / -1;
+  margin: 0;
+  font: 600 12px var(--astera-font-sans, system-ui, sans-serif);
+}
+.st-detail h3.mono {
+  font-family: var(--astera-font-mono, ui-monospace, monospace);
+}
+.st-detail .label {
+  font-size: 11.5px;
+  color: var(--astera-text-dim, #a1a1a1);
+}
+.st-detail .label.first {
+  grid-column: 1;
+}
+.st-detail .wide {
+  grid-column: 2 / -1;
+}
+.st-detail > .note.wide,
+.st-detail > pre.wide,
+.st-detail > .st-grid.wide,
+.st-detail > div.wide {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+.st-detail button.select {
+  height: 28px;
+}
+.st-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+  font-size: 12px;
+}
+.st-count.missing {
+  color: var(--astera-warn-ink, #e8c35a);
+}
+/* What is being changed, read or asked about is still to be seen, and not to be touched */
+.structure [inert] {
+  opacity: 0.6;
+}
+.st-low {
+  display: grid;
+  gap: 8px;
+}
+.st-low:empty {
+  display: none;
+}
+.st-low .note.ok svg.i {
+  color: var(--astera-ok, #79c98f);
+}
+.st-settings {
+  max-width: 520px;
+}
+.st-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  padding: 2px 6px;
+  font: 12px var(--astera-font-mono, ui-monospace, monospace);
+}
+.st-chips .chips {
+  display: contents;
+}
+.st-chips .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  background: var(--astera-elevated, #262626);
+  border-radius: var(--astera-radius-sm, 6px);
+}
+/* The card takes the place of the picked row's settings */
+.structure.asked .st-detail {
+  display: none;
+}
+/* The statements are what is approved: long ones scroll, the buttons stay in view */
+.st-ask pre {
+  max-height: 34vh;
+}
+.st-ask ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+.st-ask li {
+  display: flex;
+  gap: 7px;
+  color: var(--astera-text, #fafafa);
+}
+.st-ask li svg.i {
+  margin-top: 2px;
+  color: var(--astera-warn, #d9a441);
+}
+/* ---- The ways to it in the sidebar: the sliders beside ▷ on a table's row, + on an open database's, and the button on
+   the box of the picked table */
+.tree ul button.row-open.before {
+  right: 28px;
+}
+.tree ul button[aria-current='true'] ~ .row-open {
+  opacity: 1;
+}
+.tree > li {
+  position: relative;
+}
+.tree button.db-add {
+  display: none;
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  width: 20px;
+  min-height: 20px;
+  height: 20px;
+  padding: 0;
+}
+.tree button[aria-expanded='true'] + .db-add {
+  display: inline-flex;
+}
+.cols-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#schema-table-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Narrow, a table's fields stand one to a line */
+@media (max-width: 620px) {
+  .st-table,
+  .st-detail {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+}

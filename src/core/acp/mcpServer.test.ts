@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { asteraMcpServer } from './mcpServer'
+import { asteraMcpServer, asteraShuttleWarm } from './mcpServer'
 
 const ENV = [
   { name: 'ASTERA_SESSION', value: 'acp_1' },
@@ -44,6 +44,20 @@ describe('asteraMcpServer', () => {
         expect(arg.endsWith('.asar')).toBe(false)
         expect(arg.endsWith('index.js')).toBe(false)
       }
+    }
+  })
+})
+
+// Hermes gives a chat's MCP servers 5 s to answer and the shuttle's first start took longer while Hermes started on the same
+// disk (measured 2026-12-19): the Host runs it once as such an agent starts, printing its help and touching no Host
+describe('asteraShuttleWarm', () => {
+  it('runs the shuttle for its help, through the absolute ComSpec on win32 and by itself elsewhere', () => {
+    expect(asteraShuttleWarm(WIN)).toEqual({ command: 'C:\\Windows\\System32\\cmd.exe', args: ['/d', '/s', '/c', 'call', 'C:\\Users\\A B\\astera\\bin\\astera.cmd', '--help'] })
+    expect(asteraShuttleWarm(POSIX)).toEqual({ command: '/Users/a/astera/bin/astera', args: ['--help'] })
+  })
+  it('refuses what the MCP entry refuses', () => {
+    for (const a of [{ ...WIN, shuttlePath: null }, { ...POSIX, shuttlePath: 'bin/astera' }, { ...WIN, comSpec: 'cmd.exe' }, { ...WIN, shuttlePath: 'C:\\a&b\\astera.cmd' }]) {
+      expect(asteraShuttleWarm(a)).toBeNull()
     }
   })
 })

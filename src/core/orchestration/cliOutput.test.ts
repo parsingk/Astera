@@ -17,6 +17,7 @@ import {
   waitEnd
 } from './cliOutput'
 import { launchRefusalNextSteps } from '../agents/trustView'
+import { blockedAdvice } from './blockedScreen'
 
 describe('exitCodeFor', () => {
   // 설계 §8 의 표를 그대로 고정한다. 이 숫자들은 스크립트가 분기하는 값이라, 바뀌면 남의 CI 가
@@ -181,6 +182,27 @@ describe('waitEnd', () => {
     expect(nextStepsFor({ code: 'WAITING_FOR_INPUT', cmd: 'runs-wait', details: { state: 'limited' } })).toEqual([
       'astera runs wait --id <runId>',
       'astera runs get --id <runId>'
+    ])
+  })
+})
+
+describe('waitEnd — a session waiting on a person (headless runtime design §4)', () => {
+  it('maps blocked to 8 with the first reason’s sentence and the marks', () => {
+    const blocked = [
+      { who: 'worker', taskId: 'tsk_1', reason: 'consent', since: '2026-12-20T00:00:00.000Z' },
+      { who: 'coordinator', reason: 'sign-in', since: '2026-12-20T00:00:00.000Z' }
+    ]
+    const e = waitEnd({ state: 'blocked', runId: 'run_1', progress: { done: 0, total: 1 }, blocked })
+    expect(e?.code).toBe('WAITING_FOR_INPUT')
+    expect(e?.message).toBe(blockedAdvice('consent'))
+    expect(e?.details).toEqual({ runId: 'run_1', progress: { done: 0, total: 1 }, state: 'blocked', blocked })
+  })
+
+  // Nothing here is a question to answer or a pause to resume: see who waits, fix it there, then wait again.
+  it('its next steps read the Run and wait again', () => {
+    expect(nextStepsFor({ code: 'WAITING_FOR_INPUT', cmd: 'runs-wait', details: { state: 'blocked' } })).toEqual([
+      'astera runs get --id <runId>',
+      'astera runs wait --id <runId>'
     ])
   })
 })
@@ -634,6 +656,22 @@ describe('a CONFLICT for runs stop on a finished Run', () => {
     expect(nextStepsFor({ code: 'CONFLICT', cmd: 'runs-stop' })).toEqual(['astera status'])
     // Phase 2 step 4a: init refused a folder that holds files; no command fixes that, another name or folder does
     expect(nextStepsFor({ code: 'CONFLICT', cmd: 'plugins-init' })).toEqual([])
+    // `runtime shutdown` (remote status design §7.10): refused over what runs, the step is to look at it (the message
+    // names --force); refused over the app open on that computer, no command helps; a Host that did not leave is asked
+    // of the Runtime
+    expect(nextStepsFor({ code: 'CONFLICT', cmd: 'runtime-shutdown', details: { running: { jobs: 1 } } })).toEqual(['astera runtime status'])
+    expect(nextStepsFor({ code: 'CONFLICT', cmd: 'runtime-shutdown' })).toEqual(['astera runtime status'])
+    expect(nextStepsFor({ code: 'CONFLICT', cmd: 'runtime-shutdown', details: { appAttached: true } })).toEqual([])
+    // Remote update design §5.6, §5.9
+    expect(nextStepsFor({ code: 'CONFLICT', cmd: 'runtime-update', details: { running: { jobs: 1 } } })).toEqual(['astera runtime status'])
+    expect(nextStepsFor({ code: 'CONFLICT', cmd: 'runtime-update', details: { appAttached: true } })).toEqual([])
+    for (const cmd of ['runtime-update', 'runtime-start', 'host-start', 'runtime-restore'])
+      expect(nextStepsFor({ code: 'CONFLICT', cmd, details: { code: 'RECORDS_NEWER', installed: '1.5.12', writtenBy: '1.6.0' } })).toEqual(['astera runtime restore'])
+    expect(nextStepsFor({ code: 'CONFLICT', cmd: 'runtime-restore' })).toEqual(['astera host status'])
+    expect(nextStepsFor({ code: 'NOT_FOUND', cmd: 'runtime-logs' })).toEqual(['astera runtime logs --list'])
+    expect(nextStepsFor({ code: 'CONFLICT', cmd: 'runtime-diagnose' })).toEqual(['astera runtime diagnose --out <file>'])
+    expect(nextStepsFor({ code: 'TIMEOUT', cmd: 'runtime-update' })).toEqual(['astera host status', 'astera runtime status'])
+    expect(nextStepsFor({ code: 'TIMEOUT', cmd: 'runtime-shutdown', details: { shutDown: true, waitedMs: 35000 } })).toEqual(['astera runtime status', 'astera host status'])
   })
 })
 
@@ -688,7 +726,7 @@ describe('the remote runtime codes', () => {
       RUNTIME_NOT_FOUND: 4, RUNTIME_OFFLINE: 3, RUNTIME_AUTH_FAILED: 5, RUNTIME_IDENTITY_CHANGED: 5,
       RUNTIME_PROTOCOL_MISMATCH: 9, RUNTIME_PROJECT_NOT_FOUND: 4, RUNTIME_ACCOUNT_NOT_FOUND: 4,
       RUNTIME_CAPABILITY_MISSING: 9, RUNTIME_BUSY: 6, RUNTIME_PERMISSION_DENIED: 5, RUNTIME_OUTCOME_UNKNOWN: 6,
-      REMOTE_TIMEOUT: 7, REMOTE_OPERATION_CONFLICT: 6, REMOTE_REPLY_TOO_LARGE: 1
+      REMOTE_TIMEOUT: 7, REMOTE_OPERATION_CONFLICT: 6, REMOTE_REPLY_TOO_LARGE: 1, RUNTIME_DISCONNECTED: 6
     }
     for (const [code, exit] of Object.entries(want)) {
       expect(CLI_ERROR_CODES as readonly string[]).toContain(code)
@@ -702,8 +740,15 @@ describe('the remote runtime codes', () => {
     expect(remoteCodeOf('RUNTIME_BUSY')).toBeNull()
     expect(remoteCodeOf(null)).toBeNull()
   })
+  // Remote status design §7.8: the step is the command that reconnects it, by the name the refusal carries
+  it('a disconnected Runtime says how to reconnect it', () => {
+    expect(nextStepsFor({ code: 'RUNTIME_DISCONNECTED', details: { runtime: 'rt_a' } })).toEqual(['astera runtimes reconnect --id rt_a'])
+    expect(nextStepsFor({ code: 'RUNTIME_DISCONNECTED' })).toEqual(['astera runtimes list'])
+  })
   it('outcome unknown says to list the newest Jobs on that runtime', () => {
     expect(nextStepsFor({ code: 'RUNTIME_OUTCOME_UNKNOWN', details: { runtime: 'rt_a' } })).toEqual(['astera --runtime rt_a jobs list'])
+    // R3 final review I2: this machine's Host answered it (a retry after a restart): its own Jobs, not the Runtimes
+    expect(nextStepsFor({ code: 'RUNTIME_OUTCOME_UNKNOWN', details: { requestId: 'r1' } })).toEqual(['astera jobs list'])
   })
   // Plugin Phase 5 C7, C14; 5a final review M6: this machine's plugin list says nothing of a Runtime's, and a
   // controller cannot list a Runtime's plugins
@@ -713,8 +758,61 @@ describe('the remote runtime codes', () => {
   })
 })
 
+// Provider plugin SDK §8: a plugin change refused because its agents are in use names the sessions to end and the Tasks
+// to wait for, so a script decides on --end-sessions without reading the sentence
+describe('refusalDetailsOf: a plugin whose agents are in use', () => {
+  it('carries the code, the sessions and the Tasks', () => {
+    const sessions = [{ id: 'acp_1', title: 'Mock chat', kind: 'chat', agent: '@acme/mock:mock' }]
+    expect(refusalDetailsOf({ error: 'x', code: 'PLUGIN_AGENT_IN_USE', sessions, busy: ['Fix the login'] })).toEqual({ code: 'PLUGIN_AGENT_IN_USE', sessions, busy: ['Fix the login'] })
+    expect(refusalDetailsOf({ error: 'x', code: 'PLUGIN_BUSY', sessions })).toBeUndefined()
+  })
+})
+
+// Several-remotes design §17: a merge that conflicts names the files, and the computer the commits came from
+describe('refusalDetailsOf: a merge that failed', () => {
+  it('carries the code, the conflicting files and the computer', () => {
+    expect(refusalDetailsOf({ error: 'x', code: 'MERGE_FAILED', details: { files: ['a.ts'], computer: 'build-box' } })).toEqual({ code: 'MERGE_FAILED', files: ['a.ts'], computer: 'build-box' })
+    expect(refusalDetailsOf({ error: 'x', code: 'MERGE_FAILED', details: { files: ['a.ts'] } })).toEqual({ code: 'MERGE_FAILED', files: ['a.ts'] })
+    // One that failed for another reason names none
+    expect(refusalDetailsOf({ error: 'x', code: 'MERGE_FAILED' })).toEqual({ code: 'MERGE_FAILED' })
+  })
+})
+
 // Model profiles (Task 5): every MODEL_PROFILE_* refusal keeps its own code, its reason and its details, so a script
 // tells a missing model from an Ollama it could not reach without reading the sentence
+// Remote files design, Refusals: the file commands' codes, a conflict's current revision and an ambiguous root's ids
+describe('refusalDetailsOf: a files command refusal', () => {
+  it('passes a revision conflict’s code and current revision', () => {
+    expect(refusalDetailsOf({ error: 'x', code: 'REVISION_CONFLICT', current: 'abc' })).toEqual({ code: 'REVISION_CONFLICT', current: 'abc' })
+  })
+  it('passes an ambiguous root’s code and ids', () => {
+    expect(refusalDetailsOf({ error: 'x', code: 'AMBIGUOUS_ROOT', ids: ['a', 'b'] })).toEqual({ code: 'AMBIGUOUS_ROOT', ids: ['a', 'b'] })
+  })
+  it('passes the other file codes alone', () => {
+    for (const code of ['PATH_REFUSED', 'OUTSIDE_ROOT', 'CREDENTIAL_FILE', 'LINK_TARGET', 'FILE_NOT_FOUND', 'FOLDER_NOT_FOUND', 'NOT_A_FILE', 'NOT_A_FOLDER', 'FILE_EXISTS', 'CONTENT_TOO_LARGE', 'FILE_TOO_LARGE', 'ROOT_NOT_FOUND', 'FILE_NOT_CHANGED', 'NOT_A_REPOSITORY', 'QUERY_REFUSED', 'SEARCH_UNAVAILABLE', 'GIT_FAILED', 'FILE_ACCESS_DENIED', 'FILE_BUSY', 'FILE_FAILED'])
+      expect(refusalDetailsOf({ error: 'x', code }), code).toEqual({ code })
+  })
+  // Remote short resources design §5.6: a script tells a full disk from any other failed write by the code
+  it('passes a full disk’s code', () => {
+    expect(refusalDetailsOf({ error: '"a.txt" could not be written: the disk is full (ENOSPC)', code: 'DISK_FULL' })).toEqual({ code: 'DISK_FULL' })
+  })
+
+  // Final review, Minor 6: a start the Runtime holds back is a wait, not a conflict to resolve. A script or a
+  // coordinator tells the two apart by the code, and reads the figures without parsing the sentence
+  it('a start a Runtime holds back names its code and the hold', () => {
+    const limit = { why: 'limit', limit: 6, open: 6 }
+    expect(refusalDetailsOf({ error: 'this Runtime runs 6 …', code: 'RUNTIME_HOLDS_WORK', hold: limit })).toEqual({ code: 'RUNTIME_HOLDS_WORK', hold: limit })
+    const disk = { why: 'disk', free: 3 * 1024 ** 3, keep: 5 * 1024 ** 3 }
+    expect(refusalDetailsOf({ error: 'this Runtime is short of disk …', code: 'RUNTIME_HOLDS_WORK', hold: disk })).toEqual({ code: 'RUNTIME_HOLDS_WORK', hold: disk })
+    // A hold this version cannot read: the code alone
+    expect(refusalDetailsOf({ error: '…', code: 'RUNTIME_HOLDS_WORK', hold: { why: 'weather' } })).toEqual({ code: 'RUNTIME_HOLDS_WORK' })
+    expect(refusalDetailsOf({ error: '…', code: 'RUNTIME_HOLDS_WORK' })).toEqual({ code: 'RUNTIME_HOLDS_WORK' })
+  })
+  it('still drops a code no rule passes', () => {
+    expect(refusalDetailsOf({ error: 'x', code: 'SOMETHING_ELSE', current: 'abc', ids: ['a'] })).toBeUndefined()
+  })
+})
+
 describe('refusalDetailsOf: a model profile refusal', () => {
   it('carries the code, the reason and the details of every MODEL_PROFILE_ code, and of no other', () => {
     expect(refusalDetailsOf({ error: 'x', code: 'MODEL_PROFILE_CHECK_FAILED', reason: 'model-missing' })).toEqual({ code: 'MODEL_PROFILE_CHECK_FAILED', reason: 'model-missing' })

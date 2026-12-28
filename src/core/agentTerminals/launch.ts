@@ -1,9 +1,15 @@
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { captureCommand } from '../sessions/statusline'
 import { TERMINAL_PRESETS } from './ids'
 import { presetOf, type ExternalReviewer } from '../settings/externalReviewers'
 import { agyAccountDirOf, agyDirFlag } from '../agents/agyAccount'
+import { DSH_PERMISSION, GROK_APPROVES } from '../agents/homeAgents'
+import { guideSkillDirOf } from './guide'
 import { mergeOpencodeContent } from '../modelProfiles/opencodeConfig'
+import { AGENT_SHELL_ENV } from '../sessions/cliEnvKeys'
+import { declaredStartOf } from '../agents/declared'
+import { declaredTerminalLaunchOf } from './declaredLaunch'
 
 export interface TerminalLaunch {
   args: string[]
@@ -11,9 +17,21 @@ export interface TerminalLaunch {
   files: { path: string; content: string }[]
   status: 'osc7501' | 'plugin' | 'none'
   statusReason?: string
-  /** The conversation the agent is started on, when the launch names it (OpenCode 2.x, `--session`). */
+  /** The conversation the agent is started on, when the launch names it (OpenCode 2.x, `--session`; Copilot, Grok Build, Qwen
+   *  Code and Pi, `--session-id`). */
   conversationId?: string
+  /** The first prompt of an agent that takes none on its command line (Kimi Code): given to it once it is free and has shown
+   *  `after`, which it writes when its input box is there. */
+  typed?: { text: string; after: string }
+  /** The program to run in place of the registration's (DeepSeek Harness: dsh-tui beside dsh). */
+  command?: string
+  /** What it shows once its input box takes what is typed: nothing is typed into it before (DeepSeek's dsh-tui shows a
+   *  guide whose first step is a sign-in, and says it is idle there too). */
+  ready?: string
 }
+
+/** A launch refused: why, and for some a code the app says in its own words. */
+export type LaunchRefusal = { error: string; code?: 'DSH_TUI_MISSING' | 'DSH_TUI_ASKS_NEVER' | 'PLUGIN_AGENT_UNAVAILABLE' }
 
 /** What OpenCode asks about in ask mode. 1.x reads it as OPENCODE_PERMISSION, 2.x inside inline config, which
  *  mergeOpencodeContent writes over the person's own. */
@@ -151,7 +169,8 @@ type Options = {
   ask: boolean
   /** The session's own "run without permission checks" (release step 5, Task 7a: the start form's box, ticked): the
    *  agent's own flag that approves without asking, agy `--dangerously-skip-permissions` (with no `agentMode` in its
-   *  settings), OpenCode `--auto`. Each is one argument of this run, written nowhere, so a resume passes it again. `ask`
+   *  settings), OpenCode and Kimi `--auto`, Copilot `--allow-all`, Grok
+   *  `--always-approve`, Qwen `--approval-mode yolo`, and for Pi, which asks nothing of itself, no extension that asks. Each is one argument of this run, written nowhere, so a resume passes it again. `ask`
    *  wins over it. Set when the session asks for it, or under the app-wide bypass when the session names no choice of its own
    *  (`ticked` in host/agentTerminals.ts: `o.bypass === true || (o.bypass === undefined && !ask)`) (ADR-UA-16, ADR-UA-17). */
   skipPermissions?: boolean
@@ -160,22 +179,214 @@ type Options = {
   opencodeVersion: string | null
   /** The conversation id a new OpenCode 2.x session is started under (`--session`); a resume names its own. */
   opencodeSessionId: string
-  /** The folder holding agy's copy of the orchestration guide (`.agents/skills/...`), added to the session as a workspace
-   *  folder. Absent when the Host has no guide to give. OpenCode finds its copy in `opencodeConfigDir` and takes no argument. */
+  /** What a Copilot session's launch depends on (copilotSignIn.ts); `sessionId` is the id a new conversation gets. */
+  copilot?: { sessionId: string; signedIn: boolean; asksByDefault: boolean }
+  /** What the launch of Grok Build, Kimi Code, Qwen Code or Pi depends on. `sessionId`: the id a new conversation gets;
+   *  `resumeToken`: what Kimi and Pi sign the command that brings them back with (core/terminal/programResume.ts);
+   *  `kimiMode`: the mode Kimi would open in, null when it could not be read (core/agents/kimiMode.ts); `piAsk`: the
+   *  extension that has Pi ask (core/acp/piAsk.ts). */
+  home?: { sessionId: string; resumeToken: string; kimiMode?: string | null; piAsk?: string }
+  /** The folder holding agy's, Copilot's and Qwen's copy of the orchestration guide (`.agents/skills/...`), added to the session
+   *  as a workspace folder; Pi is given the skill in it. Grok and Kimi find theirs in their own folder (guide.ts homeGuideOf). Absent when the Host has no guide to give. OpenCode finds its copy in `opencodeConfigDir` and takes no argument. */
   guideDir?: string
   resume?: string
-  /** The session's first prompt, on its command line (release step 2: an agent coordinator's one-line launch prompt): agy
-   *  `-i`, OpenCode `--prompt`. Ignored on a resume, which goes back into the conversation it left. */
+  /** The session's first prompt, on its command line (release step 2: an agent coordinator's one-line launch prompt): agy,
+   *  Copilot and Qwen `-i`, OpenCode `--prompt`, Grok and Pi after `--`; Kimi has none (`typed`). Ignored on a resume, which goes back into the conversation it left. */
   initialPrompt?: string
   hostEnv: Record<string, string | undefined>
   /** The inline config of the model profile an OpenCode session starts on (opencodeProfileConfig), which both majors read
    *  (measured), so it is written whatever the version; absent, OpenCode's own settings, and the launch is as before. */
   modelConfig?: Record<string, unknown>
+  /** DeepSeek's terminal program, as the person confirmed it with the registration (`terminal`, beside its dsh). */
+  dshTui?: string
+  /** Whether that program is there; the disk's answer by default. */
+  dshTuiFound?: (p: string) => boolean
+}
+
+/** What dsh-tui writes in its input box once the box takes what is typed (0.21.3). */
+export const DSH_TUI_READY = 'Say something, or type / for commands'
+
+/** DeepSeek's terminal: the community dsh-tui on its dsh (`--backend=dsh`, as it remembers the last of its backends), in the
+ *  folder (`.`, else it opens on a list of conversations first), in English (it chose Chinese on a PC set to Korean). It
+ *  reads whether it asks from DSH_PERMISSION_MODE when it starts, over what a person picked in it; on Windows it never asks
+ *  whatever it is told ("Windows has no sandbox"), so a session that is to ask is not opened there. */
+function dshLaunchOf(o: Options, skip: boolean): TerminalLaunch | LaunchRefusal {
+  if (o.dshTui === undefined || !(o.dshTuiFound ?? existsSync)(o.dshTui))
+    return { error: 'dsh-tui is not installed beside this dsh. Install it with npm install -g @deepseek-harness-tui/dsh-tui (it needs pnpm), or open DeepSeek as a chat.', code: 'DSH_TUI_MISSING' }
+  if (o.platform === 'win32' && !skip)
+    return { error: 'dsh-tui runs every command without asking on Windows. Run it without permission checks, or open DeepSeek as a chat, which asks.', code: 'DSH_TUI_ASKS_NEVER' }
+  const prompt = o.resume === undefined ? o.initialPrompt : undefined
+  return {
+    command: o.dshTui,
+    args: ['.', '--backend=dsh', ...(o.resume !== undefined ? ['--resume', o.resume] : []), ...(prompt !== undefined ? ['--', prompt] : [])],
+    env: {
+      DSH_TUI_LANG: 'en',
+      [DSH_PERMISSION]: skip ? 'danger-full-access' : 'workspace-write',
+      // dsh reads its skills from there too (dsh-skill-filesystem README); dsh-tui adds its own only without it
+      ...(o.guideDir !== undefined ? { DSH_BUNDLED_SKILL_DIR: path.dirname(guideSkillDirOf(o.guideDir)) } : {})
+    },
+    files: [],
+    status: 'osc7501',
+    ...(o.resume !== undefined ? { conversationId: o.resume } : {}),
+    ready: DSH_TUI_READY
+  }
+}
+
+/** Copilot's command that has it ask before it acts, whatever it was set to. */
+const COPILOT_ASK = '/permissions default'
+
+/** What Kimi Code writes when its input box is there (2.5.0 to 2.10.1): after whether the folder can be trusted, and what to
+ *  do with an older version's data, were answered. */
+const KIMI_READY = 'Welcome to Kimi Code'
+
+/** Copilot's launch. It reports its state in OSC 7501 itself and needs no file. A conversation opens as it was left,
+ *  approving everything included, and the settings of the person or their organization can start a new one so; no argument
+ *  of the run turns that off, so a session that is to ask says so first (measured, 1.0.128). */
+function copilotLaunchOf(o: Options, skip: boolean): TerminalLaunch | { error: string } {
+  if (o.copilot === undefined) return { error: 'What this Copilot is signed in to could not be read.' }
+  const { sessionId, signedIn, asksByDefault } = o.copilot
+  const conversationId = o.resume ?? sessionId
+  const prompt = o.resume === undefined ? o.initialPrompt : undefined
+  if (o.ask && prompt !== undefined && !asksByDefault)
+    return { error: 'Copilot can start without asking unless its settings say otherwise, and a session that is to ask cannot both be told so and be given a first prompt. Set defaultPermissionMode to manual in its settings.json, or run without permission checks.' }
+  const first = prompt ?? (o.ask ? COPILOT_ASK : undefined)
+  return {
+    args: [
+      // As in a chat (copilotAcpArgs): without it, a folder nobody signed in to runs as the GitHub CLI's user
+      ...(signedIn ? [] : ['--no-auto-login']),
+      '--session-id',
+      conversationId,
+      ...(skip ? ['--allow-all'] : []),
+      ...(o.guideDir !== undefined ? ['--add-dir', o.guideDir] : []),
+      ...(first !== undefined ? ['-i', first] : [])
+    ],
+    env: {},
+    files: [],
+    status: 'osc7501',
+    conversationId
+  }
+}
+
+/** Grok Build's launch. It reports its state in OSC 7501 where it takes the terminal for one that reads it, which the two
+ *  variables of the terminal that began it say (its configuration guide; measured, 1.0.112 and 2.0.21). The third keeps its
+ *  copies going to the clipboard, which it would otherwise leave to that terminal. */
+function grokLaunchOf(o: Options, skip: boolean): TerminalLaunch | { error: string } {
+  if (o.home === undefined) return { error: 'No conversation id was made for this Grok Build.' }
+  const conversationId = o.resume ?? o.home.sessionId
+  const prompt = o.resume === undefined ? o.initialPrompt : undefined
+  return {
+    args: [
+      o.resume !== undefined ? '--resume' : '--session-id',
+      conversationId,
+      ...(skip ? ['--always-approve'] : o.ask ? ['--permission-mode', 'default'] : []),
+      ...(prompt !== undefined ? ['--', prompt] : [])
+    ],
+    env: { REX_SESSION: o.home.sessionId, REX_BLOCK: o.home.sessionId, GROK_CLIPBOARD_NO_OSC52: '1', ...(o.ask ? { [GROK_APPROVES]: '0' } : {}) },
+    files: [],
+    status: 'osc7501',
+    conversationId
+  }
+}
+
+/** Kimi Code's launch. No argument of it names a new conversation or has it ask (measured, 2.10.1): it says the first itself
+ *  (OSC 7577), and where it would not ask, a session that is to ask is not opened. */
+function kimiLaunchOf(o: Options, skip: boolean): TerminalLaunch | { error: string } {
+  if (o.home === undefined) return { error: 'What mode this Kimi Code opens in could not be read.' }
+  if (o.ask && o.home.kimiMode !== 'manual')
+    return {
+      error:
+        o.resume !== undefined
+          ? 'This conversation goes on without asking: it was left in that mode, or default_permission_mode in config.toml says so. Run it without permission checks, or start a new session.'
+          : 'Its settings have it run without asking. Remove default_permission_mode from its config.toml, or run without permission checks.'
+    }
+  const typed = o.resume === undefined ? o.initialPrompt : undefined
+  return {
+    args: [...(o.resume !== undefined ? ['--session', o.resume] : []), ...(skip ? ['--auto'] : [])],
+    env: { PI_PROGRAM_STATUS: '1', OSC7577_TOKEN: o.home.resumeToken },
+    files: [],
+    status: 'osc7501',
+    ...(o.resume !== undefined ? { conversationId: o.resume } : {}),
+    ...(typed !== undefined ? { typed: { text: typed, after: KIMI_READY } } : {})
+  }
+}
+
+/** Qwen Code's launch. It reports its state in OSC 7501 unless told not to, and takes its mode from the argument over what
+ *  its settings or the conversation say (measured, 0.30.5). */
+function qwenLaunchOf(o: Options, skip: boolean): TerminalLaunch | { error: string } {
+  if (o.home === undefined) return { error: 'No conversation id was made for this Qwen Code.' }
+  const conversationId = o.resume ?? o.home.sessionId
+  const prompt = o.resume === undefined ? o.initialPrompt : undefined
+  return {
+    args: [
+      o.resume !== undefined ? '--resume' : '--session-id',
+      conversationId,
+      ...(skip ? ['--approval-mode', 'yolo'] : o.ask ? ['--approval-mode', 'default'] : []),
+      ...(o.guideDir !== undefined ? ['--add-dir', o.guideDir] : []),
+      // In one word: the next one is an option to it when it begins with a dash
+      ...(prompt !== undefined ? [`--prompt-interactive=${prompt}`] : [])
+    ],
+    env: {},
+    files: [],
+    status: 'osc7501',
+    conversationId
+  }
+}
+
+/** Hermes Agent's terminal (1.0.7, measured 2026-12-18; Orca's launch, github.com/stablyai/orca, MIT): its TUI, which says
+ *  its state with OSC 7501 itself. A first prompt is one --query= word, which a prompt that begins with -- cannot break. It
+ *  asks as its profile says (approvals.mode, before dangerous commands only), so a session that is to ask opens as it is,
+ *  the app saying so beside it; its shell is handed none of Astera's session, only the mark that it is an agent's. */
+function hermesLaunchOf(o: Options, skip: boolean): TerminalLaunch {
+  const prompt = o.resume === undefined ? o.initialPrompt : undefined
+  return {
+    args: ['chat', '--tui', ...(skip ? ['--yolo'] : []), ...(o.resume !== undefined ? ['--resume', o.resume] : []), ...(prompt !== undefined ? [`--query=${prompt}`] : [])],
+    env: { [AGENT_SHELL_ENV]: '1' },
+    files: [],
+    status: 'osc7501',
+    ...(o.resume !== undefined ? { conversationId: o.resume } : {})
+  }
+}
+
+/** Pi's launch. It asks nothing before a tool runs, so a session that is to ask loads the extension that does. */
+function piLaunchOf(o: Options): TerminalLaunch | { error: string } {
+  if (o.home === undefined) return { error: 'No conversation id was made for this Pi.' }
+  if (o.ask && o.home.piAsk === undefined) return { error: 'The extension that asks before Pi runs a tool could not be read.' }
+  const conversationId = o.resume ?? o.home.sessionId
+  const prompt = o.resume === undefined ? o.initialPrompt : undefined
+  return {
+    args: [
+      o.resume !== undefined ? '--session' : '--session-id',
+      conversationId,
+      ...(o.ask ? ['-e', o.home.piAsk!] : []),
+      ...(o.guideDir !== undefined ? ['--skill', guideSkillDirOf(o.guideDir)] : []),
+      // Even there, a word that begins with @ is a file to it
+      ...(prompt !== undefined ? ['--', prompt.startsWith('@') ? ` ${prompt}` : prompt] : [])
+    ],
+    env: { PI_PROGRAM_STATUS: '1', OSC7577_TOKEN: o.home.resumeToken },
+    files: [],
+    status: 'osc7501',
+    conversationId
+  }
 }
 
 /** The pty launch of a registered agent's terminal session: its arguments, extra environment and the files to write first.
  *  The registration's own args are its ACP args; a terminal launch takes only an Antigravity account's folder from them. */
-export function terminalLaunchOf(agent: ExternalReviewer, o: Options): TerminalLaunch | { error: string } {
+export function terminalLaunchOf(agent: ExternalReviewer, o: Options): TerminalLaunch | LaunchRefusal {
+  // A declared agent's, from the declaration the list holds now (provider plugin SDK §7)
+  if (agent.plugin !== undefined) {
+    const start = declaredStartOf(agent, 'terminal')
+    if (!start.ok) return { error: start.error, code: start.code }
+    if (o.home === undefined) return { error: `No conversation id was made for ${agent.name}.` }
+    return declaredTerminalLaunchOf(start.agent, {
+      ask: o.ask,
+      ...(o.skipPermissions === true ? { skipPermissions: true } : {}),
+      ...(o.resume !== undefined ? { resume: o.resume } : {}),
+      ...(o.initialPrompt !== undefined ? { initialPrompt: o.initialPrompt } : {}),
+      sessionId: o.home.sessionId,
+      resumeToken: o.home.resumeToken,
+      platform: o.platform
+    })
+  }
   const preset = presetOf(agent)
   if (preset === null || !TERMINAL_PRESETS.has(preset)) return { error: 'This agent has no terminal session.' }
   const statusOut = path.join(o.sessionDir, 'status.json')
@@ -204,6 +415,13 @@ export function terminalLaunchOf(agent: ExternalReviewer, o: Options): TerminalL
       status: 'osc7501'
     }
   }
+  if (preset === 'copilot') return copilotLaunchOf(o, skip)
+  if (preset === 'grok') return grokLaunchOf(o, skip)
+  if (preset === 'kimi') return kimiLaunchOf(o, skip)
+  if (preset === 'qwen') return qwenLaunchOf(o, skip)
+  if (preset === 'pi') return piLaunchOf(o)
+  if (preset === 'deepseek-harness') return dshLaunchOf(o, skip)
+  if (preset === 'hermes') return hermesLaunchOf(o, skip)
   const major = opencodeMajor(o.opencodeVersion)
   const v2 = major !== null && major >= 2
   const conversationId = o.resume ?? o.opencodeSessionId

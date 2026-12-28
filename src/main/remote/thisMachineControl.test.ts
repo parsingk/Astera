@@ -8,13 +8,17 @@ import { REMOTE_DEFAULTS, type RemoteSettings } from '../../core/remote/settings
 const nic = (address: string): NetworkInterfaceInfo =>
   ({ address, family: 'IPv4', internal: false, netmask: '255.255.255.0', mac: '00:00:00:00:00:00', cidr: null }) as NetworkInterfaceInfo
 
-const rig = (o: { hostDown?: boolean } = {}) => {
-  let settings: RemoteSettings = { ...REMOTE_DEFAULTS }
+const rig = (o: { hostDown?: boolean; settings?: Partial<RemoteSettings> } = {}) => {
+  let settings: RemoteSettings = { ...REMOTE_DEFAULTS, ...o.settings }
   const calls: Array<[string, Record<string, unknown>]> = []
   const identity = { runtimeId: 'rt_1', spkiSha256: 'sha256:abc', displayName: 'office' }
   const deps: ThisMachineDeps = {
     readSettings: async () => settings,
-    writeSettings: async (p) => (settings = { ...settings, ...p }),
+    // As the file is written (core/remote/settings.ts): the shut-down mark is there only while it is true
+    writeSettings: async (p) => {
+      const { shutDown, ...rest } = { ...settings, ...p }
+      return (settings = shutDown === true ? { ...rest, shutDown: true } : rest)
+    },
     ensureIdentity: async () => identity,
     loadIdentity: async () => identity,
     call: async (cmd, args) => {
@@ -44,6 +48,15 @@ describe('createThisMachineControl', () => {
     expect(h.settings()).toMatchObject({ enabled: true, listen: '192.168.0.235' })
     expect(await h.control.stop()).toMatchObject({ ok: true, body: { enabled: false } })
     expect(h.settings().enabled).toBe(false)
+  })
+
+  // Headless runtime design §1 is for a profile no app runs. Here the app owns app-settings.json and its store's next
+  // write would replace anything written beside it, so a start from Settings writes no defaults.
+  it('a start from the app writes no headless settings', async () => {
+    const h = rig()
+    const r = await h.control.start('192.168.0.235')
+    expect(r.ok).toBe(true)
+    expect(r.ok && 'settingsCreated' in r.body).toBe(false)
   })
 
   // Nothing the renderer sends is trusted: an address this machine does not offer is refused before anything is written.
@@ -97,6 +110,21 @@ describe('createThisMachineControl', () => {
     const before = { ...h.settings() }
     expect(await h.control.start('192.168.0.235')).toMatchObject({ ok: false, code: 'HOST_NOT_RUNNING' })
     expect(h.settings()).toEqual(before)
+  })
+
+  // Remote status design §7.10: a start clears the shut-down mark before it asks the Host. One no Host took puts the
+  // mark back with the rest, so a Runtime a person shut down does not open on the next Host start
+  it('a start no Host took leaves a shut-down Runtime shut down', async () => {
+    const h = rig({ hostDown: true, settings: { enabled: true, listen: '192.168.0.235', shutDown: true } })
+    const before = { ...h.settings() }
+    expect(await h.control.start('192.168.0.235')).toMatchObject({ ok: false, code: 'HOST_NOT_RUNNING' })
+    expect(h.settings()).toEqual(before)
+    expect(h.settings().shutDown).toBe(true)
+  })
+  it('a start a Host took clears the mark', async () => {
+    const h = rig({ settings: { enabled: true, listen: '192.168.0.235', shutDown: true } })
+    expect((await h.control.start('192.168.0.235')).ok).toBe(true)
+    expect(h.settings().shutDown).toBeUndefined()
   })
 
   // Review focus 5: two clicks do not run two starts side by side.

@@ -3,7 +3,8 @@
 export function pollWhileVisible(
   load: () => void,
   ms: number,
-  doc: EventTarget & { hidden: boolean } = document
+  doc: EventTarget & { hidden: boolean } = document,
+  o: { immediate?: boolean } = {}
 ): () => void {
   let stopped = false
   const tick = (): void => {
@@ -12,7 +13,8 @@ export function pollWhileVisible(
   const onVisibility = (): void => {
     if (!doc.hidden) tick()
   }
-  load()
+  // A caller that has just read itself asks for the first tick only (final review m4: the server explorer read twice)
+  if (o.immediate !== false) load()
   const timer = setInterval(tick, ms)
   doc.addEventListener('visibilitychange', onVisibility)
   return () => {

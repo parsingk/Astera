@@ -8,6 +8,7 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const src = readFileSync(path.join(here, 'TestsPanel.tsx'), 'utf8')
 const bottom = readFileSync(path.join(here, 'BottomPanel.tsx'), 'utf8')
 const app = readFileSync(path.join(here, '../App.tsx'), 'utf8')
+const css = readFileSync(path.join(here, '../styles.css'), 'utf8')
 
 describe('TestsPanel', () => {
   it('shows the tab only with its switch on, beside the Problems tab', () => {
@@ -29,6 +30,13 @@ describe('TestsPanel', () => {
     expect(src).toMatch(/const took = Date\.parse\(r\.endedAt\) - Date\.parse\(r\.startedAt\)/)
     expect(src).not.toMatch(/sum \+ \(c\.durationMs/)
     expect(src).toMatch(/n\.case\.failure\.message \|\| t\('tests\.noMessage'\)/)
+  })
+
+  // Server tests real check: the case's 열기 took the Run tab's 22 px square icon button, so its two letters stood one
+  // above the other at the panel's right edge
+  it("sizes a case's 열기 to its words, not the Run tab's square icon button", () => {
+    expect(src).toMatch(/className="run-panel-btn tests-open"/)
+    expect(css).toMatch(/\.run-panel-btn\.tests-open \{[^}]*width: auto;[^}]*white-space: nowrap;/)
   })
 
   it('says when a result is stale, stopped, unknown or cut, and when there is none', () => {

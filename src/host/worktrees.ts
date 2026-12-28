@@ -31,6 +31,8 @@ import {
   type Integration,
   type ReapContext
 } from '../core/orchestration/exec/integrateGit'
+import type { StartFrom } from '../core/orchestration/exec/startCommit'
+import { rememberedFolders, type End } from '../core/orchestration/integrate'
 import { WorktreeRegistry, defaultWorktreeRoot, isRegistryFile } from '../core/worktrees/registry'
 import { git as realGit } from '../core/worktrees/git'
 import { fastForward } from '../core/github/lifecyclePush'
@@ -76,18 +78,23 @@ export interface HostWorktrees {
   /** Once, at Host start: the one read that may heal a damaged file (R10). */
   load(): Promise<void>
   /** OrchCoordinator's createWorktree and makeRunWorktree's body: forkWorktree over the Host's registry. */
-  fork(a: { repoPath: string; name?: string }): Promise<string>
+  fork(a: { repoPath: string; name?: string; start?: Pick<StartFrom, 'root' | 'ends'>; base?: string }): Promise<string>
+  /** OrchCoordinator's mergeInto: the work a Task builds on, into the Run's own worktree. The folders it came from stay. */
+  mergeInto(root: string, ends: End[]): Promise<Integration>
   makeRunWorktree: NonNullable<OrchServerDeps['makeRunWorktree']>
   mergeWorktrees: NonNullable<OrchServerDeps['mergeWorktrees']>
   removeWorktrees: NonNullable<OrchServerDeps['removeWorktrees']>
   /** The dispatch loop's integration merge (Task 12): integrateWorktrees over this Host's git-op and
    *  reap, the same pair `mergeWorktrees` sends. */
-  integrate(runRoot: string, merges: string[]): Promise<Integration>
+  integrate(runRoot: string, merges: End[]): Promise<Integration>
   /** "continue" on a GitHub external-head question (GitHub lifecycle G3b2, design §4.2): the Run root brought up to
    *  `origin/<branch>`, fast-forward only, announced and recorded as this Host's own merge into it. */
   fastForwardRoot(root: string, branch: string): Promise<{ ok: true } | { ok: false; message: string }>
   /** The dispatch loop's child-run reap (Task 12): rule 11 over this Host's sessions. Never throws. */
   reap(worktreePath: string): Promise<boolean>
+  /** The folder new worktrees are made under: the one a person set, else the default under the home folder. The disk
+   *  figure of a Runtime measures it (remote short resources design §5.2). */
+  root(): string
   /** Whether the registry lists this folder, by `isSamePath` — from memory, as the app's loop asks
    *  `core.worktrees.list()`. */
   isRegistered(p: string): boolean
@@ -274,7 +281,7 @@ export function createHostWorktrees(d: HostWorktreesDeps): HostWorktrees {
 
   /** Rule 11 over the Host's own sessions. **Never throws** (review M8): integrateWorktrees' reap and
    *  worktreeDeps' removal rely on it, and a throw there would turn a finished merge into a failure. */
-  const reap = async (p: string): Promise<boolean> => {
+  const reap = async (p: string, onBranchKept?: (branch: string) => void): Promise<boolean> => {
     try {
       const appUse = await askApp(p)
       if (appUse !== null) {
@@ -301,7 +308,7 @@ export function createHostWorktrees(d: HostWorktreesDeps): HostWorktrees {
         log: d.log,
         closeTimeoutMs: d.closeTimeoutMs,
         pollMs: d.pollMs
-      })
+      }, onBranchKept)
     } catch (err) {
       d.log(`worktree ${p} left alone: ${message(err)}`)
       return false
@@ -341,10 +348,11 @@ export function createHostWorktrees(d: HostWorktreesDeps): HostWorktrees {
 
   /** The one integrateWorktrees call both doors go through, so the loop's merges and `mergeWorktrees`
    *  announce and record a merge alike. */
-  const integrateInto = async (into: string, paths: string[], opts: Parameters<typeof integrateWorktrees>[2]): Promise<Integration> => {
+  const integrateInto = async (into: string, ends: End[], opts: Parameters<typeof integrateWorktrees>[2]): Promise<Integration> => {
     const hooks = d.integrateHooks?.() ?? null
-    await hooks?.beforeIntegrate(into, paths).catch((e) => d.log(`git range before a merge into ${into}: ${message(e)}`))
-    const result = await integrateWorktrees(into, paths, opts, { log: d.log, gitOp, reap, git: d.git })
+    // Only a Run's own worktree has a range to end here; what a result brought was recorded when it came
+    await hooks?.beforeIntegrate(into, ends.filter((e) => typeof e === 'string')).catch((e) => d.log(`git range before a merge into ${into}: ${message(e)}`))
+    const result = await integrateWorktrees(into, ends, opts, { log: d.log, gitOp, reap, git: d.git })
     await hooks?.afterIntegrate(into).catch((e) => d.log(`git range after a merge into ${into}: ${message(e)}`))
     return result
   }
@@ -355,9 +363,9 @@ export function createHostWorktrees(d: HostWorktreesDeps): HostWorktrees {
     git: d.git
   })
 
-  const fork = async (a: { repoPath: string; name?: string }): Promise<string> => {
+  const fork: HostWorktrees['fork'] = async (a) => {
     await fresh()
-    return forkWorktree(a, { registry, log: d.log })
+    return forkWorktree(a, { registry, log: d.log, remembered: () => rememberedFolders(d.getState()) })
   }
 
   // ---- the app's writes (R1) ----
@@ -394,14 +402,20 @@ export function createHostWorktrees(d: HostWorktreesDeps): HostWorktrees {
       await registry.load()
     },
     fork,
+    // No re-read, as `mergeWorktrees` below. Not through integrateLive: these folders' branches were just read from git's own
+    // list (startCommit.ts), which holds one whose folder was deleted by hand
+    mergeInto: async (root, ends) => {
+      await checkGit()
+      return integrateInto(root, ends, { reap: false })
+    },
     makeRunWorktree: (a) => fork(a),
     // No re-read: a merge never reads the registry (rule 5 asks git for the branches), so a damaged
     // worktrees.json must not stop one. Only what reads or writes the registry re-reads it.
-    mergeWorktrees: async (runCwd, paths) => {
+    mergeWorktrees: async (runCwd, ends) => {
       await checkGit()
-      return deps.mergeWorktrees(runCwd, paths)
+      return deps.mergeWorktrees(runCwd, ends)
     },
-    removeWorktrees: async (paths) => {
+    removeWorktrees: async (paths, results) => {
       await fresh()
       // Refused whole, before anything is closed or removed, so the command answers a conflict (exit
       // 6) and `run-delete` deletes nothing, rather than a list of folders that all failed.
@@ -415,13 +429,13 @@ export function createHostWorktrees(d: HostWorktreesDeps): HostWorktrees {
         /* the per-folder check in `reap` refuses on its own */
       }
       if (detached) throw refusedBeforeActing(new AppUnreachable(DETACHED_APP))
-      return deps.removeWorktrees(paths)
+      return deps.removeWorktrees(paths, results)
     },
     // No re-read, as `mergeWorktrees`: a merge never reads the registry. The loop's options are the
     // app's own (`integrateWorktrees(runRoot, merges, {}, gitCtx)` in ipc.ts).
     integrate: async (runRoot, merges) => {
       await checkGit()
-      return integrateLive(runRoot, merges, (into, paths) => integrateInto(into, paths, {}), { log: d.log })
+      return integrateLive(runRoot, merges, (into, ends) => integrateInto(into, ends, {}), { log: d.log })
     },
     // A merge into the Run root like any other: the sessions' work units do not read it as someone else's change, and
     // the Run's git range takes the head it leaves
@@ -435,6 +449,7 @@ export function createHostWorktrees(d: HostWorktreesDeps): HostWorktrees {
       }
     },
     reap,
+    root: () => registry.getRoot(),
     isRegistered: (p) => registry.list().some((w) => isSamePath(w.path, p)),
     infoOf: (p) => registry.list().find((w) => isSamePath(w.path, p)) ?? null,
     paths: () => registry.list().map((w) => w.path),

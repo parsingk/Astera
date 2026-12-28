@@ -3,6 +3,7 @@ import type { ComparisonRow } from '../../../core/controlPlane/compare'
 import type { ReportExtension } from '../../../core/controlPlane/report'
 import {
   addressLabel,
+  answerLine,
   clientSeenLine,
   controlFailureLine,
   expectFailureLine,
@@ -18,6 +19,7 @@ import {
   versionLine
 } from './remoteRuntimesText'
 import { localTime } from './findingsText'
+import { linkFailureOf } from '../../../core/remote/linkFailures'
 import { t as tr, type MessageKey } from '../../../core/i18n'
 
 /** A t that shows the key and its params, so each assertion names the sentence it expects. */
@@ -36,6 +38,13 @@ describe('Settings › Remote Runtimes text (remote runtime design Phase 6)', ()
       'settings.remote.paired.online {"version":"1.4.8","platform":"linux"}'
     )
     expect(pingLine({ ok: false, code: 'RUNTIME_OFFLINE', message: 'connect refused' }, t)).toBe('settings.remote.paired.offline {"code":"RUNTIME_OFFLINE"}')
+    // R3 gap 2: SSH reached the server and its Astera is off
+    expect(pingLine({ ok: false, code: 'RUNTIME_OFFLINE', message: 'refused', reason: 'gateway-closed' }, t)).toBe('settings.remote.paired.hostOff')
+    // Final review: the key is not in ssh-agent; the pairing is as good as it was
+    expect(pingLine({ ok: false, code: 'RUNTIME_AUTH_FAILED', message: 'no', reason: 'ssh-auth' }, t)).toBe('settings.remote.connect.fail.ssh-auth.title. settings.remote.connect.fail.ssh-auth.body')
+    expect(answerLine({ answering: null, refusal: { code: 'RUNTIME_AUTH_FAILED', message: 'no', reason: 'ssh-auth' }, snapshot: null }, t)).toBe('settings.remote.connect.fail.ssh-auth.title. settings.remote.connect.fail.ssh-auth.body')
+    expect(pairedStateLine({ offline: true, offlineReason: 'gateway-closed' }, t)).toBe('settings.remote.paired.hostOff')
+    expect(answerLine({ answering: false, refusal: { code: 'RUNTIME_OFFLINE', message: 'm', reason: 'gateway-closed' } } as never, t)).toBe('settings.remote.paired.hostOff')
     // Ruling R17-1: the same plain words the detail gives, never "does not answer" for a computer that did answer
     expect(pingLine({ ok: false, code: 'RUNTIME_AUTH_FAILED', message: 'x' }, t)).toBe('settings.remote.link.authFailed')
     expect(pingLine({ ok: false, code: 'RUNTIME_IDENTITY_CHANGED', message: 'x' }, t)).toBe('settings.remote.link.identityChanged')
@@ -52,6 +61,9 @@ describe('Settings › Remote Runtimes text (remote runtime design Phase 6)', ()
 describe('a paired Runtime state line', () => {
   it('says it did not answer only when the last call went unanswered', () => {
     expect(pairedStateLine({ offline: true }, t)).toBe('settings.remote.paired.notAnswering')
+    // What answered there is not it (remote verification, V4): that, rather than that it did not answer
+    expect(pairedStateLine({ offline: true }, t, linkFailureOf('RUNTIME_IDENTITY_CHANGED')!)).toBe('settings.remote.link.identityChanged')
+    expect(pairedStateLine({ offline: false }, t, linkFailureOf('RUNTIME_AUTH_FAILED')!)).toBe('settings.remote.link.authFailed')
     expect(pairedStateLine({ offline: false }, t)).toBeNull()
     expect(pairedStateLine({ offline: null }, t)).toBeNull()
   })
@@ -124,7 +136,7 @@ describe('the Runtime detail text', () => {
   const facts = { asteraVersion: '1.4.8', platform: 'darwin', hostProtocol: 4, capabilities: [], readAt: '2026-10-08T01:02:03.000Z' }
   it('versionLine says both versions and to update when older, both versions alone when newer, nothing with no facts', () => {
     expect(versionLine({ facts, here: '1.5.0', older: true }, t)).toBe(
-      'settings.remote.detail.versions {"there":"1.4.8","here":"1.5.0"} settings.remote.detail.updateThere'
+      'settings.remote.detail.versions {"there":"1.4.8","here":"1.5.0"} · settings.remote.detail.updateThere'
     )
     expect(versionLine({ facts: { ...facts, asteraVersion: '1.6.0' }, here: '1.5.0', older: false }, t)).toBe('settings.remote.detail.versions {"there":"1.6.0","here":"1.5.0"}')
     expect(versionLine({ facts: null, here: '1.5.0', older: false }, t)).toBeNull()

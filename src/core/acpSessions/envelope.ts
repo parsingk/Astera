@@ -1,5 +1,6 @@
 // The normalized event envelope (spec 3.4) and the mapping from ACP session/update notifications to it.
-// Every agent-supplied free text passes through redactAgentText. `_meta` is never read.
+// Every agent-supplied free text passes through redactAgentText, but a message's: it arrives in chunks, and only the
+// journal, which joins them, can tell a secret that one chunk begins and the next ends. `_meta` is never read.
 import { configOptionsOf, type AcpUpdate } from '../acp/connection'
 import type { AcpConfigOption } from '../acp/connection'
 import { redactAgentText, TURN_TEXT_MAX } from '../acp/shared'
@@ -87,6 +88,35 @@ function safeConfigOptions(v: unknown): AcpConfigOption[] {
   }))
 }
 
+const OPTION_TEXT_MAX = 200
+/** The agent's own text in an option (names, descriptions, values, the current value) redacted and capped, as the app and
+ *  controllers read it; `id`, `category` and `type` are left as they are. */
+export const redactedOptions = (options: AcpConfigOption[]): AcpConfigOption[] =>
+  options.map((o) => ({
+    ...o,
+    name: redactAgentText(o.name, OPTION_TEXT_MAX),
+    ...(o.description !== undefined ? { description: redactAgentText(o.description, OPTION_TEXT_MAX) } : {}),
+    ...(typeof o.currentValue === 'string' ? { currentValue: redactAgentText(o.currentValue, OPTION_TEXT_MAX) } : {}),
+    ...(o.options !== undefined
+      ? {
+          options: o.options.map((v) => ({
+            ...v,
+            value: redactAgentText(v.value, OPTION_TEXT_MAX),
+            name: redactAgentText(v.name, OPTION_TEXT_MAX),
+            ...(v.description !== undefined ? { description: redactAgentText(v.description, OPTION_TEXT_MAX) } : {})
+          }))
+        }
+      : {})
+  }))
+/** The same for a file: `id` and `category` redacted too, since nothing is set by what a file holds. `v` is what a file
+ *  held, so what is no option is left out. */
+export const storedOptions = (v: unknown): AcpConfigOption[] =>
+  redactedOptions(configOptionsOf(v)).map((o) => ({
+    ...o,
+    id: redactAgentText(o.id, OPTION_TEXT_MAX),
+    ...(o.category !== undefined ? { category: redactAgentText(o.category, OPTION_TEXT_MAX) } : {})
+  }))
+
 export function normalizeUpdate(u: AcpUpdate, turnId: string | undefined): EnvelopeDraft[] {
   const up = u.update
   const out = ((): EnvelopeDraft[] => {
@@ -96,7 +126,7 @@ export function normalizeUpdate(u: AcpUpdate, turnId: string | undefined): Envel
         if (blockText(up.content) === '') return []
         const payload: MessageDelta = {
           role: up.sessionUpdate === 'agent_message_chunk' ? 'assistant' : 'user',
-          text: redactAgentText(blockText(up.content), TURN_TEXT_MAX)
+          text: blockText(up.content).slice(0, TURN_TEXT_MAX)
         }
         const messageId = str(up.messageId)
         if (messageId) payload.messageId = redactAgentText(messageId, NAME_MAX)

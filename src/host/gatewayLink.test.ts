@@ -223,7 +223,7 @@ ${JSON.stringify({ t: 'conn-closed', conn: 'c9' })}
 })
 
 describe('large replies on the link (Phase 3 review C1)', () => {
-  it('sends a result over 512 KiB as chunk frames that each fit the link cap', async () => {
+  it('sends a result too large for one frame as chunk frames that each fit the link cap', async () => {
     const body = { big: 'a'.repeat(1_600_000) }
     const s = await setup({ orch: async () => ({ status: 200, body }) })
     const c = await s.pairClient()
@@ -447,6 +447,73 @@ describe('attachGatewayLink pty subscriptions (Phase 8)', () => {
     await eventually(() => expect(of(s.frames, 'sub-error')).toHaveLength(2))
     // The refusal for an unauthenticated connection is immediate, the unknown pty's after the replay: compared unordered.
     expect(of(s.frames, 'sub-error').map((f) => [f.sub, f.code]).sort()).toEqual([['s1', 'RUNTIME_NOT_FOUND'], ['s2', 'RUNTIME_AUTH_FAILED']])
+  })
+
+  // Server terminal design 1.1: a shell a paired computer opened is streamed to that computer, when it is a person with
+  // full control, and to nobody else: another computer, the same one at read-only or as an agent, all get "no pty".
+  describe('a server shell', () => {
+    const shellRig = async (o: { permission?: 'read-only' | 'full-control'; surface?: 'desktop' | 'mcp'; owner?: 'self' | 'other' } = {}) => {
+      const p = ptyRig()
+      const s = await setup({ ptys: p.registry })
+      const c = await s.pairClient(o.permission ?? 'full-control')
+      const owner = o.owner === 'other' ? 'someone-else' : c.clientId
+      p.registry.open({ id: 'sh-pty', file: 'bash', args: ['-l'], opts: { cwd: '/srv/repo', cols: 40, rows: 5, env: {} }, meta: { kind: 'shell', id: 'sh_1', restore: { owner, projectId: 'p1', title: 'repo' } } })
+      s.send({ t: 'auth', conn: 'c1', tokenHash: sha256Base64url(c.token), client: { surface: o.surface ?? 'desktop' } })
+      await s.settle()
+      s.frames.length = 0
+      s.send({ t: 'subscribe', conn: 'c1', sub: 's1', pty: 'sh-pty' })
+      return s
+    }
+    it('a pairing subscribes to its own shell', async () => {
+      const s = await shellRig()
+      await eventually(() => expect(of(s.frames, 'subscribed')).toHaveLength(1))
+      expect(of(s.frames, 'sub-error')).toEqual([])
+    })
+    it("another pairing's shell, a read-only or agent pairing, and a local shell tab are no pty", async () => {
+      for (const o of [{ owner: 'other' as const }, { permission: 'read-only' as const }, { surface: 'mcp' as const }]) {
+        const s = await shellRig(o)
+        await eventually(() => expect(of(s.frames, 'sub-error')).toHaveLength(1))
+        expect(of(s.frames, 'sub-error')[0]).toMatchObject({ code: 'RUNTIME_NOT_FOUND' })
+        expect(of(s.frames, 'subscribed')).toEqual([])
+      }
+      // The person's own shell tab on this machine stays out of reach, for a full-control person too
+      const s = await shellRig()
+      s.frames.length = 0
+      s.send({ t: 'subscribe', conn: 'c1', sub: 's2', pty: 'shell' })
+      await eventually(() => expect(of(s.frames, 'sub-error')).toHaveLength(1))
+      expect(of(s.frames, 'sub-error')[0]).toMatchObject({ code: 'RUNTIME_NOT_FOUND' })
+    })
+  })
+
+  // Server runs design §5.5: a run the server started for its paired computers is theirs to watch, a read-only person's
+  // too; an agent's controller gets no pty, nor does anyone get the app's own runs (a check, a run of the server's app)
+  describe('a server run', () => {
+    const runRig = async (o: { permission?: 'read-only' | 'full-control'; surface?: 'desktop' | 'mcp'; kind?: 'server-run' | 'run' } = {}) => {
+      const p = ptyRig()
+      const s = await setup({ ptys: p.registry })
+      const c = await s.pairClient(o.permission ?? 'full-control')
+      p.registry.open({ id: 'run-pty', file: 'sh', args: ['-c', 'npm test'], opts: { cwd: '/srv/repo', cols: 80, rows: 24, env: {} }, meta: { kind: o.kind ?? 'server-run', id: 'run_1', restore: { projectId: 'p1', by: 'someone-else' } } })
+      s.send({ t: 'auth', conn: 'c1', tokenHash: sha256Base64url(c.token), client: { surface: o.surface ?? 'desktop' } })
+      await s.settle()
+      s.frames.length = 0
+      s.send({ t: 'subscribe', conn: 'c1', sub: 's1', pty: 'run-pty' })
+      return s
+    }
+    it('a person paired read-only may subscribe to a server-run pty', async () => {
+      const s = await runRig({ permission: 'read-only' })
+      await eventually(() => expect(of(s.frames, 'subscribed')).toHaveLength(1))
+      expect(of(s.frames, 'sub-error')).toEqual([])
+    })
+    it('an agent controller may not subscribe to a server-run pty', async () => {
+      const s = await runRig({ surface: 'mcp' })
+      await eventually(() => expect(of(s.frames, 'sub-error')).toHaveLength(1))
+      expect(of(s.frames, 'sub-error')[0]).toMatchObject({ code: 'RUNTIME_NOT_FOUND' })
+    })
+    it('a run pty (a check or a server app run) stays refused', async () => {
+      const s = await runRig({ kind: 'run' })
+      await eventually(() => expect(of(s.frames, 'sub-error')).toHaveLength(1))
+      expect(of(s.frames, 'sub-error')[0]).toMatchObject({ code: 'RUNTIME_NOT_FOUND' })
+    })
   })
 
   it('the 65th subscription on one connection is RUNTIME_BUSY', async () => {

@@ -1,4 +1,4 @@
-// The install screen (agents screen design 4.4): below Claude Code and Codex, Antigravity and OpenCode in the same row
+// The install screen (agents screen design 4.4): below Claude Code and Codex, Antigravity, GitHub Copilot and OpenCode in the same row
 // markup, with guidance only: the show-command link reveals the catalog's install command and docs, and there is no install
 // button for them. Last on the screen, [다시 찾기] runs main's search again and asks App whether an agent can be picked now.
 // This suite has no DOM, so the screen is called as a function with a stand-in for React's hooks, as
@@ -53,6 +53,7 @@ const cli = {
 vi.mock('../hooks/useCliInstall', () => ({ useCliInstall: () => cli }))
 
 const { CliMissingScreen } = await import('./CliMissingScreen')
+const { AgentBadge } = await import('./ProviderBadge')
 
 type El = React.ReactElement<Record<string, unknown>>
 function elements(node: unknown): El[] {
@@ -83,11 +84,12 @@ const api = {
 }
 const onFound = vi.fn()
 const onSearchAgain = vi.fn(async () => false)
+const onRemote = vi.fn()
 
 const settle = async (): Promise<void> => {
   for (let i = 0; i < 12; i++) await Promise.resolve()
 }
-const draw = (): El => hooks.render(() => CliMissingScreen({ onFound, onSearchAgain })) as El
+const draw = (): El => hooks.render(() => CliMissingScreen({ onFound, onSearchAgain, onRemote })) as El
 const rowsOf = (tree: El): El[] => elements(tree).filter((e) => e.props.className === 'cli-missing-row')
 const nameOf = (row: El): string => textOf(elements(row).find((e) => e.props.className === 'cli-missing-name'))
 const rowOf = (tree: El, name: string): El => {
@@ -110,17 +112,20 @@ beforeEach(() => {
   api.platform = 'win32'
   refreshAnswer = Promise.resolve({ presets: {}, commandExists: {}, searchedAt: null })
   cli.phase = { state: 'idle' }
-  for (const f of [api.agentAccounts.refresh, api.system.openExternal, api.system.relaunch, api.system.checkCli, onFound, onSearchAgain, cli.install]) f.mockClear()
+  for (const f of [api.agentAccounts.refresh, api.system.openExternal, api.system.relaunch, api.system.checkCli, onFound, onSearchAgain, onRemote, cli.install]) f.mockClear()
   onSearchAgain.mockImplementation(async () => false)
   ;(globalThis as { window?: unknown }).window = { api }
 })
 
-describe('the install screen › Antigravity and OpenCode', () => {
-  it('draws the two rows below Claude Code and Codex, each with its name and what, and no install button', () => {
+describe('the install screen › the agents a person installs themselves', () => {
+  it('draws them in two columns below Claude Code and Codex, each with its logo, its name and who makes it, and no install button', () => {
     const tree = draw()
-    expect(rowsOf(tree).map(nameOf)).toEqual(['Claude Code', 'Codex', 'Antigravity', 'OpenCode'])
-    for (const [name, what] of [['Antigravity', 'setup.agyWhat'], ['OpenCode', 'setup.opencodeWhat']]) {
-      const row = rowOf(tree, name)
+    expect(rowsOf(tree).map(nameOf)).toEqual(['Claude Code', 'Codex', 'Antigravity', 'GitHub Copilot', 'Grok Build', 'Kimi Code', 'Qwen Code', 'Pi', 'DeepSeek Harness', 'Hermes Agent', 'OpenCode', 'setup.remote.name'])
+    const small = elements(tree).find((e) => e.props.className === 'cli-missing-agents')!
+    expect(rowsOf(small)).toHaveLength(9)
+    for (const [name, kind, what] of [['Antigravity', 'antigravity', 'Google'], ['GitHub Copilot', 'copilot', 'GitHub'], ['Grok Build', 'grok', 'xAI'], ['Kimi Code', 'kimi', 'Moonshot AI'], ['Qwen Code', 'qwen', 'Alibaba'], ['Pi', 'pi', 'setup.manyModels'], ['DeepSeek Harness', 'deepseek-harness', 'DeepSeek'], ['Hermes Agent', 'hermes', 'Nous Research'], ['OpenCode', 'opencode', 'setup.manyModels']]) {
+      const row = rowOf(small, name)
+      expect(elements(row).find((e) => e.type === AgentBadge)?.props.kind).toBe(kind)
       expect(textOf(elements(row).find((e) => e.props.className === 'cli-missing-what'))).toBe(what)
       // The how-to-install link alone: guidance only (final fix F11: the design's own name for it, design 4.4)
       expect(buttonsOf(row).map(textOf)).toEqual(['setup.showGuide'])
@@ -159,6 +164,34 @@ describe('the install screen › Antigravity and OpenCode', () => {
   })
 })
 
+// Remote verification design F5: the agents may all be on another computer
+describe('the install screen › a remote computer', () => {
+  it('is the last row, in the look of the two at the top, and its button leaves for Settings › Remote', async () => {
+    const tree = draw()
+    const row = rowsOf(tree).at(-1)!
+    expect(nameOf(row)).toBe('setup.remote.name')
+    expect(textOf(elements(row).find((e) => e.props.className === 'cli-missing-what'))).toBe('setup.remote.what')
+    expect(buttonsOf(row).map(textOf)).toEqual(['settings.remote.connect.button'])
+    expect(buttonsOf(row)[0].props.className).toBeUndefined()
+    // Not one of the small ones
+    expect(rowsOf(elements(tree).find((e) => e.props.className === 'cli-missing-agents')!)).toHaveLength(9)
+    await press(row, 'settings.remote.connect.button')
+    expect(onRemote).toHaveBeenCalledTimes(1)
+    expect(cli.install).not.toHaveBeenCalled()
+  })
+  it('is held while something is being installed, as the install buttons are', () => {
+    cli.phase = { state: 'running', cli: 'claude' }
+    expect(buttonsOf(rowOf(draw(), 'setup.remote.name'))[0].props.disabled).toBe(true)
+  })
+  it('says it as approved, in Korean and English', () => {
+    mocks.lang = 'ko'
+    expect(textOf(rowsOf(draw()).at(-1))).toBe('원격 컴퓨터에서 쓰기에이전트는 원격 컴퓨터에만 있어도 됩니다연결')
+    hooks.reset()
+    mocks.lang = 'en'
+    expect(textOf(rowsOf(draw()).at(-1))).toBe('Use a remote computerThe agents only need to be on the remote computerConnect')
+  })
+})
+
 describe('the install screen › [다시 찾기]', () => {
   it('is last on the screen, and runs main’s search before it asks App', async () => {
     const tree = draw()
@@ -190,21 +223,43 @@ describe('the install screen › [다시 찾기]', () => {
 })
 
 describe('the install screen › texts', () => {
+  // The screen covers the app only while there is no agent at all to use (lib/appEntry.ts), so its title is about all five,
+  // and the sentence under it names the two buttons a person presses, by the words on them
+  it('the title names no one program, and the sentence under it names [Install] and [Search again] as the buttons do', () => {
+    for (const lang of LANGS) {
+      hooks.reset()
+      mocks.lang = lang
+      const tree = draw()
+      const title = textOf(kids(tree).find((e) => e.type === 'h1'))
+      expect(title, lang).not.toMatch(/Claude|Codex|클로드|코덱스/)
+      const body = textOf(kids(tree).find((e) => e.type === 'p'))
+      expect(body, lang).toContain(translate(lang, 'setup.install'))
+      expect(body, lang).toContain(translate(lang, 'agentList.searchAgain'))
+    }
+  })
+
+  it('an install the app cannot see yet: the restart line alone, with no word of a list that is not drawn', () => {
+    cli.phase = { state: 'unseen', cli: 'claude' }
+    const tree = draw()
+    expect(rowsOf(tree)).toEqual([])
+    expect(textOf(tree)).toContain('setup.notFoundYet')
+    expect(textOf(tree)).not.toContain('setup.body')
+  })
+
   it('the new texts follow the screen’s language, in Korean as written, and nothing on screen says CLI in any language', async () => {
     mocks.lang = 'ko'
     const ko = draw()
-    expect(textOf(rowOf(ko, 'Antigravity'))).toContain('Google의 코딩 에이전트')
-    expect(textOf(rowOf(ko, 'OpenCode'))).toContain('여러 모델을 쓰는 코딩 에이전트')
+    expect(textOf(rowOf(ko, 'Antigravity'))).toBe('AntigravityGoogle설치 방법')
+    expect(textOf(rowOf(ko, 'OpenCode'))).toBe('OpenCode여러 모델설치 방법')
     expect(textOf(ko)).toContain('다시 찾기')
-    expect(textOf(rowOf(ko, 'Antigravity'))).toContain('설치 방법 보기')
     expect(textOf(rowOf(ko, 'Claude Code'))).toContain('명령어 보기')
     for (const lang of LANGS) {
       hooks.reset()
       mocks.lang = lang
       let tree = draw()
-      for (const name of ['Antigravity', 'OpenCode']) tree = await press(rowOf(tree, name), translate(lang, 'setup.showGuide'))
+      for (const name of ['Antigravity', 'Pi', 'OpenCode']) tree = await press(rowOf(tree, name), translate(lang, 'setup.showGuide'))
       const text = textOf(tree)
-      for (const key of ['setup.agyWhat', 'setup.opencodeWhat', 'setup.hideGuide', 'agentList.searchAgain', 'agentList.docs'] as const) expect(text, lang).toContain(translate(lang, key))
+      for (const key of ['setup.manyModels', 'setup.hideGuide', 'agentList.searchAgain', 'agentList.docs'] as const) expect(text, lang).toContain(translate(lang, key))
       expect(text, lang).not.toMatch(/CLI/)
     }
   })

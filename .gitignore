@@ -40,6 +40,8 @@ docs/*
 !docs/plugin-migration.md
 # Published deliberately: `--runtime` and MCP's `runtimeId` are public interfaces, and cli.md and mcp.md link to it.
 !docs/remote-runtime.md
+# What holds each promise of remote work, read by scripts/remote-checks.test.mjs.
+!docs/remote-checks.md
 # Published deliberately: a design brief that outlives the branch it was written on, because the work
 # it describes is picked up in another session and often another worktree, where an ignored file does
 # not exist. It says on its face that nothing in it is decided yet.
@@ -58,6 +60,9 @@ docs/*
 # Not a note but an input: scripts/build-release-notes.cjs reads docs/release-notes/<tag>.md out of
 # the checkout the publish job makes at the tag, so a write-up that is not committed does not exist.
 !docs/release-notes/
+# Published deliberately: the public half of the key that signs the Linux Host package's SHA256SUMS
+# (release.yml's sign-linux). remote-runtime.md tells a person to import it before checking a download.
+!docs/keys/
 
 # The source brand sheet (a 1254x1254 mockup). Icons are cropped from it and only the outputs are
 # committed — see scripts/gen-icon.ps1.

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { CHUNK_SIZE, chunksOf, createReassembler } from './chunks'
+import { CHUNK_SIZE, CHUNK_THRESHOLD, chunksOf, createReassembler } from './chunks'
 import { FRAME_CAP } from './frames'
+import { DOWNLOAD_PIECE_BYTES } from '../files/download'
 
 describe('chunked replies (remote runtime design §3.1)', () => {
   // Security audit SEC-5: each ref was held to the cap alone, and 16 refs were open at once: a hostile Runtime could
@@ -61,3 +62,18 @@ describe('chunked replies (remote runtime design §3.1)', () => {
   })
 })
 
+// Remote verification, measured 2026-12-27: a download of 40 MiB took 71 over the network. A piece of a file is base64
+// already, and a reply sent in chunks is made base64 once more.
+describe('a piece of a download', () => {
+  it('goes as one frame, which every reader takes', () => {
+    const reply = JSON.stringify({
+      t: 'result',
+      conn: 'c'.repeat(64),
+      id: '9'.repeat(16),
+      status: 200,
+      body: { identity: `${2n ** 63n}:${2n ** 63n}`, size: 2 ** 53, mtimeMs: 1e13, changing: true, offset: 2 ** 53, base64: Buffer.alloc(DOWNLOAD_PIECE_BYTES).toString('base64'), sha256: 'f'.repeat(64) }
+    })
+    expect(Buffer.byteLength(reply)).toBeLessThanOrEqual(CHUNK_THRESHOLD)
+    expect(CHUNK_THRESHOLD).toBeLessThan(FRAME_CAP)
+  })
+})

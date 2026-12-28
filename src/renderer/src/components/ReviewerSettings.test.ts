@@ -40,11 +40,14 @@ describe('ReviewerSettings', () => {
   })
 
   // R8 (2026-12-12): an Antigravity or OpenCode reviewer is chosen where every reviewer is, in this list's 검토자 select
-  it('offers every registered reviewer in the 검토자 select, an Antigravity or OpenCode registration included', () => {
+  // Hermes is no reviewer (spec 2026-12-19, the person's decision): the select offers what reviewerChoicesOf keeps, which
+  // is every registration but Hermes, an Antigravity or OpenCode one included (reviewerSettingsView.test)
+  it('offers every registration that may review in the 검토자 select, an Antigravity or OpenCode registration included', () => {
     const from = source.indexOf('const items = [')
     const items = source.slice(from, source.indexOf('\n  ]\n', from))
     expect(items).toContain("{ value: '', label: t('settings.reviewer.auto') }")
-    expect(items).toContain('...(settings?.reviewers ?? []).map((r) => ({ value: r.id, label: r.name }))')
+    // Each with its agent's logo since the provider plugin SDK (reviewerSettingsView.test)
+    expect(items).toContain('...reviewerChoicesOf(settings).map((r) => ({ value: r.id, label: r.name, icon: <AgentBadge')
     expect(items).not.toContain('filter')
     expect(source).toContain("onChange={(v) => settings && save({ ...settings, reviewBy: v === '' ? null : v })}")
   })
@@ -69,15 +72,29 @@ describe('ReviewerSettings', () => {
     expect(source).toContain('save(withReviewerRemoved(settings, r.id))')
   })
 
-  // An Antigravity account is the same registration Settings › 계정 lists: main takes it out, and refuses while a session
+  // An Antigravity or Copilot account is the same registration Settings › 계정 lists: main takes it out, and refuses while a session
   // runs on it
-  it('takes an Antigravity account out through main, saying what still runs on it', () => {
+  it('takes an agent’s account out through main, saying what still runs on it', () => {
     const start = source.indexOf('const remove = async (')
     const body = source.slice(start, source.indexOf('\n  }\n', start))
-    expect(body.indexOf("presetOf(r) !== 'antigravity'")).toBeGreaterThan(-1)
-    expect(body.indexOf("presetOf(r) !== 'antigravity'")).toBeLessThan(body.indexOf('withReviewerRemoved'))
+    expect(body.indexOf('!isAccountPreset(presetOf(r))')).toBeGreaterThan(-1)
+    expect(body.indexOf('!isAccountPreset(presetOf(r))')).toBeLessThan(body.indexOf('withReviewerRemoved'))
     expect(body).toContain('await window.api.agentAccounts.remove(r.id, false)')
-    expect(body).toContain('toast.error(agyInUseText(out.titles, t))')
+    expect(body).toContain('toast.error(agentInUseText(out.titles, t))')
     expect(body).toContain('reload()')
+  })
+
+  // Provider plugin SDK: a plugin's agent's program is its plugin's, so its row shows the lines it declares and has no
+  // [수정], which would turn it into an agent added by hand
+  it('shows a plugin\u2019s agent\u2019s declared lines, and no edit', () => {
+    expect(source).toContain("r.plugin !== undefined ? declaredLineOf(r.plugin, t) : lineOfReviewer(r)")
+    expect(source).toContain('{r.plugin === undefined && (')
+  })
+
+  // Provider plugin SDK: a plugin's agent is taken out by main as an account is (in-use check, its PC login remembered)
+  it('takes a plugin\u2019s agent out through main too', () => {
+    const start = source.indexOf('const remove = async (')
+    const body = source.slice(start, source.indexOf('\n  }\n', start))
+    expect(body).toContain('if (!isAccountPreset(presetOf(r)) && r.plugin === undefined) {')
   })
 })

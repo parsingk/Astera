@@ -51,6 +51,7 @@ vi.mock('../i18n/I18nProvider', () => ({
 vi.mock('../lib/agentProfiles', () => ({ useAgentProfiles: () => [] }))
 
 const { NewTaskModal } = await import('./NewTaskModal')
+const { TaskAccountsField } = await import('./TaskFields')
 import type { Account } from '../../../core/types'
 import type { CommandReply, OrchDoor } from '../lib/orchDoor'
 
@@ -80,7 +81,7 @@ async function fill(f: () => unknown): Promise<void> {
   let tree = hooks.render(f)
   ;(find(tree, (el) => el.type === 'textarea')!.props.onChange as (e: unknown) => void)({ target: { value: 'do it' } })
   tree = hooks.render(f)
-  ;(find(tree, (el) => typeof el.props.allLabel === 'string')!.props.onChange as (id: string) => void)('x1')
+  ;(find(tree, (el) => el.type === TaskAccountsField)!.props.onChange as (ids: string[]) => void)(['x1'])
   tree = hooks.render(f)
   ;(find(tree, (el) => el.type === 'input' && el.props.type === 'checkbox')!.props.onChange as (e: unknown) => void)({ target: { checked: true } })
   await settle()
@@ -125,7 +126,7 @@ describe('NewTaskModal review box', () => {
     let tree = hooks.render(f)
     ;(find(tree, (el) => el.type === 'textarea')!.props.onChange as (e: unknown) => void)({ target: { value: 'do it' } })
     tree = hooks.render(f)
-    ;(find(tree, (el) => typeof el.props.allLabel === 'string')!.props.onChange as (id: string) => void)('x1')
+    ;(find(tree, (el) => el.type === TaskAccountsField)!.props.onChange as (ids: string[]) => void)(['x1'])
     await settle()
     const shape = (t: unknown): string[] =>
       elements(t).map((el) => `${typeof el.type === 'string' ? el.type : (el.type as { name?: string }).name}.${String(el.props.className ?? '')}`)

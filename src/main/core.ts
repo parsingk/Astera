@@ -11,6 +11,7 @@ import { PROVIDERS, providerOf } from '../core/providers/meta'
 import { makeDescriptors, descriptorOf, isAmbientDir, type ProviderDescriptor } from '../core/providers/descriptor'
 import { SessionManager, askCodexWindowsReady, defaultSpawnChecks } from '../core/sessions/manager'
 import { setProbeLog } from '../core/sessions/pathProbe'
+import { usePiAdapter } from '../core/acp/piAdapter'
 import { nodePtyFactory } from '../core/sessions/nodePtyFactory'
 import { createPtyRouter } from './host/ptyRouter'
 import { createProcRouter } from './host/procRouter'
@@ -49,12 +50,13 @@ import type { ProcFactory } from '../core/sessions/proc'
 import type { BypassSignal } from '../core/sessions/retryBypass'
 import { detectBypassableManager, locateCli, locateProgram } from './cliLocate'
 import { createAgentDetection, type AgentAccountsPort } from './agentDetect'
-import { createAgyAccounts, runAgy, type AgyAccountsPort } from './agyAccounts'
+import { createAgentAccounts, runAgent, type AgentAccountStore } from './agentAccounts'
 import { agentChildEnv } from '../core/acp/spawn'
 import { agentVersion } from '../core/acp/version'
+import type { AccountPreset } from '../core/agents/agentAccount'
 import { applyRegistrationEnv } from '../core/agents/registrationEnv'
 import { createAgentRegistrations, hostAgentCheckRecorder, hostAgentUseRecorder, type AgentRegistrations, type HostCall } from './agentRegistrations'
-import { shellLine } from './shellLine'
+import { shellLine } from '../core/shellLine'
 import { createCapabilityCache, type CapabilityCache } from '../core/extensions/capabilityCache'
 import { readPolicyMode } from '../core/audit/policy'
 import type { EnforceStart } from '../core/audit/enforce'
@@ -67,7 +69,7 @@ import { codexCheckRunner } from '../core/sandbox/checkRunner'
 import { codexExcludesWriter } from '../core/sandbox/gitExcludes'
 import { hostAddress } from '../core/publicContract'
 import { appKeyPath } from '../core/host/hostKey'
-import { agentAccountFolders, agentLoginEntries, agyLoginEntries, ensureOwnFolders, installRootOf, localAsteraDir, nodeLinkLook, presentOrNull, publicShuttleFiles, sandboxReadOnly, updaterCacheDir, type DenyEntry } from '../core/sandbox/locations'
+import { agentAccountFolders, agentLoginEntries, agyLoginEntries, homeLoginEntries, ensureOwnFolders, installRootOf, localAsteraDir, nodeLinkLook, presentOrNull, publicShuttleFiles, sandboxReadOnly, updaterCacheDir, type DenyEntry } from '../core/sandbox/locations'
 import { binDirFor } from '../core/orchestration/cliInstall'
 import { shuttleNames } from '../core/orchestration/exec/shuttle'
 import { HOST_PROTOCOL } from '../core/host/protocol'
@@ -196,15 +198,18 @@ export interface Core {
   bypassSignalFor: (cli: Provider) => BypassSignal
   /** S5c: where agy and opencode are, and the registrations made for them. `state` never searches. */
   agentAccounts: AgentAccountsPort
-  agyAccounts: AgyAccountsPort
+  agentAccountStore: AgentAccountStore
   /** Who runs on which agent registration now: only the Host knows, so registerIpc attaches the question. */
   agentAccountUsers: {
-    /** `ignoresFolders`: whether the attached Host is too old for an Antigravity account of its own. */
-    use(ask: () => Promise<Array<{ agentId: string; title: string }> | 'unknown'>, ignoresFolders: () => boolean): void
+    /** `cannotRun`: whether the attached Host is too old for an agent's account (hostCannotRunAccount). */
+    use(ask: () => Promise<Array<{ agentId: string; title: string }> | 'unknown'>, cannotRun: (preset: AccountPreset | null, ownFolder: boolean, before: number) => boolean): void
   }
   /** Registered agents (custom agents design): saving them with their secret values, a person's confirmation of each,
    *  signing what the agent search registers, and the launch gate every start in this process passes. */
   agentRegistrations: AgentRegistrations
+  /** Main's list of declared agents read again from the Host (provider plugin SDK §5): only registerIpc can ask the Host's
+   *  plugin list, so it attaches the read; until then the list main holds stands. */
+  declaredRead: { use(read: () => Promise<void>): void; fresh(): Promise<void> }
   /** Sends each Test answer to the Host's record and clears one (hostAgentCheckRecorder), over the same Host call. */
   agentCheckRecorder: ReturnType<typeof hostAgentCheckRecorder>
   /** The Host call the gate's credential uses go to (hostAgentUseRecorder): registerIpc attaches its orch-call once, as it
@@ -259,7 +264,7 @@ export function runAccountLogout(
 /** `paths.sandboxCheck`: Astera's check runner (Task K), bundled beside the main bundle (out/main/sandbox-check.js): a
  *  sandboxed Claude Task's check runs under srt through it on macOS and Linux, and a sandboxed Codex Task's check on
  *  Windows (fix round 2). index.ts names it, since only the entry knows its own folder. */
-export async function createCore(userDataDir: string, osLocale: string, paths?: { sandboxCheck?: string }): Promise<Core> {
+export async function createCore(userDataDir: string, osLocale: string, paths?: { sandboxCheck?: string; piAcp?: string }): Promise<Core> {
   // Same switch on the main side, so banners and error sentences are padded too
   // Dev-only layout check: VITE_PSEUDO_LOCALE=1 ASTERA_PSEUDO_LOCALE=1 npm run dev
   setPseudoLocalization(!app.isPackaged && process.env.ASTERA_PSEUDO_LOCALE === '1')
@@ -318,7 +323,7 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
   // account's plus every folder account detection would look at (agentAccountFolders: one nobody registered has a login
   // file too), and Antigravity's, from the registry and the disk as they are when a start asks, since accounts come and go
   // while the app runs
-  const agentLogins = (): DenyEntry[] => [...agentLoginEntries({ homeDir: os.homedir(), accounts: [...accounts.list(), ...agentAccountFolders(os.homedir())] }), ...agyLoginEntries(os.homedir())]
+  const agentLogins = (): DenyEntry[] => [...agentLoginEntries({ homeDir: os.homedir(), accounts: [...accounts.list(), ...agentAccountFolders(os.homedir())] }), ...agyLoginEntries(os.homedir()), ...homeLoginEntries(os.homedir())]
   const statusLine = new StatusLineManager(
     userDataDir,
     process.platform !== 'win32'
@@ -349,6 +354,7 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
   // here. Set as the probe log too, so the terminal's shell lookup writes to the same place.
   const sessionsLog = lineLog(path.join(userDataDir, 'sessions.log'))
   setProbeLog(sessionsLog)
+  if (paths?.piAcp !== undefined) usePiAdapter({ script: paths.piAcp, dir: profilePaths(userDataDir).agentTerminals, gitBash: defaultSpawnChecks(sessionsLog).gitBash })
   // The folder this profile's Host listens in (macOS and Linux), which a sandboxed Codex session may not open: it reaches
   // the Host through the loopback with its workload token instead (final fix pass, C2)
   const hostSocketDir = hostAddress({ profileDir: userDataDir, platform: process.platform, tmpDir: os.tmpdir(), protocol: HOST_PROTOCOL }).dirToPrepare
@@ -510,7 +516,7 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
     descriptors,
     sessionCwd,
     {},
-    () => agentHistorySources({ env: process.env, homedir: os.homedir(), platform: process.platform, log: historyLog, agyDirs: agyAccounts.historyDirs() })
+    () => agentHistorySources({ env: process.env, homedir: os.homedir(), platform: process.platform, log: historyLog, accountDirs: agentAccountStore.accountDirs() })
   )
   const projects = new ProjectSettings(path.join(userDataDir, 'projects.json'))
   await projects.load()
@@ -695,6 +701,7 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
     onSecretsSaved: async (ids) => {
       await Promise.all(ids.map((id) => agentCheckRecorder.clear(id)))
     },
+    hostCannot: (preset, ownFolder, before) => hostCannotRun(preset, ownFolder, before),
     log: (m) => sessionsLog(m)
   })
   const agentAccounts = createAgentDetection({
@@ -711,26 +718,28 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
     },
     log: (m) => sessionsLog(m)
   })
-  const agyAccounts = createAgyAccounts({
+  const agentAccountStore = createAgentAccounts({
     homedir: os.homedir(),
     settings: () => appSettings.getReviewerSettings(),
     change: (fn) => agentRegistrations.change(fn),
-    command: async () => (await agentAccounts.state()).presets.antigravity.path,
+    command: async (preset) => (await agentAccounts.state()).presets[preset].path,
     version: (command) => agentVersion(command, ['--version'], { platform: process.platform }),
     envOf: async (r) => {
       const c = await agentRegistrations.gate.check(r)
       return c.ok ? applyRegistrationEnv(agentChildEnv(process.env, process.platform), c.env, process.platform) : null
     },
     baseEnv: () => agentChildEnv(process.env, process.platform),
-    run: runAgy,
+    run: runAgent,
     users: () => agentAccountUsers(),
-    hostIgnoresFolders: () => hostIgnoresAgyFolders(),
-    pcLoginDismissed: { get: () => appSettings.getAgyPcLoginDismissed(), set: (v) => appSettings.setAgyPcLoginDismissed(v) },
-    onChanged: () => void history.reload().catch((e) => sessionsLog(`antigravity accounts: history could not be read again (${String(e)})`)),
-    log: (m) => sessionsLog(m)
+    hostCannot: (preset, ownFolder, before) => hostCannotRun(preset, ownFolder, before),
+    pcLoginDismissed: { get: (preset) => appSettings.getPcLoginDismissed(preset), set: (preset, v) => appSettings.setPcLoginDismissed(preset, v) },
+    onChanged: () => void history.reload().catch((e) => sessionsLog(`agent accounts: history could not be read again (${String(e)})`)),
+    log: (m) => sessionsLog(m),
+    freshDeclared: () => readDeclared()
   })
+  let readDeclared: () => Promise<void> = async () => {}
   let agentAccountUsers: () => Promise<Array<{ agentId: string; title: string }> | 'unknown'> = async () => 'unknown'
-  let hostIgnoresAgyFolders: () => boolean = () => false
+  let hostCannotRun: (preset: AccountPreset | null, ownFolder: boolean, before: number) => boolean = () => false
   accounts.agentColors = () => appSettings.getReviewerSettings().reviewers.flatMap((r) => r.color ?? [])
   agentRegistrations.colour().catch((e) => sessionsLog(`agent registrations: the colours could not be saved (${e instanceof Error ? e.message : String(e)})`))
   void agentAccounts.refresh()
@@ -777,15 +786,16 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
     procRouter,
     bypassSignalFor: (cli: Provider) => bypassSignalCache[cli] ?? null,
     agentAccounts,
-    agyAccounts,
+    agentAccountStore,
     agentRegistrations,
     agentCheckRecorder,
     agentAccountUsers: {
-      use: (ask, ignoresFolders) => {
+      use: (ask, cannotRun) => {
         agentAccountUsers = ask
-        hostIgnoresAgyFolders = ignoresFolders
+        hostCannotRun = cannotRun
       }
     },
-    credentialUseCall: { use: (call) => { hostUseCall = call } }
+    credentialUseCall: { use: (call) => { hostUseCall = call } },
+    declaredRead: { use: (read) => { readDeclared = read }, fresh: () => readDeclared() }
   }
 }

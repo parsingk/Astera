@@ -7,6 +7,8 @@ import type { LaunchRefusalCode } from '../../../core/agents/trustView'
 import {
   MAX_EXTERNAL_REVIEWERS,
   REVIEWER_PRESETS,
+  canReview,
+  canWork,
   isRelativeCommandPath,
   newExternalReviewerId,
   presetOf,
@@ -15,6 +17,8 @@ import {
   type ReviewerSettings
 } from '../../../core/settings/externalReviewers'
 import type { MessageKey, MessageParams } from '../../../core/i18n'
+import { declaredAgentOf, declaredRefusal } from '../../../core/agents/declared'
+import { declaredCommandLines } from './agentListView'
 
 const MAX_NAME_LENGTH = 40
 const MAX_ARGS = 20
@@ -66,6 +70,24 @@ function revivedHidden(s: ReviewerSettings, c: Fields): ReviewerSettings | null 
   // Its variables are the registration's own, so it keeps them (and main the secret values they name)
   const back: ExternalReviewer = { id: x.id, name: c.name, ...line, ...(preset ? { preset } : {}), ...(source ? { source } : {}), ...envOf(x.env) }
   return { ...s, reviewers: s.reviewers.map((r) => (r.id === x.id ? back : r)) }
+}
+
+/** Whether a registration can start as far as this screen knows: a plugin's agent only while its plugin runs it now. */
+const startsNow = (r: Pick<ExternalReviewer, 'plugin'>): boolean => r.plugin === undefined || declaredRefusal(r.plugin) === null
+
+/** The registrations Settings' 검토자 select offers: all but those that may not review (Hermes, canReview) and a plugin's
+ *  agent that cannot start now; the one chosen stays offered whatever it is, so the select shows what is set. */
+export const reviewerChoicesOf = (s: ReviewerSettings | null): ExternalReviewer[] =>
+  (s?.reviewers ?? []).filter((r) => r.id === s?.reviewBy || (canReview(r) && startsNow(r)))
+
+/** The registrations New Task offers as its external worker: all but a plugin's agent its plugin does not let work, or that
+ *  cannot start now. */
+export const workerChoicesOf = (regs: readonly ExternalReviewer[]): ExternalReviewer[] => regs.filter((r) => canWork(r) && startsNow(r))
+
+/** What a plugin's agent's row shows in place of a command line: the lines its plugin declares, or that the plugin is gone. */
+export function declaredLineOf(key: string, t: (key: MessageKey, params?: MessageParams) => string): string {
+  const a = declaredAgentOf(key)
+  return a !== undefined ? declaredCommandLines(a).join(' · ') : t('account.agent.pluginGone')
 }
 
 export function withReviewerAdded(s: ReviewerSettings, r: Fields): ReviewerSettings | { error: 'limit' | 'name' | 'command' } {

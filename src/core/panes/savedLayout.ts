@@ -31,10 +31,14 @@ export type SavedPanels = {
 export type SavedTabs = {
   files: Record<string, { path: string; projectRoot: string }>
   records: Record<string, { recordId: string; title: string; projectRoot: string }>
-  browsers: Record<string, { url: string; title: string; projectRoot: string }>
+  /** A remote preview tab (remote preview design §7.8) has a `remote` part, and its `url` is the address as the remote
+   *  has it: no local port is remembered, since the next forward may listen on another. */
+  browsers: Record<string, { url: string; title: string; projectRoot: string; remote?: SavedRemotePreview }>
   /** A plugin panel's title and its plugin's name, drawn while its tab is held, and the project its panel was opened in
-   *  (`''` for none). Optional on read: a record written before plugin panels has none. */
-  plugins: Record<string, { title: string; pluginName: string; projectRoot: string }>
+   *  (`''` for none). Optional on read: a record written before plugin panels has none. `hint`, `data` (JSON
+   *  text) and `file` are a tab's a panel opened for one thing (`panels.open`): what is dimmed after its title, what its page
+   *  is told, and the file it gets. */
+  plugins: Record<string, { title: string; pluginName: string; projectRoot: string; hint?: string; data?: string; file?: string }>
   /** An ACP agent session's tab (S5 fix round 1): the folder its calls go through (`route`, one main allows), the
    *  session's own folder, its title and its agent's name (`''` for none). It comes back while the Host still lists
    *  the session. Optional: absent in a record written before, and when no such tab is open. `customTitle` is the name a
@@ -45,7 +49,23 @@ export type SavedTabs = {
    *  its title (`''` for none), its agent's registration name and preset. It comes back while the Host still lists the
    *  session, ended or not (an ended one is resumed from its tab). Optional: absent in a record written before, and when
    *  no such tab is open. `customTitle` as an ACP tab's. */
-  agentTerminals?: Record<string, { route: string; cwd: string; title: string; name: string; preset: string; customTitle?: string }>
+  agentTerminals?: Record<string, { route: string; cwd: string; title: string; name: string; preset: string; plugin?: string; customTitle?: string }>
+  /** A server file's tab (remote workspace screens design §2.5): its Runtime's and project's names and the server's own
+   *  path, drawn while the Runtime cannot be reached; what it opens is its id (tabId.ts remoteFileTab). Optional: absent
+   *  in a record written before, and when no such tab is open. */
+  remoteFiles?: Record<string, { runtimeName: string; projectName: string; serverPath: string }>
+}
+
+/** What is kept of a remote preview tab beside its address: the Runtime, what the forward leads to there, and the
+ *  remote project it was opened from (all three of its fields or none). */
+export interface SavedRemotePreview {
+  runtimeId: string
+  runtimeName: string
+  target: string
+  port: number
+  projectId?: string
+  projectName?: string
+  path?: string
 }
 
 export type SavedLayout = {
@@ -64,10 +84,11 @@ const BOTTOM_TABS: readonly BottomTab[] = ['run', 'kube', 'git', 'problems']
 export const asBottomTab = (tab: unknown): BottomTab => (BOTTOM_TABS.includes(tab as BottomTab) ? (tab as BottomTab) : 'run')
 
 /** Whether a tab is kept in the record: not an app mirror (its workspace places it again), not a paired Runtime's
- *  session (the Runtime is asked again on its own terms), not an id nobody can read. */
+ *  session (the Runtime is asked again on its own terms), not a server change's diff (its file id lasts only while the
+ *  change does), not an id nobody can read. */
 function saves(tabId: string): boolean {
   const ref = parseTab(tabId)
-  if (!ref || ref.kind === 'app') return false
+  if (!ref || ref.kind === 'app' || ref.kind === 'rdiff') return false
   return !(ref.kind === 'session' && isRemoteSessionKey(ref.id))
 }
 
@@ -106,7 +127,8 @@ export function toSaved(root: PaneNode | null, activePaneId: string | null, pane
       browsers: pick(tabs.browsers),
       plugins: pick(tabs.plugins),
       ...(tabs.acp ? { acp: pick(tabs.acp) } : {}),
-      ...(tabs.agentTerminals ? { agentTerminals: pick(tabs.agentTerminals) } : {})
+      ...(tabs.agentTerminals ? { agentTerminals: pick(tabs.agentTerminals) } : {}),
+      ...(tabs.remoteFiles ? { remoteFiles: pick(tabs.remoteFiles) } : {})
     }
   }
 }
@@ -171,22 +193,58 @@ function readMap<K extends string, O extends string = never>(
   return out
 }
 
+const text = (v: unknown): v is string => typeof v === 'string' && v !== ''
+
+/** A stored remote part, or null when it does not read as one. Only what the forward's own rule takes (main's
+ *  registry of forwards): a target on the remote's loopback, a port a listener can have. */
+function readRemotePreview(v: unknown): SavedRemotePreview | null {
+  if (!isObject(v)) return null
+  const { runtimeId, runtimeName, target, port, projectId, projectName, path } = v
+  if (!text(runtimeId) || typeof runtimeName !== 'string') return null
+  const loopback = target === 'localhost' || (typeof target === 'string' && /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(target) && target.split('.').every((n) => Number(n) <= 255))
+  if (!loopback || typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) return null
+  const part = { runtimeId, runtimeName, target: target as string, port }
+  if (projectId === undefined && projectName === undefined && path === undefined) return part
+  return text(projectId) && typeof projectName === 'string' && text(path) ? { ...part, projectId, projectName, path } : null
+}
+
+/** The stored browser tabs. One whose remote part does not read is dropped, that tab alone: read as a local tab it
+ *  would open its address on this computer, another program's port under the remote page's title. */
+function readBrowsers(v: unknown): SavedTabs['browsers'] | null {
+  const read = readMap(v, ['url', 'title', 'projectRoot'] as const)
+  if (!read || !isObject(v)) return read
+  const out: SavedTabs['browsers'] = {}
+  for (const [id, entry] of Object.entries(read)) {
+    const stored = (v[id] as Record<string, unknown>).remote
+    if (stored === undefined) {
+      out[id] = entry
+      continue
+    }
+    const remote = readRemotePreview(stored)
+    if (remote) out[id] = { ...entry, remote }
+  }
+  return out
+}
+
 function readTabs(v: unknown): SavedTabs | null {
   if (!isObject(v)) return null
   const files = readMap(v.files, ['path', 'projectRoot'] as const)
   const records = readMap(v.records, ['recordId', 'title', 'projectRoot'] as const)
-  const browsers = readMap(v.browsers, ['url', 'title', 'projectRoot'] as const)
+  const browsers = readBrowsers(v.browsers)
   // Absent in a record written before plugin panels: read as none, so that record keeps its layout
-  const plugins = v.plugins === undefined ? {} : readMap(v.plugins, ['title', 'pluginName', 'projectRoot'] as const)
+  const plugins = v.plugins === undefined ? {} : readMap(v.plugins, ['title', 'pluginName', 'projectRoot'] as const, ['hint', 'data', 'file'] as const)
   // Absent in a record written before ACP agent sessions, or with none open
   const acp = v.acp === undefined ? undefined : readMap(v.acp, ['route', 'cwd', 'title', 'agentName'] as const, ['customTitle'] as const)
   if (acp === null) return null
   // Absent in a record written before agent terminal sessions, or with none open
   const agentTerminals =
-    v.agentTerminals === undefined ? undefined : readMap(v.agentTerminals, ['route', 'cwd', 'title', 'name', 'preset'] as const, ['customTitle'] as const)
+    v.agentTerminals === undefined ? undefined : readMap(v.agentTerminals, ['route', 'cwd', 'title', 'name', 'preset'] as const, ['customTitle', 'plugin'] as const)
   if (agentTerminals === null) return null
+  // Absent in a record written before server file tabs, or with none open
+  const remoteFiles = v.remoteFiles === undefined ? undefined : readMap(v.remoteFiles, ['runtimeName', 'projectName', 'serverPath'] as const)
+  if (remoteFiles === null) return null
   return files && records && browsers && plugins
-    ? { files, records, browsers, plugins, ...(acp ? { acp } : {}), ...(agentTerminals ? { agentTerminals } : {}) }
+    ? { files, records, browsers, plugins, ...(acp ? { acp } : {}), ...(agentTerminals ? { agentTerminals } : {}), ...(remoteFiles ? { remoteFiles } : {}) }
     : null
 }
 

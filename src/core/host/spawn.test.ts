@@ -95,6 +95,30 @@ describe('hostSpawnPlan', () => {
   })
 })
 
+describe('how the Host was launched (remote update design §5.1, §5.5)', () => {
+  const given = { execPath: 'x', entryPath: 'y', profileDir: 'p', logPath: 'l', version: '1.6.0' }
+
+  it('gives the Host how it was launched and that serve started it, and drops the variable of the shell', () => {
+    const plan = hostSpawnPlan({ ...given, env: { ASTERA_LAUNCHED_AS: '/old/astera', HOME: '/home/u' }, launchedAs: '/usr/bin/astera', served: true })
+    expect(plan.options.env.ASTERA_HOST_LAUNCHED_AS).toBe('/usr/bin/astera')
+    expect(plan.options.env.ASTERA_HOST_SERVED).toBe('1')
+    expect(plan.options.env.ASTERA_LAUNCHED_AS).toBeUndefined()
+    expect(plan.options.env.HOME).toBe('/home/u')
+  })
+
+  it('says neither when not told, whatever an ancestor carried', () => {
+    const plan = hostSpawnPlan({ ...given, env: { ASTERA_HOST_SERVED: '1', ASTERA_HOST_LAUNCHED_AS: '/old/astera' } })
+    expect('ASTERA_HOST_SERVED' in plan.options.env).toBe(false)
+    expect('ASTERA_HOST_LAUNCHED_AS' in plan.options.env).toBe(false)
+  })
+
+  it('neither reaches what the Host spawns', () => {
+    const plan = hostSpawnPlan({ ...given, env: {}, launchedAs: '/usr/bin/astera', served: true })
+    const worker = hostWorkerBaseEnv(plan.options.env)
+    expect(Object.keys(worker).filter((k) => /LAUNCHED_AS|SERVED/.test(k))).toEqual([])
+  })
+})
+
 describe('hostWorkerBaseEnv', () => {
   // D4: a worker gets the Host's environment minus what the Host's own start put there.
   it('drops ELECTRON_RUN_AS_NODE and every ASTERA_HOST_ variable and keeps the rest', () => {

@@ -3,6 +3,7 @@
 // permission level denies: the MCP gate reads an unknown value as control (mcpAccess.ts), which must not be copied.
 import type { ControllerKind, ControllerPrincipal } from './orchProtocol'
 import type { ClientInfo } from '../remote/frames'
+import { PLACEMENT_CONTROLS, PLACEMENT_READS } from '../remote/placements'
 
 export const CONTROLLER_READ_COMMANDS = [
   'projects-list',
@@ -16,6 +17,9 @@ export const CONTROLLER_READ_COMMANDS = [
   'runs-report',
   'tasks-list',
   'tasks-get',
+  // Headless runtime design §6: what a Task came to, read where the Run ran; an external agent's command line, arguments
+  // and environment names stay on the Runtime (command.ts tasks-result)
+  'tasks-result',
   'dispatch-show',
   'runs-completion',
   'runs-checks',
@@ -31,6 +35,42 @@ export const CONTROLLER_READ_COMMANDS = [
   // Phase 10: a Run's changed files and one file's diff by id, from the Runtime's git.
   'runs-changed-files',
   'runs-diff',
+  // Remote files design: a project's files listed, read, searched and found by name, its uncommitted changes and one file's diff. Credential
+  // files stay closed to a controller that is not a person (command.ts filesCommand)
+  'files-list',
+  'files-read',
+  'files-search',
+  'files-find',
+  'files-changes',
+  'files-diff',
+  'files-image',
+  // Server file operations design: what was deleted, a watch on what the explorer shows, a file read in pieces
+  'files-history',
+  'files-watch',
+  'files-chunk',
+  // Server Git writes (design Part 2): a project's Git status, one file's diff, and the last commit for an amend
+  'git-status',
+  'git-diff',
+  'git-amend-info',
+  // Server language servers (design §5.2): the server files open in the editor, their projects' problems, the servers'
+  // states, a log and the settings. Who may read them at all (a person) is the command's to say
+  'lsp-open',
+  'lsp-problems',
+  'lsp-status',
+  'lsp-log',
+  'lsp-settings',
+  // Server runs (design §5.3): a project's run configurations and the form's helpers, the runs, a run's output and a
+  // console link. That only a person may send any is the Host's check (host/runs/serverCommands.ts)
+  'run-configs-get',
+  'run-configs-helpers',
+  'consoles-watch',
+  'consoles-output',
+  'consoles-link',
+  // Server tests (design §5.10): a server project's test results
+  'tests-list',
+  // Remote render and outputs (design §7.5): a media file's facts, and the file a path printed in a remote session names
+  'media-probe',
+  'files-link',
   // Phase 9a: a remote session's facts (remoteSessions.ts).
   'sessions-facts',
   'sessions-conversation',
@@ -50,10 +90,34 @@ export const CONTROLLER_READ_COMMANDS = [
   'sessions-read',
   // Remote governance design §5.1: the Runtime report, names, states and counts. Read-only, as session output says far
   // more; the Host answers it only to a controller that counts as a person (orch.ts).
-  'control-plane-report'
+  'control-plane-report',
+  // Remote status design §7.1: the Runtime's resources, what runs there and its checks. A read at either permission;
+  // the Host tells a read-only pairing of no terminal and no way to end anything, and answers only a person (orch.ts).
+  'runtime-overview',
+  // Remote logs and diagnosis design §5.9: whether the Runtime reaches the addresses its agents need. A person's only
+  'runtime-network',
+  // Several-remotes design §8: which projects have the commits of a Job there, and what became of the work it handed over
+  ...PLACEMENT_READS
 ] as const
 
+/** Reads that need full control (remote logs and diagnosis design §5.3): the logs name what other people run there. Not on
+ *  the control list, which is of changes: a change carries a request id, and its receipt keeps the answer, which here can
+ *  be a whole diagnostic file. A person's only (orch.ts). */
+export const CONTROLLER_FULL_READS = ['runtime-logs', 'runtime-log', 'runtime-diagnose'] as const
+
 export const CONTROLLER_CONTROL_COMMANDS = [
+  // Several-remotes design §8: a Job's task run here for a paired computer. Its Host sends them, for a person's Job and an
+  // agent's alike, and each asked twice does the same once, so none carries a request id
+  ...PLACEMENT_CONTROLS,
+  // Remote status design §7.9: every run, session, server run and terminal on the Runtime ended under one request. A
+  // person's only (orch.ts)
+  'runtime-stop-all',
+  // Remote short resources design §5.5: what the Runtime keeps free and how many of the Jobs' work agents it runs at
+  // once. A person's only (orch.ts)
+  'runtime-limits-set',
+  // Remote update design §5.3: the Runtime changes to the version installed on it, when its work is done or now. A
+  // person's only (orch.ts)
+  'runtime-update',
   'jobs-create',
   'jobs-run',
   'runs-stop',
@@ -67,6 +131,8 @@ export const CONTROLLER_CONTROL_COMMANDS = [
   'run-start',
   'run-merge',
   'run-delete',
+  // Headless runtime design §7: a person cleans up a Run where it ran (`astera --runtime r runs delete`)
+  'runs-delete',
   'task-create',
   'task-update',
   'tasks-add',
@@ -89,11 +155,48 @@ export const CONTROLLER_CONTROL_COMMANDS = [
   'sessions-cancel',
   'sessions-option',
   // S5 Task 10: an ACP agent session resumed, or restarted from its record (remoteSessions.ts): it starts an agent
-  'sessions-resume'
+  'sessions-resume',
+  // Remote files design: a file written in a project, on the revision the controller read
+  'files-write',
+  // Server file operations design: a folder made, an entry renamed, deleted after a snapshot, or restored
+  'files-mkdir',
+  'files-rename',
+  'files-rm',
+  'files-restore',
+  // Server terminal design 1.1: a shell on the server, opened, listed, typed into, sized and ended. The list too: a
+  // read-only pairing does not learn what shells there are. Who may use one at all (a person) is the command's to say
+  'terminals-open',
+  'terminals-list',
+  'terminals-input',
+  'terminals-resize',
+  'terminals-close',
+  // Server Git writes (design Part 2): stage, unstage, discard (keeping a copy), commit, fetch, pull and push in a
+  // project. Who may write at all (a person) is the command's to say
+  'git-stage',
+  'git-unstage',
+  'git-discard',
+  'git-commit',
+  'git-fetch',
+  'git-pull',
+  'git-push',
+  // Server language servers (design §5.2): a server installed or removed, one restarted, and the settings changed
+  'lsp-install',
+  'lsp-remove',
+  'lsp-restart',
+  'lsp-settings-set',
+  // Server runs (design §5.3): a save, a start, a stop, a dismissal, a keystroke and a size
+  'run-configs-set',
+  'consoles-start',
+  'consoles-stop',
+  'consoles-dismiss',
+  'consoles-input',
+  'consoles-resize',
+  // Server tests (design §5.10): a configuration rerun, whole or only its failures
+  'tests-rerun'
 ] as const
 
 const READ: ReadonlySet<string> = new Set(CONTROLLER_READ_COMMANDS)
-const CONTROL: ReadonlySet<string> = new Set(CONTROLLER_CONTROL_COMMANDS)
+const FULL: ReadonlySet<string> = new Set([...CONTROLLER_CONTROL_COMMANDS, ...CONTROLLER_FULL_READS])
 
 const denied = (error: string): { status: 403; body: { error: string; code: 'RUNTIME_PERMISSION_DENIED' } } => ({
   status: 403,
@@ -109,7 +212,7 @@ export function controllerRefusal(
   const level = principal.permission
   if (level !== 'read-only' && level !== 'full-control') return denied(`unknown permission level for ${principal.name}`)
   if (READ.has(cmd)) return null
-  if (CONTROL.has(cmd)) return level === 'full-control' ? null : denied(`${cmd} needs full control; ${principal.name} is paired read-only`)
+  if (FULL.has(cmd)) return level === 'full-control' ? null : denied(`${cmd} needs full control; ${principal.name} is paired read-only`)
   return denied(`${cmd} is not available to a remote controller`)
 }
 

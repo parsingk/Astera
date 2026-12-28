@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { appTab, browserTab, recordTab, fileTab, parseTab, sessionTab, remoteSessionKey, parseRemoteSessionKey, isRemoteSessionKey, kubeTab, parseKubeTab, pluginTab, parsePluginTab, gitDiffTab, parseGitDiffTab, gitBlameTab, parseGitBlameTab } from './tabId'
+import { appTab, browserTab, recordTab, fileTab, parseTab, sessionTab, remoteSessionKey, parseRemoteSessionKey, isRemoteSessionKey, kubeTab, parseKubeTab, pluginTab, parsePluginTab, gitDiffTab, parseGitDiffTab, gitBlameTab, parseGitBlameTab, remoteFileTab, parseRemoteFileTab, remoteMediaTab, parseRemoteMediaTab, remoteDiffTab, parseRemoteDiffTab, remoteGitDiffKey, parseRemoteGitDiffKey } from './tabId'
 import type { GitDiffTarget } from '../git/panelTypes'
 
 describe('tabId', () => {
@@ -95,7 +95,44 @@ describe('tabId', () => {
     expect(parsePluginTab('hello-panel')).toBeNull()
     expect(parsePluginTab(':hello')).toBeNull()
     expect(parsePluginTab('hello-panel:')).toBeNull()
-    expect(parsePluginTab('a:b:c')).toBeNull()
+    expect(parsePluginTab('a:b:')).toBeNull()
+    expect(parsePluginTab('a:b:c:d')).toBeNull()
+    expect(parsePluginTab('a:b:%E0%A4%A')).toBeNull() // a broken escape
+  })
+
+  // A tab a panel opened for one thing (plugin results in tabs): its key sits after the panel, escaped, so it may hold a
+  // colon or a slash
+  it('round-trips a plugin panel tab opened under a key', () => {
+    const id = pluginTab('db', 'explorer', 'table:p1/shop.orders 한')
+    expect(id).toBe(`plugin:db:explorer:${encodeURIComponent('table:p1/shop.orders 한')}`)
+    expect(parsePluginTab(parseTab(id)!.id)).toEqual({ pluginId: 'db', panelId: 'explorer', key: 'table:p1/shop.orders 한' })
+  })
+})
+
+// Remote workspace screens design §2.5, §2.7: a server's file and a server change's diff, kept apart from local ids
+describe('server file and diff tabs', () => {
+  it('a server file tab keeps its path exact, colons and backslashes included', () => {
+    const t = { runtimeId: 'rt_box', projectId: 'p1', path: 'src/Dir/a\\b:c.ts' }
+    expect(remoteFileTab(t)).toBe('rfile:rt_box:p1:src/Dir/a\\b:c.ts')
+    expect(parseTab(remoteFileTab(t))).toEqual({ kind: 'rfile', id: 'rt_box:p1:src/Dir/a\\b:c.ts' })
+    expect(parseRemoteFileTab('rt_box:p1:src/Dir/a\\b:c.ts')).toEqual(t)
+  })
+  it('the same relative path on two Runtimes or projects is two tabs, and case is kept', () => {
+    expect(remoteFileTab({ runtimeId: 'rt_a', projectId: 'p1', path: 'a.ts' })).not.toBe(remoteFileTab({ runtimeId: 'rt_b', projectId: 'p1', path: 'a.ts' }))
+    expect(remoteFileTab({ runtimeId: 'rt_a', projectId: 'p1', path: 'a.ts' })).not.toBe(remoteFileTab({ runtimeId: 'rt_a', projectId: 'p2', path: 'a.ts' }))
+    expect(remoteFileTab({ runtimeId: 'rt_a', projectId: 'p1', path: 'A.ts' })).not.toBe(remoteFileTab({ runtimeId: 'rt_a', projectId: 'p1', path: 'a.ts' }))
+  })
+  it('an rfile or rdiff id with an empty part is no tab', () => {
+    for (const rest of ['', 'rt', 'rt:', 'rt:p1', 'rt:p1:', ':p1:a.ts', 'rt::a.ts']) {
+      expect(parseRemoteFileTab(rest), rest).toBeNull()
+      expect(parseRemoteDiffTab(rest), rest).toBeNull()
+    }
+  })
+  it('a server diff tab names its Runtime, project and file id', () => {
+    const t = { runtimeId: 'rt_box', projectId: 'p1', fileId: 'f:1' }
+    expect(remoteDiffTab(t)).toBe('rdiff:rt_box:p1:f:1')
+    expect(parseTab(remoteDiffTab(t))).toEqual({ kind: 'rdiff', id: 'rt_box:p1:f:1' })
+    expect(parseRemoteDiffTab('rt_box:p1:f:1')).toEqual(t)
   })
 })
 
@@ -165,5 +202,30 @@ describe('gitBlameTab', () => {
     expect(parseGitBlameTab('/b%3Aworking/a/')).toBeNull()
     expect(parseGitBlameTab('%2Fr/b%3Aworking//')).toBeNull()
     expect(parseGitBlameTab('%2Fr/b%3Aworking/a')).toBeNull()
+  })
+})
+
+// Server Git writes (design Part 2): a server change's staged or unstaged diff rides in the diff tab's file id, a key a
+// files-changes id (base64url, no colon) never is
+describe('remoteGitDiffKey', () => {
+  it('round-trips a side and a path with colons and Korean, and reads a files-changes id as none', () => {
+    for (const side of ['staged', 'working'] as const)
+      for (const path of ['src/a.js', 'a:b/c:d.txt', '한글 파일.txt']) expect(parseRemoteGitDiffKey(remoteGitDiffKey(side, path))).toEqual({ side, path })
+    expect(remoteGitDiffKey('staged', 'src/a.js')).toBe('staged:src/a.js')
+    expect(parseRemoteGitDiffKey('aGVsbG8td29ybGQx')).toBeNull()
+    expect(parseRemoteGitDiffKey('head:src/a.js')).toBeNull()
+    expect(parseRemoteGitDiffKey('staged:')).toBeNull()
+    const tab = remoteDiffTab({ runtimeId: 'rt', projectId: 'p1', fileId: remoteGitDiffKey('working', 'a:b.txt') })
+    expect(parseRemoteDiffTab(tab.slice('rdiff:'.length))?.fileId).toBe('working:a:b.txt')
+  })
+
+  // Remote render and outputs design §7.2: a remote video or image tab, whose id is its whole record
+  it('a remote media tab id round-trips, colons and backslashes in the path included', () => {
+    const t = { runtimeId: 'rt', projectId: 'p1', path: 'out/a:b\\c.mp4' }
+    expect(remoteMediaTab(t)).toBe('rmedia:rt:p1:out/a:b\\c.mp4')
+    expect(parseTab(remoteMediaTab(t))).toEqual({ kind: 'rmedia', id: 'rt:p1:out/a:b\\c.mp4' })
+    expect(parseRemoteMediaTab('rt:p1:out/a:b\\c.mp4')).toEqual(t)
+    expect(parseRemoteMediaTab('rt:p1:')).toBeNull()
+    expect(parseRemoteMediaTab('rt')).toBeNull()
   })
 })

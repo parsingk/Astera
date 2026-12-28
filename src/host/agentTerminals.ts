@@ -52,20 +52,33 @@ import { randomUUID } from 'node:crypto'
 import { homedir as osHomedir } from 'node:os'
 import { promises as fs, watch as fsWatch } from 'node:fs'
 import path from 'node:path'
+import { noPiAsk, piAskFile, piAskPath, piBashDir } from '../core/acp/piAdapter'
 import { agentChildEnv, resolveAgentCommand } from '../core/acp/spawn'
 import { checkAgentVersion, findOnPosixPath, isExecutableFile, type VersionCheck } from '../core/acp/version'
 import { catalogIdOf } from '../core/agents/catalog'
+import { declaredAgentOf, declaredStartOf } from '../core/agents/declared'
+import { DECLARED_AGENT_KEY } from '../core/agents/declaredKey'
 import { launchRefusalError, type LaunchGate } from '../core/agents/launchGate'
 import { applyRegistrationEnv } from '../core/agents/registrationEnv'
-import { agyHome, agyLastAnswer } from '../core/agentHistory/agyStore'
-import { agyAccountDirOf } from '../core/agents/agyAccount'
-import { opencodeDbPath, opencodeLastAnswer } from '../core/agentHistory/opencodeStore'
+import { accountDirOf } from '../core/agents/agentAccount'
+import { copilotAsksByDefault, copilotSignedIn, copilotTrusts } from '../core/agents/copilotSignIn'
+import { isHomePreset, type HomePreset } from '../core/agents/homeAgents'
+import { homeOf } from '../core/agents/homeSignIn'
+import { HOME_STORES } from '../core/agentHistory/homeStores'
+import { newDshConversation, sameFolder } from '../core/agentTerminals/dshConversation'
+import { STUB_MARKER } from '../core/orchestration/skills'
+import { stripAnsi } from '../core/rolling/detect'
+import { kimiModeOf } from '../core/agents/kimiMode'
+import { agentLastAnswer } from '../core/agentHistory/lastAnswer'
+import { opencodeDbPath } from '../core/agentHistory/opencodeStore'
+import { isAgentHistoryKind } from '../core/agentHistory/types'
+import { watchTurn } from '../core/files/watchTurn'
 import { readOpencodeUsage, type OpencodeUsage } from '../core/agentHistory/opencodeUsage'
 import { redactAgentText } from '../core/acp/shared'
 import type { AgentHistoryStore } from '../core/agentHistory/types'
 import { agentErrorOf } from '../core/agents/errors'
 import { isAgentTerminalId, newAgentTerminalId, newOpencodeSessionId, TERMINAL_PRESETS } from '../core/agentTerminals/ids'
-import { GUIDE_STUB_FILE, guidePathsOf } from '../core/agentTerminals/guide'
+import { GUIDE_STUB_FILE, guidePathsOf, homeGuideOf } from '../core/agentTerminals/guide'
 import { AGY_CAPTURE_SCRIPT, opencodeMajor, terminalLaunchOf, type TerminalLaunch } from '../core/agentTerminals/launch'
 import { OPENCODE_STATUS_PLUGIN } from '../core/agentTerminals/opencodePlugin'
 import { agentSessionTitle, readAgentTerminalRegistry, updateAgentTerminalRegistry, type AgentLimitChoice, type AgentLimitWait, type AgentTerminalRecord } from '../core/agentTerminals/registry'
@@ -78,6 +91,7 @@ import type { AuditMode } from '../core/audit/types'
 import { gatewayTokenEnv } from '../core/extensions/resolve'
 import type { SessionState } from '../core/hooks/sessionState'
 import type { AgentTerminalCreate, AgentTerminalSignal, AgentTerminalsPort, HostSession } from '../core/orchestration/command'
+import { createProgramResumeScanner, resumedConversation } from '../core/terminal/programResume'
 import { agentStateOf, createProgramStatusScanner, type ProgramState } from '../core/terminal/programStatus'
 import type { SessionUsage } from '../core/types'
 import { profilePaths } from '../core/profile/paths'
@@ -96,7 +110,7 @@ export interface AgentTerminalDeps {
   profileDir: string
   platform: NodeJS.Platform
   /** The Host's own pty registry. */
-  ptys: Pick<PtyRegistry, 'open' | 'onExit' | 'onData' | 'note' | 'kill'>
+  ptys: Pick<PtyRegistry, 'open' | 'onExit' | 'onData' | 'note' | 'kill' | 'personSubmittedBetween' | 'personTypedAfter'>
   /** This profile's registrations, read at each start. */
   agents(): Promise<ExternalReviewer[]>
   /** Whether Astera's permission mode is bypass, read at each start of a session that made no choice of its own. Rejects
@@ -128,6 +142,9 @@ export interface AgentTerminalDeps {
   resolveCommand?(r: { command: string; args: string[] }, platform: NodeJS.Platform, env?: NodeJS.ProcessEnv): Promise<TerminalCommand>
   /** How often a session's status file is read besides its folder's watch; absent, every second. */
   statusPollMs?: number
+  /** How often a DeepSeek terminal's account is read for the conversation it opened (DSH_LIST_TRIES times); absent, every
+   *  two seconds. */
+  dshListPollMs?: number
   /** Watches a session's folder; absent, fs.watch. Test seam. */
   watch?(dir: string, cb: (event: string, name: string | null) => void): StatusWatch
   now?(): Date
@@ -138,6 +155,9 @@ export interface AgentTerminalDeps {
   /** The model profiles an OpenCode start names (model profiles design 3.3): read, and the profile's Ollama checked, at each
    *  such start. Absent, a start that names one is refused as MODEL_PROFILE_UNKNOWN. */
   modelProfiles?: ModelProfilesPort
+  /** Types a first prompt into a session that is free, as the Host's own (agentInput.ts): for an agent that takes none on its
+   *  command line (Kimi Code). Absent, it is started without it. */
+  deliver?(id: string, text: string): void
   log(m: string): void
 }
 
@@ -179,6 +199,12 @@ const CAPTURE_SCRIPT = 'astera-agy-status.cjs'
 /** What agy's capture and OpenCode's plugin write in a session's folder, each time whole (a temp file and a rename). */
 const STATUS_FILE = 'status.json'
 const STATUS_POLL_MS = 1000
+/** How much of a session's output is kept to find what comes before its first prompt, which can come in two pieces. */
+const TYPED_TAIL = 1024
+/** How often, and how many times, a DeepSeek terminal's account is read for the conversation it opened: DeepSeek makes it
+ *  about 4 s after the first message (measured, 0.3.0-rc.2), so twenty seconds leave room for a slow disk. */
+const DSH_LIST_POLL_MS = 2000
+const DSH_LIST_TRIES = 10
 /** How long a folder's watch is let settle before the file is read. One write is several events (the temp file, the
  *  rename), and a writer may write twice in a moment; one read after them holds the file open once, not each time. On
  *  Windows a writer's rename over a file being read is refused, so every read is a chance to lose a write. */
@@ -190,7 +216,8 @@ const USAGE_READ_MIN_MS = 15_000
 const MODEL_TEXT_MAX = 200
 const TERMINAL_NAMES = REVIEWER_PRESETS.filter((p) => TERMINAL_PRESETS.has(p.key))
   .map((p) => p.name)
-  .join(' and ')
+  .join(', ')
+  .replace(/, ([^,]*)$/, ' and $1')
 
 type CodedError = Error & { code: string; agent?: string; details?: Record<string, unknown> }
 
@@ -208,6 +235,9 @@ const codeOf = (e: unknown): string => {
 }
 
 type Prompt = 'permission' | 'question' | null
+
+/** Where a terminal's conversation is looked for when its launch names none: the account's folder of the agent's store. */
+type ConversationsIn = { preset: HomePreset; home: string }
 
 interface Live {
   rec: AgentTerminalRecord
@@ -230,8 +260,23 @@ interface Live {
   at: number | null
   /** agy's OSC 7501 records, while the pty lives; null for a session whose state is not in its output. */
   scanner: ReturnType<typeof createProgramStatusScanner> | null
+  /** The conversation Kimi or Pi says it is on (OSC 7577), while the pty lives; null for an agent that is not asked. */
+  resumes: ReturnType<typeof createProgramResumeScanner> | null
+  /** A first prompt it is still to be given, once it is free and its input box is there: before, it can say it is free and
+   *  then ask about the folder or old data, which what is typed would answer. `tail`: the end of its output so far. */
+  typed: { text: string; after: string; tail: string; shown: boolean } | null
+  /** What it shows once its input box takes what is typed (TerminalLaunch.ready): until then nothing is typed into it,
+   *  whatever state it says. Null for an agent with no such text. */
+  ready: { after: string; tail: string; shown: boolean } | null
+  /** Where the conversation a DeepSeek terminal opened is looked for once it starts working (dshConversation.ts): it takes
+   *  no id for a new one. Null when it is known, or for any other agent. `order`: when it first went working, among the
+   *  manager's terminals (absent before), which decides which of two on one account and folder takes the first one made. */
+  finding: { home: string; preset: HomePreset; openedAt: number; timer: ReturnType<typeof setTimeout> | null; tries: number; order?: number } | null
   /** An OSC 7501 state record arrived: agy's status file no longer gives the state. */
   osc: boolean
+  /** Copilot asks whether this run's folder can be trusted, after it said `idle` (measured, 1.0.128): until the person
+   *  answers, that state is their question. `asked` is when it was said, null before it. Null when it asks nothing. */
+  trust: { asked: number | null } | null
   usage: SessionUsage | null
   model: string | null
   /** The status file's reads, while the pty lives. */
@@ -282,6 +327,8 @@ export interface AgentTerminalManager extends AgentTerminalsPort {
 export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager {
   const sessions = new Map<string, Live>()
   const byPty = new Map<string, Live>()
+  /** The last `Live.finding.order` given. */
+  let workingOrder = 0
   /** A past conversation a create is starting on, by the session id it will be held under, until that session is held. */
   const opening = new Map<string, string>()
   const root = profilePaths(d.profileDir).agentTerminals
@@ -306,7 +353,10 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
   const watchDir =
     d.watch ??
     ((dir: string, cb: (event: string, name: string | null) => void): StatusWatch => {
-      const w = fsWatch(dir, (event, name) => cb(event, name === null ? null : String(name)))
+      const w = fsWatch(dir, (event, name) => {
+        watchTurn.heard(name)
+        cb(event, name === null ? null : String(name))
+      })
       // A watch is no reason for the Host to stay up
       w.unref()
       return w
@@ -375,6 +425,22 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     s.at = o.at ?? now().getTime()
     if (state !== 'unknown') s.known = true
     tell(s, { state, prompt: p, ...(o.title !== undefined ? { title: o.title } : {}), alive: true, notify })
+    giveTyped(s)
+    // A turn started: its input box took what was typed, whatever it reads (dsh-tui's first-run guide only says idle)
+    if (state === 'working' && s.ready !== null) s.ready.shown = true
+    if (state === 'working' && s.finding !== null) {
+      // Each turn is read for anew: a first turn slower than its reads (a slow disk) is found at the next one
+      s.finding.tries = 0
+      s.finding.order ??= ++workingOrder
+      findConversation(s)
+    }
+  }
+
+  function giveTyped(s: Live): void {
+    if (s.typed === null || !s.typed.shown || s.state !== 'waiting' || s.prompt !== null) return
+    const { text } = s.typed
+    s.typed = null
+    d.deliver?.(s.rec.id, text)
   }
 
   /** A new conversation id: the session's record, which a resume after a Host restart reads, and its pty's note. */
@@ -408,9 +474,10 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       s.again = true
       return
     }
-    // OpenCode 2.x says its state in OSC 7501 and writes no status file; one found there is not its own, and must not
-    // change the conversation Astera named for it
-    if (s.rec.preset === 'opencode' && s.rec.status === 'osc7501') return
+    // OpenCode 2.x and Copilot say their state in OSC 7501 and write no status file; one found there is not their own, and
+    // must not change the conversation Astera named for them
+    // A declared agent's terminal writes none (provider plugin SDK §7)
+    if (s.rec.preset === 'plugin' || (s.rec.preset !== 'antigravity' && s.rec.status === 'osc7501')) return
     s.reading = true
     const run = s.run
     try {
@@ -496,7 +563,32 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
         const next = agentStateOf(r)
         if (next === null) continue // a child's record
         s.osc = true
+        if (s.trust !== null && r.state === 'idle') {
+          s.trust.asked ??= now().getTime()
+          next.prompt = 'question'
+        } else s.trust = null // a turn, or a question of its own: the folder was answered for
         report(s, next.state, next.prompt, s.rec.preset === 'antigravity' && r.state === 'blocked' && r.kind === 'auth', { title: r.title })
+      }
+      // What it draws once the person answered the question, by Enter or by the number of a Yes, which it takes at once
+      const asked = s.trust?.asked ?? null
+      if (asked !== null && (d.ptys.personSubmittedBetween(ptyId, asked, now().getTime()) || /^[12]$/.test(d.ptys.personTypedAfter(ptyId, asked) ?? ''))) {
+        s.trust = null
+        report(s, 'waiting', null, false)
+      }
+      for (const argv of s.resumes?.push(data) ?? []) {
+        const conversation = resumedConversation(argv)
+        if (conversation !== null && conversation !== s.rec.conversationId) keepConversation(s, conversation)
+      }
+      if (s.typed !== null && !s.typed.shown) {
+        const seen = s.typed.tail + data
+        s.typed.shown = stripAnsi(seen).includes(s.typed.after)
+        s.typed.tail = seen.slice(-TYPED_TAIL)
+        giveTyped(s)
+      }
+      if (s.ready !== null && !s.ready.shown) {
+        const seen = s.ready.tail + data
+        s.ready.shown = stripAnsi(seen).includes(s.ready.after)
+        s.ready.tail = s.ready.shown ? '' : seen.slice(-TYPED_TAIL)
       }
     } catch (e) {
       log(`agent terminal ${s.rec.id}: its output could not be read for its state (${messageOf(e)})`)
@@ -509,6 +601,11 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     s.alive = false
     byPty.delete(ptyId)
     s.scanner = null
+    s.resumes = null
+    if (s.typed !== null) log(`agent terminal ${s.rec.id}: it ended before its first prompt could be given`)
+    s.typed = null
+    stopFinding(s)
+    s.finding = null
     const read = s.poll !== null
     if (s.poll !== null) clearInterval(s.poll)
     s.poll = null
@@ -559,6 +656,23 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       if ((await fs.readFile(file, 'utf8').catch(() => null)) === text) continue
       await fs.mkdir(path.dirname(file), { recursive: true })
       await writeThroughTmp(file, text)
+    }
+  }
+
+  /** The guide in the folder an agent itself runs on (homeGuideOf): missing or Astera's own, it is brought to `text`. What
+   *  cannot be written is told, and the agent starts without it, as an account of Claude's does. */
+  async function ensureHomeGuide(home: string, text: string): Promise<void> {
+    const file = homeGuideOf(home)
+    try {
+      const now = await fs.readFile(file, 'utf8').catch((e: unknown) => {
+        if ((e as { code?: unknown }).code === 'ENOENT') return null
+        throw e
+      })
+      if (now === text || (now !== null && !now.includes(STUB_MARKER))) return
+      await fs.mkdir(path.dirname(file), { recursive: true })
+      await writeThroughTmp(file, text)
+    } catch (e) {
+      log(`agent terminals: the orchestration guide could not be written to ${file} (${e instanceof Error ? e.message : String(e)})`)
     }
   }
 
@@ -673,7 +787,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       alive: s.alive,
       state: s.state,
       ...(s.ptyId !== null ? { ptyId: s.ptyId } : {}),
-      agent: { id: catalogIdOf({ id: r.agentId, command: r.command, args: [], preset: r.preset }), instanceId: r.agentId, name: r.name, adapter: 'pty' },
+      agent: { id: catalogIdOf(r.preset === 'plugin' ? { id: r.agentId, command: r.command, args: [], plugin: r.plugin } : { id: r.agentId, command: r.command, args: [], preset: r.preset }), instanceId: r.agentId, name: r.name, adapter: 'pty' },
       sources: sourcesOf('terminal', undefined, { preset: r.preset, status: r.status }),
       ...(model !== undefined ? { model } : {}),
       ...(r.skipsChecks === true ? { skipsChecks: true as const } : {}),
@@ -684,6 +798,63 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
 
   /** OSC 7501 records (agy's, and OpenCode 2.x's), for a run whose launch turned them on; null for every other session. */
   const scannerOf = (r: AgentTerminalRecord): Live['scanner'] => (r.status === 'osc7501' ? createProgramStatusScanner() : null)
+
+  /** What a run's launch leaves to do once its pty is open: what it was signed with, and a first prompt to type. */
+  function runOn(s: Live, launch: TerminalLaunch, conversationsIn?: ConversationsIn): void {
+    const token = launch.env.OSC7577_TOKEN
+    s.resumes = token === undefined ? null : createProgramResumeScanner(token)
+    s.typed = launch.typed === undefined ? null : { ...launch.typed, tail: '', shown: false }
+    s.ready = launch.ready === undefined ? null : { after: launch.ready, tail: '', shown: false }
+    stopFinding(s)
+    s.finding = conversationsIn !== undefined && launch.conversationId === undefined ? { ...conversationsIn, openedAt: now().getTime(), timer: null, tries: 0 } : null
+  }
+
+  /** Whether another live terminal on `s`'s account and folder went working before it and is still looking. */
+  function lookingBefore(s: Live, f: NonNullable<Live['finding']>): boolean {
+    if (f.order === undefined) return false
+    for (const o of sessions.values()) {
+      const g = o.finding
+      if (o === s || !o.alive || g === null || g.order === undefined || g.order > f.order || g.tries >= DSH_LIST_TRIES) continue
+      if (sameFolder(g.home, f.home, d.platform) && sameFolder(o.rec.cwd, s.rec.cwd, d.platform)) return true
+    }
+    return false
+  }
+
+  function stopFinding(s: Live): void {
+    if (s.finding?.timer != null) clearTimeout(s.finding.timer)
+    if (s.finding !== null) s.finding.timer = null
+  }
+
+  /** Reads the account's conversations for the one this DeepSeek or Hermes terminal opened, every dshListPollMs,
+   *  DSH_LIST_TRIES times from its first `working` (its conversation is made once the first message is sent); never
+   *  rejects. */
+  function findConversation(s: Live): void {
+    const f = s.finding
+    if (f === null || f.timer !== null || f.tries >= DSH_LIST_TRIES) return
+    const run = s.run
+    f.timer = setTimeout(() => {
+      f.timer = null
+      // DeepSeek makes the conversations in the order their first messages were sent: one on the same account and folder
+      // that went working first, still looking, takes the first one made, so this one waits for it, a read not counted
+      if (lookingBefore(s, f)) return findConversation(s)
+      f.tries++
+      void HOME_STORES[f.preset]
+        .list(f.home, { platform: d.platform, log })
+        .then((list) => {
+          if (s.finding !== f || s.run !== run || !s.alive) return
+          const taken = new Set(list.map((c) => c.id).filter((c) => ownHolderOf(c, s.rec.id) !== undefined || d.conversationHolder?.(c) !== undefined))
+          const id = newDshConversation(list, { cwd: s.rec.cwd, openedAt: f.openedAt, taken, platform: d.platform })
+          if (id !== null) {
+            s.finding = null
+            keepConversation(s, id)
+          } else findConversation(s)
+        })
+        .catch((e: unknown) => {
+          log(`agent terminal ${s.rec.id}: its conversations could not be read (${codeOf(e)})`)
+          if (s.finding === f) findConversation(s)
+        })
+    }, d.dshListPollMs ?? DSH_LIST_POLL_MS)
+  }
 
   /** A session as this manager holds it, nothing read of its status yet: running in `ptyId`, or, with null, one an
    *  earlier Host left, whose pty went with it. */
@@ -701,6 +872,11 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       at: null,
       scanner: ptyId !== null ? scannerOf(rec) : null,
       osc: false,
+      resumes: null,
+      typed: null,
+      ready: null,
+      finding: null,
+      trust: null,
       usage: null,
       model: null,
       watch: null,
@@ -725,8 +901,15 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
   /** A start whose agent could not be started: its pty could not be opened, or its program is not there. */
   const cannotStart = (reg: ExternalReviewer, error: string): CodedError => coded(`${reg.name} could not be started: ${error}`, agentErrorOf({ kind: 'exited' }).code, reg.name)
 
-  /** The registration's preset, when it is one that opens in a terminal. */
-  function terminalPresetOf(reg: ExternalReviewer): PresetKey {
+  /** The registration's preset, when it is one that opens in a terminal; `plugin` for a declared agent with a terminal side,
+   *  which is refused here with the reason when its plugin cannot run it now (provider plugin SDK §7). */
+  function terminalPresetOf(reg: ExternalReviewer): PresetKey | 'plugin' {
+    if (reg.plugin !== undefined) {
+      const start = declaredStartOf(reg, 'terminal')
+      // The agent's key beside its name, as a chat's refusal has it (acpSessions.ts): the app words the refusal by it
+      if (!start.ok) throw Object.assign(coded(start.error, start.code, reg.name), { agentId: reg.plugin })
+      return 'plugin'
+    }
     const preset = presetOf(reg)
     if (preset === null || !TERMINAL_PRESETS.has(preset)) throw coded(`${reg.name} does not open in a terminal: only ${TERMINAL_NAMES} do`, 'UNSUPPORTED_AGENT')
     return preset
@@ -739,11 +922,17 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     skip: boolean
     sessionDir: string
     launch: TerminalLaunch
+    /** Copilot will ask whether the folder can be trusted (`Live.trust`). */
+    asksTrust: boolean
+    /** The account folder a DeepSeek terminal's new conversation is looked for in (`Live.finding`). */
+    conversationsIn?: ConversationsIn
     file: string
     args: string[]
     env: Record<string, string | undefined>
     /** The orchestration guide's text, when the agent is started with it. */
     guide?: string
+    /** The folder the agent runs on, for one that finds the guide there alone. */
+    guideHome?: string
     /** The model profile the agent is started on, which its record keeps; absent for none. */
     modelBinding?: ModelBinding
     /** The earlier models of its conversation its record keeps beside that profile (modelProfileReopen); absent for none. */
@@ -811,9 +1000,19 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     // Still unreadable: it may be a 2.x, whose shared background service would carry this session's id and token to later
     // sessions, so it starts as a plain terminal that is given no way to run `astera`
     const unreadable = isOpencode && (version?.version ?? null) === null
+    // Hermes's shell is handed none of Astera's session (spec 2026-12-19, the person's decision), only the mark its launch
+    // gives, so it starts as plain as an unreadable OpenCode: no commands, no token, no guide
+    const isHermes = presetOf(reg) === 'hermes'
+    const bare = unreadable || isHermes
     // A coordinator with no way to run `astera` would hold its Run's slot and coordinate nothing (release step 2)
     if (unreadable && o.coordinator === true)
       throw coded(`${reg.name}'s version could not be read, so it cannot coordinate a Run: it would start without Astera's commands`, 'UNSUPPORTED_VERSION', reg.name)
+    if (isHermes && o.coordinator === true)
+      throw coded(`${reg.name} is handed no Astera session in its terminal, so it cannot coordinate a Run there: its chat can`, 'UNSUPPORTED_AGENT', reg.name)
+    // A coordinator Astera cannot see working and waiting would hold its Run's slot unseen (provider plugin SDK §7)
+    const declared = reg.plugin !== undefined ? declaredAgentOf(reg.plugin) : undefined
+    if (declared !== undefined && o.coordinator === true && declared.terminal?.status !== 'osc7501')
+      throw coded(`${reg.name} says nothing of its state in its terminal, so it cannot coordinate a Run there`, 'UNSUPPORTED_AGENT', reg.name)
     // The store against the agent and its settled version (agentConversation.ts, as an agent chat's start on it checks it)
     if (o.conversationStore !== undefined) checkConversationStore(reg, o.conversationStore, version?.version ?? null)
     let model = o.model
@@ -837,11 +1036,32 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       if (unreadable) log(`agent terminal ${id}: opencode version unreadable: ${reg.command}; started without Astera's commands, ${ask ? 'asking through both permission variables' : o.bypass === true ? "the session's bypass gives no --auto on an unreadable version: OpenCode's own mode" : 'permission mode bypass'}`)
       else log(`agent terminal ${id}: opencode ${version?.version ?? ''} → ${(opencodeMajor(version?.version ?? null) ?? 0) >= 2 ? '2.x' : '1.x'} launch`)
     }
-    const guide = unreadable ? undefined : await readGuide()
+    const ownDir = accountDirOf(reg)
+    const preset = presetOf(reg)
+    // Grok Build and Kimi Code read it from the folder they run on only (homeGuideOf), and the PC's is the person's own
+    const guideHome = preset === 'grok' || preset === 'kimi' ? ownDir : undefined
+    // A declared terminal takes no folder of Astera's, so it is given no guide to find there
+    const guide = bare || guideHome === null || declared !== undefined ? undefined : await readGuide()
+    const copilotDir = preset === 'copilot' ? homeOf('copilot', base, d.homedir?.() ?? osHomedir(), ownDir) : null
+    const copilot =
+      copilotDir === null
+        ? undefined
+        : { sessionId: randomUUID(), signedIn: await copilotSignedIn(reg), asksByDefault: await copilotAsksByDefault(copilotDir) }
+    const home =
+      declared !== undefined
+        ? { sessionId: randomUUID(), resumeToken: randomUUID() }
+        : !isHomePreset(preset) || preset === 'copilot'
+        ? undefined
+        : {
+            sessionId: randomUUID(),
+            resumeToken: randomUUID(),
+            ...(preset === 'kimi' && ask ? { kimiMode: await kimiModeOf(homeOf('kimi', base, d.homedir?.() ?? osHomedir(), ownDir), resume) } : {}),
+            ...(preset === 'pi' ? { piAsk: piAskPath(root) } : {})
+          }
     // The Host's environment as the agent would get it, so a person's own OPENCODE_CONFIG_DIR is seen and kept
-    const launch = terminalLaunchOf(reg, { platform: d.platform, sessionDir, nodePath: d.nodePath(), captureScriptPath: capturePath, opencodeConfigDir, ask, ...(skip ? { skipPermissions: true } : {}), opencodeVersion: version?.version ?? null, opencodeSessionId: newOpencodeSessionId(), hostEnv: base, ...(guide !== undefined ? { guideDir: guidePaths.agyDir } : {}), ...(resume !== undefined ? { resume } : {}), ...(initialPrompt !== undefined ? { initialPrompt } : {}), ...(model !== undefined ? { modelConfig: model.config } : {}) })
-    if ('error' in launch) throw coded(`${reg.name}: ${launch.error}`, 'UNSUPPORTED_AGENT')
-    const resolved = await resolveCommand({ command: reg.command, args: launch.args }, d.platform, base)
+    const launch = terminalLaunchOf(reg, { platform: d.platform, sessionDir, nodePath: d.nodePath(), captureScriptPath: capturePath, opencodeConfigDir, ask, ...(skip ? { skipPermissions: true } : {}), opencodeVersion: version?.version ?? null, opencodeSessionId: newOpencodeSessionId(), hostEnv: base, ...(copilot !== undefined ? { copilot } : {}), ...(home !== undefined ? { home } : {}), ...(guide !== undefined ? { guideDir: guidePaths.agyDir } : {}), ...(resume !== undefined ? { resume } : {}), ...(initialPrompt !== undefined ? { initialPrompt } : {}), ...(model !== undefined ? { modelConfig: model.config } : {}), ...(reg.terminal !== undefined ? { dshTui: reg.terminal } : {}) })
+    if ('error' in launch) throw coded(`${reg.name}: ${launch.error}`, launch.code ?? 'COMMAND_REFUSED', reg.name)
+    const resolved = await resolveCommand({ command: launch.command ?? reg.command, args: launch.args }, d.platform, base)
     if (!resolved.ok) {
       // A program that is not there is refused as win32's pty open refuses one, on every platform
       if (resolved.missing) throw cannotStart(reg, resolved.error)
@@ -852,7 +1072,14 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
 
     // The registration's env over agentChildEnv's, before Astera's own values and the launch's
     const env = applyRegistrationEnv(agentChildEnv(hostEnv, d.platform), gate.env, d.platform)
-    const orch = unreadable ? undefined : d.orchEnv()
+    // Kimi on Windows says which command brings it back only once it finds itself on its PATH
+    const program = resolved.file === 'cmd.exe' ? resolved.args[3] : resolved.file
+    if (preset === 'kimi' && d.platform === 'win32' && path.win32.isAbsolute(program)) prependToPath(env, path.win32.dirname(program))
+    const bash = preset === 'pi' ? await piBashDir(env, d.platform) : null
+    if (bash !== null) prependToPath(env, bash)
+    // dsh-tui runs the dsh it finds on PATH: the one the person confirmed, beside it
+    if (launch.command !== undefined && preset === 'deepseek-harness') prependToPath(env, path.dirname(launch.command))
+    const orch = bare ? undefined : d.orchEnv()
     if (orch !== undefined) {
       env.ASTERA_CLI = orch.cliPath
       env.ASTERA_PROFILE_DIR = d.profileDir
@@ -860,16 +1087,19 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       env.ASTERA_SESSION = id
       prependToPath(env, path.dirname(orch.cliPath))
     }
-    Object.assign(env, unreadable ? {} : mintGateway(), launch.env)
+    Object.assign(env, bare ? {} : mintGateway(), launch.env)
     return {
       ask,
       skip,
       sessionDir,
       launch,
+      ...(preset === 'deepseek-harness' || preset === 'hermes' ? { conversationsIn: { preset, home: homeOf(preset, base, d.homedir?.() ?? osHomedir(), ownDir, d.platform) } } : {}),
+      asksTrust: copilotDir !== null && !(await copilotTrusts(copilotDir, cwd, d.platform)),
       file: resolved.file,
       args: resolved.args,
       env,
       ...(guide !== undefined ? { guide } : {}),
+      ...(guideHome != null ? { guideHome } : {}),
       ...(modelBinding !== undefined ? { modelBinding } : {}),
       ...(modelBinding !== undefined && modelKept !== undefined && modelKept.length > 0 ? { modelKept } : {}),
       ...(modelHeld !== undefined && modelHeld.length > 0 ? { modelHeld } : {})
@@ -877,11 +1107,16 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
   }
 
   /** The session's files, each written whole through a temp file of its own, and agy's capture script or OpenCode's shared plugin beside them. */
-  async function writeFiles(preset: PresetKey, p: Prepared): Promise<void> {
+  async function writeFiles(preset: PresetKey | 'plugin', p: Prepared): Promise<void> {
     if (preset === 'antigravity') await ensureCaptureScript()
     // Not when a person's own OPENCODE_CONFIG_DIR is kept: that launch loads no plugin
     if (preset === 'opencode' && p.launch.status === 'plugin') await ensureOpencodePlugin()
-    if (p.guide !== undefined) await ensureGuide(p.guide)
+    // A Pi that is to ask and could not be given what asks is not opened
+    if (preset === 'pi' && p.ask)
+      await piAskFile(root).catch((e: unknown) => {
+        throw coded(noPiAsk(e), 'COMMAND_REFUSED')
+      })
+    if (p.guide !== undefined) await (p.guideHome === undefined ? ensureGuide(p.guide) : ensureHomeGuide(p.guideHome, p.guide))
     await fs.mkdir(p.sessionDir, { recursive: true })
     for (const f of p.launch.files) {
       await fs.mkdir(path.dirname(f.path), { recursive: true })
@@ -973,7 +1208,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
   /** A create past the refusals of the request itself: a start's own refusals, then the files, the pty and the record.
    *  `model`: the model profile it starts on, as modelProfileStart answered it. `reopen`: the binding of the session its
    *  conversation was last open in, held to the profile as it is now. */
-  async function start(o: AgentTerminalCreate, reg: ExternalReviewer, preset: PresetKey, id: string, model?: ModelProfileStart, reopen?: Reopen): Promise<HostSession> {
+  async function start(o: AgentTerminalCreate, reg: ExternalReviewer, preset: PresetKey | 'plugin', id: string, model?: ModelProfileStart, reopen?: Reopen): Promise<HostSession> {
     const p = await prepare(reg, id, o.cwd, {
       // A past conversation is the agent's resume input, on a new session
       ...(o.conversation !== undefined ? { resume: o.conversation.id, conversationStore: o.conversation.store } : {}),
@@ -992,6 +1227,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       agentId: reg.id,
       name: reg.name,
       preset,
+      ...(reg.plugin !== undefined ? { plugin: reg.plugin } : {}),
       command: reg.command,
       cwd: o.cwd,
       title: o.title ?? null,
@@ -1030,6 +1266,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     }
     // Held before the record is written: the pty's end, and agy's first records, may come while it is
     const s = liveOf(rec, ptyId)
+    if (p.asksTrust) s.trust = { asked: null }
+    runOn(s, p.launch, p.conversationsIn)
     sessions.set(id, s)
     byPty.set(ptyId, s)
     try {
@@ -1105,7 +1343,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       throw coded(`${s.rec.name} (${s.rec.agentId}), which session ${id} was started with, is no longer registered, so the session cannot be resumed: start a new session`, 'NOT_FOUND', s.rec.name)
     const preset = terminalPresetOf(reg)
     // The conversation is the agent's own: another agent now under the same registration cannot open it
-    if (preset !== s.rec.preset)
+    if (preset !== s.rec.preset || reg.plugin !== s.rec.plugin)
       throw coded(`session ${id} holds a conversation of ${s.rec.name}, and ${reg.id} is now registered as ${reg.name}, which cannot open it: start a new session`, 'UNSUPPORTED_AGENT')
     // The last one reported: the end's last read may have brought a newer one meanwhile
     const conversation = s.rec.conversationId ?? checked
@@ -1161,8 +1399,10 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     s.known = false
     s.at = null
     s.osc = false
+    s.trust = p.asksTrust ? { asked: null } : null
     s.lastText = null
     s.scanner = scannerOf(s.rec)
+    runOn(s, p.launch, p.conversationsIn)
     byPty.set(ptyId, s)
     tell(s, { state: 'unknown', prompt: null, alive: true, notify: false })
     try {
@@ -1206,6 +1446,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
   const usable = (r: AgentTerminalRecord): boolean =>
     isAgentTerminalId(r.id) &&
     [r.agentId, r.name, r.preset, r.command, r.cwd].every((v) => typeof v === 'string') &&
+    (r.preset !== 'plugin' || (typeof r.plugin === 'string' && DECLARED_AGENT_KEY.test(r.plugin))) &&
     (r.title === null || typeof r.title === 'string') &&
     (r.status === 'osc7501' || r.status === 'plugin' || r.status === 'none')
 
@@ -1289,25 +1530,26 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       const s = sessions.get(id)
       const conversation = s?.rec.conversationId
       if (s === undefined || !conversation) return null
-      const home = d.homedir?.() ?? osHomedir()
-      const registration = s.rec.preset === 'antigravity' ? (await d.agents()).find((a) => a.id === s.rec.agentId) : undefined
-      // An Antigravity account of its own keeps its conversations in its own folder. OpenCode
-      // reads the environment its session was started with (its XDG_DATA_HOME / OPENCODE_DB), not the Host's bare one.
-      // A store that cannot be read is told in the Host's log and answers null
-      const text =
-        s.rec.preset === 'antigravity'
-          ? await agyLastAnswer(agyHome(home, registration && agyAccountDirOf(registration)), conversation, { log })
-          : s.rec.preset === 'opencode'
-            ? await opencodeLastAnswer(opencodeDbPath(d.env(s.rec.cwd), home), conversation, { log })
-            : null
+      const registration = (await d.agents()).find((a) => a.id === s.rec.agentId)
+      if (!isAgentHistoryKind(s.rec.preset)) return null
+      // An account of its own keeps its conversations in its own folder; another's is where the environment its session was
+      // started with says, not the Host's bare one. A store that cannot be read is told in the Host's log and answers null
+      const text = await agentLastAnswer(s.rec.preset, conversation, {
+        env: d.env(s.rec.cwd),
+        homedir: d.homedir?.() ?? osHomedir(),
+        ownDir: registration === undefined ? null : accountDirOf(registration),
+        log
+      })
       return text?.trim() || null
     },
     turnOf: (id, since) => {
       const s = sessions.get(id)
       if (s === undefined) return null
       if (!s.alive) return { alive: false, state: 'unknown', prompt: null }
+      // Not before its input box takes what is typed
+      if (s.ready !== null && !s.ready.shown) return { alive: true, state: 'unknown', prompt: null }
       if (since !== undefined && (s.at === null || s.at < since)) return { alive: true, state: 'unknown', prompt: null }
-      return { alive: true, state: s.state, prompt: s.prompt }
+      return { alive: true, state: s.state, prompt: s.prompt, ...(s.ready !== null ? { resendsEnter: true as const } : {}) }
     },
     usageOf: (id) => sessions.get(id)?.usage ?? null,
     modelOf: (id) => sessions.get(id)?.model ?? null,

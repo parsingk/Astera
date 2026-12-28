@@ -1,4 +1,6 @@
+import type { DiagnosticsReply, LogAsk, LogList, LogPage } from './diagnostics/types'
 import type { PanelAnswer, PanelAsk } from './plugins/broker'
+import type { Hold } from './remote/limits'
 import type { ModelBillingKind } from './modelProfiles/types'
 import type { RerunScope, RerunWhy, TestRunResult } from './tests/model'
 import type { LanguageServerSettings, LspInstalled, LspOpenFile, LspServerStatus } from './lsp/model'
@@ -20,6 +22,7 @@ import type { K8sObject } from './kube/objects'
 import type { CountInfo, Dependents, EditBase, ForwardMessage, ForwardSpec, KindDef, LiveOp, LivePreview, LogMessage, LogSpec, ManifestMatch, ObjectRef, Read, SecretValue, ShellMessage, ShellSpec, WatchMessage, WatchSpec } from './kube/cluster/types'
 import type { ReviewerSettings } from './settings/externalReviewers'
 import type { AgentConfirmAnswer, AgentSecretWrite, AgentStates } from './agents/trustView'
+import type { AccountPreset } from './agents/agentAccount'
 import type { AgentDetection } from './agents/detect'
 import type { AgentRow } from './agents/view'
 import type { AgentUsageStore } from './agentTerminals/usage'
@@ -27,6 +30,7 @@ import type { AgentLimitChoice } from './agentTerminals/limitChoice'
 import type { TextSearchAnswer } from './files/textMatch'
 import type { Diagnostic } from './problems/diagnostic'
 import type { PanelRefusalCode } from './plugins/pluginRows'
+import type { PanelOpenMessage, PanelOpenRefusedMessage, PanelPlace, PanelUpdateMessage } from './plugins/panelTabs'
 import type { Chord } from './keys/binding'
 import type { ReviewerProbe } from './acp/probeTypes'
 import type { CiFailureClass, GitHubInvalidatedReason } from './github/lifecycle'
@@ -549,16 +553,22 @@ export interface PendingToolPrompt {
   at: number
 }
 
-/** One project terminal */
+/** One project terminal. `label`: the name it was opened with (a DeepSeek account's sign-in tab names its account); absent
+ *  for a plain shell. */
 export interface TerminalInfo {
   id: string
   projectPath: string
+  label?: string
+  /** The agent whose account's sign-in tab it is (agentAccounts.signInTerminal): 'deepseek-harness' or 'hermes'. */
+  badge?: string
 }
 
 /** The recent output replayed into xterm when the panel is re-entered */
 export interface TerminalBuffer {
   id: string
   buffer: string
+  label?: string
+  badge?: string
 }
 
 /** An Antigravity or OpenCode session the Host started (S5b, note kind `agent`), as the app holds it: its pty is in the
@@ -630,6 +640,35 @@ export interface JobConvergence {
 /** One Task row of the Jobs sidebar. A projection of the orchestration Task, folded in main —
  *  OrchState itself never crosses the bridge (it carries messages, deliveries and dispatch records
  *  the view has no use for, and it would make the renderer re-derive what main already computed). */
+/** What a worker waiting on a person waits for (R3 gap 1). */
+export type NeedsPersonKind = 'permission' | 'question' | 'input'
+
+/** Where a Task of a Job with other computers runs (several-remotes design §17). No `name`: on this computer. */
+export interface JobComputer {
+  name?: string
+  runtimeId?: string
+  /** The agent there: its provider, and what that computer calls the accounts, in the order they are changed to. */
+  provider?: Provider
+  accounts?: string[]
+  /** What that computer calls the run configurations its result is checked with. */
+  checks?: string[]
+  /** The session there that works on it, or did last, to open in a tab of that Runtime. */
+  sessionId?: string
+  /** What is done with it there, while its attempt is open and it is not simply being worked on. */
+  step?:
+    | { at: 'sending' | 'fetching' | 'reviewing' }
+    /** No `hold`: a reason this version does not know. */
+    | { at: 'held'; hold?: Hold }
+    | { at: 'checking'; done: number; of: number }
+    | { at: 'repairing'; n: number; of: number }
+    | { at: 'limit'; until?: string }
+  /** The computer has not answered since `at`. `unsent`: before the work ever reached it. `why`: one that does not mend
+   *  itself, that it takes this computer's pairing no more, or that a person disconnected it. */
+  lost?: { at: string; unsent?: true; why?: 'unpaired' | 'disconnected' }
+  /** A person may start it over on another computer now: this one is lost, or nothing works on it there any more. */
+  movable?: true
+}
+
 export interface JobTask {
   id: string
   title: string
@@ -692,6 +731,10 @@ export interface JobTask {
    *  `resetsAt` 이 없는 대기도 있다 — `'waiting'` 이어도 provider 가 시각을 주지 않는 경우가 있다.
    *  화면은 시각 없이 "기다리는 중" 만 그린다. */
   waiting?: { accountId: string; reason: 'waiting' | 'switching'; resetsAt?: string }
+  /** Its open attempt's worker waits on a person (R3 gap 1): a permission prompt, a question, or a turn that ended with
+   *  the agent at its prompt. Injected by whoever folds the snapshot (the Host from `sessionTurn`, main from the attention
+   *  verdict), never stored. Not `waiting`: that one is the usage-limit wait above. */
+  needsPerson?: { kind: NeedsPersonKind }
   /** **지금 도는 Dispatch** 가 몇 번 이어졌는가 — 그 Dispatch 의 **닫힌** 이력 항목의 수다. 0 이면
    *  이 칸이 없다. Task 전체의 합이 아니다: 재시도는 새 Dispatch 를 열므로 이 숫자가 0 으로
    *  돌아가고, 그때도 앞선 Dispatch 의 정지·재개는 상세 창의 타임라인에 그대로 남는다
@@ -707,6 +750,8 @@ export interface JobTask {
    *  갖는다 — 검토만 걸린 Task 의 라운드를 그리기 위해서다. 없는 Run 에 실으면 의미 없는 3/2 가 모든 카드를
    *  따라다닌다. */
   convergence?: JobConvergence
+  /** Which computer it runs on, on every Task of a Job that has others. */
+  computer?: JobComputer
 }
 
 /** A Run's timeline kinds; the `github-*` ones are a lifecycle Run's GitHub steps (GitHub lifecycle design §5.5, G7b),
@@ -724,6 +769,14 @@ export type JobEventKind =
   | 'runtime-lost'
   /** Job Continuity: recovery strategy decision (journal RECOVERY_STRATEGY_SELECTED). */
   | 'recovery'
+  /** A Task on another computer (several-remotes design §17): that computer stopped answering, */
+  | 'remote-lost'
+  /** answered again, */
+  | 'remote-back'
+  /** its result came, */
+  | 'remote-fetched'
+  /** and the Task was started over on another one. */
+  | 'remote-moved'
   | 'github-pr-bound'
   | 'github-pr-created'
   | 'github-pushed'
@@ -763,6 +816,12 @@ export interface JobEvent {
   externalAgent?: { id: string; name: string }
   /** 재시도로 뜬 워커인가 (Dispatch.retryOf) */
   retry?: boolean
+  /** Which other computer the line is about (`remote-*`, and `dispatch-started` of a worker there), and how many commits
+   *  went there with it or came back. */
+  computer?: string
+  commits?: number
+  /** `remote-moved`: from which computer to which; a side left out is this one. */
+  moved?: { from?: string; to?: string }
   /** 검토 Dispatch 인가 (Dispatch.review). 한 Task 에 구현과 검토의 dispatch-started 가 둘 나오므로,
    *  구별하지 않으면 같은 Task 를 두 번 시작한 것처럼 보인다 */
   review?: boolean
@@ -886,6 +945,8 @@ export interface JobRow {
    *  progress and `worktrees` are that Run's. run-merge knows Run ids only, so the detail window's merge
    *  button sends this. Absent on a nested Job row and on a Run row (whose id is already the Run's). */
   foldedRunId?: string
+  /** The Job of a Run's own row. Absent on a Job's, whose id it is. */
+  jobId?: string
   /** 사용자가 아직 '실행' 을 누르지 않았다 — Run 이 들고 있는 값을 그대로 옮긴 것이다.
    *  상세 창의 실행 버튼과 사이드바의 표시가 이 값으로 판단한다. */
   pendingStart?: boolean
@@ -929,6 +990,10 @@ export interface JobRow {
   /** A lifecycle Run with ordinary Tasks of which none names a local check (design §7.2 S16): every repair goes to
    *  GitHub CI unchecked locally, which the Run's GitHub block says. */
   githubNoLocalCheck?: true
+  /** How many computers its Tasks may run on; absent for this one alone (several-remotes design §17). */
+  computers?: number
+  /** Another computer handed this Job over (Job.placed). */
+  placed?: true
   tasks: JobTask[]
 }
 /** Why the Jobs view has nothing to draw, when the reason is the Host rather than the state.
@@ -970,6 +1035,16 @@ export interface OrchSnapshot {
   /** Which paired Runtime this snapshot is from, on a remote one only (remote runtime design §2.7): its view marks a
    *  stale or offline state. Absent for the local Host, whose snapshot is unchanged. */
   runtime?: RuntimeView
+  /** Why the Runtime starts no new Job work now, on a computer used as a remote (remote short resources design §5.3): a
+   *  short disk or memory whether or not anything waits, the limit only while something waits for it. Absent: it holds
+   *  nothing back, or cannot tell. */
+  hold?: Hold
+  /** How many work agents wait to start, by Run id, for the Runs this snapshot shows. A row's Run is its
+   *  `foldedRunId`, else its own id. Absent when none waits. */
+  held?: Record<string, number>
+  /** Of those Runs, the ones another computer handed over that would go on, and wait for it: it has not asked for them
+   *  for a day (several-remotes design §12). Absent when none does. */
+  away?: string[]
 }
 
 /** A paired Runtime as Settings › Remote Runtimes lists it (remote runtime design Phase 6): never its token. */
@@ -982,12 +1057,82 @@ export interface RemoteRuntimeInfo {
   lastSeenAt: string | null
   /** null until this app has asked it anything since it started. */
   offline: boolean | null
+  /** Why the last call went unanswered, when the link said: `gateway-closed` is the server's Astera off (R3 gap 2). */
+  offlineReason?: string | null
   /** From its last hello, by any surface (remote governance design §4.1); absent before the first. */
   asteraVersion?: string
   platform?: string
   /** Whether that version is older than this app's (§4.3); absent with it. */
   older?: boolean
+  /** What its last hello said it serves (remote workspace screens design §2.1): `remote.files`, `remote.files-find`, …;
+   *  absent with it. */
+  capabilities?: string[]
+  /** Paired over SSH (managed SSH design §4): the destination its links go through, and nothing else of the route. */
+  ssh?: { destination: string }
+  /** This computer disconnected from it on purpose (remote status design §7.8): nothing dials it until it is
+   *  reconnected, and `offline` is null. Absent when connected. */
+  disconnected?: boolean
 }
+
+/** Why a remote preview's forward stopped and will not start again by itself (remote preview design §7.6): the Runtime
+ *  is no longer one a preview may be opened on (paired read-only, not reached over SSH, or gone), or ssh failed for a
+ *  reason waiting does not cure. Every other ssh failure is a drop, which is retried. The ssh reasons are named here
+ *  rather than taken from sshRoute.ts's SshReason: this file is the renderer's too, and that one is Node's. */
+export type PreviewFailure =
+  | 'read-only'
+  | 'ssh-only'
+  | 'gone'
+  // This computer disconnected from the Runtime on purpose (remote status design §7.8): it starts again when reconnected
+  | 'disconnected'
+  | 'ssh-auth'
+  | 'ssh-host-key-unknown'
+  | 'ssh-host-key-changed'
+  | 'ssh-missing'
+  | 'ssh-network'
+  // It kept dropping and its restarts did not hold (remote short resources design §5.8): a person's Retry starts it again
+  | 'gave-up'
+
+/** A remote preview's forward, as its tabs see it (remote preview design §7.4): `connecting` before ssh listens for the
+ *  first time; `up` while it does, `blocked` once the server's sshd refused a connection through it; `dropped` while
+ *  it is being started again; `failed` when it will not be started again by itself. */
+export type PreviewForwardState =
+  | { kind: 'connecting' }
+  | { kind: 'up'; blocked: boolean }
+  | { kind: 'dropped' }
+  | { kind: 'failed'; reason: PreviewFailure }
+
+/** Pushed on `remote:preview` whenever a forward's state or its local port changes. */
+export interface PreviewForwardMessage {
+  forwardId: string
+  local: number
+  state: PreviewForwardState
+}
+
+/** The answer to `remote.preview.open`: the forward the tab now uses and the port to load, or why none was opened. */
+export type PreviewOpenAnswer =
+  | { ok: true; forwardId: string; local: number; ipv6: boolean; state: PreviewForwardState }
+  | { ok: false; code: 'RUNTIME_NOT_FOUND' | 'RUNTIME_SSH_ONLY' | 'RUNTIME_READ_ONLY' | 'RUNTIME_DISCONNECTED' | 'BAD_TARGET' | 'STOPPED' | 'NO_LOCAL_PORT'; message: string }
+
+/** The answer to `remote.preview.join`: the forward a tab's page turned out to be on, which the tab now uses too, with
+ *  what it leads to on the remote. `ok: false` when that local port is no forward of the Runtime: it is this
+ *  computer's own, and nothing was started. */
+export type PreviewJoinAnswer =
+  | { ok: true; forwardId: string; target: string; port: number; local: number; ipv6: boolean; state: PreviewForwardState }
+  | { ok: false }
+
+/** What Settings › Remote's connect card asks (remote workspace screens design §1.1): a pairing string, or an SSH
+ *  destination with what the card has a control for. `newHostKey` re-confirms a changed SSH host key and nothing else. */
+export interface RemoteAddRequest {
+  pair?: string
+  name?: string
+  ssh?: { destination: string; hostKey?: string; newHostKey?: boolean; start?: boolean; remoteCommand?: string; fullControl?: boolean }
+}
+
+/** The added Runtime as `runtimes add` prints it, or why not: of the refusal's details, the SSH reason, the host keys the
+ *  server offers and the address saved there. */
+export type RemoteAddAnswer =
+  | { ok: true; runtime: Record<string, unknown> }
+  | { ok: false; code: string; message: string; reason?: string; fingerprints?: Array<{ type: string; fingerprint: string }>; listen?: string }
 
 /** A paired Runtime's detail (remote governance design §10.1, §10.2): its pairing, what its hello said, its last report
  *  and this computer's extensions against it. `astera runtimes get --json` prints it, and Settings shows it. */
@@ -1006,7 +1151,7 @@ export interface RuntimeDetail {
   answering: boolean | null
   snapshot: RuntimeSnapshot | null
   /** Why no fresh report: the Runtime's refusal or its missing capability. */
-  refusal?: { code: string; message: string; reason?: 'report-newer' }
+  refusal?: { code: string; message: string; reason?: string }
   /** This computer's extensions could not be read (ruling R16-1): `comparison` is empty, the snapshot still shows. */
   localError?: true
   comparison: ComparisonRow[]
@@ -1040,7 +1185,7 @@ export interface CoreEvents {
    *  for later): the tab shows the pty whole when it does not own the size. */
   'session:pty-size': { sessionId: string; cols: number; rows: number; /** Whether this machine owns the size. */ owned: boolean }
   'session:remote-exit': { sessionId: string; code: number }
-  'session:remote-gone': { sessionId: string; code: string; message: string }
+  'session:remote-gone': { sessionId: string; code: string; message: string; reason?: string }
   /** A remote tab's connection dropped (`down`, reconnecting) or is back (`up`) (Phase 9b review I1). */
   'session:remote-link': { sessionId: string; state: 'down' | 'up' }
   'session:exit': { sessionId: string; exitCode: number }
@@ -1105,8 +1250,14 @@ export interface CoreEvents {
   'run:launchFailed': { message: string; projectPath: string }
   /** A preview page tried to open a window (`target=_blank`, `window.open`). The guest is never
    *  allowed a window of its own (main/preview/guest.ts); the address comes here so the renderer's
-   *  link rule can decide — a loopback URL becomes another preview tab, anything else opens outside. */
-  'preview:popup': { url: string }
+   *  link rule can decide — a loopback URL becomes another preview tab, anything else opens outside.
+   *  `remote`: the guest is a remote preview's, which the renderer cannot tell once that guest's tab closed. */
+  'preview:popup': { url: string; guestId: number; remote: boolean }
+  /** A remote preview tab's page tried to move the whole tab to a loopback port that is not one of its Runtime's own
+   *  here (remote preview design §7.5). Main refused it: the renderer says so, and offers to open that port. */
+  'preview:otherPort': { url: string; guestId: number }
+  /** A remote preview's forward changed state or local port (remote preview design §7.4). */
+  'remote:preview': PreviewForwardMessage
   /** Main asks the renderer to give a session its agent browser tab — sent on the session's first
    *  `open(url)`, with that URL as the tab's first address. A no-op when the tab already exists. */
   'preview:agentTab': { sessionId: string; cwd: string; url: string; partition: string }
@@ -1177,6 +1328,12 @@ export interface CoreEvents {
   'plugins:status-text': { plugin: string; item: string; text: string }
   /** A source plugin's panel asked for the window that makes a Job from one of its items (batch C design §1b). */
   'plugins:source-job': { projectPath: string; source: string; item: string }
+  /** A plugin's panel asked for a tab of its own (`panels.open`), and what such a tab changed of itself (`panels.update`):
+   *  core/plugins/panelTabs.ts. */
+  'plugins:panel-open': PanelOpenMessage
+  'plugins:panel-update': PanelUpdateMessage
+  /** A file opened in a panel that the panel's tab, in another project, could not take. */
+  'plugins:open-refused': PanelOpenRefusedMessage
   'plugins:attention': { t: 'plugin-attention'; plugin: string; displayName: string; panel: string | null; callId: string; project: string | null } | { t: 'plugin-attention-end'; plugin: string; callId: string }
   /** A plugin panel asks the person something (PE-B part 1, main/plugins/panelAsk.ts): answered with plugins.answer. */
   'plugins:ask': { id: string; ask: PanelAsk }
@@ -1342,6 +1499,12 @@ export type HostRuntimeInstallState =
 export interface HostDriverReport {
   driver: 'host' | 'app' | 'parked'
   gate: 'no-settings' | 'migrated' | 'not-migrated' | 'unreadable' | null
+  /** What this computer's own Host holds back while other computers may connect to it (remote short resources design
+   *  §5.9), as `OrchSnapshot.hold` and `held` say it of a paired Runtime; `held` here is of every Run. Absent: nothing. */
+  hold?: Hold
+  held?: Record<string, number>
+  /** The Runs that would go on and wait for the computer that handed them over (several-remotes design §12). */
+  away?: string[]
 }
 
 /** How much of this app's work the Host is holding right now — the fact that makes the Info tab's
@@ -1371,13 +1534,21 @@ export interface ExplorerFolder {
   unreachable: boolean
 }
 
-/** A new Antigravity account. `dir` absent: a folder of its own is made; null: the sign-in this PC's agy has; else an
- *  account folder `candidates` listed. `copySettings`: with the PC login's settings, for a new folder. */
-export interface AgyAccountInput { label: string; dir?: string | null; copySettings?: boolean }
-/** A sign-in on this PC no Antigravity account has. `loggedIn` null: agy could not be asked. `removed`: a person took it
- *  out of the list before. */
-export interface AgyCandidate { dir: string | null; path: string; label: string; loggedIn: boolean | null; removed: boolean }
-export interface AgySignIn { loggedIn: boolean; email: string | null }
+/** A new account of an agent that is no Claude or Codex. `dir` absent: a folder of its own is made; null: the sign-in the
+ *  agent has on this PC; else an account folder `candidates` listed. `copySettings`: with the PC login's settings, for a new
+ *  folder. */
+/** A built-in agent's account, or a declared agent's (`plugin`: its key; provider plugin SDK D2), which copies no settings. */
+export type AgentAccountInput =
+  | { preset: AccountPreset; label: string; dir?: string | null; copySettings?: boolean }
+  | { plugin: string; label: string; dir?: string | null }
+/** A sign-in on this PC no account has. `loggedIn` null: it is not known. `removed`: a person took it out of the list
+ *  before. */
+export type AgentCandidate = { dir: string | null; path: string; label: string; loggedIn: boolean | null; removed: boolean } & (
+  | { preset: AccountPreset; plugin?: undefined }
+  | { plugin: string; preset?: undefined }
+)
+/** `who`: an Antigravity account's email, a Copilot account's GitHub user. */
+export interface AgentSignIn { loggedIn: boolean; who: string | null }
 
 /** The contract the renderer sees as window.api. The IPC adapter implements it. */
 export interface CoreApi {
@@ -1828,6 +1999,9 @@ export interface CoreApi {
     agentStates(): Promise<AgentStates>
     saveAgentRegistrations(next: ReviewerSettings, o: { confirm: string[]; secrets: AgentSecretWrite[] }): Promise<{ settings: ReviewerSettings; states: AgentStates }>
     confirmAgent(id: string, shown: string): Promise<AgentConfirmAnswer>
+    // Settings › Agents' Register of an agent a plugin declares, by its key (provider plugin SDK design §6): saved confirmed,
+    // or refused in Settings' words when main's list has it asleep or not at all.
+    registerDeclaredAgent(key: string): Promise<{ ok: true; id: string } | { ok: false; message: Message }>
     // What an MCP client may do through `astera mcp serve`. See McpAccess.
     getMcpAccess(): Promise<McpAccess>
     setMcpAccess(v: McpAccess): Promise<void>
@@ -1879,7 +2053,7 @@ export interface CoreApi {
   problems: {
     list(projectPath: string): Promise<Diagnostic[]>
   }
-  /** The last test result of each configuration of a project (Phase 3 Part 2, main/testResults.ts) */
+  /** The last test result of each configuration of a project (Phase 3 Part 2, core/tests/results.ts) */
   /** Language servers (Phase 3 Part 3): the editor's open files and saves, and Settings > language servers */
   lsp: {
     setOpen(files: LspOpenFile[]): Promise<void>
@@ -2225,7 +2399,7 @@ export interface CoreApi {
   agentList: {
     read(): Promise<{ ok: true; rows: AgentRow[] } | { ok: false; error: string }>
   }
-  /** Where Antigravity and OpenCode are, as main last searched (S5c). `state` starts no search; `refresh` runs one. */
+  /** Where Antigravity, Copilot and OpenCode are, as main last searched (S5c). `state` starts no search; `refresh` runs one. */
   agentAccounts: {
     state(): Promise<AgentDetection>
     /** Main's memory as it stands, without waiting for a search under way as `state` does (ruling R17: the entry gate's
@@ -2233,13 +2407,17 @@ export interface CoreApi {
      *  Starts no search and runs nothing. */
     peek(): Promise<AgentDetection>
     refresh(): Promise<AgentDetection>
-    /** Antigravity accounts (main/agyAccounts.ts), as `accounts` is for Claude and Codex. An account's id is its
+    /** Antigravity and Copilot accounts (main/agentAccounts.ts), as `accounts` is for Claude and Codex. An account's id is its
      *  registration's. */
-    add(input: AgyAccountInput): Promise<{ ok: true; id: string; warning?: Message } | { ok: false; message: Message }>
-    candidates(withRemoved: boolean): Promise<AgyCandidate[]>
-    signIn(): Promise<{ states: Record<string, AgySignIn>; renamed: boolean }>
+    add(input: AgentAccountInput): Promise<{ ok: true; id: string; warning?: Message } | { ok: false; message: Message }>
+    candidates(withRemoved: boolean): Promise<AgentCandidate[]>
+    signIn(): Promise<{ states: Record<string, AgentSignIn>; renamed: boolean }>
     remove(id: string, logout: boolean): Promise<{ ok: boolean; titles: string[]; logoutFailed?: Message }>
     syncSettings(id: string): Promise<{ ok: boolean; message?: Message }>
+    /** Opens a DeepSeek or Hermes account's sign-in tab among `projectPath`'s terminals: `dsh web` on that account's folder,
+     *  which opens DeepSeek's own sign-in page in the browser, or `hermes model` on its profile, which asks for a provider
+     *  and a model; the person closes the tab when done. Refused for another agent's account and for one not confirmed. */
+    signInTerminal(id: string, projectPath: string, cols?: number, rows?: number): Promise<{ ok: true; terminal: TerminalInfo } | { ok: false; message: Message }>
     /** Antigravity's last quota per registration, as the Host kept it in the profile; empty when it kept none. */
     usage(): Promise<AgentUsageStore>
   }
@@ -2380,6 +2558,8 @@ export type InstallOutcome =
   /** The new app was unpacked and revealed in Finder; the person drags it into /Applications. */
   | { mode: 'manual'; appPath: string }
   | { mode: 'failed'; message: string }
+  /** The person kept their unsaved files when asked (main/quitGuard.ts): nothing was done, and there is nothing to say. */
+  | { mode: 'cancelled' }
 
 /**
  * An update campaign. A value is present only when this app falls inside the target version range
@@ -2411,7 +2591,8 @@ export interface UpdateApi {
   /** The manual-install copy in the update cache this app runs from, or null (src/main/manualInstall.ts). */
   copyLocation(): Promise<string | null>
   /** Installs that copy into /Applications and arranges the relaunch from there; the caller then quits. */
-  installCopy(): Promise<{ ok: true } | { ok: false; message: string }>
+  /** `cancelled`: the person kept their unsaved files when asked, and nothing was arranged */
+  installCopy(): Promise<{ ok: true } | { ok: false; message: string } | { ok: false; cancelled: true }>
 }
 
 /** The rolling coordinators' renderer surface. `forceRoll` is development only — packaged builds do not
@@ -2454,6 +2635,11 @@ export interface AppControlApi {
   /** Quit and end what the Host is keeping alive, instead of leaving it running. The Host is retired
    *  first — `will-quit` skips its ptys by design, so this is the one path that reaches them. */
   quitEndingSessions(): void
+  /** How many open files are not saved, this computer's and a server's. Main asks about them before the app quits
+   *  (main/quitGuard.ts); 0 asks nothing. */
+  setUnsaved(n: number): void
+  /** Whether an editor still holds typed text back; main counts that as at least one unsaved file. */
+  setEditing(busy: boolean): void
 }
 
 /**
@@ -2526,7 +2712,14 @@ export interface OrchApi {
  *  `code` is the Host's own when it sends one, else one for its status (INVALID_ARGUMENTS, FORBIDDEN, NOT_FOUND,
  *  CONFLICT, NOT_SUPPORTED, FAILED), or HOST_NOT_RUNNING (nothing was sent), TIMEOUT or HOST_LOST (it was, and the
  *  change may have been made). `cancelled` marks an install a person cancelled (PE-E part 1). */
-export type PluginsCallAnswer = { ok: true; body: Record<string, unknown> } | { ok: false; code: string; message: string; reason?: string; cancelled?: true }
+/** What uses the agents a plugin declares (provider plugin SDK §8): its chats and terminals (`agent`: the session's
+ *  catalog id), and the Tasks its agents work, which no one can end. */
+export type PluginAgentsInUse = { sessions: { id: string; title: string; kind: 'chat' | 'terminal'; agent: string }[]; busy: string[] }
+/** `inUse`: a change refused PLUGIN_AGENT_IN_USE, with what uses the plugin's agents. `taken`: an install refused
+ *  PLUGIN_AGENT_TAKEN, with the program an agent of it runs and the installed plugin whose agent runs it already. */
+export type PluginsCallAnswer =
+  | { ok: true; body: Record<string, unknown> }
+  | { ok: false; code: string; message: string; reason?: string; cancelled?: true; inUse?: PluginAgentsInUse; taken?: { program: string; plugin: string } }
 
 /** Where a plugin is installed from: a folder on this machine, or a package on npm (plugins 2e). */
 export type PluginSource = { path: string } | { npm: string }
@@ -2554,7 +2747,9 @@ export interface PluginPanelsApi {
   preparePanel(
     pluginId: string,
     panelId: string,
-    projectRoot: string | null
+    projectRoot: string | null,
+    /** Where it is drawn, which its page may ask: the panel's own tab when left out. */
+    place?: PanelPlace
   ): Promise<{ ok: true; url: string; partition: string } | { ok: false; code: PanelRefusalCode; reason: string }>
   /** The theme table the renderer applied (core/theme/panelTheme.ts panelThemeVars), for every open and later panel. */
   setPanelTheme(vars: Record<string, string>): Promise<void>
@@ -2567,12 +2762,14 @@ export interface PluginsApi {
   /** `grant` is what the person left checked; `expect` is what they were shown, which the Host checks the copy against
    *  (and, from npm, the version it fetches). */
   /** `data: 'restore'`: going back, the data backed up from that version is put back (PE-D part 2b). */
-  install(a: PluginSource & { grant: string[]; expect: { name: string; version: string; trust?: string }; data?: 'restore' }): Promise<PluginsCallAnswer>
-  setEnabled(id: string, enabled: boolean): Promise<PluginsCallAnswer>
+  /** `endSessions`: an update, a turn off or a removal ends the chats and terminals of the plugin's agents first (provider
+   *  plugin SDK §8); without it, while they are in use, it is refused PLUGIN_AGENT_IN_USE. */
+  install(a: PluginSource & { grant: string[]; expect: { name: string; version: string; trust?: string }; data?: 'restore'; endSessions?: true }): Promise<PluginsCallAnswer>
+  setEnabled(id: string, enabled: boolean, o?: { endSessions?: true }): Promise<PluginsCallAnswer>
   /** `deleteData`: its settings, panel data and backups go too; otherwise they are kept (PE-D part 3). */
   /** `deleteData`: its settings and data go too (PE-D part 3); `keptOnly`: only the kept data of an id no longer installed,
    *  refused for one installed again (Settings' Delete, final review m9). */
-  remove(id: string, o?: { deleteData?: boolean; keptOnly?: boolean }): Promise<PluginsCallAnswer>
+  remove(id: string, o?: { deleteData?: boolean; keptOnly?: boolean; endSessions?: true }): Promise<PluginsCallAnswer>
   logs(id: string, lines: number): Promise<PluginsCallAnswer>
   /** The Plugin Inspector (Phase 2 remaining): one plugin with its call counts, its checks, its recent records. */
   get(id: string): Promise<PluginsCallAnswer>
@@ -2583,7 +2780,7 @@ export interface PluginsApi {
   catalog(refresh: boolean): Promise<PluginsCallAnswer>
   catalogInspect(a: { id: string; version?: string }): Promise<PluginsCallAnswer>
   catalogConfigure(a: { url: string; keys: { id: string; publicKey: string }[] } | { clear: true } | { autoCheck: boolean }): Promise<PluginsCallAnswer>
-  catalogInstall(a: { id: string; version: string; grant: string[]; expect: { name: string; version: string; sha256: string; trust?: string }; data?: 'restore' }): Promise<PluginsCallAnswer>
+  catalogInstall(a: { id: string; version: string; grant: string[]; expect: { name: string; version: string; sha256: string; trust?: string }; data?: 'restore'; endSessions?: true }): Promise<PluginsCallAnswer>
   /** PE-D part 2b: lets an install from the catalog that is set update by itself, or no longer. */
   autoUpdate(id: string, on: boolean): Promise<PluginsCallAnswer>
   /** PE-E part 1: what each install and catalog download is doing (`{ changes }`). */
@@ -2778,13 +2975,70 @@ export interface FindingsApi {
   unignore(key: string): Promise<PluginsCallAnswer>
 }
 
+/** One server file download as the strip at the bottom of the server explorer shows it (server file operations design,
+ *  Download). `reason` is why a stopped one stopped: changed, offline, failed or cancelled. */
+export type DownloadRow = {
+  id: string
+  name: string
+  done: number
+  total: number
+  state: 'running' | 'done' | 'failed' | 'cancelled'
+  dest?: string
+  reason?: string
+  message?: string
+  /** The remote whose diagnostic file this is (remote logs and diagnosis design §5.6): its Settings block shows the row, with
+   *  no total while the remote is making it. Absent for a file downloaded from a project. */
+  about?: string
+}
+/** Server file downloads: main asks where, downloads in checked pieces and tells the strip how each goes. */
+export interface ServerFilesApi {
+  download(a: { runtimeId: string; projectId: string; rel: string }): Promise<{ id: string } | { cancelled: true }>
+  cancel(id: string): Promise<void>
+  /** Shows a finished download in its folder. */
+  reveal(id: string): Promise<void>
+  onProgress(fn: (row: DownloadRow) => void): () => void
+}
+
 export interface RemoteApi {
   list(): Promise<RemoteRuntimeInfo[]>
-  /** Pairs from the string `astera runtime pair` printed on the Runtime. The token is kept in main, never returned. */
-  add(pairing: string, name?: string): Promise<{ ok: true; runtime: Record<string, unknown> } | { ok: false; code: string; message: string }>
+  /** Pairs from the string `astera runtime pair` printed on the Runtime, or over SSH (`runtimes add --ssh`). The token
+   *  is kept in main, never returned. */
+  add(req: RemoteAddRequest): Promise<RemoteAddAnswer>
   /** Forgets a Runtime on this computer; it does not revoke the pairing there. */
   remove(runtimeId: string): Promise<{ ok: true } | { ok: false; code: string; message: string }>
-  ping(runtimeId: string): Promise<{ ok: true; hello: { runtimeId: string; displayName: string; asteraVersion: string; platform: string; bootId: string } | null } | { ok: false; code: string; message: string }>
+  ping(runtimeId: string): Promise<{ ok: true; hello: { runtimeId: string; displayName: string; asteraVersion: string; platform: string; bootId: string } | null } | { ok: false; code: string; message: string; reason?: string }>
+  /** Turns a paired server's Astera on over its SSH route, then asks it again (R3 gap 2). Refused, running nothing, for
+   *  a pairing without SSH (`RUNTIME_SSH_ONLY`) or without full control (`RUNTIME_READ_ONLY`). */
+  startServer(runtimeId: string): Promise<{ ok: true; ping: Awaited<ReturnType<RemoteApi['ping']>> } | { ok: false; code: string; message: string; recordsNewer?: { installed: string; writtenBy: string } }>
+  /** Turns a paired Runtime's Astera off over its SSH route, then asks it again (remote status design §7.10): `ping`
+   *  says what was found, which for a Runtime that left is that nothing listens. Everything running there ends, and
+   *  nobody connects until it is turned on. Refused as `startServer` is, and by the Runtime itself while its own app is
+   *  open (`CONFLICT`). */
+  shutdownServer(runtimeId: string): Promise<{ ok: true; ping: Awaited<ReturnType<RemoteApi['ping']>> } | { ok: false; code: string; message: string }>
+  /** The logs of a Runtime, and one page of one (remote logs and diagnosis design §5.3, §5.7): over the link, or by its own
+   *  command line over SSH while its Astera is off (`over`). Full control only. */
+  logs(runtimeId: string): Promise<DiagnosticsReply<LogList>>
+  log(runtimeId: string, ask: LogAsk & { name: string }): Promise<DiagnosticsReply<LogPage>>
+  /** Asks where with the system's save dialog, has the Runtime make its diagnostic file and writes it there. How it goes is
+   *  a download row whose `about` is the Runtime. */
+  saveDiagnostics(runtimeId: string, o: { allLogs: boolean }): Promise<{ id: string } | { cancelled: true }>
+  /** Disconnects this computer from a Runtime on purpose (remote status design §7.8): nothing here dials it until
+   *  `reconnect`, its preview forwards and downloads end, and its tabs are told. Nothing on the Runtime stops. */
+  disconnect(runtimeId: string): Promise<{ ok: true } | { ok: false; code: string; message: string }>
+  /** Connects again and asks the Runtime, as `startServer` answers. */
+  reconnect(runtimeId: string): Promise<{ ok: true; ping: Awaited<ReturnType<RemoteApi['ping']>> } | { ok: false; code: string; message: string }>
+  /** A web address on a Runtime's own loopback, shown through one ssh forward per port (remote preview design §7.3,
+   *  §7.4). Only a full-control Runtime reached over SSH gets one. `tabId` is the tab that uses the forward: it lasts
+   *  until its last tab releases it. */
+  preview: {
+    open(a: { runtimeId: string; target: string; port: number; tabId: string }): Promise<PreviewOpenAnswer>
+    /** Gives a tab's use of one forward back; without `forwardId`, every use the tab has (it closed). */
+    release(a: { forwardId?: string; tabId: string }): Promise<void>
+    /** The tab's page is on local port `local`: the tab becomes a user of this Runtime's forward there. Never starts one. */
+    join(a: { runtimeId: string; local: number; tabId: string }): Promise<PreviewJoinAnswer>
+    /** A person's Retry on a forward that failed, is blocked, or waits to start again: it starts at once. */
+    retry(a: { forwardId: string }): Promise<void>
+  }
   /** The Runtime's projects, then `{ id: 'unregistered' }` for Jobs in folders that are no project. null when the
    *  Runtime cannot be asked now (never an empty list for an unreachable one). */
   projects(runtimeId: string): Promise<Array<{ id: string; name: string | null; path: string | null }> | null>
@@ -2928,6 +3182,8 @@ export type RendererApi = CoreApi & {
   orch: OrchApi
   /** Remote Runtimes (remote runtime design Phase 6): Settings › Remote Runtimes and the Jobs view's selectors. */
   remote: RemoteApi
+  /** Server file downloads (server file operations design). */
+  serverFiles: ServerFilesApi
   plugins: PluginsApi & PluginPanelsApi
   extensions: ExtensionsApi
   /** Settings › Agent profiles and the profile pickers: the Host's agent profiles, as the app. */

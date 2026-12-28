@@ -5,8 +5,13 @@
 // host.js until something ends it. This is the fact that tells the app there is a newer one to run,
 // so it can replace the old Host the first moment doing so costs nothing (§4).
 import { compareVersions } from '../updatePolicy'
+import type { AccountPreset } from '../../core/agents/agentAccount'
 import {
   HOST_FEATURE_AGY_ACCOUNTS,
+  HOST_FEATURE_COPILOT,
+  HOST_FEATURE_MORE_AGENTS,
+  HOST_FEATURE_DEEPSEEK,
+  HOST_FEATURE_HERMES,
   HOST_FEATURE_PROC,
   HOST_FEATURE_PING,
   HOST_FEATURE_SPAWN,
@@ -196,13 +201,22 @@ export function hostSpeaksMcpHttp(status: { connected: boolean; features: readon
   return status.connected && status.features.includes(HOST_FEATURE_MCP_HTTP)
 }
 
-/** A Host is there that starts an Antigravity account on the PC's own sign-in, its folder ignored: one from before those
- *  accounts, kept over an update by the sessions it holds. An unresponsive one counts, since it may answer again. With no
- *  Host this is false: the next one the app starts is its own version. */
-export function hostIgnoresAgyAccounts(status: {
+/** A Host is there that could not run an agent's account, one from before such accounts and kept over an update by the
+ *  sessions it holds: it would start an Antigravity account (`ownFolder`) on the PC's own sign-in, its folder ignored, and
+ *  it opens no terminal for any other agent it does not know. One from before there could be more than ten registrations
+ *  reads the first ten only (`before`: how many come first). `preset` null: an agent Astera has no more to say about. An
+ *  unresponsive Host counts, since it may answer again. With no Host this is false: the next one the app starts is its own
+ *  version. */
+export function hostCannotRunAccount(preset: AccountPreset | null, ownFolder: boolean, status: {
   connected: boolean
   unresponsive?: boolean
   features: readonly string[]
-}): boolean {
-  return (status.connected || status.unresponsive === true) && !status.features.includes(HOST_FEATURE_AGY_ACCOUNTS)
+}, before = 0): boolean {
+  if (!status.connected && status.unresponsive !== true) return false
+  if (before >= 10 && !status.features.includes(HOST_FEATURE_MORE_AGENTS)) return true
+  if (preset === null) return false
+  if (preset === 'antigravity') return ownFolder && !status.features.includes(HOST_FEATURE_AGY_ACCOUNTS)
+  return !status.features.includes(
+    preset === 'copilot' ? HOST_FEATURE_COPILOT : preset === 'deepseek-harness' ? HOST_FEATURE_DEEPSEEK : preset === 'hermes' ? HOST_FEATURE_HERMES : HOST_FEATURE_MORE_AGENTS
+  )
 }

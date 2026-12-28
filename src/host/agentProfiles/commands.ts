@@ -13,6 +13,7 @@ import type { RemoveOutcome } from '../../core/sandbox/codexDefaultSandbox'
 import { agentProfileIdOf } from '../../core/sessions/noteInfo'
 import { holdsAgentProfile } from '../../core/orchestration/running'
 import type { OrchState } from '../../core/orchestration/state'
+import { foreignLine } from '../../core/log/foreign'
 
 export const AGENT_PROFILE_COMMANDS: ReadonlySet<string> = new Set([
   'agent-profiles-list',
@@ -299,7 +300,8 @@ export function createHostAgentProfiles(d: {
         const r = await setUpOnce(account.id, async () => {
           d.log(`agent profiles: setting up the Windows sandbox of ${account.id} (profile ${p.id})`)
           const done = await setUp(account)
-          d.log(`agent profiles: the Windows sandbox setup of ${account.id} ${done.ok ? 'finished' : `failed: ${done.out || 'codex said nothing'}`}`)
+          const ended = `agent profiles: the Windows sandbox setup of ${account.id}`
+          d.log(done.ok ? `${ended} finished` : done.out ? foreignLine(`${ended} failed; codex`, done.out) : `${ended} failed; codex said nothing`)
           return done
         })
         return { status: 200, body: { ok: r.ok, out: r.out } }

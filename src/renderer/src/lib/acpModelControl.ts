@@ -29,7 +29,7 @@ export interface AcpModelControl {
   modes: { key: string; label: string }[]
   modeId: string | null
   currentMode: string | null
-  /** The mode pill is lit for any mode but the agent's first (its default), as Claude's is for any but `default`. */
+  /** The mode pill is lit for any mode but the agent's `default`, as Claude's is, or its first when it has none so named. */
   modeLit: boolean
 }
 
@@ -81,7 +81,7 @@ export function acpModelControlOf(
     modes,
     modeId: mode?.id ?? null,
     currentMode,
-    modeLit: currentMode !== (modes[0]?.key ?? null)
+    modeLit: currentMode !== ((modes.find((m) => m.key === 'default') ?? modes[0])?.key ?? null)
   }
 }
 

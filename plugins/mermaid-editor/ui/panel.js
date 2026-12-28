@@ -2,7 +2,8 @@
 // one bridge, window.astera, through which it picks, reads and saves project files and keeps drafts in the panel's
 // storage. The rules it follows live in the DOM-free modules beside it (lib/, tested in Node); this file wires them to
 // the page and is checked in the app on the hidden desktop. Text goes in with textContent, and Mermaid's SVG is parsed
-// and cleaned before it is put into the page, never inserted as markup.
+// and cleaned before it is put into the page, never inserted as markup. In the sidebar (plugin results in tabs) the page is
+// its Open button alone, and the file picked there opens in a workbench tab of this same page, one tab a file.
 'use strict'
 ;(() => {
   const { text, preview, svg, session, draft, listbox } = globalThis.mermaidEditor
@@ -17,6 +18,9 @@
   let t = text.translator(lang)
   /** The open file's session (lib/session.js), or null before a file is opened. */
   let state = null
+  /** Where this page is drawn: `side`, the sidebar's view; `file`, a tab opened for one file; or `own`, the panel's own tab
+   *  and an Astera older than 1.5.12, whose context says no view. */
+  let place = 'own'
   let zoom = 1
   let renderTimer = 0
   let draftTimer = 0
@@ -184,6 +188,29 @@
     renderTimer = setTimeout(() => void render(), delay)
   }
 
+  /** Mermaid itself, 5.5 MB, read once and where a diagram is drawn: the sidebar's view, one button, never waits for it. */
+  let reading = null
+  let read = false
+  function library() {
+    reading ??= new Promise((resolve, reject) => {
+      const tag = document.createElement('script')
+      tag.src = 'vendor/mermaid.min.js'
+      tag.addEventListener('load', () => {
+        read = true
+        themed()
+        resolve()
+      })
+      tag.addEventListener('error', () => {
+        reading = null
+        tag.remove()
+        reject(new Error('vendor/mermaid.min.js'))
+      })
+      document.head.append(tag)
+    })
+    return reading
+  }
+  const themed = () => mermaid.initialize(preview.themeConfig(themeValue))
+
   async function render() {
     if (state === null || state.index < 0) {
       latest.next()
@@ -206,6 +233,8 @@
     const token = latest.next()
     const id = `mermaid-${token}`
     try {
+      if (!read) note(t('drawing'))
+      await library()
       const out = await mermaid.render(id, source)
       if (!latest.isLatest(token)) return
       const parsed = new DOMParser().parseFromString(out.svg, 'image/svg+xml')
@@ -425,7 +454,18 @@
       refusal(e, 'open')
       return
     }
-    if (file !== null) await openHandle(file)
+    if (file === null) return
+    // A file's tab stays that file's: another one opens beside it
+    if (place === 'own') {
+      await openHandle(file)
+      return
+    }
+    clearAlert()
+    try {
+      await bridge.panels.open({ file: file.handle })
+    } catch (e) {
+      refusal(e, 'open')
+    }
   }
 
   async function chooseBlock(index) {
@@ -556,14 +596,13 @@
 
   // ---- Start
 
-  /** Everything works in English at once; the app's language relabels the page when context() answers, so a slow or
-   *  missing answer leaves a working panel, not an empty one. */
+  /** The page is wired at once and drawn when context() answers with the app's language and where it is; with no answer it
+   *  is the whole panel, in English. */
   async function start() {
     label()
-    mermaid.initialize(preview.themeConfig(themeValue))
     // The person picked another theme: the diagram is drawn again in its colours
     window.addEventListener('astera:themechange', () => {
-      mermaid.initialize(preview.themeConfig(themeValue))
+      if (read) themed()
       void render()
     })
     blockBox = listbox.attach($('block'), $('block-list'), {
@@ -602,13 +641,17 @@
     try {
       const ctx = await window.astera.context()
       lang = text.langOf(ctx.lang)
+      place = ctx.view === 'sidebar' ? 'side' : ctx.view === 'tab' && ctx.tab ? 'file' : 'own'
     } catch {
       lang = 'en'
     }
+    document.body.className = `in-${place}`
     t = text.translator(lang)
     label()
     show()
     applyZoom()
+    // Read ahead of the first file; one that failed is read again, and said, when a diagram is drawn
+    if (place !== 'side') void library().catch(() => undefined)
   }
 
   void start()

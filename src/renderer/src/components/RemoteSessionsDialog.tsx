@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react'
 import { createSessionArgs, refOf, remoteCall, type RemoteSessionRef, type RemoteSessionRow } from '../lib/remoteSessions'
 import { useI18n } from '../i18n/I18nProvider'
+import { spawnErrorMessage } from '../lib/spawnErrors'
 import { Select } from './Select'
 import { backdropProps } from '../lib/backdrop'
 import { SandboxMarker } from './SandboxMarker'
@@ -71,7 +72,7 @@ export function RemoteSessionsDialog({
   onOpen: (ref: RemoteSessionRef) => void
   onCancel: () => void
 }): React.JSX.Element {
-  const { t } = useI18n()
+  const { t, tm } = useI18n()
   const [rows, setRows] = useState<RemoteSessionRow[] | null>(null)
   const [listError, setListError] = useState<string | null>(null)
   const [accounts, setAccounts] = useState<RemoteAccount[]>([])
@@ -129,7 +130,8 @@ export function RemoteSessionsDialog({
     try {
       const r = await remoteCall(runtimeId, 'sessions-create', createSessionArgs({ kind, accountId, cwd, title, prompt }))
       if (r.status !== 200 || !r.body || typeof r.body !== 'object') {
-        setStartError(errorOf(r))
+        // What the app has words for (the account's agent not on that computer, its folder gone) in those words
+        setStartError(tm(spawnErrorMessage(errorOf(r))) ?? errorOf(r))
         return
       }
       onOpen(refOf(runtimeId, r.body as RemoteSessionRow))

@@ -25,7 +25,7 @@ import { isAgentTerminalId } from '../core/agentTerminals/ids'
 import type { AgentInputResult } from '../core/sessions/agentInput'
 import type { SessionDriver } from '../core/sessions/sessionDriver'
 import type { SlackNotifier } from '../core/slack/notifier'
-import type { AgentHistoryKind } from '../core/agentHistory/types'
+import { isAgentHistoryKind, type AgentHistoryKind } from '../core/agentHistory/types'
 import { TURN_ANSWER_DELAY_MS } from '../host/slackAgentSessions'
 import { AgentSendError } from './agentSend'
 
@@ -185,7 +185,7 @@ export function createSlackAgentFeed(d: {
         const v = record(m)
         if (v === null || v.t !== 'agent-terminal-state' || typeof v.id !== 'string' || !isAgentTerminalId(v.id)) return
         if (typeof v.alive !== 'boolean') return
-        if (v.alive && typeof v.conversationId === 'string' && v.conversationId !== '' && (v.agentKind === 'antigravity' || v.agentKind === 'opencode')) {
+        if (v.alive && typeof v.conversationId === 'string' && v.conversationId !== '' && isAgentHistoryKind(v.agentKind)) {
           conversations.set(v.id, { conversationId: v.conversationId, agentKind: v.agentKind })
         }
         if (!v.alive) return ended(v.id)

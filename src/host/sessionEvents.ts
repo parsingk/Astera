@@ -30,6 +30,7 @@ import type { ProcRegistry } from './procRegistry'
 import type { HostChats } from './hostChats'
 import type { HostRolling } from './rolling'
 import type { AcpSessionSignal } from './acpSessions'
+import { firstWords, foreignLine } from '../core/log/foreign'
 
 export interface HostSessionEvents {
   /** Every hook event of the profile (the rolling's hook tap). */
@@ -227,7 +228,7 @@ export function createHostSessionEvents(d: {
     forwarded: (raw) =>
       guard('a forwarded signal', () => {
         const s = parseSessionSignal(raw)
-        if (s === null) return log(`a malformed session signal was dropped: ${String(JSON.stringify(raw)).slice(0, 200)}`)
+        if (s === null) return log(foreignLine('a malformed session signal was dropped: the app', firstWords(String(JSON.stringify(raw)), 200)))
         if (s.kind === 'chat') {
           if (d.chats?.has(s.session.id)) return
           // Kept first: a first signal that is already the waiting records inside onChat, and is named by it.

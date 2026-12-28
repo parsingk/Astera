@@ -1,23 +1,21 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import type { FileIndex } from './fileIndex'
+import type { FileIndex } from '../core/files/fileIndex'
+import { readBounded, statFile, type FileStat } from '../core/files/fileStat'
 import {
   isCredentialFile,
   looksBinary,
   matchLines,
   textSearchPattern,
   TEXT_SEARCH_LINES_PER_FILE,
+  TEXT_SEARCH_MAX_FILE_BYTES,
   TEXT_SEARCH_MAX_QUERY,
+  TEXT_SEARCH_ROWS,
   type TextMatch,
   type TextSearchAnswer
 } from '../core/files/textMatch'
 
-/** How many lines one search lists. Past a screen or two a person types more rather than scrolls a palette. */
-export const TEXT_SEARCH_ROWS = 300
-
-/** The largest file read: the editor's own cap (files.read opens a larger file cut at this size), so a match past it is
- *  one the editor could not show. A file this big that matters is a log or a bundle, not what a search looks for. */
-export const TEXT_SEARCH_MAX_FILE_BYTES = 1024 * 1024
+export { TEXT_SEARCH_ROWS, TEXT_SEARCH_MAX_FILE_BYTES } from '../core/files/textMatch'
 
 /** How many files are read at once: enough to keep the disk busy, few enough that one search does not hold every
  *  libuv thread the rest of main needs. */
@@ -26,40 +24,6 @@ const READ_CONCURRENCY = 8
 /** How long an ask waits for its search before answering with the rows so far. A small project finishes inside it, so
  *  its answer comes in one round trip; a large one answers with what is found and is asked again. */
 const GRACE_MS = 100
-
-/** What a search needs to know of a path before reading it. `id` names the file itself (device and file number), so the
- *  reader can tell that the file it opened is the one looked at. */
-export interface FileStat {
-  isFile: boolean
-  size: number
-  id: string
-}
-
-/** The path itself, never what a link points at: a link is not a regular file and is not read. */
-export async function statFile(abs: string): Promise<FileStat> {
-  const s = await fs.lstat(abs, { bigint: true })
-  return { isFile: s.isFile(), size: Number(s.size), id: `${s.dev}:${s.ino}` }
-}
-
-/** At most `max` bytes from the start of the file at `abs`, or null when the file opened there is not the regular file
- *  `id` names: it was swapped (for a link to somewhere outside the project, say) after it was looked at. */
-export async function readBounded(abs: string, max: number, id: string): Promise<Buffer | null> {
-  const fh = await fs.open(abs, 'r')
-  try {
-    const s = await fh.stat({ bigint: true })
-    if (!s.isFile() || `${s.dev}:${s.ino}` !== id) return null
-    const buf = Buffer.alloc(max)
-    let got = 0
-    while (got < max) {
-      const { bytesRead } = await fh.read(buf, got, max - got, got)
-      if (bytesRead === 0) break
-      got += bytesRead
-    }
-    return buf.subarray(0, got)
-  } finally {
-    await fh.close()
-  }
-}
 
 export interface TextSearchDeps {
   /** The project file list Quick Open and the composer's `@` read (main/fileIndex.ts), keyed by the root string. */

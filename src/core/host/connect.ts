@@ -18,5 +18,5 @@ export async function connectHost(
 ): Promise<HostConnection | ConnectFailure> {
   const client = mcpClientOf(a.client)
   const { client: _given, ...rest } = a
-  return (await connect({ ...rest, ...(client ? { client } : {}) })) as HostConnection | ConnectFailure
+  return (await connect({ sshAuthSock: process.env.SSH_AUTH_SOCK, ...rest, ...(client ? { client } : {}) })) as HostConnection | ConnectFailure
 }

@@ -22,6 +22,7 @@ import { execFile } from 'node:child_process'
 import path from 'node:path'
 import type { HostMessage } from '../core/host/protocol'
 import { hostWorkerBaseEnv } from '../core/host/spawn'
+import { withLoginPath, type LoginPathCache } from '../core/sessions/loginPath'
 import { PTY_LOST_SIGHT_EXIT_CODE } from '../core/sessions/pty'
 import { isLang, t, type Lang } from '../core/i18n'
 import { pickInitialLang } from '../core/i18n/locale'
@@ -59,6 +60,9 @@ import { settingsObjectOf } from '../core/settings/settingsObject'
 import type { Account } from '../core/types'
 import type { PtyRegistry } from './registry'
 import { hostPtyFactory } from './spawner'
+import type { HostAdmission } from './admission'
+import type { Hold } from '../core/remote/limits'
+import { holdFigure } from '../core/remote/holdText'
 
 export interface HostChecks {
   startValidation(a: { taskId: string; cwd: string }): void
@@ -93,11 +97,18 @@ export interface HostChecks {
    *  Task when it does not say its folder). The driver opens a Task's restart Gate only when this is
    *  false. */
   checking(taskId: string): boolean
+  /** Asks the Runtime's gate again about every repair and review it held back (remote short resources design §5.2):
+   *  each starts if the disk and the memory now have room, and is held again if not. The driver calls it before each
+   *  pass of its loop. Does nothing when nothing is held. Never rejects. */
+  retryHeld(): Promise<void>
   resumeSweep(why: string): void
   /** The gone app's external reviews, closed (endedUnproven; design 3.6): every open Dispatch with `externalReviewer` that
    *  is not one of this Host's own in-flight reviews, and, with `startedBefore`, that began before it. Reads the state and
    *  commits with no await between. Called by the driver beside stopForeignValidations, before its resume sweep. */
   closeOrphanedExternalReviews(o?: { startedBefore?: number }): Promise<void>
+  /** The Dispatches this Host runs an external agent on now, reviews and work alike: not orphans, and what keeps a plugin
+   *  whose agent works one from being taken away (provider plugin SDK §8). */
+  externalInFlight(): ReadonlySet<string>
   /** Kills this Host's external reviews and records nothing: their Dispatches stay open for the next driver. Synchronous. */
   dispose(): void
   /** A lifecycle round handed over at github:ci, settled with CI's result (GitHub lifecycle G3b1): the watch's settle. */
@@ -127,6 +138,10 @@ export interface HostChecksDeps {
   readAccounts?: () => Promise<Account[]>
   /** Test seam: RunManager's tree kill (taskkill on win32). Defaults to running it. */
   killRunner?: (cmd: { file: string; args: string[] }) => void
+  /** The Runtime's gate for a Job's work agent (remote short resources design §5.2), read at the call. A repair's
+   *  worker and a reviewer wait at it for the disk and the memory only (never for the limit: they finish a Task that
+   *  is already counted), and the Task of a held one is noted there for the reports. Null or absent: nothing is held. */
+  admission?(): Pick<HostAdmission, 'ask' | 'note' | 'clear'> | null
   /** True once this Host has started to leave (the wiring's dispose). From then on a run pty's exit is
    *  the Host's own `killAll`, not the check's result, so it is handed to the validator as lost sight:
    *  nothing is recorded, and the Task stays `validating` for the successor (review of Task 13, I2). */
@@ -148,6 +163,9 @@ export interface HostChecksDeps {
   checkLaunch?(a: { accountId: string; cwd: string; command: string }): Promise<{ file: string; args: string[] | string; env: Record<string, string>; runner?: true }>
   /** A registered account's display name, null for one not registered (fix round 2): a check's words name it. */
   accountName?(accountId: string): Promise<string | null>
+  /** The server user's login shell PATH (server runs design §5.12): a check starts from it first, so it finds the tools
+   *  ▶ finds. Absent, or null: the Host's own PATH as before. */
+  loginPath?: Pick<LoginPathCache, 'current'>
 }
 
 /** The OS locale as node reports it — what the app's `app.getLocale()` stands in for (R13). */
@@ -232,8 +250,8 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
     }),
     d.platform,
     d.killRunner,
-    // D4, R11: read at each start, so the run starts from the Host's env as it is then.
-    () => hostWorkerBaseEnv(d.env)
+    // D4, R11: read at each start, so the run starts from the Host's env as it is then, with the login shell's PATH first
+    () => withLoginPath(hostWorkerBaseEnv(d.env), d.loginPath?.current() ?? null)
   )
 
   /** The repair Dispatches being started right now (review of Task 12, m1). `performRepair` re-reads the
@@ -241,6 +259,51 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
    *  driver's handover belt — would both spawn: two agents in one worktree, and the second patch orphans
    *  the first session. A second start of the same Dispatch while one is in flight is skipped. */
   const repairing = new Set<string>()
+
+  /** Whether the Runtime is short of disk or memory now (remote short resources design §5.2, 5), or the Task is another
+   *  computer's, which went away. The limit is not asked: a repair and a reviewer finish a Task that is already counted. A
+   *  gate that cannot be asked holds nothing. */
+  const shortage = async (taskId: string | undefined): Promise<Hold | null> => {
+    const gate = d.admission?.() ?? null
+    if (!gate) return null
+    try {
+      const answer = await gate.ask({ shortageOnly: true, ...(taskId !== undefined ? { taskId } : {}) })
+      return answer.ok ? null : answer.hold
+    } catch (err) {
+      log(`the Runtime's gate could not be asked, so it holds nothing back: ${String(err)}`)
+      return null
+    }
+  }
+  /** The repairs held at the gate: Dispatch id to its Task. The Dispatch stays open and unstarted meanwhile. */
+  const heldRepairs = new Map<string, string>()
+  /** The reviews held at the gate, by Task. Nothing is opened for one, so `checking` answers for it. */
+  const heldReviews = new Set<string>()
+  /** What was already said to wait, and for which reason: a hold that lasts is one line in the log and not one a
+   *  tick, and one whose reason changes (the disk, then the memory) says the reason it is held for now. */
+  const saidWaiting = new Map<string, Hold['why']>()
+  const noteHeld = (key: string, taskId: string, hold: Hold): void => {
+    try {
+      d.admission?.()?.note(taskId, 'check')
+    } catch (err) {
+      log(`the Runtime's gate could not be told task=${taskId} waits: ${String(err)}`)
+    }
+    if (saidWaiting.get(key) === hold.why) return
+    saidWaiting.set(key, hold.why)
+    log(`${key} waits for the Runtime (${hold.why}: ${holdFigure(hold)}) — nothing failed, it starts by itself`)
+  }
+  const unnote = (taskId: string): void => {
+    try {
+      d.admission?.()?.clear(taskId)
+    } catch (err) {
+      log(`the Runtime's gate could not be told task=${taskId} no longer waits: ${String(err)}`)
+    }
+  }
+  /** The repair Dispatch as `performRepair` would find it: open, a repair, not started yet. */
+  const unstartedRepair = (dispatchId: string): { taskId: string } | null => {
+    const x = d.deps().getState().dispatches.find((y) => y.id === dispatchId)
+    return x && x.repair && !x.endedAt && !x.specPath ? { taskId: x.taskId } : null
+  }
+
   const startRepairOnce = async (a: { dispatchId: string }): Promise<{ ok: true } | { ok: false; error: string }> => {
     if (repairing.has(a.dispatchId)) {
       log(`repair dispatch=${a.dispatchId} is already being started — this start is skipped`)
@@ -248,6 +311,18 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
     }
     repairing.add(a.dispatchId)
     try {
+      const hold = await shortage(d.deps().getState().dispatches.find((x) => x.id === a.dispatchId)?.taskId)
+      if (hold) {
+        // Held: the Dispatch stays open with nothing running it, and is asked about again before the driver's next
+        // pass. Read after the gate answered, so one that was closed meanwhile is not held
+        const live = unstartedRepair(a.dispatchId)
+        if (live) {
+          heldRepairs.set(a.dispatchId, live.taskId)
+          noteHeld(`repair dispatch=${a.dispatchId}`, live.taskId, hold)
+        }
+        return { ok: true }
+      }
+      saidWaiting.delete(`repair dispatch=${a.dispatchId}`)
       return await performRepair(repairDeps, a)
     } finally {
       repairing.delete(a.dispatchId)
@@ -325,6 +400,7 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
           clientVersion: 'host',
           ...externalReviewIo(log),
           treeState: trackedTreeState,
+          headOf: (cwd) => folderHead(cwd),
           permissionMode: () => readAgentPermissionMode(settingsPath),
           // The Host's model profiles (model profiles design 3.7), read at each attempt's start that names one
           get modelProfiles() {
@@ -340,6 +416,17 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
   const reviewBody = async (a: { taskId: string }): Promise<void> => {
     reviewStarts.set(a.taskId, (reviewStarts.get(a.taskId) ?? 0) + 1)
     try {
+      const hold = await shortage(a.taskId)
+      if (hold) {
+        // Held before anything is opened. Only a Task that still waits for a review is kept: the starter itself does
+        // nothing for any other
+        if (d.deps().getState().tasks.find((t) => t.id === a.taskId)?.status === 'reviewing') {
+          heldReviews.add(a.taskId)
+          noteHeld(`review of task=${a.taskId}`, a.taskId, hold)
+        }
+        return
+      }
+      saidWaiting.delete(`review of task=${a.taskId}`)
       await reviewStarter(a)
     } finally {
       const n = (reviewStarts.get(a.taskId) ?? 1) - 1
@@ -521,7 +608,9 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
     log
   })
 
+  const externalInFlight = (): ReadonlySet<string> => new Set([...reviewStarter.externalInFlight(), ...(externalWorks?.inFlight() ?? [])])
   return {
+    externalInFlight,
     _validator: validation.validator,
     startValidation: (a) => validation.startValidation(a),
     settleHandedOff: (a) => validation.settleHandedOff(a),
@@ -547,14 +636,41 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
       return true
     },
     stopForeignValidations,
+    // A review held at the Runtime's gate has opened nothing, and its Task is not stalled: it starts by itself
     checking: (taskId) =>
-      validation.validator.holds(taskId) || reviewStarts.has(taskId) || foreignRunIn(taskId),
+      validation.validator.holds(taskId) || reviewStarts.has(taskId) || heldReviews.has(taskId) || foreignRunIn(taskId),
+    retryHeld: async () => {
+      if (heldRepairs.size === 0 && heldReviews.size === 0) return
+      // Each is taken out as its own retry begins, in the same turn as that retry's first step: a review start marks
+      // itself in flight before it awaits, so `checking` never reads false between the two
+      for (const [dispatchId, taskId] of [...heldRepairs]) {
+        heldRepairs.delete(dispatchId)
+        if (!unstartedRepair(dispatchId)) {
+          unnote(taskId)
+          saidWaiting.delete(`repair dispatch=${dispatchId}`)
+          continue
+        }
+        // The note stays until it is known that it starts: taken off while the gate is asked, the work held for a change
+        // of version read as work under way (remote update design §5.2)
+        await startRepairOnce({ dispatchId }).catch((e) => log(`repair failed dispatch=${dispatchId}: ${String(e)}`))
+        if (heldRepairs.has(dispatchId)) continue
+        unnote(taskId)
+        saidWaiting.delete(`repair dispatch=${dispatchId}`)
+      }
+      for (const taskId of [...heldReviews]) {
+        if (!heldReviews.delete(taskId)) continue
+        await reviewBody({ taskId }).catch((e) => log(`startReview failed task=${taskId}: ${String(e)}`))
+        if (heldReviews.has(taskId)) continue
+        unnote(taskId)
+        saidWaiting.delete(`review of task=${taskId}`)
+      }
+    },
     resumeSweep: (why) => sweep.run(why),
     closeOrphanedExternalReviews: async (o) => {
       const deps = d.deps()
       // The read and the commit are one step: nothing awaited between them
       // What this Host runs now, reviews and external agents' work alike, is not an orphan
-      const owned = new Set([...reviewStarter.externalInFlight(), ...(externalWorks?.inFlight() ?? [])])
+      const owned = externalInFlight()
       const r = closeOrphans(deps.getState(), { owned, ...(o?.startedBefore !== undefined ? { startedBefore: o.startedBefore } : {}) }, d.now())
       if (r.closed.length === 0) return
       await deps.setState(r.state)

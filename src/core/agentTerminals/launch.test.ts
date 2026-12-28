@@ -117,6 +117,36 @@ describe('terminalLaunchOf', () => {
     expect(ok(terminalLaunchOf(own, { ...base, resume: 'c-1' })).args).toEqual(['--gemini_dir=/h/me/.antigravity-accounts/work', '--settings', settings, '--conversation', 'c-1'])
   })
 
+  // Measured on Copilot CLI 1.0.128 and 1.0.106: `--session-id` opens a conversation and starts a new one under that id
+  describe('Copilot', () => {
+    const ID = '0b6f2c1e-9a4d-4e53-8c1a-7d2f5e9b3a10'
+    const facts = { sessionId: ID, signedIn: true, asksByDefault: true }
+    const of = (o: Partial<Parameters<typeof terminalLaunchOf>[1]> = {}): TerminalLaunch => ok(terminalLaunchOf(reviewer('copilot'), { ...base, copilot: facts, ...o }))
+
+    it('starts a conversation under an id of Astera\'s, says its state itself and has no file written', () => {
+      expect(of()).toEqual({ args: ['--session-id', ID], env: {}, files: [], status: 'osc7501', conversationId: ID })
+      expect(of({ ask: true, guideDir: 'G', initialPrompt: 'go' }).args).toEqual(['--session-id', ID, '--add-dir', 'G', '-i', 'go'])
+      expect(of({ skipPermissions: true }).args).toEqual(['--session-id', ID, '--allow-all'])
+    })
+
+    it('a conversation that ran without asking asks again when the session is to ask', () => {
+      expect(of({ ask: true, resume: 'c-1' })).toMatchObject({ args: ['--session-id', 'c-1', '-i', '/permissions default'], conversationId: 'c-1' })
+      expect(of({ resume: 'c-1', skipPermissions: true }).args).toEqual(['--session-id', 'c-1', '--allow-all'])
+      expect(of({ resume: 'c-1' }).args).toEqual(['--session-id', 'c-1'])
+    })
+
+    it('so does every new one; with a first prompt it cannot, and is refused unless its settings ask', () => {
+      const copilot = { ...facts, asksByDefault: false }
+      for (const c of [facts, copilot]) expect(of({ ask: true, copilot: c }).args).toEqual(['--session-id', ID, '-i', '/permissions default'])
+      expect(of({ copilot, initialPrompt: 'go' }).args).toEqual(['--session-id', ID, '-i', 'go'])
+      expect(terminalLaunchOf(reviewer('copilot'), { ...base, ask: true, copilot, initialPrompt: 'go' })).toMatchObject({ error: expect.stringContaining('defaultPermissionMode') })
+    })
+
+    it('an account nobody signed in to is kept off the PC\'s GitHub sign-in', () => {
+      expect(of({ copilot: { ...facts, signedIn: false } }).args).toEqual(['--no-auto-login', '--session-id', ID])
+    })
+  })
+
   it('adds the guide folder to an agy session as a workspace folder', () => {
     const l = ok(terminalLaunchOf(reviewer('antigravity'), { ...base, guideDir: 'G' }))
     expect(l.args).toEqual(['--settings', path.join(dir, 'agy-settings.json'), '--add-dir', 'G'])
@@ -401,6 +431,151 @@ describe('terminalLaunchOf', () => {
 
     it('gives an agy launch nothing of it', () => {
       expect(ok(terminalLaunchOf(reviewer('antigravity'), { ...base, modelConfig }))).toEqual(ok(terminalLaunchOf(reviewer('antigravity'), base)))
+    })
+  })
+
+  // Measured on 2026-12-17 with Grok Build 1.0.112 and 2.0.21, Kimi Code 2.10.1, Qwen Code 0.30.5 and Pi 1.10.0
+  describe('Grok Build, Kimi Code, Qwen Code and Pi', () => {
+    const ID = '11111111-2222-4333-8444-555555555555'
+    const guideDir = path.join(os.tmpdir(), 'guide')
+    const facts = { sessionId: ID, resumeToken: 'tok', kimiMode: 'manual', piAsk: '/p/ask.js' }
+    const of = (key: string, o: Partial<Parameters<typeof terminalLaunchOf>[1]> = {}): TerminalLaunch => ok(terminalLaunchOf(reviewer(key), { ...base, home: facts, ...o }))
+
+    it('say their state themselves and need no file', () => {
+      for (const key of ['grok', 'kimi', 'qwen', 'pi']) expect(of(key), key).toMatchObject({ status: 'osc7501', files: [] })
+      expect(of('grok').env).toEqual({ REX_SESSION: ID, REX_BLOCK: ID, GROK_CLIPBOARD_NO_OSC52: '1' })
+      expect(of('grok', { ask: true }).env).toMatchObject({ GROK_SANDBOX_AUTO_ALLOW_BASH: '0' })
+      expect(of('kimi').env).toEqual({ PI_PROGRAM_STATUS: '1', OSC7577_TOKEN: 'tok' })
+      expect(of('qwen').env).toEqual({})
+      expect(of('pi').env).toEqual({ PI_PROGRAM_STATUS: '1', OSC7577_TOKEN: 'tok' })
+    })
+
+    it('start a conversation under an id Astera chose, but for Kimi, which says its own', () => {
+      for (const key of ['grok', 'qwen', 'pi']) {
+        expect(of(key).args.slice(0, 2), key).toEqual(['--session-id', ID])
+        expect(of(key).conversationId).toBe(ID)
+      }
+      expect(of('kimi').args).toEqual([])
+      expect(of('kimi').conversationId).toBeUndefined()
+    })
+
+    it('go back into the one named, without a first prompt', () => {
+      const back = { resume: 'old', initialPrompt: 'go' }
+      expect(of('grok', back).args).toEqual(['--resume', 'old'])
+      expect(of('kimi', back).args).toEqual(['--session', 'old'])
+      expect(of('qwen', back).args).toEqual(['--resume', 'old'])
+      expect(of('pi', back).args).toEqual(['--session', 'old'])
+      for (const key of ['grok', 'kimi', 'qwen', 'pi']) {
+        expect(of(key, back).conversationId, key).toBe('old')
+        expect(of(key, back).typed, key).toBeUndefined()
+      }
+    })
+
+    it('ask before they act when the session is to ask', () => {
+      expect(of('grok', { ask: true }).args).toEqual(['--session-id', ID, '--permission-mode', 'default'])
+      expect(of('qwen', { ask: true }).args).toEqual(['--session-id', ID, '--approval-mode', 'default'])
+      expect(of('kimi', { ask: true }).args).toEqual([])
+      expect(of('pi', { ask: true }).args).toEqual(['--session-id', ID, '-e', '/p/ask.js'])
+    })
+
+    it('do not when they are told to go on without asking', () => {
+      const skip = { skipPermissions: true }
+      expect(of('grok', skip).args).toEqual(['--session-id', ID, '--always-approve'])
+      expect(of('qwen', skip).args).toEqual(['--session-id', ID, '--approval-mode', 'yolo'])
+      expect(of('kimi', skip).args).toEqual(['--auto'])
+      expect(of('pi', skip).args).toEqual(['--session-id', ID])
+      // ask wins over it
+      expect(of('grok', { ...skip, ask: true }).args).toEqual(of('grok', { ask: true }).args)
+    })
+
+    it('Kimi is not opened to ask where it would not, since no argument makes it', () => {
+      for (const kimiMode of ['auto', 'yolo', null]) {
+        const o = { ...base, ask: true, home: { ...facts, kimiMode } }
+        expect(terminalLaunchOf(reviewer('kimi'), o), String(kimiMode)).toMatchObject({ error: expect.stringContaining('default_permission_mode') })
+        expect(terminalLaunchOf(reviewer('kimi'), { ...o, resume: 'old' }), String(kimiMode)).toMatchObject({ error: expect.stringContaining('conversation') })
+        expect(of('kimi', { home: { ...facts, kimiMode }, skipPermissions: true }).args).toEqual(['--auto'])
+      }
+    })
+
+    it('Pi is not opened to ask without what asks', () => {
+      expect(terminalLaunchOf(reviewer('pi'), { ...base, ask: true, home: { ...facts, piAsk: undefined } })).toHaveProperty('error')
+    })
+
+    it('take a first prompt, which Kimi is given once it is open', () => {
+      const o = { initialPrompt: '-go "now"', guideDir }
+      // These two read skills in their own folder alone, where the Host puts the guide (homeGuideOf)
+      expect(of('grok', o).args).toEqual(['--session-id', ID, '--', '-go "now"'])
+      expect(of('kimi', o)).toMatchObject({ args: [], typed: { text: '-go "now"', after: 'Welcome to Kimi Code' } })
+      // In one word: Qwen takes the next one for an option when it begins with a dash
+      expect(of('qwen', o).args).toEqual(['--session-id', ID, '--add-dir', guideDir, '--prompt-interactive=-go "now"'])
+      expect(of('pi', o).args).toEqual(['--session-id', ID, '--skill', path.join(guideDir, '.agents', 'skills', 'astera-orchestration'), '--', '-go "now"'])
+      expect(of('pi', { initialPrompt: '@a.txt' }).args.at(-1)).toBe(' @a.txt')
+    })
+
+    it('are refused without what their start depends on', () => {
+      for (const key of ['grok', 'kimi', 'qwen', 'pi']) expect(terminalLaunchOf(reviewer(key), base), key).toHaveProperty('error')
+    })
+  })
+
+  // dsh-tui 0.21.3 on DeepSeek Harness 0.3.0-rc.2 (measured 2026-12-18, a stand-in model, no DeepSeek account)
+  describe('DeepSeek Harness', () => {
+    const tui = path.join(os.tmpdir(), 'npm', 'dsh-tui')
+    const guideDir = path.join(os.tmpdir(), 'guide')
+    const of = (o: Partial<Parameters<typeof terminalLaunchOf>[1]> = {}) => terminalLaunchOf(reviewer('deepseek-harness'), { ...base, dshTui: tui, dshTuiFound: (p) => p === tui, ...o })
+
+    it('opens dsh-tui on DeepSeek in the folder, in English, asking before it leaves the folder', () => {
+      expect(ok(of({ ask: true }))).toEqual({
+        command: tui,
+        args: ['.', '--backend=dsh'],
+        env: { DSH_TUI_LANG: 'en', DSH_PERMISSION_MODE: 'workspace-write' },
+        files: [],
+        status: 'osc7501',
+        ready: 'Say something, or type / for commands'
+      })
+    })
+    it('runs without asking when the session says so, and is given the guide', () => {
+      const l = ok(of({ skipPermissions: true, guideDir }))
+      expect(l.env).toEqual({ DSH_TUI_LANG: 'en', DSH_PERMISSION_MODE: 'danger-full-access', DSH_BUNDLED_SKILL_DIR: path.join(guideDir, '.agents', 'skills') })
+    })
+    it('takes a first prompt after --, and goes back into a conversation without one', () => {
+      expect(ok(of({ initialPrompt: '--help me' })).args).toEqual(['.', '--backend=dsh', '--', '--help me'])
+      const back = ok(of({ resume: 'b22754b4-3b34-4497-b8a7-e48dea1aa51c', initialPrompt: 'ignored' }))
+      expect(back.args).toEqual(['.', '--backend=dsh', '--resume', 'b22754b4-3b34-4497-b8a7-e48dea1aa51c'])
+      expect(back.conversationId).toBe('b22754b4-3b34-4497-b8a7-e48dea1aa51c')
+      expect(ok(of()).conversationId).toBeUndefined()
+    })
+    it('is not opened where dsh-tui is not beside dsh', () => {
+      expect(of({ dshTui: undefined })).toMatchObject({ code: 'DSH_TUI_MISSING' })
+      expect(of({ dshTuiFound: () => false })).toMatchObject({ code: 'DSH_TUI_MISSING' })
+    })
+    it('on Windows, where dsh-tui never asks, is opened only without asking', () => {
+      expect(of({ platform: 'win32', ask: true })).toMatchObject({ code: 'DSH_TUI_ASKS_NEVER' })
+      expect(of({ platform: 'win32', ask: true, resume: 'b22754b4-3b34-4497-b8a7-e48dea1aa51c' })).toMatchObject({ code: 'DSH_TUI_ASKS_NEVER' })
+      expect(ok(of({ platform: 'win32', skipPermissions: true })).env.DSH_PERMISSION_MODE).toBe('danger-full-access')
+    })
+  })
+
+  // Hermes Agent 1.0.7 (measured 2026-12-18): its TUI is `hermes chat --tui`, takes a first prompt only as --query=, says its
+  // state with OSC 7501 itself, and is handed none of Astera's session, only the mark of an agent's shell
+  describe('Hermes Agent', () => {
+    const of = (o: Partial<Parameters<typeof terminalLaunchOf>[1]> = {}) => terminalLaunchOf(reviewer('hermes'), { ...base, ...o })
+
+    it('opens its TUI asking as its profile says, even where the session is to ask', () => {
+      expect(ok(of({ ask: true }))).toEqual({ args: ['chat', '--tui'], env: { ASTERA_AGENT_SHELL: '1' }, files: [], status: 'osc7501' })
+      expect(ok(of({ platform: 'win32', ask: true })).args).toEqual(['chat', '--tui'])
+    })
+    it('takes a first prompt as one --query= word, quotes and spaces kept', () => {
+      expect(ok(of({ initialPrompt: 'fix "the" coupon --now' })).args).toEqual(['chat', '--tui', '--query=fix "the" coupon --now'])
+    })
+    it('runs without asking when the session says so', () => {
+      expect(ok(of({ skipPermissions: true, initialPrompt: 'go' })).args).toEqual(['chat', '--tui', '--yolo', '--query=go'])
+      expect(ok(of({ skipPermissions: true, ask: true })).args).toEqual(['chat', '--tui'])
+    })
+    it('goes back into a conversation by its id, without the first prompt', () => {
+      const back = ok(of({ resume: 'local-' + 'a'.repeat(64), initialPrompt: 'ignored', skipPermissions: true }))
+      expect(back.args).toEqual(['chat', '--tui', '--yolo', '--resume', 'local-' + 'a'.repeat(64)])
+      expect(back.conversationId).toBe('local-' + 'a'.repeat(64))
+      expect(ok(of()).conversationId).toBeUndefined()
     })
   })
 

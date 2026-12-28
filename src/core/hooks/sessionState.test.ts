@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import path from 'node:path'
-import { hookEventState, sessionStateOf, hookEventsDirIn, hookEventsFileIn, latestEventLine, hookEventPrompt } from './sessionState'
+import { hookEventState, sessionStateOf, hookEventsDirIn, hookEventsFileIn, latestEventLine, hookEventPrompt, latestEventPrompt } from './sessionState'
 
 describe('hookEventState', () => {
   // 턴 안에서만 나는 이벤트다 — 도구 호출이 있었다는 것은 아직 Stop 이 오지 않은 턴이 돈다는 뜻이다.
@@ -192,5 +192,26 @@ describe('hookEventPrompt — is the session asking a person something', () => {
       'x'
     ])
       expect(hookEventPrompt(p), JSON.stringify(p)).toBeNull()
+  })
+})
+
+// R3 re-check: the prompt the recent events leave up, where the latest alone would misname a question
+describe('latestEventPrompt', () => {
+  const l = (o: Record<string, unknown>): string => JSON.stringify(o)
+  const ask = l({ hook_event_name: 'PreToolUse', tool_name: 'AskUserQuestion', tool_use_id: 'tu1' })
+  const perm = l({ hook_event_name: 'Notification', notification_type: 'permission_prompt' })
+  it('a permission notification while AskUserQuestion is up is the question', () => {
+    expect(latestEventPrompt([ask, perm])).toBe('question')
+    expect(latestEventPrompt([ask])).toBe('question')
+  })
+  it('one after the question was answered, or after another tool started, is a permission', () => {
+    expect(latestEventPrompt([ask, l({ hook_event_name: 'PostToolUse', tool_name: 'AskUserQuestion', tool_use_id: 'tu1' }), perm])).toBe('permission')
+    expect(latestEventPrompt([ask, l({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'tu2' }), perm])).toBe('permission')
+    expect(latestEventPrompt([ask, l({ hook_event_name: 'Stop' }), perm])).toBe('permission')
+    expect(latestEventPrompt([perm])).toBe('permission')
+  })
+  it('is what the latest event says otherwise', () => {
+    expect(latestEventPrompt([ask, l({ hook_event_name: 'Stop' })])).toBeNull()
+    expect(latestEventPrompt([])).toBeNull()
   })
 })

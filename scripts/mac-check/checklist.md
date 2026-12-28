@@ -1555,7 +1555,7 @@ Astera 에도 닿지 않습니다. Runtime 은 이 Mac 안의 주소(`127.0.0.1`
 
 누가: 에이전트도
 
-약 8분. 페어링한 Runtime 의 설정을 그 컴퓨터에서 읽어 온 보고서로 봅니다. 보고서에는 이름, 상태, 개수만 있고 값, 경로,
+약 8분. 페어링한 Runtime 의 설정을 원격 컴퓨터에서 읽어 온 보고서로 봅니다. 보고서에는 이름, 상태, 개수만 있고 값, 경로,
 명령줄은 없어야 합니다. 그리고 이 컴퓨터의 스킬 하나를 그 Runtime 에도 있어야 한다고 표시합니다. 점검 19 에서 점검 12 의
 스킬 등록을 지웠으므로 먼저 다시 등록합니다.
 
@@ -1576,18 +1576,18 @@ Astera 에도 닿지 않습니다. Runtime 은 이 Mac 안의 주소(`127.0.0.1`
    **등록** (Add) 을 누릅니다.
 3. **원격 Runtime** (Remote Runtimes) 의 `mac-check-runtime` 줄에서 **자세히** (Details) 를 누르고, 부분마다 봅니다.
    - **식별 정보** (Identity): Runtime id, 줄인 지문, 페어링한 시각, 권한.
-   - **상태** (Health): 마지막 연결, 그 컴퓨터와 이 컴퓨터의 Astera 버전, OS. 자세히를 열 때는 최근에 읽은 보고서를
+   - **상태** (Health): 마지막 연결, 원격 컴퓨터와 이 컴퓨터의 Astera 버전, OS. 자세히를 열 때는 최근에 읽은 보고서를
      보여 주고 다시 묻지 않으므로, 그 부분의 **새로 고침** (Refresh) 을 누르면 **지금 응답합니다** (Answers now) 가
      더 나옵니다.
    - **에이전트** (Agents): 그 프로필에는 에이전트 프로필이 없으므로 비어 있고, 아래 줄이 있습니다. 설정을 한 번도
      저장하지 않은 프로필은 이것이 켜져 있습니다.
-     **그 컴퓨터에서 권한 확인 없이 에이전트 실행이 켜져 있습니다.** (Run agents without permission checks is on there.)
+     **원격 컴퓨터에서 권한 확인 없이 에이전트 실행이 켜져 있습니다.** (Run agents without permission checks is on there.)
    - **보호** (Protection): 정책, CLI 마다 Enforce 를 시작할 수 있는지, sandbox 의 종류, CLI 버전.
-   - **확장** (Extensions): 이 컴퓨터의 확장과 그 컴퓨터의 확장이 나란히 있습니다.
+   - **확장** (Extensions): 이 컴퓨터의 확장과 원격 컴퓨터의 확장이 나란히 있습니다.
    - Credentials: 이름과 숨김 여부만, 그리고 그 아래
-     **값은 그 컴퓨터에만 있습니다. Astera는 값을 복사하지 않습니다.** (Values stay on that computer. Astera never copies them.)
-   - 비밀 저장소 줄과 **그 컴퓨터의 Findings: 0** (Findings there: 0).
-4. **확장** (Extensions) 의 `mac-check-skill` 줄에서 **그 컴퓨터에도 있어야 함** (Expected there) 을 체크합니다.
+     **값은 원격 컴퓨터에만 저장됩니다. Astera는 값을 복사하지 않습니다.** (Values stay on that computer. Astera never copies them.)
+   - 비밀 저장소 줄과 **원격 컴퓨터의 Findings: 0** (Findings there: 0).
+4. **확장** (Extensions) 의 `mac-check-skill` 줄에서 **원격 컴퓨터에도 필요** (Expected there) 을 체크합니다.
 5. 터미널에서 이 컴퓨터가 기억한 목록과, Runtime 쪽에서 본 이 컨트롤러를 봅니다.
 
    ```sh
@@ -1600,7 +1600,7 @@ Astera 에도 닿지 않습니다. Runtime 은 이 Mac 안의 주소(`127.0.0.1`
 - 2단계: **MCP & Skills** 의 **스킬** (Skills) 아래에 `mac-check-skill` 이 다시 있습니다.
 - 3단계: 부분이 모두 있고, 보고서를 읽은 시각이 나옵니다. 화면 어디에도 비밀값, 경로, 명령줄, MCP 서버의 명령이나 URL,
   Rule 내용이 없습니다.
-- 4단계: 그 줄의 **상태** (State) 칸이 **그 컴퓨터에 없음** (Not there) 입니다.
+- 4단계: 그 줄의 **상태** (State) 칸이 **원격 컴퓨터에 없음** (Not there) 입니다.
 - 5단계: 첫 출력에 `"expected":["skill-mac-check-skill"]` 이 있습니다. 둘째 출력의 `mac-check-dev` 항목에
   `"clientVersion"` 이 있고, 토큰은 없습니다. `"surface"` 는 `"surface":"desktop"` 이거나 `"surface":"cli"` 입니다. 둘
   다 맞습니다. Runtime 은 이 컨트롤러가 마지막으로 연결할 때 말한 쪽만 기억하는데, 점검 26 의 4단계에서 앱과 터미널이
@@ -1626,7 +1626,7 @@ Astera 에도 닿지 않습니다. Runtime 은 이 Mac 안의 주소(`127.0.0.1`
 곧바로 반영됩니다.
 
 1. **설정** (Settings) › **Security & Access** 의 **Findings** 를 엽니다. `mac-check-runtime` 에 대해
-   **<시각> 기준으로 그 컴퓨터에 mac-check-skill이(가) 없습니다.** (mac-check-skill is not there, as of <time>.)
+   **<시각> 기준으로 원격 컴퓨터에 mac-check-skill이(가) 없습니다.** (mac-check-skill is not there, as of <time>.)
    항목이 있는지 보고, **원격 Runtime 열기** (Open Remote Runtimes) 를 누릅니다.
 2. 터미널에서 같은 것을 묻습니다.
 
@@ -1661,7 +1661,7 @@ Astera 에도 닿지 않습니다. Runtime 은 이 Mac 안의 주소(`127.0.0.1`
 ```text
 ```
 
-그 컴퓨터에 스킬을 설치해 항목이 사라지는 것과 **그 컴퓨터와 다름** (Different there) 은 두 컴퓨터로 하는 점검표
+원격 컴퓨터에 스킬을 설치해 항목이 사라지는 것과 **원격 컴퓨터와 다름** (Different there) 은 두 컴퓨터로 하는 점검표
 `scripts/mac-check/remote-runtime-checks.md` 의 3부, 3-3 에서 봅니다.
 
 ## 29. MCP 와 에이전트 세션의 CLI 는 보고서를 못 읽음
@@ -1730,7 +1730,7 @@ Astera 에도 닿지 않습니다. Runtime 은 이 Mac 안의 주소(`127.0.0.1`
    ```
 
 4. 정리합니다. 이 점검에서 띄운 것과 넣은 것을 모두 거둡니다.
-   - 이 컴퓨터에서 그 Runtime 을 지웁니다(그 컴퓨터의 페어링과는 상관없이 이 컴퓨터의 기억만 지웁니다). 그리고 Runtime 의
+   - 이 컴퓨터에서 그 Runtime 을 지웁니다(원격 컴퓨터의 페어링과는 상관없이 이 컴퓨터의 기억만 지웁니다). 그리고 Runtime 의
      Gateway 와 Host 를 끕니다.
 
      ```sh
@@ -1756,7 +1756,7 @@ Astera 에도 닿지 않습니다. Runtime 은 이 Mac 안의 주소(`127.0.0.1`
   **mac-check-dev 의 페어링을 해제했습니다.** (Unpaired mac-check-dev.) 의 영어이고, 일시 중지한 예약 Job 의 개수를 말하는
   문장은 붙지 않습니다.
 - 3단계: 앱의 자세히에
-  **그 컴퓨터가 이 페어링을 더 이상 받지 않습니다. 다시 페어링하세요.** (That computer no longer accepts this pairing. Pair again.)
+  **원격 컴퓨터가 이 페어링을 더 이상 허용하지 않습니다. 다시 페어링하세요.** (That computer no longer accepts this pairing. Pair again.)
   가 나옵니다. 터미널의 출력에 `RUNTIME_AUTH_FAILED` 가 있고 `exit=5` 입니다.
 - 4단계: 세 명령이 모두 `{"ok":true` 로 시작하고, 마지막 `ps` 는 아무 줄도 출력하지 않습니다. `host.js` 가 든 줄이 남아
   있으면 1분 더 기다렸다가 다시 보고, 그래도 있으면 준비 2 의 2단계처럼 그 줄 맨 앞의 숫자로 `kill <숫자>` 를 칩니다.
@@ -1771,7 +1771,7 @@ Astera 에도 닿지 않습니다. Runtime 은 이 Mac 안의 주소(`127.0.0.1`
 ```text
 ```
 
-해제가 그 컨트롤러가 만든 예약 Job 을 일시 중지하는 것과 그 Job 을 그 컴퓨터의 사람만 재개할 수 있는 것은 두 컴퓨터로
+해제가 그 컨트롤러가 만든 예약 Job 을 일시 중지하는 것과 그 Job 을 원격 컴퓨터의 사람만 재개할 수 있는 것은 두 컴퓨터로
 하는 점검표 `scripts/mac-check/remote-runtime-checks.md` 의 3부, 3-6 에서 봅니다.
 
 ## 마무리

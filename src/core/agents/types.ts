@@ -62,7 +62,8 @@ export interface AgentDescriptor {
   kind: AgentKind
   adapterVersion: string
   publisher: string
-  source: 'builtin' | 'official-registry' | 'verified-plugin' | 'custom'
+  /** `plugin`: an agent an installed plugin declares (provider plugin SDK), or a registration of one whose plugin is gone. */
+  source: 'builtin' | 'official-registry' | 'verified-plugin' | 'custom' | 'plugin'
 }
 
 export type InstallPlatform = 'win32' | 'darwin' | 'linux'

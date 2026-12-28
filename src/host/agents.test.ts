@@ -1,12 +1,14 @@
 // The Host's agents with their own defaults (universal agents Task 6): the program lookup that runs nothing, and the
 // probe's folder, made empty and removed. The command layer's cases are in command.test.ts with every part replaced.
-import { describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdtempSync, readdirSync } from 'node:fs'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createAgentChecksStore } from '../core/agents/agentChecksFile'
 import { contentHashOf } from '../core/agents/agentChecks'
 import { createHostAgents } from './agents'
+import { declaredAgentsOf, setDeclaredAgents } from '../core/agents/declared'
+import { usePiAdapter } from '../core/acp/piAdapter'
 import type { ExternalReviewer } from '../core/settings/externalReviewers'
 import type { ProcFactory } from '../core/sessions/proc'
 import type { probeReviewer } from '../core/acp/probe'
@@ -45,6 +47,77 @@ const hostAgents = (registrations: ExternalReviewer[], probe?: typeof probeRevie
 
 const doctor = (a: ReturnType<typeof hostAgents>, args: Record<string, unknown>) =>
   a.command({ cmd: 'agents-doctor', args, accounts: async () => [] })
+
+// Provider plugin SDK §7: a declared agent is named by its key in list, inspect and doctor
+describe('createHostAgents, a declared agent', () => {
+  const mock = { id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive', 'worker'], acp: { args: ['acp'] } }
+  const REG: ExternalReviewer = { id: 'ext_0000f00d', name: 'Mock', command: '', args: [], plugin: '@acme/mock-agents:mock' }
+  const GONE: ExternalReviewer = { id: 'ext_0000dead', name: 'Gone', command: '', args: [], plugin: '@acme/gone:mock' }
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+
+  it('inspects it and its orphan by key, and doctor knows both', async () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [{ id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', permissions: ['agents.register'], contributes: { agents: [mock] } }] }))
+    const a = hostAgents([REG, GONE], undefined, OPEN_GATE, async () => false)
+    const inspect = (agent: string) => a.command({ cmd: 'agents-inspect', args: { agent }, accounts: async () => [] })
+    expect((await inspect('@acme/mock-agents:mock')).body).toMatchObject({ agentId: '@acme/mock-agents:mock', kind: 'plugin', source: 'plugin' })
+    expect((await inspect('@acme/gone:mock')).body).toMatchObject({ agentId: '@acme/gone:mock', notice: 'the plugin that adds it is not installed' })
+    for (const agent of ['@acme/mock-agents:mock', '@acme/gone:mock', REG.id]) {
+      const r = await doctor(a, { agent })
+      expect(r.status, agent).toBe(200)
+      expect(r.body, agent).toMatchObject({ agentId: agent === REG.id ? '@acme/mock-agents:mock' : agent })
+    }
+    expect((await doctor(a, { agent: '@acme/mock-agents:nope' })).status).toBe(404)
+  })
+
+  it('the list says one is found by the program the plugin declares', async () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [{ id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', permissions: ['agents.register'], contributes: { agents: [mock] } }] }))
+    const looked: string[] = []
+    const b = createHostAgents({
+      checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
+      registrations: async () => [REG], platform: process.platform, env: () => ({}), spawn, clientVersion: 'test', launch: OPEN_GATE,
+      trusted: async (all) => new Set(all.map((r) => r.id)), locate: async (x) => (looked.push(x.command), x.command === 'mock-agent')
+    })
+    const rows = (await b.command({ cmd: 'agents-list', args: {}, withState: true, accounts: async () => [] })).body as { agentId: string; found?: boolean }[]
+    expect(rows.find((r) => r.agentId === '@acme/mock-agents:mock')?.found).toBe(true)
+    expect(looked).toContain('mock-agent')
+  })
+
+  it('the list looks for the program of a declared agent nobody registered, and not for an asleep one', async () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [
+      { id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', permissions: ['agents.register'], contributes: { agents: [mock] } },
+      { id: '@acme/off', displayName: 'Off', enabled: false, status: 'ready', dir: '/p/o', permissions: ['agents.register'], contributes: { agents: [{ ...mock, command: 'off-agent' }] } }
+    ] }))
+    const looked: string[] = []
+    const b = createHostAgents({
+      checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
+      registrations: async () => [], platform: process.platform, env: () => ({}), spawn, clientVersion: 'test', launch: OPEN_GATE,
+      trusted: async () => new Set<string>(), locate: async (x) => (looked.push(x.command), x.command === 'mock-agent')
+    })
+    const rows = (await b.command({ cmd: 'agents-list', args: {}, withState: true, accounts: async () => [] })).body as { agentId: string; state?: string }[]
+    expect(rows.find((r) => r.agentId === '@acme/mock-agents:mock')?.state).toBe('found')
+    expect(looked).toEqual(['mock-agent'])
+  })
+
+  it('doctor looks for and asks the program the plugin declares, and says why one cannot start', async () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [{ id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', permissions: ['agents.register'], contributes: { agents: [mock] } }] }))
+    const looked: string[] = []
+    const asked: unknown[] = []
+    const a = createHostAgents({
+      checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
+      registrations: async () => [REG, GONE], platform: process.platform, env: () => ({}), spawn, clientVersion: 'test', launch: OPEN_GATE,
+      trusted: async (all) => new Set(all.map((r) => r.id)),
+      locate: async (x) => (looked.push(x.command), true),
+      version: async (agent) => (asked.push(agent), { version: '1.0.0', min: null, refusal: null })
+    })
+    const r = await doctor(a, { agent: REG.id })
+    expect(looked).toEqual(['mock-agent'])
+    expect(asked).toEqual([expect.objectContaining({ plugin: '@acme/mock-agents:mock', name: 'Mock' })])
+    expect(r.body).toMatchObject({ checks: [{ registrationId: REG.id, command: 'mock-agent', installed: true, refusal: null }] })
+    const gone = await doctor(a, { agent: GONE.id })
+    expect(gone.body).toMatchObject({ checks: [{ registrationId: GONE.id, installed: false, refusal: 'Gone comes from the plugin @acme/gone, which is not installed (code PLUGIN_AGENT_UNAVAILABLE)' }] })
+    expect(looked).toEqual(['mock-agent'])
+  })
+})
 
 describe('createHostAgents, with its own lookup and folder', () => {
   it('finds a program that is there and not one that is not, without running either', async () => {
@@ -297,6 +370,20 @@ describe('agents list and inspect: state', () => {
     expect(gone.find((r) => r.agentId === 'custom.ext_0000000a')!.state).toBe('not-installed')
     const nostore = await rowsOf(list({ stored: async () => { throw new Error('no store') } }, regs))
     expect(nostore.find((r) => r.agentId === 'custom.ext_0000000a')!.state).toBe('trust-unavailable')
+  })
+
+  // A chat with Pi starts Astera's adapter, which is always there
+  it('says not-installed for a Pi that is not there', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'astera-no-pi-'))
+    usePiAdapter({ script: path.join(dir, 'pi-acp.js'), dir })
+    try {
+      const pi: ExternalReviewer = { id: 'ext_0000000a', name: 'My Pi', command: path.join(dir, 'pi'), args: ['acp'], preset: 'pi' }
+      const rows = await rowsOf(list({ locate: undefined, platform: process.platform }, [pi]))
+      expect(rows.flatMap((r) => r.instances.map(() => r.state))).toEqual(['not-installed'])
+    } finally {
+      usePiAdapter(null)
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('inspect answers with the state too and starts nothing', async () => {

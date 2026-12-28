@@ -17,11 +17,12 @@ import { createPtyRing, type PtyEvent, type PtyRing } from './ptyRing'
 import { redactSecrets } from '../core/remote/redact'
 import { createLiveTerminal, type LiveTerminal, type PtyCheckpoint } from './liveTerminal'
 import type { SessionScreen } from '../core/orchestration/command'
+import { foreignLine } from '../core/log/foreign'
 
 /** How much of a dead session's screen goes into the log. A couple of lines is what says which of
  *  "not found", "refused", "printed an error" happened; a whole scrollback in a log file is a
  *  different thing, and this log is not where a person reads a session. */
-const LAST_SCREEN_CHARS = 400
+export const LAST_SCREEN_CHARS = 400
 
 /** The tail of a session's buffer as one printable log line.
  *
@@ -34,7 +35,7 @@ const LAST_SCREEN_CHARS = 400
  *  the line exists for. Later, a session's screen is the person's work, and terminal output is never logged (§4.7). */
 export const LAST_SCREEN_WITHIN_MS = 30_000
 
-function lastScreen(buffer: string): string {
+function lastScreen(buffer: string): string | null {
   const text = buffer
     // CSI and the OSC title sequences a TUI writes constantly; enough to make the line readable,
     // not a terminal emulator.
@@ -44,7 +45,7 @@ function lastScreen(buffer: string): string {
     .replace(/\s+/g, ' ')
     .trim()
   // An empty screen is itself the finding — it says the process wrote nothing before it went.
-  return text === '' ? '(nothing)' : text.slice(-LAST_SCREEN_CHARS)
+  return text === '' ? null : text.slice(-LAST_SCREEN_CHARS)
 }
 
 /** The pty surface the registry needs. node-pty's IPty satisfies it; so does a test's fake.
@@ -127,6 +128,8 @@ interface Entry {
   id: string
   pty: RegistryPty
   pid: number
+  /** The clock when it was opened (epoch ms). */
+  openedAt: number
   meta: PtyMeta | null
   /** The folder this pty was opened in (`opts.cwd`). The Host's "is this folder in use" reads it
    *  (host S3 ruling R8): only a session's note carries a cwd, and a run or a shell tab in a worktree
@@ -156,6 +159,7 @@ interface Entry {
    *  reply), never the Host's own (a nudge, a spawn's or a roll's prompt). A finished Run's sessions end
    *  once nobody has typed into them for a while (dispatchLoop.ts, FINISHED_RUN_GRACE_MS). */
   lastPersonWriteAt: number | null
+  lastPersonWrite: string | null
   /** The last SUBMISSIONS_KEPT writes with an Enter in them, and whether a person made each (`submittedBetween`). */
   submissions: Submission[]
   /** How the pty ended, or null while it is alive. Kept after the ring is cleared, because the
@@ -203,6 +207,10 @@ export interface PtyReplay {
   checkpoint: PtyCheckpoint | null
   events: PtyEvent[]
 }
+
+/** A server shell or a server run: a pty that ends with its Host rather than holding it, and whose screen is the person's or
+ *  their program's, never the Host log's (server terminal design 1.1, 1.3; server runs design §5.1). */
+export const endsWithHost = (kind: string | undefined): boolean => kind === 'shell' || kind === 'server-run'
 
 export class PtyRegistry {
   private readonly entries = new Map<string, Entry>()
@@ -334,10 +342,12 @@ export class PtyRegistry {
       this.deps.log(`pty ${a.id} could not be started: ${String(err)}`)
       return { ok: false, error: String(err) }
     }
+    const openedAt = this.now()
     const entry: Entry = {
       id: a.id,
       pty,
       pid: pty.pid,
+      openedAt,
       meta: a.meta ?? null,
       cwd: a.opts.cwd,
       ring: createPtyRing({ bound: this.scrollback }),
@@ -349,6 +359,7 @@ export class PtyRegistry {
       lastWriteAt: null,
       lastOutputAt: null,
       lastPersonWriteAt: null,
+      lastPersonWrite: null,
       submissions: [],
       exitCode: null,
       killSent: false,
@@ -357,7 +368,6 @@ export class PtyRegistry {
       wanted: new Map()
     }
     this.entries.set(a.id, entry)
-    const openedAt = this.now()
     this.sweepExited()
     pty.onData((d) => {
       // The same shape TerminalManager's own buffer uses: append, then keep the tail. **Only while
@@ -381,9 +391,15 @@ export class PtyRegistry {
       // whether the command was not found, refused to run, or printed something and gave up.
       // Only an unclean exit: a 0 is the ordinary end of a session, and its screen belongs to the
       // person who was reading it, not to a log that outlives them.
-      if (exitCode !== 0 && this.now() - openedAt <= LAST_SCREEN_WITHIN_MS)
+      // A server shell's screen is what the person typed and saw there (server terminal design 1.1): never logged.
+      // A server run's screen is its program's output, read in its own console (server runs design §5.1): never logged either.
+      if (exitCode !== 0 && !endsWithHost(entry.meta?.kind) && this.now() - openedAt <= LAST_SCREEN_WITHIN_MS)
         // Redacted whole, then cut (final review M-8): a cut inside the word "token" would leave the secret after it.
-        this.deps.log(`pty ${a.id} last screen: ${lastScreen(redactSecrets(entry.ring?.text() ?? ''))}`)
+        // And marked as somebody else's words, which a diagnostic file leaves out.
+        {
+          const screen = lastScreen(redactSecrets(entry.ring?.text() ?? ''))
+          this.deps.log(screen === null ? `pty ${a.id} last screen: (nothing)` : foreignLine(`pty ${a.id} last screen: the session`, screen))
+        }
       // The scrollback goes with the session. The Host outlives the app, so an entry kept for the rest
       // of the Host's life is a quarter of a million characters kept for the rest of the Host's life,
       // and a project that runs a build every minute would leave a great many of them. The entry
@@ -579,7 +595,10 @@ export class PtyRegistry {
     if (reports) return
     const at = (this.deps.now ?? Date.now)()
     e.lastWriteAt = at
-    if (by?.person) e.lastPersonWriteAt = at
+    if (by?.person) {
+      e.lastPersonWriteAt = at
+      e.lastPersonWrite = data
+    }
     if (data.includes('\r')) keepSubmission(e.submissions, { at, person: by?.person === true && by.delivery !== true })
   }
 
@@ -603,6 +622,12 @@ export class PtyRegistry {
    *  prompt as the Host's carry-on unless a person typed before it (observe deferred fix round 4). */
   personSubmittedBetween(id: string, from: number, to: number): boolean {
     return personIn(this.entries.get(id)?.submissions, from, to)
+  }
+
+  /** What a person last typed, when it was after `from`; null for nothing, or a pty never here. */
+  personTypedAfter(id: string, from: number): string | null {
+    const e = this.entries.get(id)
+    return e !== undefined && e.lastPersonWriteAt !== null && e.lastPersonWriteAt > from ? e.lastPersonWrite : null
   }
 
   /** When a write marked `person` last reached this pty, or null for none or one never here. */
@@ -829,6 +854,12 @@ export class PtyRegistry {
     return [...this.entries.values()].map((e) => ({ id: e.id, pid: e.pid, meta: e.meta, alive: e.alive }))
   }
 
+  /** When the entry was opened (epoch ms), for a Runtime's overview; null for an id the registry does not hold. Not
+   *  part of `list()`: that answer goes to the app as it is. */
+  openedAt(id: string): number | null {
+    return this.entries.get(id)?.openedAt ?? null
+  }
+
   /** Every live entry with the folder it was opened in (`opts.cwd`) and its note. For "is this folder
    *  in use" (host/worktrees.ts) and for closing the sessions in a worktree. */
   liveEntries(): Array<{ id: string; cwd: string; meta: PtyMeta | null }> {
@@ -839,6 +870,12 @@ export class PtyRegistry {
 
   liveCount(): number {
     return [...this.entries.values()].filter((e) => e.alive).length
+  }
+
+  /** The live ptys that hold this Host, for `astera host stop` and `host status`: every one but a server shell, which
+   *  ends with its Host (server terminal design 1.3) and which nothing on the server lists or stops (real check). */
+  holdingCount(): number {
+    return [...this.entries.values()].filter((e) => e.alive && !endsWithHost(e.meta?.kind)).length
   }
 
   /** Ends every live session. One that refuses to die must not keep the others alive: on win32

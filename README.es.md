@@ -35,10 +35,10 @@
 
 </div>
 
-Astera es una aplicación de escritorio para tus agentes de programación: Claude Code, Codex, Google Antigravity y
-OpenCode. Pone muchas sesiones una al lado de otra, pasa una sesión de Claude Code o de Codex a tu siguiente cuenta cuando
+Astera es una aplicación de escritorio para tus agentes de programación: Claude Code, Codex, Google Antigravity,
+OpenCode y siete más. Pone muchas sesiones una al lado de otra, pasa una sesión de Claude Code o de Codex a tu siguiente cuenta cuando
 alcanza un límite de uso, ejecuta Jobs de varios pasos entre agentes y los comprueba hasta que pasan, y mantiene el
-trabajo en marcha cuando cierras la ventana.
+trabajo en marcha cuando cierras la ventana. También abre proyectos que están en otro ordenador.
 
 ## Instalación
 
@@ -49,10 +49,11 @@ Descarga la última versión desde **[Releases](https://github.com/parsingk/Aste
 | Windows 10 u 11 | `astera-<version>-setup.exe` |
 | macOS 13 (Ventura) o posterior | `astera-<version>-universal.dmg` |
 | Ubuntu 22.04 / Debian 12 o posterior | `astera-<version>-x86_64.AppImage` o `astera-<version>-amd64.deb` |
+| Servidor Linux sin escritorio | `astera-host_<version>_amd64.deb` o `astera-host-<version>-linux-x64.tar.gz` ([cómo instalarlo](docs/remote-runtime.md#install-on-a-server-with-no-desktop)) |
 
 Astera ejecuta tus agentes de programación, no los sustituye, así que pon al menos uno en tu `PATH`:
-[Claude Code](https://claude.com/claude-code), la CLI de Codex, Google Antigravity u OpenCode. Puedes usar varias
-cuentas con Claude Code, Codex y Antigravity; el paso a la siguiente cuenta al alcanzar un límite de uso es solo para Claude Code y Codex. La
+[Claude Code](https://claude.com/claude-code), la CLI de Codex, Google Antigravity, GitHub Copilot, Grok
+Build, Kimi Code, Qwen Code, Pi, DeepSeek Harness, Hermes Agent u OpenCode. Puedes usar varias cuentas con todos menos OpenCode; el paso a la siguiente cuenta al alcanzar un límite de uso es solo para Claude Code y Codex. La
 [guía de uso](docs/usage-guide.md#what-each-agent-supports) dice qué admite cada agente. Una vez instalada, la
 aplicación se actualiza sola en Windows, y en macOS desde la 1.5.6.
 
@@ -72,9 +73,9 @@ Cada nombre enlaza con la página que lo explica paso a paso; la mayoría están
 | | |
 |---|---|
 | [Terminal o chat](https://astera.run/guide.html#sessions) | Sesiones en paneles divididos, cada una abierta como la terminal del propio agente o como chat |
-| [Varias cuentas](https://astera.run/guide.html#accounts) | Cuentas de Claude Code, Codex y Antigravity, cada una aislada en su propia carpeta (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). Cuando una sesión de Claude Code o Codex alcanza un límite de uso, Astera lee la hora de reinicio y continúa la conversación en la siguiente cuenta |
+| [Varias cuentas](https://astera.run/guide.html#accounts) | Varias cuentas de todos los agentes menos OpenCode, cada una aislada en su propia carpeta (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). Cuando una sesión de Claude Code o Codex alcanza un límite de uso, Astera lee la hora de reinicio y continúa la conversación en la siguiente cuenta |
 | [Reanudación inteligente](https://astera.run/guide.html#smart-resume) | Empieza esa siguiente sesión desde un punto de control compacto en lugar de volver a cargar toda la conversación. Desactivada por defecto |
-| [Antigravity y OpenCode](docs/usage-guide.md#use-antigravity-and-opencode) | Sus sesiones se abren igual, con su propio inicio de sesión, y el Historial muestra sus conversaciones anteriores. La [lista de agentes](docs/usage-guide.md#check-your-agents-in-the-agent-list) indica qué agentes están instalados y listos |
+| [Otros agentes](docs/usage-guide.md#use-the-other-agents) | Las sesiones de Antigravity, Copilot, Grok Build, Kimi Code, Qwen Code, Pi, DeepSeek Harness, Hermes Agent y OpenCode se abren igual, con su propio inicio de sesión, y el Historial muestra sus conversaciones anteriores. La [lista de agentes](docs/usage-guide.md#check-your-agents-in-the-agent-list) indica qué agentes están instalados y listos |
 | [Perfiles de modelo](docs/usage-guide.md#start-opencode-on-a-model-profile) | Inicia OpenCode con un modelo de Ollama |
 | [MCP & Skills](https://astera.run/guide.html#mcp-skills) | Configura una vez los servidores MCP y las skills, y compártelos entre tus cuentas |
 | [Perfiles de agente](https://astera.run/guide.html#agent-profiles) | Pon nombre a una forma de trabajar: las cuentas por las que rotar, los servidores MCP compartidos que dejar fuera y cómo se comprueban los permisos |
@@ -93,6 +94,7 @@ Cada nombre enlaza con la página que lo explica paso a paso; la mayoría están
 | [Del issue al pull request](https://astera.run/guide.html#github-lifecycle) | Empieza un Job desde un issue de GitHub y Astera lo lleva hasta un pull request con el CI en verde y una revisión sin nada que lo bloquee. La fusión sigue siendo decisión tuya |
 | [Orquestación](https://astera.run/guide.html#orchestration) | Pásale el objetivo a un agente con la skill `astera-orchestration` y deja que coordine a los trabajadores |
 | [Revisores y otros agentes](https://astera.run/guide.html#reviewers) | Elige, para toda la aplicación, qué agente revisa el trabajo y encarga una tarea a un agente que hayas registrado, como OpenCode ([trabajadores externos](https://astera.run/guide.html#acp-workers)) |
+| [Varios ordenadores](docs/remote-runtime.md#use-it-from-the-astera-app) | Reparte las tareas de un mismo Job entre este ordenador y los que tengas emparejados. Cada resultado vuelve como una rama y, si se pierde la conexión con uno, las tareas de los demás continúan |
 | [Comprobaciones de plugins](https://astera.run/guide.html#completion-plugins) | Un plugin comprueba los cambios de una tarea según tus propias reglas e informa de lo que encuentra |
 
 <div align="center">
@@ -108,7 +110,7 @@ Cada nombre enlaza con la página que lo explica paso a paso; la mayoría están
 | [Slack](https://astera.run/guide.html#slack) | Un aviso cuando termina un turno, se alcanza un límite o hace falta tu respuesta, y tus respuestas vuelven a la sesión |
 | [Host](https://astera.run/guide.html#host) | Un proceso en segundo plano se encarga de las sesiones y los Jobs, así que siguen funcionando cuando cierras la ventana |
 | [CLI](https://astera.run/guide.html#headless-cli), [MCP](https://astera.run/guide.html#mcp), [SDK](https://astera.run/guide.html#sdk) | El comando `astera`, MCP y un SDK de TypeScript manejan los mismos Jobs desde una terminal, un CI, un agente o tu propio código |
-| [Runtime remoto](https://astera.run/guide.html#remote-runtime) | Las sesiones y los Jobs se ejecutan en otro ordenador a través de tu propia LAN, VPN o Tailscale, sin ninguna nube de Astera de por medio |
+| [Runtime remoto](https://astera.run/guide.html#remote-runtime) | Abre un proyecto que está en otro ordenador, por SSH o a través de tu propia LAN, VPN o Tailscale: sus archivos, Git, terminales, ejecuciones, vistas previas, sesiones y Jobs funcionan allí, sin ninguna nube de Astera de por medio |
 
 ### Espacio de trabajo
 
@@ -119,7 +121,7 @@ Cada nombre enlaza con la página que lo explica paso a paso; la mayoría están
 | [Búsqueda, problemas y pruebas](https://astera.run/guide.html#workspace-search) | Una paleta de comandos, Ir a un archivo y Buscar en los archivos, abiertos desde el cuadro de búsqueda de la barra de título; los problemas de comprobaciones, revisiones y servidores de lenguaje, y los resultados de las pruebas, en el panel inferior ([Novedades](https://astera.run/guide.html#development-preview)) |
 | [Navegador del agente](https://astera.run/guide.html#optional) y [espacio de trabajo de apps del agente](https://astera.run/guide.html#agent-app) | El agente abre las páginas de tu servidor de desarrollo, o ejecuta tu aplicación de escritorio fuera de tu vista, y las comprueba él mismo |
 | [Kubernetes](https://astera.run/guide.html#kubernetes) | El clúster en vivo junto a tus manifiestos, registros de pods, una shell en un contenedor y redirección de puertos |
-| [Plugins](https://astera.run/guide.html#plugins) | Conecta Astera con tus herramientas mediante notificaciones, eventos, fuentes de Jobs y comprobaciones de finalización, y añade paneles, vistas de la barra lateral, elementos de la barra de estado y temas |
+| [Plugins](https://astera.run/guide.html#plugins) | Conecta Astera con tus herramientas mediante notificaciones, eventos, fuentes de Jobs y comprobaciones de finalización, y añade agentes, paneles, pestañas, vistas de la barra lateral, elementos de la barra de estado y temas |
 | [Creative Hub](https://astera.run/guide.html#creative-hub) | Cuentas para las plataformas creativas que usan tus agentes, empezando por Higgsfield, separadas de tus cuentas de Claude Code y de Codex |
 | [Security & Access](https://astera.run/guide.html#security-access) | Un registro de lo que hicieron las llamadas a herramientas de los agentes, un [Sandbox](https://astera.run/guide.html#sandbox) que mantiene el trabajo de una sesión dentro de su carpeta, y [Findings](https://astera.run/guide.html#findings) sobre lo que necesita tu atención. El registro y el Sandbox están desactivados por defecto |
 | [Preferencias](https://astera.run/guide.html#preferences) | Siete temas, una interfaz en coreano, inglés, japonés y español, atajos que puedes reasignar y actualizaciones desde GitHub Releases |
@@ -145,7 +147,7 @@ Los documentos siguientes están en inglés.
   archivos, vistas previas, recuperación y ajustes
 - [How It Works](docs/how-it-works.md): registrar una tarea, leer su explicación, seguir la implementación
 - [Ciclo de vida de un Job](docs/jobs.md): tareas, worktrees, finalización, fusión y ejecuciones programadas
-- [Runtime remoto](docs/remote-runtime.md): ejecutar sesiones y Jobs en otro ordenador
+- [Runtime remoto](docs/remote-runtime.md): proyectos, sesiones y Jobs en otro ordenador
 - [Configuración del bot de Slack](docs/slack-bot-setup.md): crear la app, tokens y permisos
 
 **Automatizarlo**

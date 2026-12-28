@@ -45,6 +45,9 @@ type Picker = {
   onForget(path: string): void
   onOpenOther(): void
   onMenuOpen(): void
+  servers: Array<{ runtimeId: string; name: string; method: 'ssh' | 'direct'; state: 'up' | 'down' | 'unknown'; note: 'offline' | 'update' | null; projects: Array<{ id: string; name: string; path: string }> }>
+  pinRemote: { kind: 'remote'; runtimeId: string; runtimeName: string; projectId: string; projectName: string; path: string } | null
+  onChooseServer(root: { kind: 'remote'; runtimeId: string; runtimeName: string; projectId: string; projectName: string; path: string }): void
 }
 const noop = (): void => {}
 const make = (over: Partial<Picker> = {}): Picker => ({
@@ -62,6 +65,9 @@ const make = (over: Partial<Picker> = {}): Picker => ({
   onForget: noop,
   onOpenOther: noop,
   onMenuOpen: noop,
+  servers: [],
+  pinRemote: null,
+  onChooseServer: noop,
   ...over
 })
 const load = async (): Promise<typeof import('./ExplorerFolderPicker')> => {
@@ -88,10 +94,58 @@ const elements = (node: unknown, out: El[] = []): El[] => {
   return out
 }
 
+// Remote workspace screens design §2.3: after this computer's folders, one section per paired Runtime
+describe("the picker's server sections", () => {
+  const servers: Picker['servers'] = [
+    { runtimeId: 'rt_box', name: 'build-box', method: 'ssh', state: 'up', note: null, projects: [{ id: 'p1', name: 'repo', path: '/srv/repo' }, { id: 'p2', name: 'web', path: '/srv/web' }] },
+    { runtimeId: 'rt_off', name: 'lab', method: 'direct', state: 'down', note: 'offline', projects: [] },
+    { runtimeId: 'rt_old', name: 'old', method: 'direct', state: 'up', note: 'update', projects: [] }
+  ]
+  it('lists each Runtime after the local folders and before 다른 폴더 열기, with its method and its projects', async () => {
+    const h = await menu(make({ servers }))
+    const r = rows(h)
+    const head = r.findIndex((x) => x.includes('data-runtime="rt_box"'))
+    expect(head).toBeGreaterThan(r.findIndex((x) => x.includes('D:\\old-prototype')))
+    expect(head).toBeLessThan(r.findIndex((x) => x.includes('explorer.picker.openOther')))
+    expect(r[head]).toContain('build-box')
+    expect(r[head]).toContain('workspace.server.method.ssh')
+    expect(r[head + 1]).toContain('repo')
+    expect(r[head + 1]).toContain('/srv/repo')
+    expect(r[head + 2]).toContain('web')
+  })
+  it('an offline Runtime is dimmed and says it cannot be reached; an old one says to update; neither has a project row', async () => {
+    const r = rows(await menu(make({ servers })))
+    const off = r.findIndex((x) => x.includes('data-runtime="rt_off"'))
+    expect(r[off]).toContain('missing')
+    expect(r[off + 1]).toContain('workspace.server.picker.offline')
+    const old = r.findIndex((x) => x.includes('data-runtime="rt_old"'))
+    expect(r[old + 1]).toContain('workspace.server.picker.update')
+    expect(r[old + 1]).not.toContain('menuitemradio')
+  })
+  it('choosing a project pins the explorer to it, and the pinned project is the checked row', async () => {
+    const onChooseServer = vi.fn()
+    const pinRemote = { kind: 'remote' as const, runtimeId: 'rt_box', runtimeName: 'build-box', projectId: 'p2', projectName: 'web', path: '/srv/web' }
+    const h = await menu(make({ servers, pinRemote, onChooseServer }))
+    const r = rows(h)
+    expect(r.filter(checked).map((x) => (x.includes('/srv/web') ? 'web' : x))).toEqual(['web'])
+    const { ExplorerFolderMenu } = await load()
+    const el = elements(ExplorerFolderMenu({ picker: make({ servers, onChooseServer }), follow: true, openOther: true })).find(
+      (e) => e.props.title === '/srv/repo' && typeof e.props.onClick === 'function'
+    )!
+    ;(el.props.onClick as () => void)()
+    expect(onChooseServer).toHaveBeenCalledWith({ kind: 'remote', runtimeId: 'rt_box', runtimeName: 'build-box', projectId: 'p1', projectName: 'repo', path: '/srv/repo' })
+  })
+  it('follow is unchecked while a server project is pinned', async () => {
+    const pinRemote = { kind: 'remote' as const, runtimeId: 'rt_box', runtimeName: 'build-box', projectId: 'p1', projectName: 'repo', path: '/srv/repo' }
+    const r = rows(await menu(make({ servers, pinRemote })))
+    expect(checked(r[0])).toBe(false)
+  })
+})
+
 describe("the explorer's header", () => {
   it('shows the folder picker in place of the plain root title, and keeps refresh and close', () => {
     const header = body(explorer, '<ExplorerFolderPicker root={root}', '</header>')
-    expect(header).toMatch(/<ExplorerFolderPicker root=\{root\} picker=\{picker\} \/>/)
+    expect(header).toMatch(/<ExplorerFolderPicker root=\{root\} picker=\{picker\}[^>]*\/>/)
     expect(header).toMatch(/onClick=\{refresh\}/)
     expect(header).toMatch(/onClick=\{onClose\}/)
     expect(explorer).not.toMatch(/<h2 title=\{root\}>/)
@@ -99,7 +153,7 @@ describe("the explorer's header", () => {
 
   it('takes the picker as a required prop', () => {
     expect(explorer).toMatch(/\n  picker: ExplorerPicker\n/)
-    expect(explorer).toMatch(/import \{ ExplorerFolderMenu, ExplorerFolderPicker, type ExplorerPicker \} from '\.\/ExplorerFolderPicker'/)
+    expect(explorer).toMatch(/import \{ ExplorerFolderMenu, ExplorerFolderPicker, type ExplorerPicker(, type PickerRequest)? \} from '\.\/ExplorerFolderPicker'/)
   })
 })
 
@@ -179,6 +233,14 @@ describe('the empty explorer', () => {
     expect(empty).toMatch(/<ExplorerFolderMenu picker=\{picker\} follow=\{false\} openOther=\{false\} \/>/)
   })
 
+  // Final review real check: 프로젝트 열기 with no folder open lands here, where the menu is already shown. The request
+  // is spent here as the picker spends it, or the explorer drawn after a choice (a server project's) opened its menu again
+  it('spends a 프로젝트 열기 request as its own menu shows it, before its early return', () => {
+    const effect = body(explorer, 'useEffect(() => {\n    if (!root && pickerRequest) picker.onMenuOpen()', '}, [pickerRequest?.n, root])')
+    expect(effect).toContain('picker.onMenuOpen()')
+    expect(explorer.indexOf('if (!root && pickerRequest) picker.onMenuOpen()')).toBeLessThan(explorer.indexOf('\n  if (!root) {\n'))
+  })
+
   it('no longer says only that no session is active', () => {
     expect(explorer).not.toContain('explorer.noActiveSession')
     expect(picker).not.toContain('explorer.noActiveSession')
@@ -214,7 +276,7 @@ describe('ExplorerFolderPicker.tsx', () => {
   })
 
   it('shows the pin only while a folder is pinned, and a click on it follows the tab again', () => {
-    expect(picker).toMatch(/picker\.pin !== null && \(\s*<button[^>]*className="fx-pin"/)
+    expect(picker).toMatch(/\(picker\.pin !== null \|\| picker\.pinRemote !== null\) && \(\s*<button[^>]*className="fx-pin"/)
     expect(body(picker, 'className="fx-pin"', '</button>')).toMatch(/onClick=\{close\(picker\.onFollow\)\}/)
   })
 })
@@ -355,5 +417,11 @@ describe('the picker styles', () => {
   // before, or the reading indicator over it, pushed 폴더 열기… out of reach. The empty explorer scrolls instead.
   it('lets the empty explorer scroll in a short window, so 폴더 열기… stays reachable', () => {
     expect(styles).toMatch(/\n\.fx-empty \{[^}]*flex: 1;[^}]*min-height: 0;[^}]*overflow-y: auto;/)
+  })
+})
+
+describe('the server choice in the explorer picker', () => {
+  it('choosing a server project closes the menu', () => {
+    expect(picker).toContain('onChooseServer: close(picker.onChooseServer)')
   })
 })

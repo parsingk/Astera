@@ -23,6 +23,27 @@ describe('sanitizeForController (remote runtime design §3.6, D10.2)', () => {
     expect(out.jobs).toEqual([{ id: 'job_1', paused: true }, { id: 'job_2' }, { id: 'job_3' }])
     expect((s as { jobs: Array<Record<string, unknown>> }).jobs[0].createdBy).toEqual(job.createdBy)
   })
+  // Several-remotes design §7: nor whose work it carries out, nor what it still owes other remotes
+  it('says that a Job was handed over and not by whom, and neither list of orders', () => {
+    const placed = { key: 'plc_1', from: 'laptop', base: 'b1' }
+    const s = { ...emptyState(), jobs: [{ id: 'job_1', placed }], placements: [{ key: 'plc_1', at: 'T' }], owedStops: [{ runtimeId: 'rt_2', key: 'plc_2', at: 'T' }] } as never
+    const out = sanitizeForController(s) as unknown as Record<string, unknown>
+    expect(out.jobs).toEqual([{ id: 'job_1', placed: { key: '', from: '', base: 'b1' } }])
+    expect(out).not.toHaveProperty('placements')
+    expect(out).not.toHaveProperty('owedStops')
+  })
+  it('drops the check output another remote sent, as it does its own', () => {
+    const remote = { key: 'plc_1', computer: 'build-box', result: { head: 'h', checks: [{ name: 'test', status: 'failed', outputTail: 'boom' }] } }
+    const s = { ...emptyState(), dispatches: [{ id: 'd1', remote }, { id: 'd2' }] } as never
+    const out = sanitizeForController(s) as unknown as { dispatches: unknown[] }
+    expect(out.dispatches).toEqual([{ id: 'd1', remote: { ...remote, key: '', result: { head: 'h', checks: [{ name: 'test', status: 'failed' }] } } }, { id: 'd2' }])
+  })
+  // Whoever has the key may stop and answer that work there: it is between the two computers (several-remotes design §7)
+  it('does not say by which key this computer’s work goes on another', () => {
+    const s = { ...emptyState(), dispatches: [{ id: 'd1', remote: { key: 'plc_1', computer: 'build-box', phase: 'placed' } }] } as never
+    expect((sanitizeForController(s) as unknown as { dispatches: unknown[] }).dispatches).toEqual([{ id: 'd1', remote: { key: '', computer: 'build-box', phase: 'placed' } }])
+    expect((s as { dispatches: { remote: { key: string } }[] }).dispatches[0].remote.key).toBe('plc_1')
+  })
   it('leaves a task with no checks untouched', () => {
     const s = { ...emptyState(), tasks: [{ id: 't1' }] } as never
     expect(sanitizeForController(s)).toEqual(s)

@@ -1,0 +1,25 @@
+{
+  "name": "astera-echo-adapter",
+  "version": "0.1.0",
+  "displayName": "Echo adapter",
+  "description": "A plugin that adds an agent: Echo, which says back what it is told, over ACP, run on Astera's own Node.",
+  "license": "Apache-2.0",
+  "engines": { "astera": ">=1.5.12" },
+  "astera": {
+    "apiVersion": "2",
+    "permissions": ["agents.register"],
+    "contributes": {
+      "agents": [
+        {
+          "id": "echo",
+          "name": "Echo",
+          "publisher": "Astera examples",
+          "icon": { "viewBox": "0 0 24 24", "d": "M4 6h16v2H4zM4 11h10v2H4zM4 16h16v2H4z" },
+          "script": "dist/echo.mjs",
+          "roles": ["interactive"],
+          "acp": { "args": [] }
+        }
+      ]
+    }
+  }
+}

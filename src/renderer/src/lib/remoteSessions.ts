@@ -1,9 +1,10 @@
 // A session on a paired Runtime as the renderer holds it (remote runtime design Phase 9b, N13, D1.4). Its tab is
 // `sessionTab(key)`, `key` being `<runtimeId>:<sessionId>`; everything it does is a Host command on that Runtime
 // (`remoteCall`), and its output arrives on the session bus under the key (main/remote/remoteStreams.ts).
-import { SESSION_INPUT_MAX } from '../../../core/remote/sessions'
+import { SESSION_INPUT_MAX, type RemoteSessionRow } from '../../../core/remote/sessions'
 import type { ConvTurn } from '../../../core/history/convTypes'
 import type { Message } from '../../../core/i18n'
+import { DISCONNECTED_CODE, noteServerCode } from './serverLinks'
 
 // The ref and the roll it follows live in core, where main's acceptance test reaches them too.
 export { refOf, followRolls, type RemoteSessionRef, type RemoteSessionRow } from '../../../core/remote/sessions'
@@ -56,25 +57,45 @@ export function sameOrNext<T>(prev: T | null, next: T): T {
   return prev !== null && JSON.stringify(prev) === JSON.stringify(next) ? prev : next
 }
 
+/** Ends the polling; `now` runs its tick at once, or once more right after the one in flight. */
+export type PollStop = (() => void) & { now: () => void }
+
 /** Runs `tick`, then again `ms` after each one ends, until the returned stop. A tick that throws does not end the
  *  polling (performance audit R3: a rejected read used to stop an open remote chat's updates for good). While
- *  `paused` says so, a turn asks nothing and the next looks again (final review M7: a hidden window). */
-export function pollEvery(tick: () => Promise<void>, ms: number, o: { paused?: () => boolean } = {}): () => void {
+ *  `paused` says so, a turn asks nothing and the next looks again (final review M7: a hidden window). `ms` as a function
+ *  is asked after each tick, so the pace can follow what the tick read. */
+export function pollEvery(tick: () => Promise<void>, ms: number | (() => number), o: { paused?: () => boolean } = {}): PollStop {
   let stopped = false
+  let running = false
+  let again = false
   let timer: ReturnType<typeof setTimeout> | undefined
   const run = async (): Promise<void> => {
+    clearTimeout(timer)
+    running = true
     try {
       if (!o.paused?.()) await tick()
     } catch {
       /* the next tick asks again */
     }
-    if (!stopped) timer = setTimeout(() => void run(), ms)
+    running = false
+    if (stopped) return
+    if (again) {
+      again = false
+      void run()
+    } else timer = setTimeout(() => void run(), typeof ms === 'function' ? ms() : ms)
   }
   void run()
-  return () => {
+  const stop = (): void => {
     stopped = true
     clearTimeout(timer)
   }
+  return Object.assign(stop, {
+    now: () => {
+      if (stopped) return
+      if (running) again = true
+      else void run()
+    }
+  })
 }
 
 /** A remote terminal's keys, batched for the link: keys typed within `delayMs` go as one `sessions-input`, sends go
@@ -87,15 +108,26 @@ export class InputCoalescer {
   private disposed = false
   private readonly delayMs: number
   private readonly onDelivery?: (ok: boolean) => void
+  private readonly dropAfterFailure: boolean
 
   /** `onDelivery`: each send's outcome, so input the Runtime did not take is said (review I1): delivered when it
-   *  resolves to a 2xx `{ status }`, or to anything without one; not when it throws or answers otherwise. */
+   *  resolves to a 2xx `{ status }`, or to anything without one; not when it throws or answers otherwise.
+   *  `dropAfterFailure`: a send that fails drops what is queued after it, so a paste whose head was lost does not run its
+   *  tail (a server shell, final review I1). */
   constructor(
     private readonly send: (data: string) => Promise<unknown>,
-    o: { delayMs?: number; onDelivery?: (ok: boolean) => void } = {}
+    o: { delayMs?: number; onDelivery?: (ok: boolean) => void; dropAfterFailure?: boolean } = {}
   ) {
     this.delayMs = o.delayMs ?? 16
     this.onDelivery = o.onDelivery
+    this.dropAfterFailure = o.dropAfterFailure === true
+  }
+
+  /** Drops what is queued and not yet sent; a send in flight goes on, and what is pushed later is sent as usual. */
+  clear(): void {
+    if (this.timer !== null) clearTimeout(this.timer)
+    this.timer = null
+    this.queue = ''
   }
 
   push(data: string): void {
@@ -124,6 +156,7 @@ export class InputCoalescer {
           },
           () => false
         )
+        if (!ok && this.dropAfterFailure) this.queue = ''
         if (!this.disposed) this.onDelivery?.(ok)
       }
     } finally {
@@ -132,9 +165,35 @@ export class InputCoalescer {
   }
 }
 
+/** The session commands that only read. Any other one changes the session, so what its kept facts say is old. */
+const READS = new Set(['sessions-facts', 'sessions-conversation', 'sessions-commands', 'sessions-read'])
+
+/** The call's reply; a session it changed has its kept facts forgotten, so the next read says what the change did. */
+export async function forgettingFacts<R>(facts: FactsReader, place: string, cmd: string, args: Record<string, unknown>, reply: Promise<R>): Promise<R> {
+  const r = await reply
+  if (typeof args.id === 'string' && !READS.has(cmd)) facts.forget(place, args.id)
+  return r
+}
+
 /** A Host command on the Runtime, through main's orchestration router (Phase 7). */
 export function remoteCall(runtimeId: string, cmd: string, args: Record<string, unknown>): Promise<{ status: number; body: unknown }> {
-  return window.api.orch.command('', cmd, args, runtimeId)
+  return forgettingFacts(readFacts, runtimeId, cmd, args, window.api.orch.command('', cmd, args, runtimeId)).then((r) => {
+    // Refused because this computer disconnected from the Runtime (remote status design §7.8): the link store hears it
+    // whoever asked, so every view of that Runtime stops asking
+    noteServerCode(runtimeId, codeOf(r), reasonOf(r))
+    return r
+  })
+}
+
+/** The code a reply's body carries (main's orchestration router gives a remote failure one), if any. */
+const codeOf = (r: unknown): string | undefined => {
+  const code = ((r as { body?: unknown } | null | undefined)?.body as { code?: unknown } | null | undefined)?.code
+  return typeof code === 'string' ? code : undefined
+}
+/** Which case of it a failure of ssh's is, if it says. */
+export const reasonOf = (r: unknown): string | undefined => {
+  const reason = ((r as { body?: unknown } | null | undefined)?.body as { reason?: unknown } | null | undefined)?.reason
+  return typeof reason === 'string' ? reason : undefined
 }
 
 /** The new remote session form as `sessions-create` takes it (core/orchestration/command.ts): the account is `account`,
@@ -164,8 +223,11 @@ const FINAL_GONE = new Set([
 
 /** What a remote terminal tab does when its stream is given up: a session already ended stays ended (its pty may be
  *  gone after a reconnect), a final code is shown as such, anything else is tried again while the tab is open. */
-export function goneOutcome(code: string, o: { ended: boolean }): 'ended' | 'final' | 'retry' {
+export function goneOutcome(code: string, o: { ended: boolean }): 'ended' | 'final' | 'retry' | 'disconnected' {
   if (o.ended) return 'ended'
+  // Given up because this computer disconnected from the Runtime (remote status design §7.8): not final, the session goes
+  // on there, and not tried again either until the person reconnects
+  if (code === DISCONNECTED_CODE) return 'disconnected'
   return FINAL_GONE.has(code) ? 'final' : 'retry'
 }
 
@@ -178,16 +240,21 @@ export function factsStatus(r: { status: number; body: unknown }): RemoteFacts['
 
 type Call = (runtimeId: string, cmd: string, args: Record<string, unknown>) => Promise<{ status: number; body: unknown }>
 
+/** Reads one session's facts; `forget` drops what is kept of them, a read in flight included, so the next one asks. */
+export type FactsReader = ((runtimeId: string, sessionId: string) => Promise<{ status: number; body: unknown }>) & {
+  forget: (runtimeId: string, sessionId: string) => void
+}
+
 /** One session's `sessions-facts`, shared by everything that shows it (review M5: a visible remote chat and the tab
  *  watch read it on their own clocks): a read in flight is joined, and an answer younger than `freshMs` is reused. */
 export function createFactsReader(
   call: Call,
   o: { now?: () => number; freshMs?: number } = {}
-): (runtimeId: string, sessionId: string) => Promise<{ status: number; body: unknown }> {
+): FactsReader {
   const now = o.now ?? Date.now
   const freshMs = o.freshMs ?? 1_000
   const kept = new Map<string, { at: number; reply: Promise<{ status: number; body: unknown }> }>()
-  return (runtimeId, sessionId) => {
+  const read = (runtimeId: string, sessionId: string): Promise<{ status: number; body: unknown }> => {
     const key = `${runtimeId}:${sessionId}`
     const k = kept.get(key)
     if (k && now() - k.at < freshMs) return k.reply
@@ -206,10 +273,11 @@ export function createFactsReader(
     for (const [k2, e] of kept) if (now() - e.at >= freshMs && k2 !== key) kept.delete(k2)
     return reply
   }
+  return Object.assign(read, { forget: (runtimeId: string, sessionId: string) => void kept.delete(`${runtimeId}:${sessionId}`) })
 }
 
 /** The app's facts reader, over the orchestration router. */
-export const readFacts = createFactsReader((runtimeId, cmd, args) => remoteCall(runtimeId, cmd, args))
+export const readFacts: FactsReader = createFactsReader((runtimeId, cmd, args) => remoteCall(runtimeId, cmd, args))
 
 /** Forgets the notification baseline of tabs that are closed (review M3): a session opened again starts a new one. */
 export function pruneBaseline(last: Map<string, unknown>, openKeys: string[]): void {
@@ -248,6 +316,15 @@ export function remoteChatState(o: { facts: RemoteFacts | null; sessionAlive: bo
 
 /** What a call that failed before any Host answered says (main's IPC throwing): its own words, without Electron's
  *  `Error invoking remote method '…': Error:` around them. */
+/** The Runtime's session list, read to open a worker's tab (R3 gap 1): the worker's row, `ended` when the list came
+ *  without it, or why the list did not come (final review I3: a Runtime that did not answer is not a session that
+ *  ended). */
+export function workerRowOf(r: { status: number; body: unknown }, sessionId: string): RemoteSessionRow | 'ended' | { failed: string } {
+  if (r.status === 200 && Array.isArray(r.body)) return (r.body as RemoteSessionRow[]).find((x) => x.id === sessionId) ?? 'ended'
+  const said = (r.body as { error?: unknown } | null)?.error
+  return { failed: typeof said === 'string' && said !== '' ? said : String(r.status) }
+}
+
 export function callErrorText(err: unknown): string {
   return (err instanceof Error ? err.message : String(err)).replace(/^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/, '')
 }
@@ -258,12 +335,24 @@ export function answerFailedMessage(err: unknown): Message {
   return { key: 'chat.answer.failed', params: { message: callErrorText(err) } }
 }
 
+/** Whether a refused answer means that the card is closed: answered on another computer, or its turn over. A Host from
+ *  before the word (`reason`) says it in one of two sentences. */
+const cardClosed = (body: { error?: unknown; reason?: unknown } | null): boolean =>
+  body?.reason === 'not-open' || (body?.reason === undefined && typeof body?.error === 'string' && /^no open (card|request)\b/.test(body.error))
+
 /** A remote chat card's answer, as the Runtime's `sessions-answer`; a refusal is thrown with its message, which the
- *  card shows (review M7). */
-export function createRemoteAnswer(call: Call, runtimeId: string, sessionId: string): (request: string, answer: unknown) => Promise<void> {
+ *  card shows (review M7): in the app's own words (`word`) for a card that is closed, as an agent session's is. */
+export function createRemoteAnswer(
+  call: Call,
+  runtimeId: string,
+  sessionId: string,
+  word: (m: Message) => string
+): (request: string, answer: unknown) => Promise<void> {
   return async (request, answer) => {
     const r = await call(runtimeId, 'sessions-answer', { id: sessionId, request, answer })
-    if (r.status !== 200) throw new Error(String((r.body as { error?: unknown } | null)?.error ?? r.status))
+    if (r.status === 200) return
+    const body = r.body as { error?: unknown; reason?: unknown } | null
+    throw new Error(r.status === 409 && cardClosed(body) ? word({ key: 'acp.session.answerClosed' }) : String(body?.error ?? r.status))
   }
 }
 

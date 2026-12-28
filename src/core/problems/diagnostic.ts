@@ -51,8 +51,10 @@ export interface Diagnostic {
    *  machine. Shown, never opened. */
   unresolved?: string
   /** Not a finding but a note that something was not checked (Phase 3 Part 3, final review I4 and M13): a language
-   *  server is not running for the row's root, and why, or the row's file was too large to read. The list words it. */
-  unchecked?: LspWhy | 'too-large'
+   *  server is not running for the row's root, and why, or the row's file was too large to read; or (server language
+   *  servers design §5.1) the server cannot watch the root, so changes made outside Astera show after the next save or
+   *  reopen. The list words it. */
+  unchecked?: LspWhy | 'too-large' | 'watch-unavailable'
 }
 
 /** What the Problems list asks of each source of findings. Main runs one per source and merges them. */

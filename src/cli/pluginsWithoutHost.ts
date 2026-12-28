@@ -20,8 +20,8 @@ export async function pluginEditWithoutHost(a: {
   cmd: string
   args: Record<string, unknown>
   profileDir: string
-  /** ASTERA_SESSION: these are a person's commands, never an agent's. */
-  sessionId: string
+  /** An agent session's or an agent's shell (callerSandboxed.ts agentShellOf): these are a person's commands, never an agent's. */
+  agentShell: boolean
   /** The command reached a Host whose answer was lost (run.ts `lostAnswerDetails`). */
   sent: boolean
   /** Whether a Host is at the profile's address now; only nobody there lets the edit go on (final review m4). */
@@ -30,8 +30,8 @@ export async function pluginEditWithoutHost(a: {
   lockWaitMs?: number
 }): Promise<{ answer: HostAnswer } | { error: { code: CliErrorCode; message: string } } | null> {
   if (!COMMANDS.has(a.cmd) || a.sent) return null
-  if (a.sessionId !== '')
-    return { error: { code: 'PERMISSION_DENIED', message: `${spelledCommand(a.cmd)} is for a person at their own shell or in the Astera app, not an agent session (ASTERA_SESSION is set)` } }
+  if (a.agentShell)
+    return { error: { code: 'PERMISSION_DENIED', message: `${spelledCommand(a.cmd)} is for a person at their own shell or in the Astera app, not an agent session (an Astera agent session or agent shell)` } }
   try {
     return await withPluginsEditLock(
       path.join(a.profileDir, 'plugins'),

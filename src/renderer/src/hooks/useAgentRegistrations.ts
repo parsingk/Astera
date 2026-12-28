@@ -124,10 +124,12 @@ export function useAgentRegistrations(): {
         else loadStates()
         return true
       })
-      .catch(() => {
+      .catch((e) => {
         if (!alive.current) return false
         setSettings(prev)
-        toast.error(t('settings.reviewer.saveFailed'))
+        // The Host running is too old for an agent this adds (agentRegistrations.ts); the message names the agent
+        const agent = /AGENT_HOST_OLD: (.*)/.exec(e instanceof Error ? e.message : String(e))?.[1]
+        toast.error(agent === undefined ? t('settings.reviewer.saveFailed') : t('account.agent.hostOld', { agent }))
         loadStates()
         return false
       })

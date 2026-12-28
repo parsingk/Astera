@@ -185,12 +185,31 @@ describe('sessions create --agent', () => {
   })
 
   // `agy` typed in a terminal signs in the PC's, not the account whose session was refused
-  it('an Antigravity account is told to sign in from a session of its own', async () => {
-    const acp = stubAcp({ create: async () => Promise.reject(Object.assign(new Error('Authentication required'), { code: 'AUTH_REQUIRED', agent: '회사', agentId: 'google-antigravity' })) })
+  it.each(['google-antigravity', 'github-copilot-cli'])('an account of %s is told to sign in from a session of its own', async (agentId) => {
+    const acp = stubAcp({ create: async () => Promise.reject(Object.assign(new Error('Authentication required'), { code: 'AUTH_REQUIRED', agent: '회사', agentId })) })
     const r = await handleCommand(makeDeps(acp), shell, 'sessions-create', { agent: 'ext_0000abcd', cwd: 'D:/p' })
     expect(r.status).toBe(424)
     expect(r.body).toEqual({
-      error: '회사 needs you to sign in. Open a terminal session with it in Astera, sign in there, then try again.', code: 'AUTH_REQUIRED', agent: '회사', agentId: 'google-antigravity'
+      error: '회사 needs you to sign in. Open a terminal session with it in Astera, sign in there, then try again.', code: 'AUTH_REQUIRED', agent: '회사', agentId
+    })
+  })
+
+  // DeepSeek signs in with `dsh web` in the account's sign-in tab, not in a session of its own
+  it('a DeepSeek account is told to sign in with dsh web', async () => {
+    const acp = stubAcp({ create: async () => Promise.reject(Object.assign(new Error('no API key'), { code: 'AUTH_REQUIRED', agent: '회사', agentId: 'deepseek-harness' })) })
+    const r = await handleCommand(makeDeps(acp), shell, 'sessions-create', { agent: 'ext_0000abcd', cwd: 'D:/p' })
+    expect(r).toEqual({
+      status: 424,
+      body: { error: '회사 needs you to sign in. Run `dsh web` in a terminal with that account in Astera, sign in there, then try again.', code: 'AUTH_REQUIRED', agent: '회사', agentId: 'deepseek-harness' }
+    })
+  })
+
+  it('a Hermes account is told to sign in with hermes model', async () => {
+    const acp = stubAcp({ create: async () => Promise.reject(Object.assign(new Error('no provider'), { code: 'AUTH_REQUIRED', agent: '회사', agentId: 'hermes-agent' })) })
+    const r = await handleCommand(makeDeps(acp), shell, 'sessions-create', { agent: 'ext_0000abcd', cwd: 'D:/p' })
+    expect(r).toEqual({
+      status: 424,
+      body: { error: '회사 needs you to sign in. Run `hermes model` in a terminal with that account in Astera, sign in there, then try again.', code: 'AUTH_REQUIRED', agent: '회사', agentId: 'hermes-agent' }
     })
   })
 
@@ -443,6 +462,12 @@ describe('sessions send with attachments', () => {
     }
     // A link needs no capability
     expect((await send(stubAcp({ prompt: null }), app, [{ kind: 'link', path: path.join(dir, 'x.ts') }])).status).toBe(200)
+  })
+
+  it('a command its agent would approve by itself with is refused with COMMAND_WITHHELD and the reason', async () => {
+    const acp = stubAcp()
+    acp.send.mockRejectedValueOnce(Object.assign(new Error('/yolo would let work act without asking'), { code: 'COMMAND_WITHHELD', agent: 'work' }))
+    expect(await send(acp, app, [{ kind: 'link', path: path.join(dir, 'x.ts') }])).toEqual({ status: 409, body: { error: '/yolo would let work act without asking', code: 'COMMAND_WITHHELD' } })
   })
 
   it('images over 20 MiB in all are refused 400 ATTACHMENTS_TOO_LARGE, exactly 20 MiB passes', async () => {

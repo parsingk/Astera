@@ -12,6 +12,7 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { renameRetrying } from '../renameRetry'
 import {
+  deleteJobs,
   deleteRuns,
   detachCoordinator,
   emptyState,
@@ -26,6 +27,7 @@ import { modelBindingOf } from '../modelProfiles/store'
 import { latestImplDispatch } from './convergence'
 import { stampResultMessages } from './inbox'
 import { isLifecycleTask } from './lifecycleTask'
+import { placedRunSettledAt, pruneOrders } from './remotePlacement'
 import { ACCEPTANCE_ITEM_MAX, ACCEPTANCE_MAX, DELEGATION_KEY_MAX, MODEL_INDEPENDENCE, REVIEW_INDEPENDENCE, capReport, isResultKey } from './types'
 import { splitLegacyRuns, type LegacyRun } from './legacy'
 
@@ -131,7 +133,8 @@ export function interruptedResumes(
   const rereview: string[] = []
   let stuck = 0
   for (const t of s.tasks) {
-    const r = interruptStalledTask(s, { taskId: t.id }, now)
+    // A review that never started is started here outside a convergence Run too (`unstartedReview`)
+    const r = interruptStalledTask(s, { taskId: t.id, unstartedReview: 'resume' }, now)
     if (r.resume !== 'validation' && r.resume !== 'review') continue
     // 회차 게이트는 세 소비자가 나눠 쓰는 하나다(state.ts 의 runGatedForTask) — 이 목록에는
     // runId 가 없어 받는 쪽이 다시 판정할 길이 없으므로, 원천에서 거른다.
@@ -327,6 +330,9 @@ export function migrateLoadedState(st: OrchState): OrchState {
   // (view.ts 의 repoPathOf) 그것은 이 층이 모르는 것이다. 빈 채로 두면 옛 Run 은 경로 유도로
   // 그대로 보이고(Run.projectId 의 주석), 목록은 사람이 프로젝트를 열 때 ipc.ts 가 채운다.
   if (!Array.isArray((st as unknown as Record<string, unknown>).projects)) st.projects = []
+  if (st.placements !== undefined && !Array.isArray(st.placements)) delete st.placements
+  if (st.owedStops !== undefined && !Array.isArray(st.owedStops)) delete st.owedStops
+  if (st.silentRemotes !== undefined && !Array.isArray(st.silentRemotes)) delete st.silentRemotes
   return st
 }
 
@@ -423,6 +429,8 @@ export class OrchestrationStore {
     let unknownOutcomes = 0
     const dispatches = st.dispatches.map((d) => {
       if (d.endedAt) return d
+      // Works on another computer, whose own Host kept it: nothing of it died with this one (exec/remoteWork.ts goes on)
+      if (d.remote) return d
       if (alive === 'unknown') return d
       if (alive?.has(d.sessionId)) return d
       // A report for this Dispatch is waiting on disk, so its worker did not die unreported — see
@@ -476,7 +484,7 @@ export class OrchestrationStore {
     // things to change the next time either half moves. What stays here is which Tasks to ask
     // about and what to count, which is this boot's business and not the rule's.
     for (const t of st.tasks) {
-      const r = interruptStalledTask(withGates, { taskId: t.id }, now)
+      const r = interruptStalledTask(withGates, { taskId: t.id, unstartedReview: 'resume' }, now)
       // resume 은 위 interruptedResumes 가 이미 판정하고 세었다 — 여기서 다시 보면 두 벌이 된다.
       if (r.resume !== null) continue
       if (r.stuck) {
@@ -501,13 +509,19 @@ export class OrchestrationStore {
           // the Messages' createdAt, and fall back to Run.createdAt when there is neither.
           // Why: it keeps a Run that took more than 30 days from being deleted right after it ends.
           const ownMessages = st.messages.filter((m) => m.runId === r.id)
+          // Another computer's work waits for that computer to take its result, however long it was off, and the days count
+          // from there. Stopped by it, the Task is in no terminal status and will reach none.
+          const settled = placedRunSettledAt(st, r)
+          if (settled === null) return false
           const terminalTimes = [
             Date.parse(r.createdAt),
+            ...(settled !== undefined ? [Date.parse(settled)] : []),
             ...own.map((t) => Date.parse(t.updatedAt)),
             ...ownMessages.map((m) => Date.parse(m.createdAt))
           ]
           const endTime = Math.max(...terminalTimes)
           if (endTime > cutoff) return false
+          if (settled !== undefined) return !dispatches.some((d) => !d.endedAt && own.some((t) => t.id === d.taskId))
           return own.length > 0 && own.every((t) => terminal.has(t.status))
         })
         .map((r) => r.id)
@@ -553,7 +567,12 @@ export class OrchestrationStore {
       swept = detached.state
       coordinatorsLost++
     }
-    const cleaned = deleteRuns({ ...swept, dispatches }, doomed)
+    // A placed Job is its one Run: with that gone, its plan is nobody's, and then its order can be forgotten too. A person there
+    // may have run it again, and then it stays as long as that Run does
+    const runsOf = (jobId: string): OrchState['runs'] => st.runs.filter((r) => r.jobId === jobId)
+    const doneOrders = new Set(st.jobs.filter((j) => j.placed && runsOf(j.id).length > 0 && runsOf(j.id).every((r) => doomed.has(r.id))).map((j) => j.id))
+    const kept = deleteJobs(deleteRuns({ ...swept, dispatches }, doomed), doneOrders)
+    const cleaned = pruneOrders(kept, cutoff)
     // **A delegated Task's outcome the cleanup made is told here, as a commit tells one** (universal agents Task 15, fix
     // round 1): the same stamp the Host runs on every commit (inbox.ts stampResultMessages), from the file to what the
     // cleanup made of it, so a coordinator does not wait for the next commit to hear that its Task was blocked here (an
@@ -569,6 +588,7 @@ export class OrchestrationStore {
       staleValidations > 0 ||
       staleReviews > 0 ||
       coordinatorsLost > 0 ||
+      cleaned !== kept ||
       told
     ) {
       if (doomed.size > 0) await fs.copyFile(this.filePath, this.filePath + '.bak').catch(() => {})

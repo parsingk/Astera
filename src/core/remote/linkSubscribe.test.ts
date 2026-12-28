@@ -3,7 +3,7 @@
 // unsubscribe that stops everything.
 import { describe, it, expect } from 'vitest'
 import { openRemoteLink, GAP_WAITS_MS, type RemoteTarget } from './link'
-import type { RuntimeLink } from './client'
+import { RemoteError, type RuntimeLink } from './client'
 import type { HelloFrame, RemoteCheckpoint, RemotePtyEvent, SubscriptionFrame } from './frames'
 
 const target: RemoteTarget = { runtimeId: 'rt_a', address: '10.0.0.2', port: 47831, fingerprint: 'F'.repeat(43), token: 'tok' }
@@ -48,8 +48,8 @@ function fakeRuntime(o: { capabilities?: string[] } = {}) {
 
 const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 5))
 
-const watch = (rt: ReturnType<typeof fakeRuntime>, slept: number[] = []) => {
-  const link = openRemoteLink({ target, client: {}, connect: rt.connect, sleep: async (ms) => void slept.push(ms), random: () => 0.5 })
+const watch = (rt: ReturnType<typeof fakeRuntime>, slept: number[] = [], over: Partial<Parameters<typeof openRemoteLink>[0]> = {}) => {
+  const link = openRemoteLink({ target, client: {}, connect: rt.connect, sleep: async (ms) => void slept.push(ms), random: () => 0.5, ...over })
   const seen: string[] = []
   const stop = link.subscribe('p1', {
     onReset: (c) => seen.push(`reset@${c.watermark}`),
@@ -289,5 +289,23 @@ describe('RemoteLink.subscribe', () => {
     rt.conns[1].push({ t: 'subscribed', sub, pty: 'p1', bootId: 'boot1' })
     expect(states).toEqual(['down', 'up'])
     link.close()
+  })
+})
+
+// Final review M3 (remote status design §7.8): a stream whose connection drops after this computer disconnected is
+// gone, not reconnecting
+describe('a stream whose Runtime this computer disconnects from', () => {
+  it('ends with that code when its connection drops, and nothing dials', async () => {
+    const rt = fakeRuntime({ capabilities: ['pty.seq', 'pty.checkpoint'] })
+    let cut = false
+    const w = watch(rt, [], { mayDial: async () => (cut ? new RemoteError('RUNTIME_DISCONNECTED', 'Office is disconnected on this computer.') : null) })
+    await settle()
+    expect(rt.conns).toHaveLength(1)
+    cut = true
+    rt.conns[0].drop()
+    await settle()
+    await settle()
+    expect(w.seen).toContain('gone:RUNTIME_DISCONNECTED')
+    expect(rt.conns).toHaveLength(1)
   })
 })

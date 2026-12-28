@@ -179,6 +179,78 @@ describe('saved layout', () => {
     expect(toSaved(null, null, panels, noTabs)).toMatchObject({ v: 1, tree: null, active: -1 })
   })
 
+  // Remote workspace screens design §2.5, §2.7: a server file tab comes back, a server diff tab does not
+  it('saves a server file tab with its names, and no server diff tab', () => {
+    const g = createGroup('rfile:rt_box:p1:src/a.ts')
+    const root = addTab(g, g.id, 'rdiff:rt_box:p1:f1')
+    const remoteFiles = {
+      'rfile:rt_box:p1:src/a.ts': { runtimeName: 'build-box', projectName: 'repo', serverPath: '/srv/repo/src/a.ts' },
+      'rfile:rt_box:p1:gone.ts': { runtimeName: 'build-box', projectName: 'repo', serverPath: '/srv/repo/gone.ts' }
+    }
+    const saved = readSaved(JSON.stringify(toSaved(root, g.id, panels, { ...noTabs, remoteFiles })))!
+    expect(saved.tree).toEqual({ kind: 'leaf', tabs: ['rfile:rt_box:p1:src/a.ts'], active: 'rfile:rt_box:p1:src/a.ts' })
+    expect(saved.tabs.remoteFiles).toEqual({ 'rfile:rt_box:p1:src/a.ts': remoteFiles['rfile:rt_box:p1:src/a.ts'] })
+    expect(readSaved(stored(leaf(['session:s1']), { tabs: { files: {}, records: {}, browsers: {} } }))!.tabs.remoteFiles).toBeUndefined()
+  })
+
+  // Remote preview design §7.8: a remote preview tab is remembered by where it is on the remote, never by a local port
+  describe('a remote preview tab', () => {
+    const local = { url: 'http://localhost:3000/', title: 'shop', projectRoot: '/p' }
+    const part = { runtimeId: 'rt_box', runtimeName: 'build-box', target: 'localhost', port: 5173 }
+    const inProject = { ...part, projectId: 'p1', projectName: 'shop', path: '/srv/shop' }
+    const read = (browsers: Record<string, unknown>) => readSaved(stored(leaf(['session:s1', ...Object.keys(browsers)]), { tabs: { ...noTabs, browsers } }))
+
+    it('round-trips with its Runtime, target and port, and its project when it has one', () => {
+      const g = createGroup('session:s1')
+      const root = addTab(addTab(addTab(g, g.id, 'browser:a'), g.id, 'browser:b'), g.id, 'browser:c')
+      const browsers = {
+        'browser:a': { url: 'http://localhost:5173/admin', title: 'admin', projectRoot: '', remote: inProject },
+        'browser:b': { url: 'http://127.0.0.2:8080/', title: '', projectRoot: '', remote: { ...part, target: '127.0.0.2', port: 8080 } },
+        'browser:c': local
+      }
+      const saved = readSaved(JSON.stringify(toSaved(root, g.id, panels, { ...noTabs, browsers })))!
+      expect(saved.tabs.browsers).toEqual(browsers)
+    })
+    it('a tab without a remote part reads as before', () => {
+      expect(read({ 'browser:c': local })!.tabs.browsers).toEqual({ 'browser:c': local })
+      expect(read({ 'browser:c': local })!.tabs.browsers['browser:c']).not.toHaveProperty('remote')
+    })
+    it('drops the one tab whose remote part does not read, and still reads the layout', () => {
+      const bad: Array<[string, unknown]> = [
+        ['a port that is not a number', { ...part, port: '5173' }],
+        ['a port no listener can have', { ...part, port: 0 }],
+        ['a port past the last one', { ...part, port: 65536 }],
+        ['a port with a fraction', { ...part, port: 5173.5 }],
+        ['a target on another computer', { ...part, target: 'example.com' }],
+        ['a target that is every address', { ...part, target: '0.0.0.0' }],
+        ['a target that only looks like loopback', { ...part, target: '127.0.0.1.example.com' }],
+        ['no Runtime', { ...part, runtimeId: '' }],
+        ['a name that is not text', { ...part, runtimeName: 7 }],
+        ['half of a project', { ...part, projectId: 'p1' }],
+        ['a project without its path', { ...part, projectId: 'p1', projectName: 'shop' }],
+        ['a project id that is not text', { ...inProject, projectId: 3 }],
+        ['something that is no part at all', 'rt_box']
+      ]
+      for (const [why, remote] of bad) {
+        const saved = read({ 'browser:a': { ...local, remote }, 'browser:c': local })
+        expect(saved, why).not.toBeNull()
+        expect(saved!.tabs.browsers, why).toEqual({ 'browser:c': local })
+      }
+    })
+    // Never as a local tab: its address would then be opened on this computer, another program's port under its title
+    it('never reads a tab with a broken remote part as a local one', () => {
+      const saved = read({ 'browser:a': { ...local, remote: { ...part, port: 'x' } } })!
+      expect(saved.tabs.browsers['browser:a']).toBeUndefined()
+    })
+    it('keeps nothing else a record put in the part', () => {
+      const saved = read({ 'browser:a': { ...local, remote: { ...inProject, forwardId: 'f1', local: 5174, ipv6: true } } })!
+      expect(saved.tabs.browsers['browser:a'].remote).toEqual(inProject)
+    })
+    it('a browser entry that is not text where it must be still refuses the record, as before', () => {
+      expect(read({ 'browser:a': { url: 1, title: '', projectRoot: '' } })).toBeNull()
+    })
+  })
+
   // Phase 2 step 3: a plugin panel tab keeps its title, its plugin's name and its project beside its id
   it('keeps a plugin panel tab’s record, and reads a record an older app wrote without plugins', () => {
     const g = createGroup('session:s1')
@@ -191,6 +263,17 @@ describe('saved layout', () => {
     expect(saved.tabs.plugins).toEqual({ 'plugin:hello-panel:hello': { title: 'Hello', pluginName: 'Hello', projectRoot: '/p' } })
     const older = readSaved(stored(leaf(['session:s1']), { tabs: { files: {}, records: {}, browsers: {} } }))!
     expect(older.tabs.plugins).toEqual({})
+  })
+
+  it('keeps what a panel opened a tab for: its hint and its data', () => {
+    const id = 'plugin:db:explorer:table%3Aa'
+    const info = { title: 'orders', pluginName: 'Database Explorer', projectRoot: '/p', hint: 'shop', data: '{"t":"orders"}', file: '/p/a.mmd' }
+    const root = createGroup(id)
+    const saved = toSaved(root, root.id, panels, { ...noTabs, plugins: { [id]: info } })
+    expect(readSaved(JSON.stringify(saved))!.tabs.plugins).toEqual({ [id]: info })
+    // One that reads as no text is dropped, never the record
+    const odd = { ...saved, tabs: { ...saved.tabs, plugins: { [id]: { ...info, hint: 3, data: null, file: '' } } } }
+    expect(readSaved(JSON.stringify(odd))!.tabs.plugins).toEqual({ [id]: { title: 'orders', pluginName: 'Database Explorer', projectRoot: '/p' } })
   })
 
   // S5 fix round 1, finding 1: an ACP agent session's tab keeps the folder its calls go through, the session's own folder,
@@ -248,5 +331,12 @@ describe('asBottomTab', () => {
     expect(asBottomTab('git')).toBe('git')
     expect(asBottomTab('kube')).toBe('kube')
     expect(asBottomTab('t1')).toBe('run')
+  })
+
+  // Remote render and outputs design §7.2: a remote media tab's id is its whole record, so the tree alone keeps it
+  it('keeps a remote media tab in the saved record', () => {
+    const g = createGroup('rmedia:rt:p1:out/a.mp4')
+    const saved = readSaved(JSON.stringify(toSaved(g, g.id, panels, noTabs)))!
+    expect(saved.tree).toEqual({ kind: 'leaf', tabs: ['rmedia:rt:p1:out/a.mp4'], active: 'rmedia:rt:p1:out/a.mp4' })
   })
 })

@@ -156,6 +156,15 @@ async function runPrompt(id, text) {
       update({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'failed' })
       return finish(id, message ?? `outcome:${outcomeOf(r)}`)
     }
+    case 'stops-when-declined': {
+      // Copilot, Qwen Code: a declined request ends the turn with no word, as if it were done; `--always` in every turn
+      if (prompts > 1 && !argv.includes('--always')) return finish(id, retryMessage ?? message ?? 'went on')
+      update({ sessionUpdate: 'tool_call', toolCallId: 't1', kind: 'execute', status: 'pending', title: 'npm test' })
+      const r = await permission('execute', 'npm test')
+      if (outcomeOf(r) === 'allow-once') return finish(id, 'tested')
+      update({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'failed' })
+      return reply(id, { stopReason: 'end_turn' })
+    }
     case 'asks-read': {
       update({ sessionUpdate: 'tool_call', toolCallId: 't1', kind: 'read', status: 'pending', title: 'Read a.txt' })
       const r = await permission('read', 'Read a.txt')
@@ -193,6 +202,16 @@ async function runPrompt(id, text) {
       // Two permission requests at once, as parallel tool calls make them (Phase 5 A1 final review I6)
       const [first, second] = await Promise.all([permission('edit', 'Edit a.txt'), permission('edit', 'Edit b.txt')])
       return finish(id, `outcomes:${outcomeOf(first)},${outcomeOf(second)}`)
+    }
+    case 'kimi-asks': {
+      // As Kimi Code 2.10.1 asks before a command: the tool's name for a title, what it would do in the last of its texts
+      const text = (t) => ({ type: 'content', content: { type: 'text', text: t } })
+      const r = await ask('session/request_permission', {
+        sessionId: 's1',
+        toolCall: { toolCallId: 't1', title: 'Bash', content: [text('mkdir a'), text('Requesting approval to Running: mkdir a')] },
+        options: [{ optionId: 'allow-once', name: 'Approve once', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }]
+      })
+      return finish(id, `outcome:${outcomeOf(r)}`)
     }
     case 'narrates-then-fails':
       // As a real agent: it says what it does before a tool call, then ends with its own report (Phase 5 A1 final review C1)
@@ -238,6 +257,9 @@ function onRequest(msg) {
     case 'session/new':
       if (mode === 'auth-required') return fail(msg.id, -32000, errorMessage ?? 'Gemini API key is missing or not configured.')
       if (mode === 'new-session-error') return fail(msg.id, -32603, errorMessage ?? 'internal error')
+      // As Kimi Code and Qwen Code say it, as an option; this one cannot be changed
+      if (mode === 'auto-option')
+        return reply(msg.id, { sessionId: 's1', configOptions: [{ id: 'mode', name: 'Mode', type: 'select', currentValue: 'auto', options: [{ value: 'auto', name: 'Auto' }, { value: 'default', name: 'Default' }] }] })
       if (mode === 'auto-mode') {
         return reply(msg.id, {
           sessionId: 's1',

@@ -10,19 +10,25 @@ import { pluginRegistryCommand } from './pluginRegistry'
 import { randomBytes, randomUUID } from 'node:crypto'
 import fsSync, { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import os, { homedir } from 'node:os'
 import { leadingGlobals, parseArgs } from '../core/orchestration/cliArgs'
 import { publicFor } from '../core/orchestration/cliPublic'
 import { spelledCommand, unknownFlagError, usageFor } from '../core/orchestration/cliUsage'
 import { humanFor, jsonSafe, quietFor, terminalSafe } from '../core/orchestration/cliHuman'
 import { answerFromFile, fileAnswerable, readStateFile } from '../core/orchestration/stateFile'
+import { CONTROLLER_READ_COMMANDS } from '../core/host/controllerGate'
 import { connectHost, type ConnectFailure, type HostConnection } from '../core/host/connect'
 import { connectLoopback, loopbackUrl } from '../core/publicContract'
-import { HOST_FEATURE_ORCH, HOST_FEATURE_PING, HOST_FEATURE_REQUESTS, HOST_PROTOCOL } from '../core/host/protocol'
+import { HOST_FEATURE_ORCH, HOST_FEATURE_PING, HOST_FEATURE_REQUESTS, HOST_FEATURE_REQUEST_RETRY, HOST_PROTOCOL } from '../core/host/protocol'
 import { hostStderr } from '../core/host/spawn'
 import { privateIPv4s } from '../core/remote/addresses'
-import { cliHostTarget, hostSpawnPlanFor, impostorError, logToStderr, otherProtocolHost, runHostCommand, siblingHostError, workloadTokenFor } from './host'
+import { cliHostTarget, hostSpawnPlanFor, impostorError, ownPackageVersion, ownRoot, textOrNull, logToStderr, otherProtocolHost, retireHost, runHostCommand, siblingHostError, workloadTokenFor } from './host'
+import { installedAt } from '../core/runtime/installed'
+import { runUpdate, type UpdateDeps } from './runtime/update'
+import { runRestore, type RestoreDeps } from './runtime/restore'
+import { readProfileVersion } from '../core/profile/versionFile'
+import { LAUNCHED_AS } from '../core/host/spawn'
 import { higgsfieldCommand } from './higgsfield'
 import { agentsCapabilities } from './agentsCapabilities'
 import { installFailureOf, resolveSkillsDir, skillsCommand } from './skills'
@@ -38,17 +44,27 @@ import { serveMcp } from './mcp/server'
 import { runMcpHttp } from './mcp/http'
 import { runRuntimeGateway } from './runtime/gateway'
 import { runRuntimeCommand, type RuntimeCommandDeps } from './runtime/commands'
+import { probeDepsFor, probeLocal, probeService } from '../core/runtime/statusProbe'
+import { portTaken } from '../core/runtime/portTaken'
+import { runDiagnose, type DiagnoseDeps } from './runtime/diagnose'
+import { localDiagnostics } from './runtime/localDiagnostics'
+import { runLogs, type LogsDeps } from './runtime/logs'
+import type { DiagnosticsService } from '../host/diagnostics/service'
+import { createHeadlessSettingsIfMissing } from '../core/settings/headlessSettings'
+import { runSettingsCommand, type HostPresence, type SettingsDeps } from './settings'
+import { runAccountsEdit } from './accountsEdit'
+import { AccountRegistry } from '../core/accounts/registry'
+import { makeDescriptors } from '../core/providers/descriptor'
 import { controllerRegistry, runRuntimesCommand } from './runtimes'
 import { localReportExtensions } from '../core/controlPlane/local'
-import { answerRemote, trailingRuntimeError } from './remote'
-import { askCallerSandboxed, inAgentSession } from './callerSandboxed'
+import { cliReachesRuntime, answerRemote, trailingRuntimeError } from './remote'
+import { agentShellOf, askCallerSandboxed } from './callerSandboxed'
 import { clientTimeoutMs, followRun, type HostAnswer } from './follow'
 export { clientTimeoutMs, followRun, type FollowEnd, type HostAnswer } from './follow'
-import { remoteTarget } from '../core/remote/targets'
 import { connectRuntime } from '../core/remote/client'
 import { runServe, type ServeDeps } from './runtime/serve'
-import { readValidHold } from '../core/remote/updateHold'
-import { readRemoteSettings, writeRemoteSettings } from '../core/remote/settings'
+import { UPDATE_HOLD_MS, clearUpdateHold, readValidHold, writeUpdateHold } from '../core/remote/updateHold'
+import { readRemoteSettings, writeLimits, writeRemoteSettings } from '../core/remote/settings'
 import { loadIdentity, loadOrCreateIdentity } from '../core/remote/identity'
 import { openSecretStore } from '../core/secrets/secretStore'
 import { mcpStatus } from './mcp/status'
@@ -83,6 +99,7 @@ import {
   waitingCommand
 } from '../core/orchestration/cliKeepalive'
 import { agentContext, sessionUsage } from '../core/orchestration/cliAgentContext'
+import { writeAnswer } from './answer'
 import { helloLine, verboseLog, type VerboseLog } from '../core/orchestration/cliVerbose'
 
 /** 빌드가 박아 넣은 이 프로그램의 버전(electron.vite.config.ts). 앱과 CLI 는 한 프로그램이므로
@@ -213,6 +230,15 @@ export function connectFailureEnd(a: {
   }
 }
 
+/** The same split for the runtime, settings and accounts commands' Host call: only a pipe with nobody at it is a Host
+ *  that is not running. One of another protocol, or one that does not say hello, is running and holds the profile's
+ *  files, so `settings set` and `accounts add` must not write beside it (headless runtime design §2, final review). */
+export function hostCallFailure(a: { error: ConnectFailure['error']; address: string; profileDir: string }): { down: true } | { error: CliError } {
+  const end = connectFailureEnd(a)
+  if (end.fallback) return { down: true }
+  return { error: { code: end.code, message: end.message, ...(end.details === undefined ? {} : { details: end.details }) } }
+}
+
 /** 모드에 맞춘 성공 출력. **사람용이 없는 명령은 JSON 으로 되돌린다** — 코디네이터의
  *  명령들에 억지로 표를 씨우면 가이드가 시키는 것을 못 읽게 된다. `args` 는 입력한 그대로의 플래그다 —
  *  다음 쪽을 묻는 줄(`audit list` 의 `more:`)이 같은 것을 다시 묻게 한다. */
@@ -265,6 +291,17 @@ export function stdinMissingError(a: { keys: readonly string[]; text: string }):
   return `${flags} read nothing from standard input: send the text in, or give the flag a value`
 }
 
+/** Standard input as text. `files write --text -` takes it byte for byte, so bytes that are not UTF-8 are refused there
+ *  rather than replaced, and a byte-order mark is kept (final review M3); every other command decodes as it always has. */
+export function stdinTextOf(a: { cmd: string; keys: readonly string[]; bytes: Buffer }): string | { error: string } {
+  if (a.cmd !== 'files-write' || !a.keys.includes('text')) return a.bytes.toString('utf8')
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(a.bytes)
+  } catch {
+    return { error: 'standard input is not UTF-8 text: files write writes text only, as it is' }
+  }
+}
+
 /** Fills the wantsStdin keys parseArgs collected (the flags whose value was '-') with the stdin
  *  text. The original args are not mutated (the same state-spread convention as server.ts). */
 export function applyStdin(a: {
@@ -315,7 +352,8 @@ export function argsForCall(a: {
   if (a.cmd === 'sessions-create')
     return given !== null && !path.isAbsolute(given) ? { ...a.args, cwd: path.resolve(a.cwd, given) } : a.args
   // `jobs create` is run-create under its public name (command.ts), so it needs the same default.
-  if (a.cmd !== 'run-create' && a.cmd !== 'jobs-create') return a.args
+  // `computers list` looks for the repository of this folder, unless a Job names one
+  if (a.cmd !== 'run-create' && a.cmd !== 'jobs-create' && !(a.cmd === 'computers-list' && a.args.job === undefined)) return a.args
   if (given === null) return { ...a.args, cwd: a.cwd }
   // **An explicit relative path is resolved here too, for the same reason.** Sent as typed, `--cwd .`
   // is resolved against whichever process answers it, and the Job's workers start there.
@@ -372,6 +410,24 @@ export function liftRequestId(
 }
 
 /**
+ * `--retry`: this call resends a request whose answer was lost (R3 remote Job gaps design, gap 3). The line the CLI prints
+ * for a lost answer carries it, so a Host that restarted and no longer holds the receipt answers "may or may not have
+ * run" instead of running the command a second time. A bare flag, and only beside a presented `--request-id`: a retry of
+ * an id nobody named is a retry of nothing.
+ */
+export function liftRetry(
+  args: Record<string, unknown>,
+  presented: boolean
+): { retry: boolean; args: Record<string, unknown> } | { error: string } {
+  if (args.retry === undefined) return { retry: false, args }
+  if (args.retry !== true) return { error: '--retry takes no value' }
+  if (!presented) return { error: '--retry needs --request-id' }
+  const rest = { ...args }
+  delete rest.retry
+  return { retry: true, args: rest }
+}
+
+/**
  * The id this invocation is known by when the caller named none (request receipts design §8).
  *
  * **A receipt's value is highest exactly where the caller did not plan for failure.** Somebody who
@@ -414,11 +470,27 @@ export function requestForHost(a: {
   request: string
   /** True when the caller typed `--request-id`. */
   presented: boolean
+  /** True when the caller typed `--retry` (`liftRetry`, which also makes it presented). */
+  retry?: boolean
   features: readonly string[]
   address: string
-}): { send: string | undefined } | { error: CliError } {
-  if (a.features.includes(HOST_FEATURE_REQUESTS)) return { send: a.request }
-  if (!a.presented) return { send: undefined }
+}): { send: string | undefined; retry: boolean } | { error: CliError } {
+  const retry = a.retry === true
+  if (a.features.includes(HOST_FEATURE_REQUESTS)) {
+    // **A retry against a Host that cannot tell one from a first attempt is refused** (R3 gap 3): after a restart it
+    // would run the command again, the very thing `--retry` is there to stop.
+    if (retry && !a.features.includes(HOST_FEATURE_REQUEST_RETRY))
+      return {
+        error: {
+          code: codeForStatus(501),
+          message:
+            `the Host at ${a.address} cannot tell a retry from a first attempt: it is an older build. ` +
+            `Check with astera requests show --id ${shellToken(a.request)}; if it did not happen, send it again without --request-id`
+        }
+      }
+    return { send: a.request, retry }
+  }
+  if (!a.presented) return { send: undefined, retry: false }
   return {
     error: {
       code: codeForStatus(501),
@@ -508,11 +580,15 @@ const shellToken = (t: string): string =>
 export function retryCommandLine(a: {
   argv: readonly string[]
   request: string
+  /** Whether the line says it is a retry (`resendIsRetry`); true when not said. */
+  retry?: boolean
   /** Arguments this process put on the wire that are not on the line (`implicitArgs`). */
   implicit?: Record<string, unknown>
 }): string {
   const rest: string[] = []
   for (let i = 0; i < a.argv.length; i++) {
+    // `--retry` is put back once at the end (R3 gap 3); `--retry-of` is another flag and stays.
+    if (a.argv[i] === '--retry' || a.argv[i].startsWith('--retry=')) continue
     // `--request-id=<id>` carries its value in the same token: nothing to skip.
     if (a.argv[i].startsWith('--request-id=')) continue
     if (a.argv[i] !== '--request-id') {
@@ -532,8 +608,19 @@ export function retryCommandLine(a: {
     if (value === true) rest.push(flag)
     else rest.push(flag, typeof value === 'string' ? value : JSON.stringify(value))
   }
-  return ['astera', ...rest, '--request-id', a.request].map(shellToken).join(' ')
+  // `--retry` (R3 gap 3): a Host that restarted and lost the receipt answers "may or may not have run" rather than
+  // running it a second time.
+  return ['astera', ...rest, '--request-id', a.request, ...(a.retry === false ? [] : ['--retry'])].map(shellToken).join(' ')
 }
+
+/** The commands known to read only: what a paired Runtime lets a read-only controller ask, and what the state file
+ *  answers with no Host. They leave no receipt, so a resend of one is simply asked again. */
+const READS: ReadonlySet<string> = new Set<string>(CONTROLLER_READ_COMMANDS)
+
+/** Whether the line to resend `cmd` says it is a retry (R3 gap 3, final review). A change's does: a Host that restarted
+ *  answers "may or may not have run" instead of running it twice. A read's does not: it changed nothing and left no
+ *  receipt, so as a retry it would be refused even by the same Host. Any command not known to read counts as a change. */
+export const resendIsRetry = (cmd: string): boolean => !(READS.has(cmd) || fileAnswerable(cmd))
 
 /** What this process put on the wire that the caller did not type — the difference `argsForCall`
  *  makes. Derived rather than listed, so whatever that function fills in next is carried without
@@ -563,6 +650,8 @@ export function implicitArgs(
  */
 export function lostAnswerDetails(a: {
   argv: readonly string[]
+  /** The command, to tell a read from a change (`resendIsRetry`). Absent, the line says it is a retry. */
+  cmd?: string
   /** What actually went on the wire, which is not always what this process minted. */
   request: string | undefined
   /** Arguments this process added on the way out, so the retry line sends what the first call sent
@@ -575,6 +664,8 @@ export function lostAnswerDetails(a: {
   secret?: boolean
 }): Record<string, unknown> {
   if (a.request === undefined) return {}
+  const retry = a.cmd === undefined || resendIsRetry(a.cmd)
+  const again = retry ? `--request-id ${a.request} --retry` : `--request-id ${a.request}`
   const head = {
     requestId: a.request,
     queryCommand: `astera requests show --id ${shellToken(a.request)}`
@@ -605,7 +696,7 @@ export function lostAnswerDetails(a: {
       ...head,
       retryNote:
         `this command read ${flags} from standard input, so the line to retry it cannot be written out here. ` +
-        `Run the same command again with --request-id ${a.request} and the same input on stdin.`
+        `Run the same command again with ${again} and the same input on stdin.`
     }
   }
   if (a.secret === true)
@@ -613,11 +704,11 @@ export function lostAnswerDetails(a: {
       ...head,
       retryNote:
         'this command can carry a secret on its line, so the line to retry it is not written out here. ' +
-        `Run the same command again with --request-id ${a.request}.`
+        `Run the same command again with ${again}.`
     }
   return {
     ...head,
-    retryCommand: retryCommandLine({ argv: a.argv, request: a.request, implicit: a.implicit })
+    retryCommand: retryCommandLine({ argv: a.argv, request: a.request, implicit: a.implicit, retry })
   }
 }
 
@@ -666,10 +757,15 @@ export function callHost(a: {
    *  the message when there is none: a Host that knows the field must be able to tell a caller that
    *  named no id from one that named an empty one. */
   request?: string
+  /** That `request` resends one whose answer was lost (`--retry`, R3 gap 3). Sent only beside a request. */
+  retry?: true
   timeoutMs: number
   /** The session's workload token, when this Host may be handed it (workloadTokenFor: the session's own Host only,
    *  final review I1). Absent, the call carries none. */
   token?: string
+  /** That this CLI runs in an agent's shell (agentShellOf), handed in as the token is. Said to the Host only for a call that
+   *  names no session: one that does is an agent's already. */
+  agentShell?: boolean
 }): Promise<HostAnswer | { unreachable: string } | { stuck: string }> {
   const token = a.token
   return new Promise((resolve) => {
@@ -710,8 +806,11 @@ export function callHost(a: {
       args: a.args,
       session: a.sessionId,
       ...(a.request === undefined ? {} : { request: a.request }),
+      ...(a.request !== undefined && a.retry === true ? { retry: true as const } : {}),
       // The session's workload token, when it has one: the Host then reads the session from it, not from `session`.
-      ...(token === undefined ? {} : { token })
+      ...(token === undefined ? {} : { token }),
+      // An agent's shell with no session (Hermes): the Host refuses it what only a person may do (host/orch.ts agentShell)
+      ...(a.agentShell === true && a.sessionId === '' && token === undefined ? { agentShell: true } : {})
     })
   })
 }
@@ -720,9 +819,20 @@ export function callHost(a: {
  *  Gateway listens on every interface. */
 const privateAddress = (): string | null => privateIPv4s(os.networkInterfaces())[0]?.address ?? null
 
+const realpathOrNull = (p: string): string | null => {
+  try {
+    return fsSync.realpathSync(p)
+  } catch {
+    return null
+  }
+}
+
 /** What `astera runtime serve` runs on (cli/runtime/serve.ts): this profile's settings, its update hold, its Host. */
 const serveDeps = (a: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; home: string }): ServeDeps => {
   const { address, profileDir } = cliHostTarget({ env: a.env, platform: a.platform, home: a.home })
+  // Which package this `serve` is, read once: a deb puts another version's files in the same place
+  const looks = { ownRoot: ownRoot(), realpath: realpathOrNull, readFile: textOrNull }
+  const own = installedAt({ ...looks, launchedAs: null })
   // A signal wakes whatever wait is under way, so `serve` leaves at once rather than after its 30 s backoff.
   let wake = (): void => {}
   return {
@@ -734,8 +844,12 @@ const serveDeps = (a: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; home:
       conn.close()
       return true
     },
+    installedElsewhere: () => {
+      const now = own === null ? null : installedAt({ ...looks, launchedAs: a.env[LAUNCHED_AS] ?? null })
+      return own !== null && now !== null && now.version !== own.version
+    },
     startHostChild: () => {
-      const planned = hostSpawnPlanFor({ profileDir, platform: a.platform, env: a.env })
+      const planned = hostSpawnPlanFor({ profileDir, platform: a.platform, env: a.env, served: true })
       // No CLI paths and the like: a configuration no restart changes (exit 78).
       if ('error' in planned) return { unusable: planned.error.message }
       // In the foreground: a child of this process, so a service manager that stops `serve` stops the Host with it. Its
@@ -781,9 +895,10 @@ const runtimeDeps = (a: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; hom
   return {
     readSettings: () => readRemoteSettings(profileDir),
     writeSettings: (p) => writeRemoteSettings(profileDir, p),
+    writeLimits: (p) => writeLimits(profileDir, p),
     ensureIdentity: (san) => loadOrCreateIdentity(store(), { displayName: os.hostname(), ...(san === '0.0.0.0' || san === '::' ? {} : { san }) }),
     loadIdentity: () => loadIdentity(store()),
-    hostCall: async (cmd, args, o) => {
+    hostCall: async (cmd, args, o: { start: boolean; timeoutMs?: number }) => {
       let conn = await connectHost({ address, profileDir, app: CLI_VERSION, log: logToStderr })
       const startHost = (): ReturnType<typeof runHostCommand> =>
         runHostCommand({ cmd: 'host-start', env: a.env, platform: a.platform, home: a.home, noKeepalive: a.noKeepalive })
@@ -792,14 +907,11 @@ const runtimeDeps = (a: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; hom
         if (!started.ok) return { error: started.error }
         conn = await connectHost({ address, profileDir, app: CLI_VERSION, log: logToStderr })
       }
-      if ('error' in conn) {
-        if (conn.error === 'impostor') return { error: impostorError(address, profileDir) }
-        return { down: true }
-      }
+      if ('error' in conn) return hostCallFailure({ error: conn.error, address, profileDir })
       try {
         // The session it runs in, so the Host sees an agent behind it too (security audit SEC-10).
         const token = workloadTokenFor({ env: a.env, platform: a.platform, home: a.home, profileDir, address })
-        const r = await callHost({ conn, cmd, args, sessionId: a.env.ASTERA_SESSION ?? '', timeoutMs: 30_000, ...(token === undefined ? {} : { token }) })
+        const r = await callHost({ conn, cmd, args, sessionId: a.env.ASTERA_SESSION ?? '', timeoutMs: o.timeoutMs ?? 30_000, agentShell: agentShellOf(a.env), ...(token === undefined ? {} : { token }) })
         if ('unreachable' in r) return { down: true }
         if ('stuck' in r) return { error: { code: 'TIMEOUT', message: r.stuck } }
         return { status: r.status, body: r.body }
@@ -810,7 +922,152 @@ const runtimeDeps = (a: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; hom
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     privateAddress,
     hostname: () => os.hostname(),
-    agentSession: (a.env.ASTERA_SESSION ?? '') !== ''
+    agentSession: agentShellOf(a.env),
+    ensureHeadlessSettings: () => createHeadlessSettingsIfMissing(path.join(profileDir, 'app-settings.json')),
+    probe: () => probeLocal(probeDepsFor({ platform: a.platform, env: a.env, profileDir, version: CLI_VERSION })),
+    portTaken,
+    // `runtime shutdown` (remote status design §7.10): the Host is asked to leave for a shutdown, which it never refuses
+    retire: async ({ timeoutMs }) => {
+      const left = await retireHost({ address, profileDir, reason: 'shutdown', timeoutMs })
+      if (left.outcome === 'impostor') return { error: impostorError(address, profileDir) }
+      // Never refused for this reason; a Host that answered so anyway is still there
+      return left.outcome === 'stopped' ? 'stopped' : left.outcome === 'absent' ? 'absent' : 'timeout'
+    },
+    // `runtime start` leaves the Host to an installed, running service
+    unitActive: async () => {
+      try {
+        const { service } = await probeService(probeDepsFor({ platform: a.platform, env: a.env, profileDir, version: CLI_VERSION }))
+        return service.state === 'ok' && service.installed && service.active
+      } catch {
+        return false
+      }
+    }
+  }
+}
+
+/** `systemctl --user <verb> astera-runtime`, and whether it succeeded. Never throws. */
+const unitVerb = (verb: 'stop' | 'start'): Promise<boolean> =>
+  new Promise((resolve) => execFile('systemctl', ['--user', verb, 'astera-runtime'], { timeout: 60_000 }, (err) => resolve(err === null)))
+
+/** This process's own update hold for `ms`, or let go of. One that somebody else wrote stays theirs, on and off. */
+const ownHold = (profileDir: string, ms: number | null): void => {
+  const held = readValidHold(profileDir, Date.now())
+  if (held !== null && held.pid !== process.pid) return
+  if (ms !== null) writeUpdateHold(profileDir, { pid: process.pid, until: Date.now() + ms })
+  else if (held !== null) clearUpdateHold(profileDir)
+}
+
+/** What `astera runtime update` runs on (cli/runtime/update.ts). */
+const updateDeps = (a: Parameters<typeof runtimeDeps>[0]): UpdateDeps => {
+  const { profileDir } = cliHostTarget({ env: a.env, platform: a.platform, home: a.home })
+  const d = runtimeDeps(a)
+  return {
+    agentSession: d.agentSession === true,
+    installed: ownPackageVersion(),
+    recordsVersion: () => readProfileVersion(profileDir),
+    hostCall: d.hostCall,
+    unitActive: d.unitActive!,
+    unit: unitVerb,
+    retire: d.retire!,
+    startHost: () => runHostCommand({ cmd: 'host-start', env: a.env, platform: a.platform, home: a.home, noKeepalive: a.noKeepalive }),
+    holdServices: (ms) => ownHold(profileDir, ms),
+    sleep: d.sleep,
+    now: Date.now
+  }
+}
+
+/** What `astera runtime restore` runs on (cli/runtime/restore.ts). */
+const restoreDeps = (a: Parameters<typeof runtimeDeps>[0]): RestoreDeps => {
+  const { address, profileDir } = cliHostTarget({ env: a.env, platform: a.platform, home: a.home })
+  return {
+    profileDir,
+    agentSession: agentShellOf(a.env),
+    installed: ownPackageVersion() ?? CLI_VERSION,
+    hostAnswers: async () => {
+      const conn = await connectHost({ address, profileDir, app: CLI_VERSION, log: () => {} })
+      // Anything that answers there holds this profile, whatever it speaks
+      if ('error' in conn) return conn.error !== 'unreachable'
+      conn.close()
+      return true
+    },
+    holdService: (on) => ownHold(profileDir, on ? UPDATE_HOLD_MS : null),
+    now: () => new Date()
+  }
+}
+
+/** This computer's logs and its diagnostic file as this process makes them (cli/runtime/localDiagnostics.ts). `why` says
+ *  why the Host does not; a Host that hangs is not asked again for the status. */
+const ownDiagnostics = (a: Parameters<typeof runtimeDeps>[0], why: string, o: { askHost: boolean }): DiagnosticsService => {
+  const { profileDir } = cliHostTarget({ env: a.env, platform: a.platform, home: a.home })
+  const d = runtimeDeps(a)
+  return localDiagnostics({
+    profileDir,
+    env: a.env,
+    platform: a.platform,
+    why,
+    status: async () => {
+      const r = await runRuntimeCommand('runtime-status', {}, o.askHost ? d : { ...d, hostCall: async () => ({ down: true }), hostHangs: true })
+      if (!r.ok) throw new Error(r.error.message)
+      return r.body
+    },
+    displayName: async () => (await d.loadIdentity())?.displayName ?? null
+  })
+}
+
+/** What `astera runtime logs` runs on (cli/runtime/logs.ts). */
+const logsDeps = (a: Parameters<typeof runtimeDeps>[0]): LogsDeps => {
+  const own = ownDiagnostics(a, '', { askHost: false })
+  return {
+    agentSession: agentShellOf(a.env),
+    logs: own.logs,
+    log: own.log,
+    write: (text) => void process.stdout.write(text),
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    going: () => true
+  }
+}
+
+/** What `astera runtime diagnose` runs on (cli/runtime/diagnose.ts). */
+const diagnoseDeps = (a: Parameters<typeof runtimeDeps>[0]): DiagnoseDeps => {
+  const d = runtimeDeps(a)
+  let hangs = false
+  return {
+    agentSession: agentShellOf(a.env),
+    cwd: process.cwd(),
+    hostCall: async (cmd, args, o) => {
+      const r = await d.hostCall(cmd, args, { start: false, ...o })
+      hangs = 'error' in r && r.error.code === 'TIMEOUT'
+      return r
+    },
+    local: (why, o) => ownDiagnostics(a, why, { askHost: !hangs }).diagnose(o)
+  }
+}
+
+/** What this profile's Host says about the app, asked without starting a Host (headless runtime design §2): the
+ *  settings and account writes refuse while the app is attached, and a Host that cannot be asked writes nothing. */
+const hostPresence = async (call: RuntimeCommandDeps['hostCall']): Promise<HostPresence> => {
+  const r = await call('status', {}, { start: false })
+  if ('down' in r) return { up: false }
+  if ('error' in r) return { error: r.error }
+  const attached = (r.body as { appAttached?: unknown } | null)?.appAttached
+  if (r.status !== 200 || typeof attached !== 'boolean')
+    return { error: { code: 'FAILED', message: 'the Host did not say whether the Astera app is attached; nothing was written' } }
+  return { up: true, appAttached: attached }
+}
+
+/** The settings command's deps over the same Host connection the runtime commands use. */
+const profileWriteDeps = (a: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; home: string; noKeepalive: boolean }): SettingsDeps => {
+  const { profileDir } = cliHostTarget({ env: a.env, platform: a.platform, home: a.home })
+  const rt = runtimeDeps(a)
+  return {
+    settingsFile: path.join(profileDir, 'app-settings.json'),
+    agentSession: agentShellOf(a.env),
+    hostStatus: () => hostPresence(rt.hostCall),
+    journalReload: async () => {
+      const r = await rt.hostCall('journal-reload', {}, { start: false })
+      // The change is written; a Host that did not take the reload reads it at its next start.
+      if ('error' in r || ('status' in r && r.status !== 200)) logToStderr('the Host did not read Job Continuity again; it will at its next start')
+    }
   }
 }
 
@@ -1076,17 +1333,51 @@ export function writePendingReport(a: {
   }
 }
 
-function readStdin(): Promise<string> {
+function readStdin(): Promise<Buffer> {
   return new Promise((resolve) => {
-    if (process.stdin.isTTY) return resolve('')
+    if (process.stdin.isTTY) return resolve(Buffer.alloc(0))
     const chunks: Buffer[] = []
     process.stdin.on('data', (c: Buffer) => chunks.push(c))
-    process.stdin.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+    process.stdin.on('end', () => resolve(Buffer.concat(chunks)))
   })
 }
 
+/** The answer a command ends with. What a command prints while it goes on is written by itself, never through here. */
 function out(text: string): void {
-  process.stdout.write(ensureTrailingNewline(text))
+  writeAnswer(ensureTrailingNewline(text))
+}
+
+/** Commands whose stdout is another program's link (the Host reads `mcp http` and `runtime gateway`, a higgsfield shim
+ *  reads `hf-proxy`): nothing but their own frames may reach it, not even an error. */
+const LINK_STDOUT = (argv: readonly string[]): boolean =>
+  (argv[0] === 'mcp' && argv[1] === 'http') || (argv[0] === 'runtime' && argv[1] === 'gateway') || argv[0] === 'hf-proxy'
+
+/**
+ * What a throw nothing below answered prints, and its exit code: a FAILED answer in the mode the command line asked for,
+ * as every other failure is, never a Node stack on a script's stdout. `--verbose` adds the stack on stderr; a command
+ * whose stdout is a link writes stderr only. A command line the parser refuses gets the envelope, as before the mode.
+ */
+export function crashAnswer(err: unknown, argv: readonly string[]): { stdout: string; stderr: string | null; code: number } {
+  const what = err instanceof Error ? err.message : String(err)
+  const stack = err instanceof Error && err.stack ? err.stack : what
+  const code = exitCodeFor('FAILED')
+  if (LINK_STDOUT(argv)) return { stdout: '', stderr: `astera stopped on an error it did not expect: ${stack}`, code }
+  const parsed = parseArgs([...argv])
+  const verbose = 'error' in parsed ? argv.includes('--verbose') : parsed.verbose
+  const asked = 'error' in parsed ? null : outputMode({ json: parsed.json, human: parsed.human, quiet: parsed.quiet })
+  const mode: OutputMode = asked === null || typeof asked !== 'string' ? 'json' : asked
+  const message = `astera stopped on an error it did not expect: ${what}${verbose ? '' : '; run it again with --verbose to see where'}`
+  return { stdout: renderErr({ code: 'FAILED', message }, mode, 'error' in parsed ? undefined : parsed.cmd), stderr: verbose ? stack : null, code }
+}
+
+/** The entry point's catch (index.ts): prints crashAnswer and ends with its code. Not inside main, because main's own
+ *  exits are thrown by the tests that stand in for process.exit, and a catch there would turn each into a failure. */
+export async function endOnCrash(err: unknown, argv: readonly string[]): Promise<void> {
+  const a = crashAnswer(err, argv)
+  if (a.stderr !== null) process.stderr.write(ensureTrailingNewline(a.stderr))
+  if (a.stdout !== '') out(a.stdout)
+  await new Promise((r) => process.stdout.write('', () => r(undefined)))
+  process.exit(a.code)
 }
 
 /** The function the thin shell of the entry point (index.ts) calls straight through. It does not
@@ -1199,7 +1490,7 @@ export async function main(): Promise<void> {
   // (remote runtime design §2.8, X1-14; Phase 4 review M4): the state file, the report queue, `host`, `skills`,
   // `higgsfield` and `mcp` all live below, and none of them has a remote form. What a Runtime does offer is answered at
   // the top of the answer step further down.
-  if (parsed.runtime !== undefined && remoteTarget(parsed.cmd) === 'no')
+  if (parsed.runtime !== undefined && !cliReachesRuntime(parsed.cmd))
     fail({ code: 'RUNTIME_CAPABILITY_MISSING', message: `${spelledCommand(parsed.cmd)} works on this machine only; it has no --runtime form` })
 
   // **스키마도 Host 없이 답한다** — `--help` 와 같은 자리다(cliAgentContext.ts). 물어본 것이 "이
@@ -1250,6 +1541,8 @@ export async function main(): Promise<void> {
     home: homedir()
   })
   const sessionId = process.env.ASTERA_SESSION ?? ''
+  // What only a person may run is refused in an agent session and in an agent's shell with none (Hermes)
+  const agentShell = agentShellOf(process.env)
   verbose.say(`Host address ${address} (profile ${profileDir})`)
 
   // **stdin is read before connecting, not after.** A report's body arrives on stdin, and the
@@ -1263,7 +1556,9 @@ export async function main(): Promise<void> {
     if (dash !== null) fail({ code: 'INVALID_ARGUMENTS', message: dash })
   }
   if (parsed.wantsStdin.length > 0) {
-    const text = await readStdin()
+    const decoded = stdinTextOf({ cmd: parsed.cmd, keys: parsed.wantsStdin, bytes: await readStdin() })
+    if (typeof decoded !== 'string') fail({ code: 'INVALID_ARGUMENTS', message: decoded.error })
+    const text = decoded
     // **An empty stdin is refused rather than passed on as an empty value.**
     //
     // A `-` is the caller saying "the value is coming on stdin", and nothing arriving means the
@@ -1286,7 +1581,7 @@ export async function main(): Promise<void> {
   // other flag with a `-` does.
   // `plugins configure`'s flags as the Host takes them, with a `--stdin` secret read off standard input (plugins 2c).
   if (parsed.cmd === 'plugins-configure') {
-    const configured = configureArgs(args, args.stdin !== undefined ? await readStdin() : undefined)
+    const configured = configureArgs(args, args.stdin !== undefined ? (await readStdin()).toString('utf8') : undefined)
     if ('error' in configured) fail({ code: 'INVALID_ARGUMENTS', message: configured.error })
     args = configured.args
   }
@@ -1307,8 +1602,13 @@ export async function main(): Promise<void> {
     if ('error' in auto) fail({ code: 'INVALID_ARGUMENTS', message: auto.error })
     args = auto.args
   }
-  const lifted = liftRequestId(args)
-  if ('error' in lifted) fail({ code: 'INVALID_ARGUMENTS', message: lifted.error })
+  const liftedId = liftRequestId(args)
+  if ('error' in liftedId) fail({ code: 'INVALID_ARGUMENTS', message: liftedId.error })
+  // `--retry` (R3 gap 3), only beside a presented `--request-id`
+  const liftedRetry = liftRetry(liftedId.args, liftedId.request !== undefined)
+  if ('error' in liftedRetry) fail({ code: 'INVALID_ARGUMENTS', message: liftedRetry.error })
+  const lifted = { request: liftedId.request, args: liftedRetry.args }
+  const retry = liftedRetry.retry
   args = withDefaultProject({ cmd: parsed.cmd, args: lifted.args, project: parsed.project })
   /** **Every invocation carries an id, whether or not one was asked for** (`mintRequestId`, §8).
    *  Which of the two it is matters in exactly one place, against a Host too old to keep receipts:
@@ -1411,7 +1711,8 @@ export async function main(): Promise<void> {
       // `--no-keepalive` silences that the same way it silences every other keepalive.
       noKeepalive: parsed.noKeepalive,
       // `host start --replace`: the person chooses to have an older protocol's Host leave (host.ts)
-      replace: parsed.args.replace === true
+      replace: parsed.args.replace === true,
+      ...(typeof parsed.args.after === 'number' ? { after: parsed.args.after } : {})
     })
     // A failure is a `CliError` and goes out like every other one (review I1): `ok: false`, its code,
     // its nextSteps, and the `error:` sentence under `--human`. `host stop`'s refusal keeps its counts
@@ -1436,7 +1737,58 @@ export async function main(): Promise<void> {
     if (parsed.cmd === 'runtime-serve') {
       process.exit(await runServe(serveDeps({ env: process.env, platform: process.platform, home: homedir() })))
     }
-    const done = await runRuntimeCommand(parsed.cmd, parsed.args, runtimeDeps({ env: process.env, platform: process.platform, home: homedir(), noKeepalive: parsed.noKeepalive }))
+    const on = { env: process.env, platform: process.platform, home: homedir(), noKeepalive: parsed.noKeepalive }
+    const done =
+      parsed.cmd === 'runtime-update'
+        ? await runUpdate(parsed.args, updateDeps(on))
+        : parsed.cmd === 'runtime-restore'
+          ? await runRestore(parsed.args, restoreDeps(on))
+          : parsed.cmd === 'runtime-diagnose'
+            ? await runDiagnose(parsed.args, diagnoseDeps(on))
+            : parsed.cmd === 'runtime-logs'
+              ? await runLogs({ ...parsed.args, json: parsed.json }, logsDeps(on))
+              : await runRuntimeCommand(parsed.cmd, parsed.args, runtimeDeps(on))
+    if (!done.ok) fail(done.error)
+    out(renderOk(parsed.cmd, done.body, mode))
+    process.exit(0)
+  }
+
+  // **settings 도 이 프로세스가 답한다** (headless runtime design §2): 앱이 한 번도 돌지 않은 Runtime 의
+  // app-settings.json 을 읽고 고친다. Host 에는 앱이 붙어 있는지와, 고친 뒤 Job Continuity 를 다시 읽으라는 것만
+  // 묻는다. runtime 명령과 같은 이유로 요청 id 를 받지 않는다.
+  if (parsed.cmd.startsWith('settings-')) {
+    if (presented)
+      fail({
+        code: 'INVALID_ARGUMENTS',
+        message: `${spelledCommand(parsed.cmd)} does not go through the Host's command layer, so it cannot carry a request id`
+      })
+    const done = await runSettingsCommand(parsed.cmd, parsed.args, profileWriteDeps({ env: process.env, platform: process.platform, home: homedir(), noKeepalive: parsed.noKeepalive }))
+    if (!done.ok) fail(done.error)
+    out(renderOk(parsed.cmd, done.body, mode))
+    process.exit(0)
+  }
+
+  // **accounts add·remove 도 이 프로세스가 답한다** (headless runtime design §3): 앱이 돌지 않는 Runtime 의 계정 폴더를
+  // accounts.json 에 등록한다. `accounts list` 는 그대로 Host 의 것이다. settings 와 같은 이유로 요청 id 를 받지 않는다.
+  if (parsed.cmd === 'accounts-add' || parsed.cmd === 'accounts-remove') {
+    if (presented)
+      fail({
+        code: 'INVALID_ARGUMENTS',
+        message: `${spelledCommand(parsed.cmd)} does not go through the Host's command layer, so it cannot carry a request id`
+      })
+    const w = profileWriteDeps({ env: process.env, platform: process.platform, home: homedir(), noKeepalive: parsed.noKeepalive })
+    const accountsFile = path.join(path.dirname(w.settingsFile), 'accounts.json')
+    const done = await runAccountsEdit(parsed.cmd, parsed.args, {
+      accountsFile,
+      registry: () => {
+        const descriptors = makeDescriptors(process.platform)
+        return new AccountRegistry(accountsFile, path.join(homedir(), descriptors.claude.accountsRootName), path.join(homedir(), descriptors.codex.accountsRootName))
+      },
+      home: homedir(),
+      cwd: process.cwd(),
+      agentSession: w.agentSession,
+      hostStatus: w.hostStatus
+    })
     if (!done.ok) fail(done.error)
     out(renderOk(parsed.cmd, done.body, mode))
     process.exit(0)
@@ -1452,13 +1804,14 @@ export async function main(): Promise<void> {
       })
     const done = await runRuntimesCommand(parsed.cmd, args, {
       registry: () => controllerRegistry(profileDir),
+      profileDir,
       connect: (o) => connectRuntime(o),
       hostname: () => os.hostname(),
       now: () => new Date().toISOString(),
       version: CLI_VERSION,
       // What a paired Runtime is told about this CLI (remote governance design §7.1), and who may edit the expected list
       // (ruling RF-1): the same signal that makes a local call an agent's
-      agent: inAgentSession(process.env),
+      agent: agentShellOf(process.env),
       localExtensions: () => localReportExtensions(profileDir)
     })
     if (!done.ok) fail(done.error)
@@ -1576,10 +1929,10 @@ export async function main(): Promise<void> {
         code: 'INVALID_ARGUMENTS',
         message: `${spelledCommand(parsed.cmd)} watches and installs many times, so it cannot carry one request id`
       })
-    if (sessionId !== '')
+    if (agentShell)
       fail({
         code: 'PERMISSION_DENIED',
-        message: 'plugins dev installs into Astera, which is for a person at their own shell or in the Astera app, not an agent session (ASTERA_SESSION is set)'
+        message: 'plugins dev installs into Astera, which is for a person at their own shell or in the Astera app, not an agent session (an Astera agent session or agent shell)'
       })
     const call = async (cmd: string, callArgs: Record<string, unknown>, request: string | undefined): Promise<PluginCall> => {
       const conn = await connectHost({ address, profileDir, app: CLI_VERSION, log: logToStderr })
@@ -1587,7 +1940,7 @@ export async function main(): Promise<void> {
         return { unreachable: conn.error === 'impostor' ? impostorError(address, profileDir).message : `no Host is running for ${profileDir}; start it with astera host start` }
       try {
         const token = workloadTokenFor({ env: process.env, platform: process.platform, home: homedir(), profileDir, address })
-        return await callHost({ conn, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }), ...(token === undefined ? {} : { token }) })
+        return await callHost({ conn, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }), agentShell, ...(token === undefined ? {} : { token }) })
       } finally {
         conn.close()
       }
@@ -1599,7 +1952,7 @@ export async function main(): Promise<void> {
       if ('error' in conn) return null
       try {
         const token = workloadTokenFor({ env: process.env, platform: process.platform, home: homedir(), profileDir, address })
-        const held = await callHost({ conn, cmd: 'plugins-dev-hold', args: { id }, sessionId, request: undefined, timeoutMs: clientTimeoutMs({ cmd: 'plugins-dev-hold', args: { id } }), ...(token === undefined ? {} : { token }) })
+        const held = await callHost({ conn, cmd: 'plugins-dev-hold', args: { id }, sessionId, request: undefined, agentShell, timeoutMs: clientTimeoutMs({ cmd: 'plugins-dev-hold', args: { id } }), ...(token === undefined ? {} : { token }) })
         if (!('status' in held) || held.status !== 200) {
           conn.close()
           return null
@@ -1692,7 +2045,7 @@ export async function main(): Promise<void> {
       cmd: parsed.cmd,
       args,
       profileDir,
-      sessionId,
+      agentShell,
       sent: lost !== undefined,
       hostThere: async () => {
         const again = await connectHost({ address, profileDir, app: CLI_VERSION, log: () => {} })
@@ -1728,11 +2081,12 @@ export async function main(): Promise<void> {
         args,
         runtime: parsed.runtime,
         request,
+        retry,
         profileDir,
         mode,
         write: out,
         version: CLI_VERSION,
-        agent: inAgentSession(process.env),
+        agent: agentShellOf(process.env),
         deps: { callerSandboxed: () => askCallerSandboxed({ env: process.env, platform: process.platform, home: homedir(), version: CLI_VERSION }) }
       })
       if ('error' in remote) fail(remote.error)
@@ -1759,7 +2113,8 @@ export async function main(): Promise<void> {
         callToken = loopback.token
       }
     }
-    const withToken = callToken === undefined ? {} : { token: callToken }
+    // Who calls, past its session: its workload token, else, in an agent's shell with none, that mark (callHost)
+    const withToken = callToken === undefined ? { agentShell } : { token: callToken }
     verbose.say(
       'error' in conn
         ? `connecting to ${address} failed after ${Date.now() - connectStarted}ms: ${conn.error}`
@@ -1796,12 +2151,15 @@ export async function main(): Promise<void> {
     // it gives at the bottom: this command exists to say whether the two builds have diverged, and a
     // Host too old for receipts is precisely that fact. Nothing is lost by it either — `version`
     // reads, so it leaves no receipt against any Host, and the key it dropped was protecting nothing.
-    const carried = requestForHost({ request, presented, features: conn.hello.features, address })
+    const carried = requestForHost({ request, presented, retry, features: conn.hello.features, address })
     if ('error' in carried) {
       conn.close()
       if (parsed.cmd === 'version') versionWithoutHost()
       fail(carried.error)
     }
+    // Every call below that carries this invocation's request id carries its retry mark too (callHost sends it only
+    // beside a request)
+    const callMarks = { ...withToken, ...(carried.retry ? { retry: true as const } : {}) }
     // **stderr 에만**(cliKeepalive.ts). 기다리는 명령은 처음부터, 그 밖의 명령은 3초 동안 답이
     // 없을 때부터 말한다 — 느린 것은 괜찮지만 멈춘 것처럼 보이면 안 된다. Host 로 가는 부름은
     // 아래 두 자리뿐이고, 둘 다 이것으로 감싼다.
@@ -1821,7 +2179,7 @@ export async function main(): Promise<void> {
           timeoutMs: typeof args.timeoutMs === 'number' ? args.timeoutMs : DEFAULT_WAIT_TIMEOUT_MS,
           write: out,
           call: (callArgs, timeoutMs) =>
-            timedCall(verbose, { conn, ...withToken, cmd: parsed.cmd, args: callArgs, sessionId, timeoutMs })
+            timedCall(verbose, { conn, ...callMarks, cmd: parsed.cmd, args: callArgs, sessionId, timeoutMs })
         })
       )
       conn.close()
@@ -1840,18 +2198,18 @@ export async function main(): Promise<void> {
           cwd: process.cwd(),
           request: carried.send,
           call: (cmd, callArgs, request) =>
-            timedCall(verbose, { conn, ...withToken, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) })
+            timedCall(verbose, { conn, ...callMarks, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) })
         })
       )
       conn.close()
       // An agent's shell would be refused the install itself (5), so it is told so now rather than how to approve.
       if ('approve' in installed)
         fail({
-          code: sessionId !== '' ? 'PERMISSION_DENIED' : 'INVALID_ARGUMENTS',
-          message: approvalMessage(installed.approve, { agent: sessionId !== '' }),
+          code: agentShell ? 'PERMISSION_DENIED' : 'INVALID_ARGUMENTS',
+          message: approvalMessage(installed.approve, { agent: agentShell }),
           details: { plugin: installed.approve }
         })
-      const lost = lostAnswerDetails({ argv, request: carried.send, fromStdin: parsed.wantsStdin })
+      const lost = lostAnswerDetails({ argv, cmd: parsed.cmd, request: carried.send, fromStdin: parsed.wantsStdin })
       if ('stuck' in installed) fail({ code: SILENT_HOST_CODE, message: installed.stuck, details: lost })
       if ('unreachable' in installed) return withoutHost(installed.unreachable, lost)
       return installed
@@ -1864,17 +2222,17 @@ export async function main(): Promise<void> {
           args,
           request: carried.send,
           call: (cmd, callArgs, request) =>
-            timedCall(verbose, { conn, ...withToken, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) })
+            timedCall(verbose, { conn, ...callMarks, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) })
         })
       )
       conn.close()
       if ('approve' in installed)
         fail({
-          code: sessionId !== '' ? 'PERMISSION_DENIED' : 'INVALID_ARGUMENTS',
-          message: approvalMessage(installed.approve, { agent: sessionId !== '' }).replace('astera plugins install', 'astera plugins catalog-install'),
+          code: agentShell ? 'PERMISSION_DENIED' : 'INVALID_ARGUMENTS',
+          message: approvalMessage(installed.approve, { agent: agentShell }).replace('astera plugins install', 'astera plugins catalog-install'),
           details: { plugin: installed.approve }
         })
-      const lost = lostAnswerDetails({ argv, request: carried.send, fromStdin: parsed.wantsStdin })
+      const lost = lostAnswerDetails({ argv, cmd: parsed.cmd, request: carried.send, fromStdin: parsed.wantsStdin })
       if ('stuck' in installed) fail({ code: SILENT_HOST_CODE, message: installed.stuck, details: lost })
       if ('unreachable' in installed) return withoutHost(installed.unreachable, lost)
       return installed
@@ -1887,17 +2245,17 @@ export async function main(): Promise<void> {
           args,
           request: carried.send,
           call: (cmd, callArgs, request) =>
-            timedCall(verbose, { conn, ...withToken, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) })
+            timedCall(verbose, { conn, ...callMarks, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) })
         })
       )
       conn.close()
       if ('approve' in installed)
         fail({
-          code: sessionId !== '' ? 'PERMISSION_DENIED' : 'INVALID_ARGUMENTS',
-          message: approvalMessage(installed.approve, { agent: sessionId !== '' }).replace('astera plugins install', 'astera plugins rollback'),
+          code: agentShell ? 'PERMISSION_DENIED' : 'INVALID_ARGUMENTS',
+          message: approvalMessage(installed.approve, { agent: agentShell }).replace('astera plugins install', 'astera plugins rollback'),
           details: { plugin: installed.approve }
         })
-      const lost = lostAnswerDetails({ argv, request: carried.send, fromStdin: parsed.wantsStdin })
+      const lost = lostAnswerDetails({ argv, cmd: parsed.cmd, request: carried.send, fromStdin: parsed.wantsStdin })
       if ('stuck' in installed) fail({ code: SILENT_HOST_CODE, message: installed.stuck, details: lost })
       if ('unreachable' in installed) return withoutHost(installed.unreachable, lost)
       return installed
@@ -1907,8 +2265,9 @@ export async function main(): Promise<void> {
       if (args.id !== undefined) fail({ code: 'INVALID_ARGUMENTS', message: 'plugins disable takes --id or --all, not both' })
       const done = await keepaliveDuring(keepalive, () =>
         disableAll({
+          endSessions: args.endSessions === true,
           call: (cmd, callArgs, request) =>
-            timedCall(verbose, { conn, ...withToken, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) })
+            timedCall(verbose, { conn, ...callMarks, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) })
         })
       )
       conn.close()
@@ -1925,12 +2284,12 @@ export async function main(): Promise<void> {
           args,
           request: carried.send,
           call: (cmd, callArgs, request) =>
-            timedCall(verbose, { conn, ...withToken, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) }),
+            timedCall(verbose, { conn, ...callMarks, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) }),
           mcpEntries: async () => (await readExtensionRegistry(profileDir)).entries
         })
       )
       conn.close()
-      const lost = lostAnswerDetails({ argv, request: carried.send, fromStdin: parsed.wantsStdin })
+      const lost = lostAnswerDetails({ argv, cmd: parsed.cmd, request: carried.send, fromStdin: parsed.wantsStdin })
       if ('stuck' in answered) fail({ code: SILENT_HOST_CODE, message: answered.stuck, details: lost })
       if ('unreachable' in answered) return withoutHost(answered.unreachable, lost)
       return answered
@@ -1943,11 +2302,11 @@ export async function main(): Promise<void> {
           args,
           request: carried.send,
           call: (cmd, callArgs, request) =>
-            timedCall(verbose, { conn, ...withToken, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) })
+            timedCall(verbose, { conn, ...callMarks, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) })
         })
       )
       conn.close()
-      const lost = lostAnswerDetails({ argv, request: carried.send, fromStdin: parsed.wantsStdin })
+      const lost = lostAnswerDetails({ argv, cmd: parsed.cmd, request: carried.send, fromStdin: parsed.wantsStdin })
       if ('stuck' in answered) fail({ code: SILENT_HOST_CODE, message: answered.stuck, details: lost })
       if ('unreachable' in answered) return withoutHost(answered.unreachable, lost)
       return answered
@@ -1961,12 +2320,12 @@ export async function main(): Promise<void> {
           args,
           request: carried.send,
           call: (cmd: string, callArgs: Record<string, unknown>, request: string | undefined) =>
-            timedCall(verbose, { conn, ...withToken, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) })
+            timedCall(verbose, { conn, ...callMarks, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) })
         }
-        return parsed.cmd.startsWith('audit-') ? auditCommand({ ...line, agentSession: sessionId !== '' }) : policiesCommand(line)
+        return parsed.cmd.startsWith('audit-') ? auditCommand({ ...line, agentSession: agentShell }) : policiesCommand(line)
       })
       conn.close()
-      const lost = lostAnswerDetails({ argv, request: carried.send, fromStdin: parsed.wantsStdin })
+      const lost = lostAnswerDetails({ argv, cmd: parsed.cmd, request: carried.send, fromStdin: parsed.wantsStdin })
       if ('stuck' in answered) fail({ code: SILENT_HOST_CODE, message: answered.stuck, details: lost })
       if ('unreachable' in answered) return withoutHost(answered.unreachable, lost)
       return answered
@@ -1977,7 +2336,7 @@ export async function main(): Promise<void> {
     const r = await keepaliveDuring(keepalive, () =>
       timedCall(verbose, {
         conn,
-        ...withToken,
+        ...callMarks,
         cmd: parsed.cmd,
         args: sentArgs,
         sessionId,
@@ -1997,6 +2356,7 @@ export async function main(): Promise<void> {
     const configure = parsed.cmd === 'plugins-configure'
     const lost = lostAnswerDetails({
       argv,
+      cmd: parsed.cmd,
       request: carried.send,
       implicit: implicitArgs(args, sentArgs),
       fromStdin: configure && parsed.args.stdin !== undefined ? ['stdin'] : parsed.wantsStdin,
@@ -2075,9 +2435,13 @@ export async function main(): Promise<void> {
  *  refused `sessions resume` its own code and the binding's field. Read as fields rather than out of the message,
  *  because a contract hung on a string is the thing `codeForStatus` refuses to do. */
 export function hostRefusalOf(reply: { status: number; body: unknown }): CliError {
+  const code = bodyCodeOf(reply.body) ?? codeForStatus(reply.status)
+  const details = refusalDetailsOf(reply.body)
+  // A retry the Host could not answer (R3 gap 3) keeps the command that asks about its id, as a lost answer does
+  const asked = code === 'RUNTIME_OUTCOME_UNKNOWN' && typeof details?.requestId === 'string' ? { queryCommand: `astera requests show --id ${shellToken(details.requestId)}` } : {}
   return {
-    code: bodyCodeOf(reply.body) ?? codeForStatus(reply.status),
+    code,
     message: messageFrom(reply.body, `the Host answered ${reply.status}`),
-    details: refusalDetailsOf(reply.body)
+    details: details === undefined && !('queryCommand' in asked) ? undefined : { ...details, ...asked }
   }
 }

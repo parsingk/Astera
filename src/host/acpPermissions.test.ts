@@ -170,6 +170,20 @@ describe('createAcpPermissionGate', () => {
     expect(r.gate.open('s1')[0]).toMatchObject({ about: { tool: 'tool', lines: [] } })
   })
 
+  // Copilot names the file only there: its title is "Create file", or "Access paths outside trusted directories" (1.0.128)
+  it('a card names the files the request is about, unless its title does', () => {
+    const r = rig()
+    const linesOf = (toolCall: AcpPermissionAsk['toolCall'], requestKey: string): string[] => {
+      void r.gate.ask('s1', askOf([ALLOW_ONCE], { requestKey, toolCall }), manual)
+      return (r.gate.open('s1').pop() as { about: { lines: string[] } }).about.lines
+    }
+    expect(linesOf({ title: 'Create file', kind: 'edit', paths: ['D:\\p\\hello.txt'] }, '1')).toEqual(['Create file', 'D:\\p\\hello.txt'])
+    expect(linesOf({ title: 'Edit D:\\p\\a.txt', kind: 'edit', paths: ['D:\\p\\a.txt'] }, '2')).toEqual(['Edit D:\\p\\a.txt'])
+    expect(linesOf({ kind: 'read', paths: ['/a', '/a', '/b'] }, '3')).toEqual(['/a', '/b'])
+    // More than the card can hold is counted, never left out unsaid
+    expect(linesOf({ title: 'Move', paths: Array.from({ length: 12 }, (_, i) => `/f${i}`) }, '4')).toEqual(['Move', ...Array.from({ length: 10 }, (_, i) => `/f${i}`), '+2'])
+  })
+
   it('a deny answers reject_once and the turn goes on', async () => {
     // UA-13: reject_once over reject_always
     const r = rig()

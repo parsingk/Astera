@@ -121,6 +121,8 @@ async function agyTerminal() {
       },
       onData: (cb) => (dataCbs.add(cb), () => dataCbs.delete(cb)),
       onExit: (cb) => (exitCbs.add(cb), () => exitCbs.delete(cb)),
+      personSubmittedBetween: () => false,
+      personTypedAfter: () => null,
       note: () => {},
       kill: () => {}
     },

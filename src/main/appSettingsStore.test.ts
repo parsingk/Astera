@@ -7,6 +7,7 @@ import { GITHUB_LIFECYCLE_DEFAULTS } from '../core/github/lifecycle'
 import { RepairNeeded } from '../core/settings/repairNeeded'
 import type { DesktopNotifySettings } from '../core/notify/settings'
 import { WORKSPACE_FEATURES_DEFAULTS } from '../core/settings/workspaceFeatures'
+import { createHeadlessSettingsIfMissing } from '../core/settings/headlessSettings'
 
 let dir: string
 beforeEach(async () => {
@@ -78,6 +79,19 @@ describe('AppSettingsStore', () => {
       firstRunAsked: false,
       firstSessionMade: false
     })
+  })
+
+  // Headless runtime design §1: `runtime start` writes these five on a profile no app has run. A person who later
+  // opens the app there gets ask mode and Job Continuity, no second migration, and its first-run screens.
+  it('loads the headless defaults as written', async () => {
+    await createHeadlessSettingsIfMissing(file())
+    const store = new AppSettingsStore(file())
+    expect(await store.load()).toEqual({ recovered: false })
+    expect(store.getAgentPermissionMode()).toBe('manual')
+    expect(store.getJobContinuityEnabled()).toBe(true)
+    expect(store.orchAlwaysOnMigration()).toBeNull()
+    expect(store.getFirstRunAsked()).toBe(false)
+    expect(store.getFirstSessionMade()).toBe(false)
   })
 
   it('agent browser is off until turned on, and survives a reload', async () => {
@@ -645,27 +659,53 @@ describe('AppSettingsStore and the crash loop told', () => {
   })
 })
 
-// Antigravity accounts: the PC login a person took out of the list is not offered by itself again (agyAccounts.ts)
-describe('AppSettingsStore and the Antigravity PC login taken out', () => {
+// Agent accounts: an agent's PC login a person took out of the list is not offered by itself again (agentAccounts.ts)
+describe('AppSettingsStore and the agents’ PC logins taken out', () => {
+  // Provider plugin SDK D2: a declared agent's, by its key
+  it('remembers a declared agent\u2019s PC login taken out by its key, and drops what is not a key', async () => {
+    const f = file()
+    const a = new AppSettingsStore(f)
+    await a.load()
+    await a.setPcLoginDismissed('@acme/mock-agents:mock', true)
+    expect(JSON.parse(await fs.readFile(f, 'utf8')).declaredPcLoginDismissed).toEqual(['@acme/mock-agents:mock'])
+    const b = new AppSettingsStore(f)
+    await b.load()
+    expect([b.getPcLoginDismissed('@acme/mock-agents:mock'), b.getPcLoginDismissed('@acme/mock-agents:other')]).toEqual([true, false])
+    await b.setPcLoginDismissed('@acme/mock-agents:mock', false)
+    expect(JSON.parse(await fs.readFile(f, 'utf8'))).not.toHaveProperty('declaredPcLoginDismissed')
+    await fs.writeFile(f, JSON.stringify({ declaredPcLoginDismissed: ['bad key', 7, '@acme/mock-agents:mock'] }), 'utf8')
+    await b.load()
+    expect([b.getPcLoginDismissed('@acme/mock-agents:mock'), b.getPcLoginDismissed('bad key')]).toEqual([true, false])
+  })
   it('remembers it across a reload, drops it once added again, and forgets it with a corrupt or missing file', async () => {
     const f = file()
     const a = new AppSettingsStore(f)
     await a.load()
-    expect(a.getAgyPcLoginDismissed()).toBe(false)
-    await a.setAgyPcLoginDismissed(true)
+    expect(a.getPcLoginDismissed('antigravity')).toBe(false)
+    await a.setPcLoginDismissed('antigravity', true)
     const b = new AppSettingsStore(f)
     await b.load()
-    expect(b.getAgyPcLoginDismissed()).toBe(true)
-    await b.setAgyPcLoginDismissed(false)
-    expect(JSON.parse(await fs.readFile(f, 'utf8'))).not.toHaveProperty('agyPcLoginDismissed')
-    await a.setAgyPcLoginDismissed(true)
+    expect(b.getPcLoginDismissed('antigravity')).toBe(true)
+    expect(b.getPcLoginDismissed('copilot')).toBe(false)
+    await b.setPcLoginDismissed('copilot', true)
+    await b.setPcLoginDismissed('antigravity', false)
+    const kept = JSON.parse(await fs.readFile(f, 'utf8'))
+    expect(kept).not.toHaveProperty('agyPcLoginDismissed')
+    expect(kept.copilotPcLoginDismissed).toBe(true)
+    for (const p of ['grok', 'kimi', 'qwen', 'pi', 'deepseek-harness', 'hermes'] as const) await b.setPcLoginDismissed(p, true)
+    const c = new AppSettingsStore(f)
+    await c.load()
+    expect(['grok', 'kimi', 'qwen', 'pi', 'deepseek-harness', 'hermes'].map((p) => c.getPcLoginDismissed(p as 'grok'))).toEqual([true, true, true, true, true, true])
+    expect(JSON.parse(await fs.readFile(f, 'utf8')).dshPcLoginDismissed).toBe(true)
+    expect(JSON.parse(await fs.readFile(f, 'utf8')).hermesPcLoginDismissed).toBe(true)
+    await a.setPcLoginDismissed('antigravity', true)
     await fs.writeFile(f, '{ not json', 'utf8')
     await a.load()
-    expect(a.getAgyPcLoginDismissed()).toBe(false)
-    await a.setAgyPcLoginDismissed(true)
+    expect(a.getPcLoginDismissed('antigravity')).toBe(false)
+    await a.setPcLoginDismissed('antigravity', true)
     await fs.rm(f)
     await a.load()
-    expect(a.getAgyPcLoginDismissed()).toBe(false)
+    expect(a.getPcLoginDismissed('antigravity')).toBe(false)
   })
 })
 

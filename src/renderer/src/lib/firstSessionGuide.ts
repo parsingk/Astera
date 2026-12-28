@@ -1,6 +1,7 @@
 // What the empty screen's first-session guide lists as installed: the Host's rows reduced to names, with whether a native
 // agent still has no account. Pure, so the guide and its test read the same rule.
-import { SCREEN_HIDDEN_AGENTS, screenNameOf } from './agentListView'
+import { signsInInSession } from '../../../core/agents/agentAccount'
+import { screenNameOf } from './agentListView'
 import { loadAgentPickData, pickableIds } from './sessionPick'
 import type { AgentRow } from '../../../core/agents/view'
 import { parseTab } from '../../../core/panes/tabId'
@@ -10,22 +11,23 @@ import type { CoreApi } from '../../../core/types'
 export interface GuideAgent {
   name: string
   noAccount: boolean
+  /** The row's catalog id, which picks the agent's mark (ProviderBadge.tsx agentMarkOf). */
+  agentId: string
+  /** A native row (Claude, Codex), whose mark is its account badge. */
+  native: boolean
 }
 
 /** Natives in state `accounts` or `no-account` (`noAccount` for the latter); ACP agents with a registration in
- *  `pickable` (see sessionPick's pickableIds), and Antigravity installed with none, an account to add as Claude's is. A hidden
- *  catalog row without a registration is dropped. */
+ *  `pickable` (see sessionPick's pickableIds), and one with accounts of its own installed with none, an account to add as Claude's is. */
 export function guideAgentsOf(rows: readonly AgentRow[], pickable: ReadonlySet<string>): GuideAgent[] {
   const out: GuideAgent[] = []
   for (const row of rows) {
-    // Only the catalog row is hidden; a person's own registration of the same program shows, as in the tab (visibleRows)
-    if (SCREEN_HIDDEN_AGENTS.has(row.agentId) && row.instances.length === 0) continue
     if (row.kind === 'native') {
-      if (row.state === 'accounts' || row.state === 'no-account') out.push({ name: screenNameOf(row), noAccount: row.state === 'no-account' })
+      if (row.state === 'accounts' || row.state === 'no-account') out.push({ name: screenNameOf(row), noAccount: row.state === 'no-account', agentId: row.agentId, native: true })
     } else if (row.instances.some((i) => i.kind === 'external' && pickable.has(i.id))) {
-      out.push({ name: screenNameOf(row), noAccount: false })
-    } else if (row.agentId === 'google-antigravity' && row.instances.length === 0 && row.state === 'found') {
-      out.push({ name: screenNameOf(row), noAccount: true })
+      out.push({ name: screenNameOf(row), noAccount: false, agentId: row.agentId, native: false })
+    } else if (signsInInSession(row.agentId) && row.instances.length === 0 && row.state === 'found') {
+      out.push({ name: screenNameOf(row), noAccount: true, agentId: row.agentId, native: false })
     }
   }
   return out

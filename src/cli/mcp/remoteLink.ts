@@ -7,9 +7,9 @@
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { RemoteError } from '../../core/remote/client'
-import { openRemoteLink, type RemoteLink, type RemoteTarget } from '../../core/remote/link'
+import { openRemoteLink, targetOf, type RemoteLink, type RemoteTarget } from '../../core/remote/link'
 import { remoteMutation } from '../../core/remote/targets'
-import { mcpNoSessionRefusal, sandboxedRemoteRefusal } from '../callerSandboxed'
+import { mcpNoSessionRefusal, sandboxedRemoteRefusal, sandboxedSshRefusal } from '../callerSandboxed'
 import { remoteCodeOf } from '../../core/orchestration/cliOutput'
 import { mcpRefusal } from '../../core/host/mcpGate'
 import { mcpAccessForRemote } from '../../core/settings/mcpAccess'
@@ -17,7 +17,7 @@ import { mcpSessionsOf } from '../../core/settings/mcpSessions'
 import { mcpGithubWriteOf } from '../../core/settings/mcpGithubWrite'
 import { readAppSettingsObject } from '../../core/settings/settingsObject'
 import type { McpClient } from '../../core/continuity/actor'
-import { factsNoter, registryStamp, seenRecorder, type RuntimeProfile, type RuntimeRegistry } from '../../core/runtimes/registry'
+import { disconnectedMessage, factsNoter, registryStamp, seenRecorder, type RuntimeProfile, type RuntimeRegistry } from '../../core/runtimes/registry'
 import type { ClientInfo, HelloFrame } from '../../core/remote/frames'
 import { controllerRegistry, resolveRuntime } from '../runtimes'
 import type { HostLink, LinkFailure } from './hostLink'
@@ -40,7 +40,13 @@ export function remoteHostLink(link: RemoteLink, onAnswer?: () => Promise<void>)
     async call(cmd, args, request) {
       const id = remoteMutation(cmd) ? (request ?? `mcp_${randomUUID()}`) : undefined
       const r = await link.call(cmd, args, id !== undefined ? { request: id } : {})
-      if (r instanceof RemoteError) return { code: remoteCodeOf({ code: r.code }) ?? 'FAILED', message: r.message }
+      if (r instanceof RemoteError)
+        // Refused before it was sent, as the CLI reads it too (cli/remote.ts): the call is the caller's to make smaller
+        return {
+          code: r.code === 'REMOTE_CALL_TOO_LARGE' ? 'INVALID_ARGUMENTS' : (remoteCodeOf({ code: r.code }) ?? 'FAILED'),
+          message: r.message,
+          ...(r.reason !== undefined && { details: { reason: r.reason } })
+        }
       await onAnswer?.()
       return r
     },
@@ -59,7 +65,7 @@ export function openMcpRuntimes(a: {
    *  refused without asking. Absent or false, `sandboxed` is asked. */
   noSession?: boolean
   /** Test seam: the controller link for a target, with the client it signs in as. */
-  open?(t: RemoteTarget, o: { onHello?(h: HelloFrame): void; client: ClientInfo }): RemoteLink
+  open?(t: RemoteTarget, o: { onHello?(h: HelloFrame): void; client: ClientInfo; mayDial?(): Promise<RemoteError | null> }): RemoteLink
 }): McpRuntimes {
   /** One link per Runtime, with the pairing it was opened for: a re-pair (a new token or key) opens a new one (review I6). */
   const links = new Map<string, { link: HostLink; pairing: string; stamp: string | null }>()
@@ -95,22 +101,38 @@ export function openMcpRuntimes(a: {
     linkFor: async (key) => {
       const stamp = await registryStamp(path.join(a.profileDir, 'runtimes'))
       const r = await reg()
-      const list = stamp !== null && known?.stamp === stamp ? known.list : await r.list()
+      const kept0 = stamp !== null && known?.stamp === stamp ? known.list : null
+      const list = kept0 ?? (await r.list())
       known = stamp === null ? null : { stamp, list }
+      // A server that lives long may hold a link when the person disconnects or removes its Runtime (remote status
+      // design §7.8): when the registry is read anew, each held link of a pairing now disconnected or gone is closed
+      if (kept0 === null)
+        for (const [id, l] of [...links]) {
+          const p = list.find((x) => x.runtimeId === id)
+          if (p && !p.disconnected) continue
+          l.link.close()
+          links.delete(id)
+        }
       const found = resolveRuntime(list, key)
       if ('code' in found) return { code: found.code, message: found.message }
+      // Disconnected on this computer on purpose: refused before anything is opened, whoever asks
+      if (found.disconnected) return { code: 'RUNTIME_DISCONNECTED', message: disconnectedMessage(found), details: { runtime: found.runtimeId } }
+      // Managed SSH design §4a: a sandboxed session, or a server with no session (ruling R13-4), is refused before ssh runs
+      if (found.ssh !== undefined && (a.noSession === true || (await a.sandboxed?.()) === true))
+        return { code: 'RUNTIME_PERMISSION_DENIED', message: sandboxedSshRefusal(found.name), details: { reason: 'sandboxed' } }
       const held = links.get(found.runtimeId)
       if (held && stamp !== null && held.stamp === stamp) return held.link
       const token = await r.token(found.runtimeId)
       if (token === null) return { code: 'RUNTIME_NOT_FOUND', message: `${found.name} has no token on this machine; pair it again with \`astera runtimes add\`` }
-      const pairing = `${found.address}:${found.port}:${found.fingerprint}:${createHash('sha256').update(token).digest('hex')}`
+      // The route is part of the pairing: a Runtime paired again over SSH gets a new link (managed SSH design §4).
+      const pairing = `${found.address}:${found.port}:${found.fingerprint}:${createHash('sha256').update(token).digest('hex')}:${JSON.stringify(found.ssh ?? null)}`
       const kept = links.get(found.runtimeId)
       if (kept?.pairing === pairing) {
         kept.stamp = stamp
         return kept.link
       }
       kept?.link.close()
-      const target: RemoteTarget = { runtimeId: found.runtimeId, address: found.address, port: found.port, fingerprint: found.fingerprint, token }
+      const target: RemoteTarget = targetOf(found, token, a.profileDir)
       const c = a.client()
       // What this server reaches is reached, and who the Runtime says it is kept (remote governance design §4.1, §4.2).
       const note = factsNoter(r, found.runtimeId, found.facts)
@@ -118,8 +140,14 @@ export function openMcpRuntimes(a: {
       // The version is this Astera's, which the Runtime shows as "MCP · Astera {version}" (ruling RF-2); the MCP client's
       // own version is not Astera's, and only its name rides along.
       const client: ClientInfo = { name: c?.name ?? 'astera mcp', version: a.version, surface: 'mcp' }
+      // Asked before every dial (remote status design §7.8): a tool call that was waiting when the person disconnected
+      // does not dial again after its connection drops
+      const mayDial = async (): Promise<RemoteError | null> => {
+        const now = (await r.list()).find((p) => p.runtimeId === found.runtimeId)
+        return now?.disconnected ? new RemoteError('RUNTIME_DISCONNECTED', disconnectedMessage(now)) : null
+      }
       const link = remoteHostLink(
-        (a.open ?? ((t, o) => openRemoteLink({ target: t, ...o })))(target, { onHello, client }),
+        (a.open ?? ((t, o) => openRemoteLink({ target: t, ...o })))(target, { onHello, client, mayDial }),
         seenRecorder(r, found.runtimeId, found.lastSeenAt)
       )
       links.set(found.runtimeId, { link, pairing, stamp })

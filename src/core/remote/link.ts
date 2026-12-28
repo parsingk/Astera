@@ -11,7 +11,9 @@
 // have arrived, and RUNTIME_OFFLINE otherwise.
 //
 // Nothing here throws: every failure is a RemoteError value with its §3.10 code.
+import path from 'node:path'
 import { connectRuntime, RemoteError, type CallReply, type RuntimeLink } from './client'
+import type { RuntimeProfile, SshRoute } from '../runtimes/registry'
 import { GATEWAY_PROTOCOL, type ClientInfo, type HelloFrame, type RemoteCheckpoint, type RemotePtyEvent, type SubscriptionFrame } from './frames'
 
 export interface RemoteTarget {
@@ -20,6 +22,26 @@ export interface RemoteTarget {
   port: number
   fingerprint: string
   token: string
+  /** Reached through `ssh -W` (managed SSH design §4); `address` and `port` are then the Gateway's on the server. Null:
+   *  the profile's route does not read, and nothing is dialled. */
+  ssh?: SshTarget | null
+}
+
+/** A profile's SSH route with the file Astera pins host keys in. */
+export interface SshTarget extends SshRoute {
+  knownHostsFile: string
+}
+
+/** Where Astera keeps the host keys the person confirmed (managed SSH design §2): never the person's own known_hosts. */
+export const sshKnownHostsFile = (profileDir: string): string => path.join(profileDir, 'runtimes', 'ssh_known_hosts')
+
+/** The one way a caller turns a paired Runtime into a link target, so a profile saved with SSH is never dialled at its
+ *  address, which is the server's own loopback (managed SSH design goal 2). */
+export function targetOf(p: RuntimeProfile, token: string, profileDir: string): RemoteTarget {
+  const t: RemoteTarget = { runtimeId: p.runtimeId, address: p.address, port: p.port, fingerprint: p.fingerprint, token }
+  if (p.ssh === null) t.ssh = null
+  else if (p.ssh !== undefined) t.ssh = { ...p.ssh, knownHostsFile: sshKnownHostsFile(profileDir) }
+  return t
 }
 
 export type RemoteAnswer = CallReply
@@ -27,8 +49,10 @@ export type RemoteAnswer = CallReply
 export interface RemoteLink {
   /** The last `hello` this link read, or null before the first connection. */
   hello(): HelloFrame | null
-  /** `request` makes the call a change (§3.9). Never rejects. */
-  call(cmd: string, args: Record<string, unknown>, o?: { request?: string; timeoutMs?: number }): Promise<RemoteAnswer | RemoteError>
+  /** `request` makes the call a change (§3.9). `retry` says the caller is resending one whose answer it lost (`--retry`,
+   *  R3 gap 3): it goes as a retry from its first send, and to a Runtime without `remote.retry` it is refused before
+   *  anything is sent. Never rejects. */
+  call(cmd: string, args: Record<string, unknown>, o?: { request?: string; retry?: true; timeoutMs?: number }): Promise<RemoteAnswer | RemoteError>
   /** A pty's output (§3.7), kept going across gaps and reconnects. `onReset` gets a checkpoint: the view resets, writes
    *  `state`, then `pending`. `onEvents` gets each event once, in seq order. `onGone` says the Runtime refused it (no such
    *  pty, a missing capability, the subscription budget) or the link ended for good. Returns the unsubscribe. */
@@ -39,7 +63,7 @@ export interface RemoteLink {
 export interface PtyStreamHandlers {
   onReset(c: RemoteCheckpoint): void
   onEvents(events: RemotePtyEvent[]): void
-  onGone?(code: string, message: string): void
+  onGone?(code: string, message: string, reason?: string): void
   /** The stream's connection dropped (`down`; the link is reconnecting it) or it is answered again (`up`). Not called
    *  for the first subscription (Phase 9b review I1: a tab says it is reconnecting meanwhile). */
   onLinkState?(state: 'down' | 'up'): void
@@ -66,7 +90,11 @@ export const DEFAULT_IDLE_MS = 2 * 60_000
 
 /** Codes after which another try cannot help: the Runtime said who it is not, or that it does not know this
  *  controller, or speaks another protocol. */
-const FINAL = new Set(['RUNTIME_IDENTITY_CHANGED', 'RUNTIME_AUTH_FAILED', 'RUNTIME_PROTOCOL_MISMATCH'])
+// A server that refuses the SSH forward (managed SSH design §5) refuses it again: final, as a changed key is.
+const FINAL = new Set(['RUNTIME_IDENTITY_CHANGED', 'RUNTIME_AUTH_FAILED', 'RUNTIME_PROTOCOL_MISMATCH', 'RUNTIME_PERMISSION_DENIED'])
+
+/** What `mayDial` refuses with: this computer disconnected from the Runtime on purpose (remote status design §7.8). */
+const DISCONNECTED = 'RUNTIME_DISCONNECTED'
 
 const asRemoteError = (e: unknown, fallback: string): RemoteError => {
   if (e instanceof RemoteError) return e
@@ -90,6 +118,10 @@ export function openRemoteLink(a: {
   /** Each connection's hello, once, after the protocol and identity checks passed (remote governance design §4.1).
    *  Must not throw. */
   onHello?(h: HelloFrame): void
+  /** Asked before every dial (remote status design §7.8): the refusal when this computer disconnected from the
+   *  Runtime since the link was made, so a call in flight does not dial again after its connection drops. A check
+   *  that throws stops nothing: whoever made the link checked when the command started. */
+  mayDial?(): Promise<RemoteError | null>
 }): RemoteLink {
   const connect = a.connect ?? connectRuntime
   const sleep = a.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
@@ -140,11 +172,18 @@ export function openRemoteLink(a: {
   /** Connections that closed before any stream on them was answered, in a row: each waits longer (review I4). */
   let dropStreak = 0
 
+  /** How the person knows this Runtime: over SSH the address is the server's own loopback, which names nothing here. */
+  const where = target.ssh ? `${target.ssh.destination} (over SSH)` : `${target.address}:${target.port}`
   const open = async (): Promise<RuntimeLink | RemoteError> => {
+    const refused = a.mayDial ? await a.mayDial().catch(() => null) : null
+    if (refused) return refused
+    // A route that does not read is never replaced by a direct dial (managed SSH design, anti-goals).
+    if (target.ssh === null)
+      return new RemoteError('RUNTIME_NOT_FOUND', `the SSH route saved for ${target.runtimeId} cannot be read; pair it again with astera runtimes add --ssh`)
     let link: RuntimeLink
     try {
       // Bounded (review I3): a blackholed address would otherwise hold the call for the OS's whole SYN wait.
-      const c = connect({ host: target.address, port: target.port, pin: target.fingerprint })
+      const c = connect({ host: target.address, port: target.port, pin: target.fingerprint, ...(target.ssh && { ssh: target.ssh }) })
       const got = await new Promise<RuntimeLink | 'timeout'>((resolve, reject) => {
         const t = setTimeout(() => resolve('timeout'), connectTimeoutMs)
         c.then(
@@ -154,7 +193,7 @@ export function openRemoteLink(a: {
       })
       if (got === 'timeout') {
         void c.then((l) => l.close(), () => {})
-        return new RemoteError('RUNTIME_OFFLINE', `the Runtime at ${target.address}:${target.port} did not answer within ${Math.round(connectTimeoutMs / 1000)} s`)
+        return new RemoteError('RUNTIME_OFFLINE', `the Runtime at ${where} did not answer within ${Math.round(connectTimeoutMs / 1000)} s`)
       }
       link = got
     } catch (e) {
@@ -171,7 +210,7 @@ export function openRemoteLink(a: {
       })
       if (h === 'timeout') {
         link.close()
-        return new RemoteError('RUNTIME_OFFLINE', `the Runtime at ${target.address}:${target.port} did not finish signing in within ${Math.round(connectTimeoutMs / 1000)} s`)
+        return new RemoteError('RUNTIME_OFFLINE', `the Runtime at ${where} did not finish signing in within ${Math.round(connectTimeoutMs / 1000)} s`)
       }
       if (h.gatewayProtocol !== GATEWAY_PROTOCOL) {
         link.close()
@@ -186,7 +225,7 @@ export function openRemoteLink(a: {
         link.close()
         return new RemoteError(
           'RUNTIME_IDENTITY_CHANGED',
-          `the Runtime at ${target.address}:${target.port} says it is ${h.runtimeId}, and this computer paired ${target.runtimeId}; pair it again if it was reinstalled`
+          `the Runtime at ${where} says it is ${h.runtimeId}, and this computer paired ${target.runtimeId}; pair it again if it was reinstalled`
         )
       }
       lastHello = h
@@ -342,10 +381,10 @@ export function openRemoteLink(a: {
           for (const s of streams.values()) if (s.on === null) start(s, link)
           return
         }
-        if (FINAL.has(link.code)) {
+        if (FINAL.has(link.code) || link.code === DISCONNECTED) {
           for (const s of [...streams.values()]) {
             streams.delete(s.id)
-            s.h.onGone?.(link.code, link.message)
+            s.h.onGone?.(link.code, link.message, link.reason)
           }
           return
         }
@@ -380,13 +419,14 @@ export function openRemoteLink(a: {
       )
     })
 
-  const callOnce = async (cmd: string, args: Record<string, unknown>, o: { request?: string; timeoutMs?: number }): Promise<RemoteAnswer | RemoteError> => {
+  const callOnce = async (cmd: string, args: Record<string, unknown>, o: { request?: string; retry?: true; timeoutMs?: number }): Promise<RemoteAnswer | RemoteError> => {
     const request = o.request
     const timeoutMs = o.timeoutMs ?? DEFAULT_CALL_TIMEOUT_MS
     /** Set at each loss (review I1): the window to reach the Runtime again runs from when it was lost. */
     let deadline = 0
-    /** Whether this change may have reached the Runtime: then a lost reply is OUTCOME_UNKNOWN, never OFFLINE. */
-    let sent = false
+    /** Whether this change may have reached the Runtime: then a lost reply is OUTCOME_UNKNOWN, never OFFLINE. A resend
+     *  the caller asked for (`retry`) may have, from the start. */
+    let sent = o.retry === true && request !== undefined
     /** Whether this call lost a connection. Until it has, a Runtime that cannot be reached is OFFLINE at once
      *  (review I3): there is nothing in flight to recover, and a person waits on the answer. */
     let losses = 0
@@ -397,11 +437,16 @@ export function openRemoteLink(a: {
       if (closed) return new RemoteError('RUNTIME_OFFLINE', 'the link to the Runtime is closed')
       const link = await ensure()
       if (link instanceof RemoteError) {
+        // Disconnected on purpose meanwhile: no further try. A change that was sent keeps its request id for the person
+        if (link.code === DISCONNECTED) return sent && request !== undefined ? unknown(link.message) : link
         if (FINAL.has(link.code) || losses === 0) return sent && request !== undefined && !FINAL.has(link.code) ? unknown(link.message) : link
         if (now() >= deadline) return sent && request !== undefined ? unknown(link.message) : link
         await sleep(backoff(tries++))
         continue
       }
+      // A Runtime that cannot answer a retry would run it as a first attempt: refused before it is sent (R3 gap 3)
+      if (o.retry === true && request !== undefined && !(lastHello?.capabilities ?? []).includes('remote.retry'))
+        return new RemoteError('RUNTIME_CAPABILITY_MISSING', 'this Runtime cannot tell a retry from a first attempt; update Astera there, or check with astera requests show before sending it again')
       const co = request === undefined ? undefined : { request, ...(sent ? { retry: true as const } : {}) }
       let r: CallReply | 'timeout'
       const wasSent: boolean = sent

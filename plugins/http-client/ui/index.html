@@ -11,6 +11,7 @@
     <script src="lib/response.js" defer></script>
     <script src="lib/snapshot.js" defer></script>
     <script src="lib/listbox.js" defer></script>
+    <script src="lib/tabs.js" defer></script>
     <script src="panel.js" defer></script>
   </head>
   <body>
@@ -32,8 +33,10 @@
       <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 4v7h-7" /></symbol>
     </svg>
 
-    <div class="layout">
+    <div id="layout" class="layout" hidden>
       <aside class="side">
+        <button id="new-request" type="button" class="new-request"><svg class="i"><use href="#i-plus" /></svg><span data-text="newRequest">New request</span></button>
+        <div id="side-slot" class="side-slot"></div>
         <section>
           <div class="sec-head">
             <span data-text="envTitle">Environment</span>
@@ -121,11 +124,20 @@
           <button id="send" type="button" class="primary"><svg class="i"><use href="#i-send" /></svg><span data-text="send">Send</span></button>
           <button id="cancel" type="button" data-text="cancel" hidden>Cancel</button>
         </div>
-        <div id="req-tabs" class="tabs" role="tablist">
-          <button id="tab-params" type="button" role="tab" aria-selected="true" data-tab="params"><span data-text="tabParams">Params</span><span id="count-params" class="count"></span></button>
-          <button id="tab-headers" type="button" role="tab" aria-selected="false" tabindex="-1" data-tab="headers"><span data-text="tabHeaders">Headers</span><span id="count-headers" class="count"></span></button>
-          <button id="tab-body" type="button" role="tab" aria-selected="false" tabindex="-1" data-tab="body" data-text="tabBody">Body</button>
-          <button id="tab-settings" type="button" role="tab" aria-selected="false" tabindex="-1" data-tab="settings" data-text="tabSettings">Settings</button>
+        <div class="tab-row">
+          <div id="req-tabs" class="tabs" role="tablist">
+            <button id="tab-params" type="button" role="tab" aria-selected="true" data-tab="params"><span data-text="tabParams">Params</span><span id="count-params" class="count"></span></button>
+            <button id="tab-headers" type="button" role="tab" aria-selected="false" tabindex="-1" data-tab="headers"><span data-text="tabHeaders">Headers</span><span id="count-headers" class="count"></span></button>
+            <button id="tab-body" type="button" role="tab" aria-selected="false" tabindex="-1" data-tab="body" data-text="tabBody">Body</button>
+            <button id="tab-settings" type="button" role="tab" aria-selected="false" tabindex="-1" data-tab="settings" data-text="tabSettings">Settings</button>
+          </div>
+          <span id="tab-tools" class="tab-tools">
+            <span id="tab-env" class="faint small"></span>
+            <span class="picker add-picker">
+              <button id="add-to" type="button" class="ghost small"><svg class="i"><use href="#i-plus" /></svg><span data-text="addTo">Add to a collection</span></button>
+              <ul id="add-to-list" class="menu"></ul>
+            </span>
+          </span>
         </div>
         <div id="pane-params" class="pane" role="tabpanel">
           <div id="params" class="kv-rows"></div>

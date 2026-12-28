@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { RunStatus, TerminalBuffer } from '../../../core/types'
 import { useI18n } from '../i18n/I18nProvider'
 import { RunPanel } from './RunPanel'
+import { RunOutputs } from './RunOutputs'
+import type { RunOutputs as RunOutputFiles } from '../../../core/remote/outputs'
 import { RunTabStrip } from './RunTabStrip'
 import { RunToolRail } from './RunToolRail'
 import { TerminalBody } from './TerminalBody'
@@ -16,7 +18,15 @@ import { kubeCommandText, kubeFailureCount } from './kube/kubeLogView'
 import type { KubeLogEntry } from '../hooks/useKubeOps'
 import { logTabShowsContainer, type KubeLogTab } from '../lib/kubeLogTabs'
 import { shellTabShowsContainer, type KubeShellTab } from '../lib/kubeShellTabs'
+import { serverShellLabel, type ServerShellTab } from '../lib/serverShellTabs'
+import { useServerLink } from '../lib/serverLinks'
 import { ChevronDown, Delete, Plus, Search, X } from 'lucide-react'
+import { AgentBadge } from './ProviderBadge'
+import { isTerminalPreset } from '../../../core/agents/detect'
+import { DECLARED_AGENT_KEY } from '../../../core/agents/declaredKey'
+import { localRunSource, type RunConsoleSource } from '../lib/runConsoleSource'
+import { ServerShellBanner, type ServerShellBannerState } from './ServerShellBanner'
+
 
 /**
  * Bottom panel. The Run tab and the project terminals share this one panel through tabs.
@@ -39,6 +49,7 @@ export function BottomPanel({
   onOpenFile,
   onOpenFolder,
   onOpenUrl,
+  serverRun,
   onOpenPreview,
   onSendRunLog,
   contextEnabled,
@@ -47,11 +58,14 @@ export function BottomPanel({
   problems,
   onOpenProblem,
   problemActions,
+  problemsServer,
+  problemsLanguageServers,
   onRefreshProblems,
   testsEnabled,
   testResults,
   onOpenTest,
   onRerunTests,
+  testsRerunOff,
   terminals,
   terminalCwd,
   activeTab,
@@ -77,7 +91,11 @@ export function BottomPanel({
   shellTabs,
   onCloseShellTab,
   shellHost,
-  onShellAction
+  onShellAction,
+  serverShellTabs = [],
+  serverShellHost,
+  onCloseServerShellTab,
+  newTerminalMenu = null
 }: {
   /** Whether to draw the Run tab. false when no project is set (the panel opened from home) — run
    *  configurations are per project, there is nothing to run at home, and an empty Run tab looks broken.
@@ -102,6 +120,28 @@ export function BottomPanel({
   onOpenFolder?: (path: string) => void
   /** A URL link in a console or a terminal was activated — App's link rule routes it. */
   onOpenUrl: (url: string, ev: MouseEvent) => void
+  /** The Run tab shows a server project's runs (server runs design §5.8): each console reads its run through `source`,
+   *  a run another computer started is marked, and a read-only pairing or a server out of reach turns the actions off
+   *  with the line that says why. Absent, the runs are this computer's. */
+  serverRun?: {
+    source(runId: string): RunConsoleSource
+    byOther(runId: string): boolean
+    offline: boolean
+    /** What the console of a run at work says while the server is out of reach: what it shows is what was heard last. */
+    lost: ServerShellBannerState | null
+    onReconnect: () => void
+    readOnly: boolean
+    /** A path link in a server run's console, relative to its project root (a terminal's links stay `onOpenFile`). */
+    onOpenFile: (rel: string, at: { line?: number; col?: number }) => void
+    /** A URL link in a server run's console. */
+    onOpenUrl: (url: string, ev: MouseEvent) => void
+    /** The videos and images a finished run made, and whether they may be unfinished (remote render and outputs
+     *  design §7.4); null while it runs and when it made none. Listed under its console. */
+    outputs(runId: string): { outputs: RunOutputFiles; incomplete: boolean } | null
+    /** Open one of them in a tab, and download one: the file's path from the project's root. */
+    onOpenOutput: (rel: string) => void
+    onDownloadOutput: (rel: string) => void
+  }
   /** Open a running server's address in a preview tab — the run tab's globe button. */
   onOpenPreview: (url: string) => void
   /** The rail's send-to-agent for a run (spec W4): App opens the context preview from what its console holds. */
@@ -117,12 +157,18 @@ export function BottomPanel({
   onRefreshProblems: () => void
   /** Sending chosen problems to an agent and fixing them (Phase 3 Part 1); absent with the bridge off. */
   problemActions?: React.ComponentProps<typeof ProblemsPanel>['actions']
+  /** A server project's problems (server language servers design §5.5): whose they are, and why there are none. */
+  problemsServer?: React.ComponentProps<typeof ProblemsPanel>['server']
+  /** This computer's language servers' switch, for the Problems tab's line. */
+  problemsLanguageServers?: boolean
   /** The Tests tab (Phase 3 Part 2): turned on in Settings > General, the project's results (undefined while asked),
    *  where a case opens, and a rerun of a configuration, whole or only its failures. */
   testsEnabled: boolean
   testResults: TestRunResult[] | undefined
   onOpenTest: (path: string, line?: number) => void
   onRerunTests: (configId: string, failuresOnly: boolean) => void
+  /** Why the Tests tab's reruns are off (a server project paired read-only, or out of reach); null when they are on. */
+  testsRerunOff?: string | null
   terminals: TerminalBuffer[]
   /** The folder the terminals were opened in — a relative path link in one resolves against it */
   terminalCwd: string | null
@@ -164,8 +210,46 @@ export function BottomPanel({
   onCloseShellTab: (id: string) => void
   shellHost: (id: string) => HTMLElement
   onShellAction: (id: string, what: 'clear' | 'find') => void
+  /** Terminals on paired servers (server terminal design 1.3), after the Kubernetes shells, kept the same way: App holds
+   *  each one's view in the element `serverShellHost` gives. */
+  serverShellTabs?: ServerShellTab[]
+  serverShellHost?: (key: string) => HTMLElement
+  onCloseServerShellTab?: (key: string) => void
+  /** With a server project in view, + opens this menu: the server first (disabled with `off`, why it cannot open), then
+   *  this computer. Null: + opens a local terminal at once, as it always has. */
+  newTerminalMenu?: NewTerminalMenu | null
 }): React.JSX.Element {
   const { t } = useI18n()
+  /** Why a server run's ▶, stop and ✕ are off: the server out of reach first (it is why nothing answers now), then a
+   *  read-only pairing. */
+  const runActionsOff = serverRun === undefined ? null : serverRun.offline ? t('serverRun.offline') : serverRun.readOnly ? t('serverRun.readOnly') : null
+  /** Where the + menu is open, under the button: fixed, as the tab list scrolls sideways and would clip it. */
+  const [menuAt, setMenuAt] = useState<{ left: number; top: number } | null>(null)
+  const menuOpen = menuAt !== null
+  const setMenuOpen = (open: boolean): void => {
+    const r = open ? menuRef.current?.getBoundingClientRect() : undefined
+    setMenuAt(r === undefined ? null : { left: r.left, top: r.bottom + 4 })
+  }
+  const menuRef = useRef<HTMLSpanElement>(null)
+  // The menu closes on a click outside it or Escape
+  useEffect(() => {
+    if (!menuOpen) return
+    const away = (e: MouseEvent): void => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false)
+    }
+    const esc = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setMenuOpen(false)
+    }
+    document.addEventListener('mousedown', away)
+    document.addEventListener('keydown', esc)
+    return () => {
+      document.removeEventListener('mousedown', away)
+      document.removeEventListener('keydown', esc)
+    }
+  }, [menuOpen])
+  useEffect(() => {
+    if (newTerminalMenu === null) setMenuOpen(false)
+  }, [newTerminalMenu === null])
   // Clear means emptying a body's xterm — bump a per-body counter (a runId or a terminal id) and let the
   // body clear itself. Scroll-to-end works the same way for runs.
   const [clearNonces, setClearNonces] = useState<Record<string, number>>({})
@@ -229,7 +313,7 @@ export function BottomPanel({
               {t('run.panel.tab')}
             </span>
           )}
-          {runAvailable && problemsEnabled && (
+          {(runAvailable || problemsServer !== undefined) && problemsEnabled && (
             // The project's problems (spec W5), beside its runs: both are the project's, and both need one
             <span
               role="tab"
@@ -368,8 +452,22 @@ export function BottomPanel({
               onClick={() => onSelectTab(term.id)}
               onKeyDown={tabKeyDown(term.id)}
             >
-              {/* The number in the label is the display order in the current list — creation order is not remembered */}
-              {t('terminal.tab.label', { n: i + 1 })}
+              {/* The number in the label is the display order in the current list — creation order is not remembered. A
+                  labelled one is a DeepSeek or Hermes account's sign-in tab (agentAccounts.signInTerminal, the only one that
+                  names a terminal), named after the account, with the logo of the agent it is badged with: a preset's, or a
+                  declared agent's by its key */}
+              {term.label !== undefined ? (
+                <>
+                  {isTerminalPreset(term.badge) ? (
+                    <AgentBadge kind={term.badge} />
+                  ) : (
+                    term.badge !== undefined && DECLARED_AGENT_KEY.test(term.badge) && <AgentBadge kind="plugin" agentId={term.badge} />
+                  )}
+                  {t('terminal.signInTab', { account: term.label })}
+                </>
+              ) : (
+                t('terminal.tab.label', { n: i + 1 })
+              )}
               <button
                 className="bottom-tab-close"
                 aria-label={t('terminal.tab.close')}
@@ -383,14 +481,81 @@ export function BottomPanel({
               </button>
             </span>
           ))}
-          <button
-            className="bottom-tab-new"
-            aria-label={t('terminal.tab.new')}
-            title={t('terminal.tab.new')}
-            onClick={onNewTerminal}
-          >
-            <Plus size={13} />
-          </button>
+          {serverShellTabs.map((tab) => (
+            <span
+              key={tab.key}
+              role="tab"
+              data-tab-id={tab.key}
+              aria-selected={activeTab === tab.key}
+              tabIndex={0}
+              className={'bottom-tab server-shell-tab' + (activeTab === tab.key ? ' on' : '') + (tab.ended !== null ? ' ended' : '')}
+              onClick={() => onSelectTab(tab.key)}
+              onKeyDown={tabKeyDown(tab.key)}
+            >
+              <ServerShellDot runtimeId={tab.runtimeId} ended={tab.ended !== null} />
+              {serverShellLabel(serverShellTabs, tab)}
+              <span className="server-shell-chip">{tab.serverName}</span>
+              {tab.ended !== null && <span className="server-shell-ended">· {t('serverTerminal.tab.ended')}</span>}
+              <button
+                className="bottom-tab-close"
+                aria-label={t('terminal.tab.close')}
+                title={t('terminal.tab.close')}
+                onClick={(e) => {
+                  e.stopPropagation() // keeps close from also selecting the tab it closes
+                  onCloseServerShellTab?.(tab.key)
+                }}
+              >
+                <X size={11} />
+              </button>
+            </span>
+          ))}
+          {newTerminalMenu === null ? (
+            <button
+              className="bottom-tab-new"
+              aria-label={t('terminal.tab.new')}
+              title={t('terminal.tab.new')}
+              onClick={onNewTerminal}
+            >
+              <Plus size={13} />
+            </button>
+          ) : (
+            <span className="new-terminal-menu-anchor" ref={menuRef}>
+              <button
+                className="bottom-tab-new"
+                aria-label={t('terminal.tab.new')}
+                title={t('terminal.tab.new')}
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                onClick={() => setMenuOpen(!menuOpen)}
+              >
+                <Plus size={13} />
+              </button>
+              <span className="new-terminal-menu" role="menu" hidden={!menuOpen} style={menuAt ?? undefined}>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={newTerminalMenu.off !== null}
+                  onClick={() => {
+                    setMenuOpen(false)
+                    newTerminalMenu.onServer()
+                  }}
+                >
+                  {newTerminalMenu.serverLabel}
+                  <span className="new-terminal-menu-sub">{newTerminalMenu.off ?? newTerminalMenu.serverSub}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false)
+                    newTerminalMenu.onLocal()
+                  }}
+                >
+                  {t('serverTerminal.menu.local')}
+                </button>
+              </span>
+            </span>
+          )}
         </span>
         <span className="run-panel-actions">
           {/* On the Run tab, stop and clear live in the rail beside the console; the header keeps them
@@ -430,10 +595,19 @@ export function BottomPanel({
               onScrollToEnd={() => selectedRunId && bump(setScrollNonces, selectedRunId)}
               onClear={() => selectedRunId && bump(setClearNonces, selectedRunId)}
               onToggleFind={() => selectedRunId && setFindOpen((prev) => ({ ...prev, [selectedRunId]: !prev[selectedRunId] }))}
-              onSendToAgent={contextEnabled ? onSendRunLog : undefined}
+              onSendToAgent={contextEnabled && serverRun === undefined ? onSendRunLog : undefined}
+              actionsOff={runActionsOff}
             />
             <div className="run-main">
-              <RunTabStrip runs={runs} selectedId={selectedRunId} now={now} onSelect={onSelectRun} onDismiss={onDismissRun} onOpenPreview={onOpenPreview} />
+              <RunTabStrip
+                runs={runs}
+                selectedId={selectedRunId}
+                now={now}
+                onSelect={onSelectRun}
+                onDismiss={onDismissRun}
+                onOpenPreview={onOpenPreview}
+                {...(serverRun !== undefined ? { byOther: serverRun.byOther, actionsOff: runActionsOff } : {})}
+              />
               <div className="run-consoles">
                 {runs.map((r) => (
                   <div
@@ -443,13 +617,24 @@ export function BottomPanel({
                   >
                     <RunPanel
                       runId={r.runId}
+                      source={serverRun !== undefined ? serverRun.source(r.runId) : localRunSource(r.runId)}
                       clearNonce={clearNonces[r.runId] ?? 0}
                       scrollToEndNonce={scrollNonces[r.runId] ?? 0}
                       findOpen={!!findOpen[r.runId]}
                       onFindOpenChange={(open) => setFindOpen((prev) => ({ ...prev, [r.runId]: open }))}
-                      onOpenFile={onOpenFile}
-                      onOpenUrl={onOpenUrl}
+                      onOpenFile={serverRun?.onOpenFile ?? onOpenFile}
+                      onOpenUrl={serverRun?.onOpenUrl ?? onOpenUrl}
                     />
+                    {serverRun !== undefined && (() => {
+                      // What a finished remote run made, under its console (remote render and outputs design §7.4)
+                      const o = serverRun.outputs(r.runId)
+                      return o === null ? null : <RunOutputs outputs={o.outputs} incomplete={o.incomplete} onOpen={serverRun.onOpenOutput} onDownload={serverRun.onDownloadOutput} />
+                    })()}
+                    {serverRun !== undefined && serverRun.lost !== null && r.status !== 'exited' && (
+                      <div className="remote-session-banners">
+                        <ServerShellBanner state={serverRun.lost} onReconnect={serverRun.onReconnect} onReopen={serverRun.onReconnect} />
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -462,7 +647,7 @@ export function BottomPanel({
             hidden wraps at that width, but opening the tab makes the ResizeObserver refit and corrects it
             — cosmetic and self-correcting. The same applies to a RunPanel mounted for a tab that is not
             selected. */}
-        {runAvailable && problemsEnabled && (
+        {(runAvailable || problemsServer !== undefined) && problemsEnabled && (
           <div className="bottom-body problems-body" style={{ display: activeTab === 'problems' ? 'flex' : 'none' }}>
             <ProblemsPanel
               projectRoot={problemsRoot}
@@ -470,12 +655,14 @@ export function BottomPanel({
               onOpen={onOpenProblem}
               onRefresh={onRefreshProblems}
               actions={problemActions}
+              server={problemsServer}
+              languageServers={problemsLanguageServers}
             />
           </div>
         )}
         {runAvailable && testsEnabled && (
           <div className="bottom-body tests-body" style={{ display: activeTab === 'tests' ? 'flex' : 'none' }}>
-            <TestsPanel results={testResults} onOpen={onOpenTest} onRerun={onRerunTests} />
+            <TestsPanel results={testResults} onOpen={onOpenTest} onRerun={onRerunTests} rerunOff={testsRerunOff} />
           </div>
         )}
         {kubeAvailable && (
@@ -510,6 +697,8 @@ export function BottomPanel({
         {shellTabs.map((tab) => (
           <HostedBody key={tab.id} host={shellHost(tab.id)} shown={activeTab === tab.id} />
         ))}
+        {serverShellHost !== undefined &&
+          serverShellTabs.map((tab) => <HostedBody key={tab.key} host={serverShellHost(tab.key)} shown={activeTab === tab.key} />)}
         {terminals.map((term) => (
           <div
             key={term.id}
@@ -544,6 +733,21 @@ export function holdHost(body: Node | null, host: Node): void {
 /** A logs, shell or Git tab's body. The view is not mounted here: App keeps it in `host`, so the panel's own mount and
  *  unmount (a collapse) leave its kubectl or shell and lines alone, and the body only holds that element while it is
  *  drawn. */
+/** The + menu while a server project is in view (server terminal design 1.3). */
+export interface NewTerminalMenu {
+  serverLabel: string
+  serverSub: string
+  off: string | null
+  onServer: () => void
+  onLocal: () => void
+}
+
+/** A server terminal tab's state: grey once ended, amber while its server cannot be reached, green otherwise. */
+function ServerShellDot({ runtimeId, ended }: { runtimeId: string; ended: boolean }): React.JSX.Element {
+  const link = useServerLink(runtimeId)
+  return <span className={'server-shell-dot ' + (ended ? 'is-ended' : link.down ? 'is-down' : 'is-live')} aria-hidden="true" />
+}
+
 function HostedBody({ host, shown, className }: { host: HTMLElement; shown: boolean; className?: string }): React.JSX.Element {
   const hold = useCallback((el: HTMLDivElement | null) => holdHost(el, host), [host])
   return <div ref={hold} className={className ? `bottom-body ${className}` : 'bottom-body'} style={{ display: shown ? 'flex' : 'none' }} />

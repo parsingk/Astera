@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { createRemoteRuntimeClient } from './runtimeClient'
+import { LIMITS_CAPABILITY } from '../../core/remote/limits'
+import { callTimeoutOf, createRemoteRuntimeClient } from './runtimeClient'
 import { RemoteError } from '../../core/remote/client'
 import type { RemoteLink } from '../../core/remote/link'
 import type { HelloFrame } from '../../core/remote/frames'
@@ -23,12 +24,12 @@ const hello = (bootId: string): HelloFrame => ({
 
 /** A link whose answers the test scripts, recording each call. */
 function fakeLink(answer: (cmd: string, args: Record<string, unknown>, o?: { request?: string }) => Promise<Awaited<ReturnType<RemoteLink['call']>>> | Awaited<ReturnType<RemoteLink['call']>>) {
-  const calls: Array<{ cmd: string; args: Record<string, unknown>; request?: string }> = []
+  const calls: Array<{ cmd: string; args: Record<string, unknown>; request?: string; timeoutMs?: number }> = []
   let boot = 'boot1'
   const link: RemoteLink = {
     hello: () => hello(boot),
     call: async (cmd, args, o) => {
-      calls.push({ cmd, args, ...(o?.request ? { request: o.request } : {}) })
+      calls.push({ cmd, args, ...(o?.request ? { request: o.request } : {}), ...(o?.timeoutMs !== undefined ? { timeoutMs: o.timeoutMs } : {}) })
       return answer(cmd, args, o)
     },
     subscribe: () => () => {}, close: () => {}
@@ -135,6 +136,20 @@ describe('createRemoteRuntimeClient (remote runtime design §2.7, §3.6)', () =>
     expect(await ok.ping()).toMatchObject({ ok: true, hello: { runtimeId: 'rt_a', bootId: 'boot1' } })
     const down = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: fakeLink(() => new RemoteError('RUNTIME_OFFLINE', 'down')).link })
     expect(await down.ping()).toEqual({ ok: false, code: 'RUNTIME_OFFLINE', message: 'down' })
+  })
+
+  // R3 gap 2 (2026-12-22 design): SSH reached the server but nothing listens on its Gateway, the case the app calls "the
+  // server's Astera is off". The link already says it in `reason`; the client must not drop it.
+  it("keeps the reason a link failure gives: in ping, in status and in a command's answer", async () => {
+    let off = true
+    const f = fakeLink(() => (off ? new RemoteError('RUNTIME_OFFLINE', 'refused', { reason: 'gateway-closed' }) : { status: 200, body: [] }))
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    expect(await c.ping()).toEqual({ ok: false, code: 'RUNTIME_OFFLINE', message: 'refused', reason: 'gateway-closed' })
+    expect(c.status().offlineReason).toBe('gateway-closed')
+    expect(await c.command('jobs-create', { objective: 'o' })).toMatchObject({ status: 503, body: { code: 'RUNTIME_OFFLINE', reason: 'gateway-closed' } })
+    off = false
+    await c.ping()
+    expect(c.status()).toMatchObject({ offline: false, offlineReason: null })
   })
 
   it('command passes the reply through, carries a request id only for a change, and refreshes after one', async () => {
@@ -300,12 +315,12 @@ describe('createRemoteRuntimeClient (remote runtime design §2.7, §3.6)', () =>
     let up = true
     const f = fakeLink(() => (up ? { status: 200, body: [] } : new RemoteError('RUNTIME_OFFLINE', 'down')))
     const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link, now: () => 5_000 })
-    expect(c.status()).toEqual({ offline: null, lastSeenAt: null })
+    expect(c.status()).toEqual({ offline: null, lastSeenAt: null, offlineReason: null })
     await c.projects()
-    expect(c.status()).toEqual({ offline: false, lastSeenAt: new Date(5_000).toISOString() })
+    expect(c.status()).toEqual({ offline: false, lastSeenAt: new Date(5_000).toISOString(), offlineReason: null })
     up = false
     await c.list('p1')
-    expect(c.status()).toEqual({ offline: true, lastSeenAt: new Date(5_000).toISOString() })
+    expect(c.status()).toEqual({ offline: true, lastSeenAt: new Date(5_000).toISOString(), offlineReason: null })
   })
 })
 
@@ -331,6 +346,143 @@ describe('remote sessions through the client', () => {
     const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
     expect(await c.command('sessions-input', { id: 's1', data: 'x' })).toEqual({ status: 200, body: { written: 1 } })
     expect(f.calls.map((x) => x.cmd)).toEqual(['sessions-input'])
+    expect(f.calls[0].request).toMatch(/^desk_/)
+  })
+  // Server runs design §5.3: a Runtime whose hello lacks remote.run is asked for none of its commands; a watch waits its
+  // wait plus 15 s; and none of them changes orchestration state, so none is followed by a state read
+  it('asks a Runtime for the run commands only when its hello names remote.run', async () => {
+    const all = ['run-configs-get', 'run-configs-helpers', 'consoles-watch', 'consoles-output', 'consoles-link', 'run-configs-set', 'consoles-start', 'consoles-stop', 'consoles-dismiss', 'consoles-input', 'consoles-resize']
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.lsp'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    for (const cmd of all) expect(await c.command(cmd, {}), cmd).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    expect(f.calls).toEqual([])
+  })
+  // Server tests design §5.3: their own capability, so a Host that runs configurations but keeps no results is asked
+  // neither; no state read after them
+  it('asks a Runtime for the test commands only when its hello names remote.tests', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.run'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    for (const cmd of ['tests-list', 'tests-rerun']) expect(await c.command(cmd, {}), cmd).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    expect(f.calls).toEqual([])
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.run', 'remote.tests'] })
+    const d = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    await d.command('tests-list', { root: 'p1' })
+    await d.command('tests-rerun', { root: 'p1', config: 'user:a' })
+    expect(f.calls.map((x) => x.cmd)).toEqual(['tests-list', 'tests-rerun'])
+  })
+  // Remote status design §7.1: an older Runtime has no overview, and is not asked for one
+  it('asks a Runtime for its overview only when its hello names it, and with no request id', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.run'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    expect(await c.command('runtime-overview', { rows: true })).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    expect(f.calls).toEqual([])
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.overview'] })
+    const d = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    await d.command('runtime-overview', { rows: true })
+    expect(f.calls.map((x) => [x.cmd, x.args, x.request])).toEqual([['runtime-overview', { rows: true }, undefined]])
+  })
+  // Remote logs and diagnosis design §5.3: an older Runtime has no logs to give; the diagnostic file is given a minute
+  it('asks for the logs, the diagnostic file and the internet check only where the hello names them, as reads', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.overview'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    const cmds = ['runtime-logs', 'runtime-log', 'runtime-diagnose', 'runtime-network']
+    for (const cmd of cmds) expect(await c.command(cmd, {}), cmd).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.diagnostics'] })
+    const d = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    for (const cmd of cmds) await d.command(cmd, {})
+    expect(f.calls.map((x) => [x.cmd, x.request])).toEqual(cmds.map((cmd) => [cmd, undefined]))
+    expect(callTimeoutOf('runtime-diagnose', {})).toBe(60_000)
+    // A page is one short read: a Host that hangs is not waited for longer than that, and its files are read over SSH
+    for (const cmd of ['runtime-logs', 'runtime-log']) expect(callTimeoutOf(cmd, {}), cmd).toBe(15_000)
+  })
+  // Remote status design §7.9: stop-all waits up to ten seconds for a worker that is still starting, so its call is
+  // given a minute; it is a change, so it carries a request id, and an older Runtime is not asked
+  it('sends stop-all with a request id and a minute to answer, and only to a Runtime that offers the overview', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: { ended: {}, left: {} } }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    expect(await c.command('runtime-stop-all', {})).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    expect(f.calls).toEqual([])
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.overview'] })
+    const d = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link, mintRequest: () => 'req-1' })
+    await d.command('runtime-stop-all', {})
+    expect(f.calls.find((x) => x.cmd === 'runtime-stop-all')).toEqual({ cmd: 'runtime-stop-all', args: {}, request: 'req-1', timeoutMs: 60_000 })
+  })
+  // Remote short resources design §5.5: a change, so it carries a request id, and a Runtime from before the limits is
+  // not asked
+  it('sends a change of the limits with a request id, and only to a Runtime that offers the limits', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: { limits: { jobWorkers: 4, freeDiskGb: 5, freeMemoryPercent: 5 } } }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.overview'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    expect(await c.command('runtime-limits-set', { jobWorkers: 4 })).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    expect(f.calls).toEqual([])
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.overview', LIMITS_CAPABILITY] })
+    const d = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link, mintRequest: () => 'req-1' })
+    await d.command('runtime-limits-set', { jobWorkers: 4 })
+    expect(f.calls.find((x) => x.cmd === 'runtime-limits-set')).toMatchObject({ cmd: 'runtime-limits-set', args: { jobWorkers: 4 }, request: 'req-1' })
+    expect(LIMITS_CAPABILITY).toBe('remote.limits')
+  })
+  // Remote update design §5.3
+  it('asks for a change of version only of a Runtime that offers it, with a request id', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: { state: 'waiting' } }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.overview', LIMITS_CAPABILITY] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    expect(await c.command('runtime-update', { when: 'idle' })).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    expect(f.calls).toEqual([])
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.update'] })
+    const d = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link, mintRequest: () => 'req-1' })
+    await d.command('runtime-update', { when: 'idle' })
+    expect(f.calls.find((x) => x.cmd === 'runtime-update')).toMatchObject({ args: { when: 'idle' }, request: 'req-1' })
+  })
+  // Remote render and outputs design §7.5 (review focus 5): each behind its own capability, so an older Host is asked
+  // for neither, and one that offers only one is asked for that one
+  it('asks a Runtime for media-probe and files-link only when its hello names each', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.files-chunk', 'remote.run', 'remote.tests'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    for (const cmd of ['media-probe', 'files-link']) expect(await c.command(cmd, {}), cmd).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    expect(f.calls).toEqual([])
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.media-probe'] })
+    const d = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    await d.command('media-probe', { root: 'p1', path: 'a.mp4' })
+    expect(await d.command('files-link', { root: 'p1', target: 'a' })).toMatchObject({ status: 501 })
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files-link'] })
+    const e = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    await e.command('files-link', { root: 'p1', target: 'a' })
+    expect(f.calls.map((x) => x.cmd)).toEqual(['media-probe', 'files-link'])
+  })
+  it('gives consoles-watch its wait plus 15 s, and reads no state after a run command', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.run'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    await c.command('consoles-watch', { root: 'p1', wait: 25_000 })
+    await c.command('consoles-watch', { root: 'p1', wait: 99_000 })
+    await c.command('consoles-watch', { root: 'p1' })
+    await c.command('consoles-start', { root: 'p1', config: 'user:a' })
+    await c.command('run-configs-set', { root: 'p1', configs: [] })
+    await c.command('consoles-input', { id: 'r1', data: 'y' })
+    expect(f.calls.map((x) => [x.cmd, x.timeoutMs])).toEqual([
+      ['consoles-watch', 40_000],
+      ['consoles-watch', 40_000],
+      ['consoles-watch', 15_000],
+      ['consoles-start', undefined],
+      ['run-configs-set', undefined],
+      ['consoles-input', undefined]
+    ])
+  })
+
+  // Final review I2: a keystroke in a server terminal cost a state read too
+  it('a terminals command changes no orchestration state, so it reads no state after it', async () => {
+    const f = fakeLink(() => ({ status: 200, body: { written: 1 } }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.terminal'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    expect(await c.command('terminals-input', { id: 'sh_1', data: 'x' })).toEqual({ status: 200, body: { written: 1 } })
+    await c.command('terminals-resize', { id: 'sh_1', cols: 80, rows: 24 })
+    expect(f.calls.map((x) => x.cmd)).toEqual(['terminals-input', 'terminals-resize'])
     expect(f.calls[0].request).toMatch(/^desk_/)
   })
   it('subscribes to a pty through its link and hands back the unsubscribe', () => {
@@ -364,6 +516,144 @@ describe('remote sessions through the client', () => {
     const fresh = fakeLink(async () => ({ status: 200, body: {} }))
     fresh.link.hello = () => null
     expect((await createRemoteRuntimeClient({ runtimeId: 'rt_a', link: fresh.link }).command('runs-changed-files', { runId: 'r' })).status).toBe(200)
+  })
+
+  // Remote workspace screens design §2.1: the files commands are served by a Runtime whose hello says so; one from a
+  // released build is told to update, before any call.
+  it('a files command a Runtime does not offer is refused here, before any call', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.jobs'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    for (const cmd of ['files-list', 'files-read', 'files-write', 'files-search', 'files-changes', 'files-diff', 'files-find', 'files-image'])
+      expect(await c.command(cmd, { root: 'p1', query: 'a' }), cmd).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    expect(f.calls).toEqual([])
+  })
+  it('remote.files without remote.files-find opens files and refuses only find', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    expect((await c.command('files-read', { root: 'p1', path: 'a.ts' })).status).toBe(200)
+    expect(await c.command('files-find', { root: 'p1', query: 'a' })).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    expect(f.calls.map((x) => x.cmd)).toEqual(['files-read'])
+  })
+  it('remote.files without remote.files-image opens files and refuses only image', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.files-find'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    expect((await c.command('files-read', { root: 'p1', path: 'a.ts' })).status).toBe(200)
+    expect(await c.command('files-image', { root: 'p1', path: 'a.png' })).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    expect(f.calls.map((x) => x.cmd)).toEqual(['files-read'])
+  })
+  // Server terminal design 1.2: a Runtime whose hello lacks remote.terminal is asked for no shell
+  it('terminals commands need remote.terminal', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.files-ops'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    for (const cmd of ['terminals-open', 'terminals-list', 'terminals-input', 'terminals-resize', 'terminals-close'])
+      expect(await c.command(cmd, { root: 'p1' }), cmd).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    expect(f.calls).toEqual([])
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.terminal'] })
+    const d = createRemoteRuntimeClient({ runtimeId: 'rt_b', link: f.link })
+    expect((await d.command('terminals-list', {})).status).toBe(200)
+  })
+  // Server Git writes (design Part 2): a Runtime whose hello lacks remote.git-write is asked for no git command, read or
+  // write: an older one keeps the read-only view files-changes gives
+  it('the server Git commands need remote.git-write', async () => {
+    const all = ['git-status', 'git-diff', 'git-amend-info', 'git-stage', 'git-unstage', 'git-discard', 'git-commit', 'git-fetch', 'git-pull', 'git-push']
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.files-ops', 'remote.terminal'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    for (const cmd of all) expect(await c.command(cmd, { root: 'p1' }), cmd).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    expect(f.calls).toEqual([])
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.git-write'] })
+    const d = createRemoteRuntimeClient({ runtimeId: 'rt_b', link: f.link })
+    expect((await d.command('git-status', { root: 'p1' })).status).toBe(200)
+  })
+  // Server language servers (design §5.2): a Runtime whose hello lacks remote.lsp is asked for no lsp command
+  it('asks a Runtime for lsp only when its hello names remote.lsp', async () => {
+    const all = ['lsp-open', 'lsp-problems', 'lsp-status', 'lsp-log', 'lsp-settings', 'lsp-install', 'lsp-remove', 'lsp-restart', 'lsp-settings-set']
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.git-write'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    for (const cmd of all) expect(await c.command(cmd, {}), cmd).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    expect(f.calls).toEqual([])
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.lsp'] })
+    const d = createRemoteRuntimeClient({ runtimeId: 'rt_b', link: f.link })
+    expect((await d.command('lsp-problems', { wait: 0 })).status).toBe(200)
+  })
+  it('gives lsp-problems its wait plus 15 s and an install ten minutes', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.lsp'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link, mintRequest: () => 'req-x' })
+    await c.command('lsp-problems', { wait: 25_000 })
+    await c.command('lsp-problems', { wait: 99_000 })
+    await c.command('lsp-problems', {})
+    await c.command('lsp-install', { server: 'python' })
+    await c.command('lsp-remove', { server: 'python' })
+    await c.command('lsp-open', { files: [] })
+    expect(f.calls.filter((x) => x.cmd.startsWith('lsp-')).map((x) => [x.cmd, x.timeoutMs])).toEqual([
+      ['lsp-problems', 40_000],
+      ['lsp-problems', 40_000],
+      ['lsp-problems', 15_000],
+      ['lsp-install', 600_000],
+      ['lsp-remove', 600_000],
+      ['lsp-open', undefined]
+    ])
+  })
+  // Server file operations design: the new commands need the capability of the build that serves them
+  it('says to update a Runtime without remote.files-ops, remote.files-watch or remote.files-chunk', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.files-find', 'remote.files-image'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    for (const cmd of ['files-mkdir', 'files-rename', 'files-rm', 'files-history', 'files-restore', 'files-watch', 'files-chunk'])
+      expect(await c.command(cmd, { root: 'p1', path: 'a' }), cmd).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    expect(f.calls).toEqual([])
+  })
+  it('gives files-rm ten minutes and files-watch its wait plus 15 s', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link, mintRequest: () => 'req-x' })
+    await c.command('files-rm', { root: 'p1', path: 'big' })
+    await c.command('files-watch', { root: 'p1', watch: 'w', dirs: [], files: [], wait: 25_000 })
+    await c.command('files-read', { root: 'p1', path: 'a' })
+    expect(f.calls.map((x) => [x.cmd, x.timeoutMs])).toEqual([
+      ['files-rm', 600_000],
+      ['files-watch', 40_000],
+      ['files-read', undefined]
+    ])
+  })
+  // Final review (Important): the Host lets a git write run ten minutes, the link gave it the default minute and then
+  // said the server was gone while the push or the hook went on
+  it('gives a git write ten minutes and a git read the default', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: { ok: true } }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.git-write'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link, mintRequest: () => 'req-x' })
+    const writes = ['git-stage', 'git-unstage', 'git-discard', 'git-commit', 'git-fetch', 'git-pull', 'git-push']
+    for (const cmd of [...writes, 'git-status', 'git-diff', 'git-amend-info']) await c.command(cmd, { root: 'p1' })
+    expect(f.calls.filter((x) => x.cmd.startsWith('git-')).map((x) => [x.cmd, x.timeoutMs])).toEqual([
+      ...writes.map((w) => [w, 600_000]),
+      ['git-status', undefined],
+      ['git-diff', undefined],
+      ['git-amend-info', undefined]
+    ])
+  })
+  it('reads no state after a files command', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.files-ops'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link, mintRequest: () => 'req-x' })
+    await c.command('files-mkdir', { root: 'p1', path: 'd' })
+    await c.command('files-write', { root: 'p1', path: 'a', text: '', create: true })
+    expect(f.calls.map((x) => x.cmd)).toEqual(['files-mkdir', 'files-write'])
+  })
+  it('before any hello, the capabilities kept from the last one decide; with none kept the call is sent', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => null
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link, known: () => ['remote.jobs'] })
+    expect(await c.command('files-read', { root: 'p1', path: 'a.ts' })).toMatchObject({ status: 501 })
+    expect(f.calls).toEqual([])
+    const g = fakeLink(async () => ({ status: 200, body: {} }))
+    g.link.hello = () => null
+    expect((await createRemoteRuntimeClient({ runtimeId: 'rt_a', link: g.link, known: () => null }).command('files-read', { root: 'p1', path: 'a.ts' })).status).toBe(200)
   })
 
   // Performance audit M2: a Run detail read the Runtime's whole state on every open and every refetch. The second read

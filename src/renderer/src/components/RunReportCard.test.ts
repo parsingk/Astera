@@ -62,6 +62,9 @@ describe('RunReportCard', () => {
     expect(draw(report)).toContain(escape(taskLine(report.tasks[0], 'en')))
     expect(taskLine(report.tasks[0], 'en')).toContain('Nothing checked')
   })
+  it('names the accounts of other computers after its own', () => {
+    expect(draw({ ...report, cost: { accountIds: ['a1'], remoteAccounts: ['work (build-box)'] } })).toContain('runReport.card.accounts Work, work (build-box)')
+  })
   it('has the copy button', () => {
     expect(draw(report)).toContain('runReport.card.copy')
   })

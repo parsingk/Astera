@@ -374,6 +374,170 @@ describe('install', () => {
 })
 
 // Plugin Phase 4, the 4a review's I4: a job source's list must not wait behind an npm install
+describe('a plugin that declares agents', () => {
+  const mock = { id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive'], acp: { args: ['acp'] } }
+  const echo = { id: 'echo', name: 'Echo Adapter', publisher: 'Acme', script: 'dist/echo.mjs', roles: ['interactive'], acp: { args: [] } }
+  const agents = (folder: string, name: string, list: unknown[], displayName = name): Promise<string> =>
+    plugin(folder, {
+      name,
+      permissions: ['agents.register'],
+      astera: { apiVersion: '2', entry: undefined, contributes: { agents: list } },
+      top: { displayName, engines: { astera: '>=1.5.12' } }
+    })
+  beforeEach(() => {
+    manager = createPluginManager({ profileDir: profile, hostVersion: '1.5.12', now: () => clock })
+  })
+
+  it('shows its agents whole before it is approved', async () => {
+    const src = await agents('mock agents', '@acme/mock-agents', [mock])
+    const r = body(await manager.inspect({ path: src }))
+    expect(r).toMatchObject({ trust: 'trusted', permissions: ['agents.register'], compatible: true })
+    expect((r.contributes as { agents: unknown[] }).agents).toEqual([mock])
+  })
+
+  it('is refused when another installed plugin already adds an agent that runs the same program, naming it', async () => {
+    const first = await agents('mock agents', '@acme/mock-agents', [mock], 'Mock Agents')
+    expect((await manager.install({ path: first, grant: ['agents.register'] })).status).toBe(200)
+    const second = await agents('other agents', '@other/agents', [{ ...mock, id: 'other', acp: { args: ['--acp'] } }])
+    expect(await manager.install({ path: second, grant: ['agents.register'] })).toEqual({
+      status: 400,
+      body: { error: 'astera.contributes.agents: other runs mock-agent, which Mock Agents already adds', code: 'PLUGIN_AGENT_TAKEN', program: 'mock-agent', plugin: 'Mock Agents' }
+    })
+    // Its own update compares with nothing of its own
+    const update = await agents('mock agents', '@acme/mock-agents', [{ ...mock, acp: { args: ['acp', '--x'] } }], 'Mock Agents')
+    expect((await manager.install({ path: update, grant: ['agents.register'] })).status).toBe(200)
+  })
+
+  it('is refused when an agent script is not a file in the plugin', async () => {
+    const src = await agents('echo adapter', '@acme/echo', [echo])
+    expect(await manager.install({ path: src, grant: ['agents.register'] })).toEqual({
+      status: 400,
+      body: { error: 'the script dist/echo.mjs of agent echo is not a file in the plugin' }
+    })
+    await fs.writeFile(path.join(src, 'dist', 'echo.mjs'), '')
+    expect((await manager.install({ path: src, grant: ['agents.register'] })).status).toBe(200)
+  })
+})
+
+// Provider plugin SDK: the Host's list of declared agents follows every change of the registry and of Safe Mode
+describe('onListChanged', () => {
+  it('is told after an install, a turn off and on, Safe Mode on and off, and a removal', async () => {
+    let told = 0
+    manager = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', now: () => clock, onListChanged: () => told++ })
+    const src = await plugin(FOLDER)
+    const steps: [string, () => Promise<unknown>][] = [
+      ['install', () => manager.install({ path: src, grant: [] })],
+      ['off', () => manager.setEnabled('@acme/astera-jira', false)],
+      ['on', () => manager.setEnabled('@acme/astera-jira', true)],
+      ['safe mode on', () => manager.safeMode({ on: true })],
+      ['safe mode off', () => manager.safeMode({ on: false })],
+      ['remove', () => manager.remove('@acme/astera-jira')]
+    ]
+    for (const [step, run] of steps) {
+      const before = told
+      await run()
+      expect(told, step).toBeGreaterThan(before)
+    }
+    // A change that changes nothing tells nothing
+    const before = told
+    await manager.safeMode({ on: false })
+    expect(told).toBe(before)
+  })
+})
+
+// Provider plugin SDK §8 and the plan's decision 7: a plugin whose agents are in use is not taken away under them; a
+// person may ask to end its chats and terminals first, never the work an agent is doing for a Task
+describe('a plugin whose agents are in use', () => {
+  type Use = { sessions: { id: string; title: string; kind: 'chat' | 'terminal'; agent: string }[]; busy: string[] }
+  const ID = '@acme/astera-jira'
+  const CHAT = { id: 'chat_1', title: 'Mock chat', kind: 'chat' as const, agent: `${ID}:mock` }
+  let use: Use
+  let ended: string[]
+  let asked: string[]
+  beforeEach(() => {
+    use = { sessions: [CHAT], busy: [] }
+    ended = []
+    asked = []
+    manager = createPluginManager({
+      profileDir: profile,
+      hostVersion: '1.5.0',
+      now: () => clock,
+      agentsInUse: async (id) => (asked.push(id), use),
+      endAgentSessions: async (ids) => {
+        ended.push(...ids)
+        use = { sessions: use.sessions.filter((s) => !ids.includes(s.id)), busy: use.busy }
+      }
+    })
+  })
+  const inUse = (sessions: Use['sessions'], busy: string[] = []) => ({ code: 'PLUGIN_AGENT_IN_USE', sessions, busy })
+
+  it('is not removed while a chat of its agents runs, saying which; asked to end it, ends it and removes the plugin', async () => {
+    expect((await manager.install({ path: await plugin(FOLDER), grant: [] })).status).toBe(200)
+    const r = await manager.remove(ID)
+    expect(r.status).toBe(409)
+    expect(body(r)).toMatchObject(inUse([CHAT]))
+    expect(String(body(r).error)).toBe(`${ID}'s agents are in use by Mock chat; end them, or run it again with --end-sessions to end them first`)
+    expect((await listed()).map((p) => p.id)).toEqual([ID])
+    expect(ended).toEqual([])
+    expect(body(await manager.remove(ID, { endSessions: true }))).toMatchObject({ id: ID, removed: true })
+    expect(ended).toEqual(['chat_1'])
+    expect(asked).toEqual([ID, ID])
+  })
+
+  it('is refused while an agent of it works on a Task, even asked to end its sessions, and ends nothing', async () => {
+    expect((await manager.install({ path: await plugin(FOLDER), grant: [] })).status).toBe(200)
+    use = { sessions: [CHAT], busy: ['Fix the login'] }
+    const r = await manager.remove(ID, { endSessions: true })
+    expect(r.status).toBe(409)
+    expect(body(r)).toMatchObject(inUse([CHAT], ['Fix the login']))
+    expect(String(body(r).error)).toBe(`${ID}'s agents are working on Fix the login; wait until that work ends`)
+    expect(ended).toEqual([])
+    expect((await listed()).map((p) => p.id)).toEqual([ID])
+  })
+
+  it('is not turned off or updated while in use, and is once asked to end its sessions', async () => {
+    const src = await plugin(FOLDER)
+    expect((await manager.install({ path: src, grant: [] })).status).toBe(200)
+    expect(body(await manager.setEnabled(ID, false))).toMatchObject(inUse([CHAT]))
+    expect((await listed())[0]).toMatchObject({ enabled: true })
+    expect(body(await manager.setEnabled(ID, false, { endSessions: true }))).toMatchObject({ enabled: false, changed: true })
+    expect(ended).toEqual(['chat_1'])
+    // Turning it on asks nothing
+    use = { sessions: [CHAT], busy: [] }
+    expect((await manager.setEnabled(ID, true)).status).toBe(200)
+    const update = await plugin(FOLDER, { version: '1.1.0' })
+    expect(body(await manager.install({ path: update, grant: [] }))).toMatchObject(inUse([CHAT]))
+    expect((await listed())[0]).toMatchObject({ version: '1.0.0' })
+    expect((await manager.install({ path: update, grant: [], endSessions: true })).status).toBe(200)
+    expect((await listed())[0]).toMatchObject({ version: '1.1.0' })
+    expect(ended).toEqual(['chat_1', 'chat_1'])
+  })
+
+  // astera plugins dev reinstalls on every save: the developer's own chats of its agents end, as its removal ends them, and
+  // a Task one of them works on still holds it
+  it('ends the chats of its agents for a reinstall by astera plugins dev, and waits for its Task work', async () => {
+    const src = await plugin(FOLDER)
+    expect((await manager.install({ path: src, grant: [], dev: true })).status).toBe(200)
+    expect((await manager.install({ path: src, grant: [], dev: true })).status).toBe(200)
+    expect(ended).toEqual(['chat_1'])
+    use = { sessions: [], busy: ['Fix the login'] }
+    expect(body(await manager.install({ path: src, grant: [], dev: true }))).toMatchObject(inUse([], ['Fix the login']))
+  })
+
+  it('asks nothing of a plugin installed for the first time', async () => {
+    expect((await manager.install({ path: await plugin(FOLDER), grant: [] })).status).toBe(200)
+    expect(asked).toEqual([])
+  })
+
+  // Settings' removal shows what uses its agents in the dialog that asks (the approved mockup), read before it asks
+  it('says what uses its agents in its own answer, and nothing there when nothing does', async () => {
+    expect((await manager.install({ path: await plugin(FOLDER), grant: [] })).status).toBe(200)
+    expect(body(await manager.get(ID)).agentsInUse).toEqual({ sessions: [CHAT], busy: [] })
+    use = { sessions: [], busy: [] }
+    expect(body(await manager.get(ID))).not.toHaveProperty('agentsInUse')
+  })
+})
+
 describe('listNow', () => {
   it('answers what list answers while a change is under way', async () => {
     let release!: () => void
@@ -2252,7 +2416,9 @@ describe('the health check', () => {
     await waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
     expect((await recordOf())?.previous).toBeUndefined()
     expect(existsSync(previousDir())).toBe(false)
-    expect(events().filter((e) => e === 'activated')).toHaveLength(2)
+    // The record changes before the audit line is written: a loaded runner read the record before the second line (CI
+    // 2026-12-20)
+    await waitFor(() => expect(events().filter((e) => e === 'activated')).toHaveLength(2))
   })
 
   // Review Focus 3: the runtime retried it once, which is no failure
@@ -2266,7 +2432,8 @@ describe('the health check', () => {
     expect((await recordOf())?.activation).toBeDefined()
     m.runtimeChanged(ID, 'running')
     await waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
-    expect(events()).toContain('activated')
+    // The record changes before the audit line is written
+    await waitFor(() => expect(events()).toContain('activated'))
     expect(events()).not.toContain('activation-failed')
   })
 

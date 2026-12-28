@@ -6,6 +6,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { dirIdentity, dirIdentityAsync, namesAPath } from '../files/watchedDir'
 import { AUDIT_HOOK_EVENTS } from './sessionState'
+import { firstWords, foreignLine } from '../log/foreign'
 
 /**
  * How often the reconciliation sweep runs. See `sweep` for why there is one at all.
@@ -217,7 +218,7 @@ export class HookEventWatcher {
         try {
           this.cb(sessionId, JSON.parse(t))
         } catch {
-          this.log(`hook event parse skipped: ${t.slice(0, 120)}`)
+          this.log(foreignLine('hook event parse skipped: a hook', firstWords(t, 120)))
         }
       }
     } catch {

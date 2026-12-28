@@ -33,6 +33,7 @@ export function RunConfigMenu({
   onOpenChange,
   onSelect,
   onRun,
+  runOff,
   onEdit,
   onManage,
   shortcut
@@ -47,6 +48,8 @@ export function RunConfigMenu({
   /** The row's inline ▶. It selects as well as runs: leaving the selection behind would put the pill
    *  on one configuration while another one runs. */
   onRun: (id: string) => void
+  /** Why a row's ▶ is off (a server project's read-only pairing or lost server); null or absent, on. */
+  runOff?: string | null
   onEdit: (id: string) => void
   onManage: () => void
   /** run.selectConfig's binding, already formatted — this is what opens the pill, so the pill's title
@@ -195,7 +198,8 @@ export function RunConfigMenu({
         <button
           type="button"
           className="rcmenu-run"
-          title={t('run.action.run')}
+          title={runOff ?? t('run.action.run')}
+          disabled={!!runOff}
           onClick={() => {
             onRun(c.id)
             onOpenChange(false)

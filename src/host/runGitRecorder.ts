@@ -169,7 +169,12 @@ export function createRunGitRecorder(d: RunGitRecorderDeps): RunGitRecorder {
         )
       }
       for (const x of s.dispatches) {
+        // On another computer: its `cwd` is only the Run's root, and its driver records the range with the result
+        if (x.remote !== undefined) continue
         if (x.git?.base === undefined) {
+          // An account's attempt is opened before its folder is settled, and the work it builds on is merged there after
+          // that: its spec file is named once it has started. An external agent's works where it was opened.
+          if (x.specPath === '' && x.externalAgent === undefined && x.externalReviewer === undefined) continue
           if (x.endedAt === undefined) once(`dsp:${x.id}:base`, () => headIfThere(x.cwd), (base) => ({ dispatchId: x.id, base }))
           continue
         }

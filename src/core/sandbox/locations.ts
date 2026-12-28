@@ -1,10 +1,14 @@
 // The places a sandboxed session may not read (sandbox design §6): the sensitive locations of the credentials design's E6
 // list, the OS credential stores a CLI's own sandbox does not close by itself, and the agents' own login files (Claude
-// Code's `.credentials.json`, Codex's `auth.json`, Antigravity's sign-in file) of every account and of the default folders. All paths come out
-// absolute with forward slashes, the one form both CLIs' settings and the Codex profile take on every OS.
+// Code's `.credentials.json`, Codex's `auth.json`, Antigravity's sign-in file, those of homeAgents.ts) of every account and of the default folders. All paths
+// come out absolute with forward slashes, the one form both CLIs' settings and the Codex profile take on every OS.
 import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, statSync } from 'node:fs'
 import { lstat, readdir } from 'node:fs/promises'
 import { AGY_ACCOUNTS_ROOT, AGY_SIGN_IN_DIR, isAgySignInFile } from '../agents/agyAccount'
+import { hermesRootOf } from '../agents/hermesHome'
+import { HOME_AGENTS } from '../agents/homeAgents'
+import { declaredAgents } from '../agents/declared'
+import { declaredAccountRoot } from '../agents/declaredAccount'
 
 const slashed = (p: string): string => p.replace(/\\/g, '/').replace(/\/+$/, '')
 
@@ -125,6 +129,43 @@ export function agyLoginEntries(homeDir: string): DenyEntry[] {
       .filter((e) => isAgySignInFile(e.name))
       .map((e) => ({ path: `${dir}/${AGY_SIGN_IN_DIR}/${e.name}`, kind: 'file' as const }))
   )
+}
+
+/** What the agents of homeAgents.ts keep of their sign-ins and keys, as agyLoginEntries names agy's: the ones there now in
+ *  the PC's own folder of each and in each of its account folders. Hermes's are its root and every profile in it, the
+ *  person's own ones too, wherever the environment has Hermes keep them. */
+export function homeLoginEntries(homeDir: string, env: Record<string, string | undefined> = process.env, platform: NodeJS.Platform = process.platform): DenyEntry[] {
+  const home = slashed(homeDir)
+  return [...builtInLoginEntries(home, homeDir, env, platform), ...declaredLoginEntries(home)]
+}
+
+/** What a declared agent's plugin says it keeps of a sign-in (provider plugin SDK §4 `account`), there now in the PC's folder
+ *  it declares and in each folder under its accounts' root. A name may hold a `/`, so each is looked for where it would be. */
+function declaredLoginEntries(home: string): DenyEntry[] {
+  return declaredAgents().agents.flatMap((a) => {
+    const account = a.account
+    if (account === undefined) return []
+    const root = `${home}/${declaredAccountRoot(a)}`
+    const folders = [...(account.pcDir !== undefined ? [`${home}/${slashed(account.pcDir)}`] : []), ...entriesOf(root, onDisk).filter((e) => e.isDirectory()).map((e) => `${root}/${e.name}`)]
+    return folders.flatMap((dir) => [
+      ...account.secretFiles.map((f): DenyEntry => ({ path: `${dir}/${slashed(f)}`, kind: 'file' })),
+      ...account.secretDirs.map((f): DenyEntry => ({ path: `${dir}/${slashed(f)}`, kind: 'folder' }))
+    ]).filter((e) => existsSync(e.path))
+  })
+}
+
+function builtInLoginEntries(home: string, homeDir: string, env: Record<string, string | undefined>, platform: NodeJS.Platform): DenyEntry[] {
+  return Object.values(HOME_AGENTS).flatMap(({ root, pcDir, secretFiles, secretDirs, inHermesRoot }) => {
+    const top = inHermesRoot ? slashed(hermesRootOf(env, homeDir, platform)) : `${home}/${pcDir}`
+    const accounts = inHermesRoot ? `${top}/profiles` : `${home}/${root}`
+    const folders = [top, ...entriesOf(accounts, onDisk).filter((e) => e.isDirectory()).map((e) => `${accounts}/${e.name}`)]
+    return folders.flatMap((dir) =>
+      entriesOf(dir, onDisk).flatMap((e): DenyEntry[] => {
+        const folder = e.isDirectory()
+        return (folder ? secretDirs : secretFiles).includes(e.name) ? [{ path: `${dir}/${e.name}`, kind: folder ? 'folder' : 'file' }] : []
+      })
+    )
+  })
 }
 
 /** The app's key (`<profile>/host/app.key`, core/host/hostKey.ts appKeyPath): what lets a process be the app to the

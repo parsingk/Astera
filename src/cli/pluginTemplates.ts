@@ -1,12 +1,14 @@
 // The plugins `astera plugins init` writes (Plugin Platform V2, Phase 2 step 4a, spec E4): one restricted UI plugin and
-// four trusted ones, a Host plugin, a completion check, a job source and an agent tool plugin (plugin agent tools design). Each is the smallest plugin of its kind that
+// four trusted ones, a Host plugin, a completion check, a job source and an agent tool plugin (plugin agent tools design),
+// and two that add an agent (provider plugin SDK design §9), on a program of yours or a script. Each is the smallest plugin of its kind that
 // installs and runs, in plain JavaScript with no dependency, so its folder installs as it is; the plugin SDK's types are
 // named in JSDoc for an editor and tsc only, as the samples in examples/plugins do. cli/pluginTemplates.test.ts checks
 // each passes the folder check an install makes. Each package.json names its license and pins, as a devDependency only,
 // the plugin SDK this Astera build ships beside (PE-B part 3), and a LICENSE file goes with it (cli/licenseTexts.ts).
 import { licenseText, type PluginLicense } from './licenseTexts'
+import { AGENT_DECLARATION_LIMITS, AGENTS_MIN_ASTERA } from '../core/plugins/agentDeclarations'
 
-export const PLUGIN_TEMPLATES = ['ui', 'host', 'check', 'source', 'tools'] as const
+export const PLUGIN_TEMPLATES = ['ui', 'host', 'check', 'source', 'tools', 'agent', 'adapter'] as const
 export type PluginTemplate = (typeof PLUGIN_TEMPLATES)[number]
 
 /** The name people see: the npm name's last part, its dashes as spaces, its first letter capital. */
@@ -289,12 +291,121 @@ function tools(name: string, display: string): Record<string, string> {
   }
 }
 
+/** The Echo sample's agent (examples/plugins/echo-adapter/dist/echo.mjs, byte for byte: cli/pluginTemplates.test.ts
+ *  checks it), the adapter template's starting point. */
+const ECHO_ADAPTER = lines(
+  '// An agent that says back what it is told, one word at a time, over the Agent Client Protocol (ACP): JSON-RPC messages',
+  '// on standard input and output, one per line. It is the smallest agent a plugin can add. Astera starts it with its own',
+  '// Node when a chat with it opens (the agent\'s `script` in package.json) and ends it when the chat closes; it needs no',
+  '// package, only Node\'s own modules. To make it your adapter, answer a prompt in answer() from your program instead.',
+  'import { createInterface } from \'node:readline\'',
+  '',
+  '/** How long it waits between two words, so a long message can be cancelled half way. */',
+  'const WORD_MS = 50',
+  'let sessions = 0',
+  '/** The turn in flight: its prompt\'s request id, and whether a cancel asked it to stop. */',
+  'let turn = null',
+  '',
+  'const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: \'2.0\', ...message }) + \'\\n\')',
+  'const reply = (id, result) => send({ id, result })',
+  'const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))',
+  '',
+  '/** The text of a prompt\'s text blocks; anything else it was given (a file, an image) is left out. */',
+  'const textOf = (prompt) =>',
+  '  (Array.isArray(prompt) ? prompt : [])',
+  '    .filter((block) => block?.type === \'text\' && typeof block.text === \'string\')',
+  '    .map((block) => block.text)',
+  '    .join(\'\\n\')',
+  '',
+  'async function answer(id, sessionId, prompt) {',
+  '  const t = { id, cancelled: false }',
+  '  turn = t',
+  '  const words = textOf(prompt).match(/\\s*\\S+/g) ?? [\'(nothing to say back)\']',
+  '  for (const word of words) {',
+  '    if (t.cancelled) break',
+  '    send({ method: \'session/update\', params: { sessionId, update: { sessionUpdate: \'agent_message_chunk\', content: { type: \'text\', text: word } } } })',
+  '    await sleep(WORD_MS)',
+  '  }',
+  '  turn = null',
+  '  reply(id, { stopReason: t.cancelled ? \'cancelled\' : \'end_turn\' })',
+  '}',
+  '',
+  'function onRequest({ id, method, params }) {',
+  '  switch (method) {',
+  '    case \'initialize\':',
+  '      return reply(id, { protocolVersion: 1, agentCapabilities: { loadSession: false }, agentInfo: { name: \'echo\', title: \'Echo\', version: \'0.1.0\' }, authMethods: [] })',
+  '    case \'session/new\':',
+  '      return reply(id, { sessionId: `echo-${++sessions}` })',
+  '    case \'session/prompt\':',
+  '      if (turn !== null) return send({ id, error: { code: -32602, message: \'a turn is already running\' } })',
+  '      return void answer(id, params?.sessionId, params?.prompt)',
+  '    default:',
+  '      return send({ id, error: { code: -32601, message: `method not found: ${method}` } })',
+  '  }',
+  '}',
+  '',
+  'const lines = createInterface({ input: process.stdin })',
+  'lines.on(\'line\', (line) => {',
+  '  let message',
+  '  try {',
+  '    message = JSON.parse(line)',
+  '  } catch {',
+  '    return',
+  '  }',
+  '  if (typeof message !== \'object\' || message === null || typeof message.method !== \'string\') return',
+  '  if (message.id !== undefined && message.id !== null) return onRequest(message)',
+  '  // A notification: session/cancel stops the turn in flight at its next word',
+  '  if (message.method === \'session/cancel\' && turn !== null) turn.cancelled = true',
+  '})',
+  '// Astera went away, or closed the chat: so does the agent',
+  'lines.on(\'close\', () => process.exit(0))'
+)
+
+/** The manifest of a template that adds one agent, `main`, named as the plugin is (as long as an agent's name may be). */
+function agentPackage(name: string, display: string, description: string, agent: Record<string, unknown>): string {
+  const shown = display.slice(0, AGENT_DECLARATION_LIMITS.name).trim()
+  return json({
+    name,
+    version: '0.1.0',
+    displayName: display,
+    description,
+    engines: { astera: `>=${AGENTS_MIN_ASTERA}` },
+    astera: { apiVersion: '2', permissions: ['agents.register'], contributes: { agents: [{ id: 'main', name: shown, publisher: shown, ...agent }] } }
+  })
+}
+
+function agent(name: string, display: string): Record<string, string> {
+  const command = name.split('/').pop() ?? name
+  return {
+    'package.json': agentPackage(name, display, `${display}: an agent Astera starts from a program of yours.`, {
+      command,
+      version: { args: ['--version'] },
+      roles: ['interactive', 'worker'],
+      acp: { args: ['acp'] }
+    }),
+    'README.md': readme(display, `An agent Astera starts itself: a chat runs \`${command} acp\`, a program of yours on PATH that speaks the Agent Client Protocol (ACP). Astera runs it as you, as trusted code.`, [
+      `\`astera plugins test --path .\` looks for \`${command}\`, reads its version and asks its chat what a chat asks. Then add the agent in Settings, Agents.`,
+      '',
+      'Change `command` and `acp.args` to what your program takes; a `terminal` side, accounts (`account`) and the rest are in the guide.'
+    ])
+  }
+}
+
+function adapter(name: string, display: string): Record<string, string> {
+  return {
+    'package.json': agentPackage(name, display, `${display}: an agent whose adapter is a script Astera runs.`, { script: 'agent.mjs', roles: ['interactive'], acp: { args: [] } }),
+    'agent.mjs': ECHO_ADAPTER,
+    'README.md': readme(display, "An agent whose program is `agent.mjs`, a script Astera runs with its own Node when a chat opens. As written it says back what it is told, over the Agent Client Protocol (ACP); answer a prompt from your program in its answer().", [
+      '`astera plugins test --path .` asks it what a chat asks: initialize, a new session, a prompt, a cancel. Then add the agent in Settings, Agents.'
+    ])
+  }
+}
+
 /** The files of the `kind` template for the npm name `name`, by their path in the plugin folder: the kind's own, its
  *  package.json given the license and the SDK pin, and the LICENSE. */
 export function pluginTemplate(kind: PluginTemplate, name: string, license: TemplateLicense): Record<string, string> {
   const display = displayNameOf(name)
-  const files =
-    kind === 'ui' ? ui(name, display) : kind === 'host' ? host(name, display) : kind === 'check' ? check(name, display) : kind === 'source' ? source(name, display) : tools(name, display)
+  const files = { ui, host, check, source, tools, agent, adapter }[kind](name, display)
   // The license beside the description, as npm init places it; the SDK last, after the manifest it types
   const { name: n, version, displayName, description, ...rest } = JSON.parse(files['package.json']) as Record<string, unknown>
   const pkg = { name: n, version, displayName, description, license: license.id, ...rest, devDependencies: { '@astera-app/plugin-sdk': pluginSdkVersion() } }

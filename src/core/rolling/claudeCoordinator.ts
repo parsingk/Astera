@@ -27,7 +27,8 @@ import {
   findWaitChoice,
   hasWaitChoiceLabel,
   looksLikeChoicePrompt,
-  maskLimitPhrase
+  maskLimitPhrase,
+  trustCursorOnNo
 } from './detect'
 import { RollCycle } from './cycle'
 import {
@@ -48,6 +49,7 @@ import { sandboxRefusalMessage } from '../sandbox/unavailable'
 import { ClaudeTranscriptTail } from './claudeSignal'
 import { ROLL_SNAPSHOT_VERSION, MAX_SNAPSHOT_PROMPT_CHARS, snapshotKey, type RollSnapshot, type RollRespawnExtra } from './snapshot'
 import { parseResetTime } from './resetTime'
+import { foreignLine, lastWords } from '../log/foreign'
 
 /** A blank-slate respawn's note: owed the briefing, and the briefing's text (Task 12 fix round 1). A text
  *  past the parser's bound is left out rather than written — parseRollSnapshot would refuse the whole
@@ -665,10 +667,16 @@ export class RollingCoordinator {
       this.pushState(chain, 'trust')
       this.deps.log(`trust dialog → auto-accept session=${chain.liveId}`)
       const liveId = chain.liveId // captured so nothing is written to a stale session even if a re-roll finishes within 400ms
-      chain.trustTimer = setTimeout(() => {
-        chain.trustTimer = null
-        if (!chain.disposed && chain.liveId === liveId) this.deps.write(liveId, '\r')
-      }, TRUST_ENTER_DELAY_MS)
+      const type = (keys: string[]): void => {
+        chain.trustTimer = setTimeout(() => {
+          chain.trustTimer = null
+          if (chain.disposed || chain.liveId !== liveId) return
+          this.deps.write(liveId, keys[0])
+          if (keys.length > 1) type(keys.slice(1))
+        }, TRUST_ENTER_DELAY_MS)
+      }
+      // The cursor may rest on the refusal, where Enter alone ends the session: one row down first.
+      type(trustCursorOnNo(hit.text) ? ['\x1b[B', '\r'] : ['\r'])
     }
     // If the choice list was not yet on screen when the limit phrase matched, keep looking in later chunks.
     // A hit.limit chunk is excluded because the branch below handles it directly — the same text is not tried twice.
@@ -931,9 +939,11 @@ export class RollingCoordinator {
       // keying off that would make the fallback the default path).
       if (hasWaitChoiceLabel(matchedText)) chain.choicePending = true
       this.deps.log(
-        `limit choice not found session=${chain.liveId} ` +
-          `waitPhrase=${hasWaitChoiceLabel(matchedText)} textLen=${matchedText.length} ` +
-          `tail=${maskLimitPhrase(matchedText).slice(-300)}`
+        foreignLine(
+          `limit choice not found session=${chain.liveId} ` +
+            `waitPhrase=${hasWaitChoiceLabel(matchedText)} textLen=${matchedText.length}; the screen`,
+          lastWords(maskLimitPhrase(matchedText), 300)
+        )
       )
       return
     }
@@ -2045,7 +2055,7 @@ export class RollingCoordinator {
         // because the alternative is sending input we cannot predict the effect of.
         if (looksLikeChoicePrompt(chain.lastScreen)) {
           this.deps.log(
-            `auto-prompt held — unrecognised dialog on screen session=${liveId} tail=${maskLimitPhrase(chain.lastScreen.slice(-400))}`
+            foreignLine(`auto-prompt held — unrecognised dialog on screen session=${liveId}; the screen`, maskLimitPhrase(lastWords(chain.lastScreen, 400)))
           )
           chain.promptTimer = setTimeout(() => void tick(), READY_POLL_MS)
           return
@@ -2053,7 +2063,7 @@ export class RollingCoordinator {
         // Logged with the screen so a missed dialog is diagnosable next time — a trust prompt that goes
         // unmatched leaves no record of its own
         this.deps.log(
-          `auto-prompt fallback — no statusline session=${liveId} tail=${maskLimitPhrase(chain.lastScreen.slice(-400))}`
+          foreignLine(`auto-prompt fallback — no statusline session=${liveId}; the screen`, maskLimitPhrase(lastWords(chain.lastScreen, 400)))
         )
         await sendPrompt()
         return

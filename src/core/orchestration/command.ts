@@ -8,8 +8,10 @@
 // — the app's loopback HTTP server was removed once nothing reached it any more (§7). Nothing here
 // knows whether a dependency is answered locally or across a socket, which is what lets the same
 // command layer run in both places.
+import { signsInInSession } from '../agents/agentAccount'
 import { isLaunchRefusalCode, LAUNCH_REFUSAL_STATUS } from '../agents/launchGate'
-import { FOLLOW_WINDOW_MS, type AnsweredQuestion, type StopResult, type WaitEnding, type WaitTimeout } from '../publicContract'
+import { FOLLOW_WINDOW_MS, type AnsweredQuestion, type BlockedMark, type StopResult, type WaitEnding, type WaitTimeout } from '../publicContract'
+import { placedOn } from './computerView'
 import { briefTask, externalUsageOf, jobView, latestRunOf, runTokensOf, runView, taskTokensOf, type SpentTokens } from './publicViews'
 import { lastByState } from './stateMemo'
 import { randomBytes } from 'node:crypto'
@@ -43,6 +45,7 @@ import {
   deleteRuns,
   deleteJobs,
   startJobRun,
+  pausedForTask,
   releaseJob,
   jobOf,
   jobOfRunId,
@@ -75,13 +78,25 @@ import { attributeChangedFiles } from '../review/changesAttribution'
 import { diffFindings } from '../review/diffFindings'
 import type { ChangedFile } from '../git/changes'
 import type { SwitchedCommand } from './cliAgentContext'
-import { findProject, findProjectByPath, findProjectContaining, jobInProject } from './projects'
+import { findProject, findProjectByKey, findProjectByPath, findProjectContaining, jobInProject } from './projects'
+import type { Refused } from '../files/remoteFiles'
+import type { FilesPort } from '../files/filesPort'
+import type { ServerShellCommand, ServerShellsPort } from '../remote/serverShells'
+import type { GitWriteReply } from '../git/panelTypes'
+import { SERVER_GIT_WRITES, type NoGit as ServerNoGit, type ServerGitCommand, type ServerGitPort, type ServerGitRefusal } from '../remote/serverGit'
+import { SESSION_INPUT_MAX } from '../remote/sessions'
+import { SESSION_BY_HERE, SESSION_BY_NOBODY } from '../remote/overview'
+import { admit, type GateFigures } from '../remote/limits'
+import { holdRefusal } from '../remote/holdText'
+import { jobForController } from '../remote/sanitize'
+import { relPathRefusal } from '../files/relPath'
+import { isCredentialFile } from '../files/textMatch'
 import { stateWord } from './cliHuman'
 import { checksForRun } from './runChecks'
 import { completionForRun } from './runCompletion'
 import { taskDetailOf } from './taskDetail'
 import { checkOutputSlice, tailWindow } from './taskOutput'
-import { TAIL_UNTRACKED, TAIL_EMPTY, EXTERNAL_REVIEW_NO_OUTPUT, EXTERNAL_WORK_NO_OUTPUT } from './exec/tail'
+import { TAIL_UNTRACKED, TAIL_EMPTY, EXTERNAL_REVIEW_NO_OUTPUT, EXTERNAL_WORK_NO_OUTPUT, remoteWorkOutput } from './exec/tail'
 import { eventCountFor, timelineWith } from './timeline'
 import { workerDoneFieldError } from './sendArgs'
 import type { SessionState } from '../hooks/sessionState'
@@ -116,6 +131,7 @@ import {
   recomputeReady,
   type AskedFinding,
   type CheckResult,
+  type Gate,
   type ConvergencePolicy,
   type Dispatch,
   type FindingAnchor,
@@ -124,13 +140,15 @@ import {
   type JobSourceRef,
   type MessageType,
   type Project,
+  type RemoteWork,
   type Task,
   type TaskStatus,
   DEFAULT_TITLE_MAX,
-  EXTERNAL_REVIEW_SESSION_PREFIX
+  EXTERNAL_REVIEW_SESSION_PREFIX,
+  REMOTE_SESSION_PREFIX
 } from './types'
-import { runRootOf, runWorktrees } from './integrate'
-import { capAsked, readyForRepair, repairEligibility } from './taskRepair'
+import { endName, mergedEnds, resultBranches, runRootOf, runWorktrees, startEnds, workingInRunRoot, type End } from './integrate'
+import { capAsked, readyForRepair, repairEligibility, repairInstruction } from './taskRepair'
 import { taskFindings, taskFoldersOf, taskRowRefs } from '../problems/completionProblems'
 import { cleanNote, findingRevision, findingSourceOf, moveFinding } from '../problems/findingStates'
 import { isPathWithin } from '../files/tree'
@@ -143,9 +161,10 @@ import type { Provider } from '../providers/meta'
 import { isValidRule, type ScheduleRule } from '../scheduler/rule'
 import { parseCheckFlag } from '../workUnit/verification'
 import { isTerminal as taskFinished, outcomeOf, progressOf } from './view'
+import type { SessionBlock } from './blockedScreen'
 import { runningRunCount, withoutSupersededLifecycle } from './running'
 import { FINISHED_RUN_GRACE_MS } from './exec/dispatchLoop'
-import { appDriven } from './schedule'
+import { appDriven, openWorkCount } from './schedule'
 import type { JobEvent, McpAccess, SandboxKind, SessionUsage, WorktreeInfo } from '../types'
 import { ghFailureSentence, type GhFailed, type GhRunner } from '../github/gh'
 import { ciRunHead, failedLogTail, readPrChecks, rerunFailed } from '../github/checks'
@@ -163,7 +182,7 @@ import { RepairNeeded } from '../settings/repairNeeded'
 import { EXTERNAL_AGENT_ID, presetOf, type ExternalReviewer, type ReviewerSettings } from '../settings/externalReviewers'
 import { findProfile, liveAccounts } from '../agentProfiles/store'
 import type { AgentProfile, AgentProfileStore } from '../agentProfiles/types'
-import type { AgentHistoryStore } from '../agentHistory/types'
+import { AGENT_HISTORY_STORES, type AgentHistoryStore } from '../agentHistory/types'
 import { findModelProfile } from '../modelProfiles/store'
 import type { ModelBinding, ModelProfile, ModelProfileStore, ModelProfilesPort } from '../modelProfiles/types'
 import { modelUsageRowsOf, type ModelUsageTotal, type ObservedModel } from '../modelProfiles/usage'
@@ -188,12 +207,17 @@ export { JOB_SOURCE } from './commandSources'
 import { parseCheckIds, pluginIdOfCheck, type CompletionCheckInput, type PluginCheckAnswer } from './pluginChecks'
 import { checkIdsOf, pluginCheckRefusal, tasksOfNextRun } from './commandChecks'
 import { startedSandboxKind } from './exec/checkSandbox'
+import { StartRefused, type StartFrom, type TaskEnd } from './exec/startCommit'
 import type { AgentCommands, AgentRow } from '../agents/view'
 import { eligibleAgents } from '../agents/eligible'
 import { collaborationMatrix, matrixEntries } from '../agents/matrix'
 import { EVIDENCE } from '../agents/evidence'
 import { delegateTask } from './delegate'
-import { reviseTask, revisionSectionOf, type RevisionSection } from './revise'
+import { planRevision, reviseTask, revisionSectionOf, type RevisionSection } from './revise'
+import { HERE, type ComputersPort } from './computers'
+import { briefComputers, computersOfNewJob, jobComputers, listComputers, NO_COMPUTERS, notHere, OLDER_APP, placeNewTask } from './jobComputers'
+import { askedBy } from './remotePlacement'
+import { moveTask } from './moveTask'
 import { eligibleReviewer, requestReview, reviewerNamed } from './reviewRequest'
 import { cancelSeen, cancelTask, observeStopEnd } from './cancelTask'
 import { EXTERNAL_OPEN_POLL_MS } from './exec/externalReview'
@@ -350,7 +374,8 @@ export interface AcpSessionsPort {
   /** Closes a chat (chat coordinator): the session/close the agent offers, else a kill. The Host's `stopCoordinator` calls it
    *  for an `acp_` coordinator. Optional: a port without it closes nothing. */
   stop?(id: string): Promise<{ via: 'session/close' | 'kill' | 'already-closed' }>
-  /** Rejects `code: 'BUSY'`, naming the lifecycle, unless the session is ready; nothing is sent then. */
+  /** Rejects `code: 'BUSY'`, naming the lifecycle, unless the session is ready, and `code: 'COMMAND_WITHHELD'` for a command
+   *  its agent would approve by itself with (acp/dialect.ts); nothing is sent then. */
   send(id: string, text: string, by?: { person: true }, attachments?: readonly AcpAttachment[]): Promise<ChatSendResult>
   /** What the agent's prompt accepts besides text; null before its initialize answered, undefined for an unknown id. */
   promptCapabilities?(id: string): { image: boolean; embeddedContext: boolean } | null | undefined
@@ -562,6 +587,9 @@ export interface StartedWorker {
   cwd: string
   specPath: string
   sandboxKind?: SandboxKind
+  /** The work the Task builds on that is not in `cwd`, a folder that is not Astera's to merge into (exec/startCommit.ts):
+   *  worker-start answers it, and the worker's brief names it. Absent when nothing lacks. */
+  lacking?: TaskEnd[]
 }
 
 /** What `startCoordinator` is handed: one Run's coordinator, started on a Claude or Codex account, or as a registered
@@ -637,6 +665,12 @@ export interface OrchServerDeps {
     revision?: RevisionSection
     /** The Task was made by `tasks delegate`: its worker commits wherever it works, the project folder too (commitDuty). */
     delegated?: true
+    /** Another computer handed the Task over (Job.placed): its brief says that nothing is pushed. */
+    placed?: true
+    /** The work the Task builds on, and the root it is brought to (exec/startCommit.ts). worker-start always sets it; the
+     *  review, repair and recovery paths start in the folder the work was done in and never do. A start that cannot have
+     *  that work throws StartRefused. */
+    start?: StartFrom
   }): Promise<StartedWorker>
   releaseWorker(a: { dispatchId: string }): Promise<void>
   /** 그 세션의 롤링 체인을 버린다 — **세션은 죽이지 않는다**(releaseWorker 와 그 점이 다르다).
@@ -666,12 +700,12 @@ export interface OrchServerDeps {
    *  src/host/worktrees.ts 에서 그것을 부른다), 이 파일은 그것을 호출만 한다 — now?/backup? 과 같은
    *  관례로 optional 이다(주입되지 않으면
    *  병합을 요청받아도 할 수 없으므로 거절한다).
-   *  `merged` 는 넘긴 `paths` 중 폴더가 아직 남아 있던 것들의 부분집합이다(이미 사라진 폴더는
-   *  배선이 조용히 걸러 낸다) — 호출자는 이 값을 그대로 사람에게 보여야 한다, 넘긴 목록을 그대로
+   *  `ends` 는 워크트리 폴더이거나 폴더 없는 브랜치다(integrate.ts 의 End). `merged` 는 그중 폴더가 아직 남아 있던
+   *  것들과 브랜치의 이름이다(이미 사라진 폴더는 배선이 조용히 걸러 낸다) — 호출자는 이 값을 그대로 사람에게 보여야 한다, 넘긴 목록을 그대로
    *  돌려주면 아무것도 합치지 못했을 때도 성공을 알리게 된다. */
   mergeWorktrees?(
     runCwd: string,
-    paths: string[]
+    ends: End[]
   ): Promise<
     | {
         ok: true
@@ -686,7 +720,8 @@ export interface OrchServerDeps {
          *  drive). Their work stays on their branch; `run-delete` keeps these folders too. */
         notMerged?: string[]
       }
-    | { ok: false; reason: string }
+    /** `conflict`: the branch that does not merge and the files it conflicts in, when that is why. */
+    | { ok: false; reason: string; conflict?: { branch: string; files: string[] } }
   >
   /** 이 경로들의 워크트리를 폴더째 지운다 — `run-delete --remove-worktrees` 가 부른다. 그 안에서
    *  도는 세션을 닫는 일까지 배선이 한다(removeWorktree 의 isPathInUse 가 그러지 않으면 거절한다).
@@ -696,12 +731,18 @@ export interface OrchServerDeps {
    *  integrateGit.ts 의 worktreeDeps). `failed` 는 지워지지 않은 경로 전부이고, 그 가운데 이유가
    *  있어 남긴 것을 `dirty`(변경이 있다)와 `unchecked`(폴더에 닿지 못했거나 status 를 읽지 못했다)가
    *  말한다. `uncommitted` 는 센 변경의 수다. 셋 다 optional 이다: 그것을 모르는 배선(옛 앱)은
-   *  `failed` 만 준다. */
-  removeWorktrees?(paths: string[]): Promise<{
+   *  `failed` 만 준다.
+   *
+   *  `results` 는 폴더 없이 브랜치만 있는 결과들이다(다른 컴퓨터에서 돈 Task). 폴더와 함께 지워지는 브랜치처럼, 합쳐진
+   *  것은 지우고 아닌 것은 남겨 `branchesKept` 로 알린다. */
+  removeWorktrees?(paths: string[], results?: { repo: string; branches: string[] }): Promise<{
     failed: string[]
     uncommitted?: number
     dirty?: string[]
     unchecked?: string[]
+    /** The branches of removed folders, and the results' own, that git kept, their commits never merged (headless runtime
+     *  design §7). */
+    branchesKept?: string[]
   }>
   /** Risk-6's orphan cleanup: best-effort removal of a Run worktree `run-start` just made with
    *  `makeRunWorktree`, once starting the coordinator then failed. **Never decides that command's
@@ -841,6 +882,8 @@ export interface OrchServerDeps {
   /** Run 의 프로젝트에 저장된 실행 구성 목록. 주입되지 않으면 빈 목록이다 —
    *  now?/log?/backup?/probeLimit? 와 같은 관례다. */
   listRunConfigs?(projectPath: string): Promise<OrchRunConfig[]>
+  /** The paired computers, read over the Host's own links (host/remoteComputers.ts). Only the Host injects it. */
+  computers?: ComputersPort
   /** 지금 도는 세션 수. **상태에 없는 값이라 주입된다** — 세션은 SessionManager 의 것이고
    *  (core.sessions) 이 층은 OrchState 만 본다. `status` 하나가 쓴다. */
   runningSessions?(): number
@@ -898,6 +941,9 @@ export interface OrchServerDeps {
   /** Phase 5 A1: starts the run of an external agent on a Dispatch `external-work-start` opened (exec/externalWork.ts).
    *  Absent: the caller has no such driver, and the command refuses. */
   startExternalWork?(a: { dispatchId: string }): void
+  /** Sends the work of a Dispatch `remote-work-start` opened to its computer and brings it back (exec/remoteWork.ts). Only the
+   *  Host has it: absent, the command refuses. */
+  startRemoteWork?(a: { dispatchId: string }): void
   /** 소진 Gate(kind: 'convergence-exhausted')의 retry-once 답(repair.ts 의 repairOnce) — 예산 밖의
    *  repair 를 정확히 하나 연다. gate-resolve 가 그 kind 의 Gate 를 이 답으로 풀 때만 부른다.
    *  **비동기다 — gate-resolve 가 그 반환을 기다린다.** repairOnce 자신은 Dispatch 를 열어 커밋한
@@ -969,11 +1015,28 @@ export interface OrchServerDeps {
    *  (exec/dispatchLoop.ts `dispatchOne`), through the slot the loop fills. **Only the Host injects it**,
    *  and answers 409 itself when it does not drive. Absent, the command answers 409. */
   dispatchTask?(taskId: string): Promise<Reply>
+  /** What this computer holds a Job's work agent back for (remote short resources design §5.2): its limits and the
+   *  disk and memory it measured. **Only a Host injects it**, and it answers null unless the computer is used as a
+   *  remote. `worker-start`, `tasks-dispatch` and `external-work-start` read it **before the state**, then decide in
+   *  the turn that reads the state and opens the Dispatch, counting the open work agents themselves: two starts at
+   *  once cannot both take the last place. A held start answers 409 `RUNTIME_HOLDS_WORK` with the reason. Absent, or
+   *  null, every start is admitted. */
+  gateFigures?(): Promise<GateFigures | null>
+  /** What this computer is short of right now, as one English clause for the record of a work agent that just ended
+   *  (remote short resources design §5.7): `the Runtime's disk was full (12 MB free)`, or null. **Only a Host injects
+   *  it**, and it answers null unless the computer is used as a remote. Asked when a work agent's session ends with
+   *  no report and when one reports `failed`, before the state is read; a failure to read it is logged and costs the
+   *  exit or the report nothing (as `probeLimit`'s). Absent, nothing is added. */
+  shortNote?(): Promise<string | null>
   /** Starts an agent session for `sessions create` (CLI spec §14): a terminal one through the Host's
    *  spawner (the path its workers take), a chat one through the Host's chat manager (the path its rolls
    *  take). **Only the Host injects it.** Rejects with the reason when the start fails; answers the new
    *  session's row as `sessions list` shows it. */
   createSession?(o: SessionCreate): Promise<HostSession>
+  /** Told of every session `sessions create` started and where it was asked from: the pairing's id for a paired
+   *  computer, `SESSION_BY_HERE` for this machine's app, CLI or MCP (remote status design §7.3.1). A Runtime's overview
+   *  reads it to say "started from this PC / another computer / that computer". Only the Host injects it. */
+  noteSessionStarter?(sessionId: string, by: string): void
   /** Whether the session that made a call runs in its CLI's sandbox (its note's `sandboxed`, by the id the call's token
    *  names): what it starts then starts in the sandbox too (final fix pass, C3). Only the Host injects it; absent, no
    *  caller reads as sandboxed. */
@@ -987,6 +1050,10 @@ export interface OrchServerDeps {
     state: SessionState
     prompt: 'permission' | 'question' | null
   } | null>
+  /** The agent sessions whose screen waits on a person now, by session id (headless runtime design §4,
+   *  host/blockedSessions.ts): a map in the Host's memory, read on every probe of `runs wait` and `runs follow`, so it
+   *  is synchronous. Host-injected; absent, nothing is blocked. */
+  blockedSessions?(): ReadonlyMap<string, SessionBlock>
   /** A chat session's turn, for the same wait: the status of the adapter that decodes it (the Host's own
    *  when it holds one, the app's otherwise), its last turn's error, and the prompt it is waiting on.
    *  `undefined` when nobody can say. */
@@ -1036,6 +1103,21 @@ export interface OrchServerDeps {
      *  null when git cannot tell. Absent, `runs-changed-files` answers no attribution. */
     isAncestor?(repo: string, base: string, head: string): Promise<boolean | null>
   }
+  /** The `files` commands' service (remote files design): core/files/remoteFiles.ts and core/git/projectChanges.ts over a
+   *  registered project's folder, read where the project lives. The Host and the app both inject it. Absent, every
+   *  `files-*` command answers 409. */
+  files?: FilesPort
+  /** The Host's server shells (server terminal design 1.1, host/serverShells.ts): a shell a person at a paired computer
+   *  opens in a registered project. Absent (the app, a Host built without them), every `terminals-*` answers 501. */
+  serverShells?: ServerShellsPort
+  /** The Host's language servers hear its own writes (server language servers design §5.1): a file written, renamed,
+   *  removed or restored, and a Git discard or pull, by absolute path; `all` reads every open file under the root again
+   *  (a folder or a pull changes files nobody named). Absent (the app), nothing is told. */
+  lspChanged?(c: { root: string; paths: string[]; deleted: string[]; all?: true }): void
+  /** The Host's server Git (server terminal and Git writes design, Part 2, host/serverGit.ts): a project's Git read by a
+   *  pairing and written by a person at a paired computer with full control. Absent (the app, a Host built without it),
+   *  every `git-*` answers 501. */
+  serverGit?: ServerGitPort
   /** The paths the observe audit saw a Task write in a window (Phase 3 Part 4, core/review/auditWrites.ts), or null with
    *  no records. What raises an attribution to "confirmed by observe audit". */
   auditWrites?(a: { taskId: string; since: string; until: string }): Promise<ReadonlySet<string> | null>
@@ -1191,6 +1273,55 @@ const coded = (status: number, msg: string, code: string, details?: Record<strin
   status,
   body: { error: msg, code, ...(details ? { details } : {}) }
 })
+/** A Run's work that was not merged: with the files it conflicts in and, when what does not merge is the result of another
+ *  computer, that computer's name (several-remotes design §17). */
+const mergeRefused = (s: OrchState, r: { reason: string; conflict?: { branch: string; files: string[] } }): Reply => {
+  const computer = r.conflict && s.dispatches.find((d) => d.remote?.branch === r.conflict!.branch)?.remote?.computer
+  return coded(409, r.reason, 'MERGE_FAILED', r.conflict && { files: r.conflict.files, ...(computer !== undefined ? { computer } : {}) })
+}
+
+/** A start refused over the work its Task builds on (exec/startCommit.ts): what stands in the way, and for a conflict what
+ *  settles it. An integration Task (`parent`) starts without that work, since merging it is its own; it merges in the Run's
+ *  worktree, or in a folder of its own where the Run has none, never in the person's project folder. */
+const workNotBrought = (s: OrchState, run: JobRun, task: Task, e: StartRefused): Reply => {
+  const open = s.tasks.find((t) => t.parentId === task.id && t.status !== 'completed')
+  const last = open && s.dispatches.filter((d) => d.taskId === open.id && d.review !== true).at(-1)
+  const gate = open && s.gates.find((g) => g.taskId === open.id && g.status === 'open')
+  const first =
+    open?.status === 'failed'
+      ? `run it again with worker-start --task ${open.id}${last ? ` --retry-of ${last.id}` : ''}, and `
+      : gate
+        ? `its question ${gate.id} is to be answered first; `
+        : ''
+  const settles =
+    e.code !== 'START_CONFLICT'
+      ? ''
+      : open
+        ? ` Its integration task ${open.id} is ${open.status}: ${first}start ${task.id} again when that one is completed.`
+        : ` Make a task that merges them with task-create --parent ${task.id}${task.deps.length > 0 ? ` --deps '${JSON.stringify(task.deps)}'` : ''}, ` +
+          `start it ${run.worktree !== undefined ? 'without --worktree' : 'with --worktree new --name <name>'}, and start ${task.id} again when it is completed.`
+  return coded(409, `task ${task.id} was not started: ${e.message.replace(/\.$/, '')}.${settles}`, e.code, { reason: e.message, lacking: e.ends })
+}
+
+/** The worktrees and result branches of `all` a merge leaves out, since the attempt in each was done again elsewhere
+ *  (integrate.ts overtaken): logged, and said in the answer, so that nobody takes them for merged. */
+const saidRedone = (deps: Pick<OrchServerDeps, 'log'>, id: string, all: string[], merging: End[]): { redone?: string[] } => {
+  const names = merging.map(endName)
+  const redone = all.filter((p) => !names.includes(p))
+  if (redone.length === 0) return {}
+  deps.log?.(`merge of ${id}: left out, since another attempt did that work again: ${redone.join(', ')}`)
+  return { redone }
+}
+
+/** The commands that start a Job's work agent, and so wait at the Runtime's gate. */
+const HELD_AT_GATE: ReadonlySet<string> = new Set(['worker-start', 'tasks-dispatch', 'external-work-start'])
+/** The gate's answer over `s` as it is in this turn: the wait to answer, or null when the start may go on.
+ *  Synchronous on purpose. The figures were read before the state; the open work agents are counted here. */
+function heldBack(figures: GateFigures | null, s: OrchState): Reply | null {
+  if (!figures) return null
+  const answer = admit({ ...figures, open: openWorkCount(s) })
+  return answer.ok ? null : holdRefusal(answer.hold)
+}
 
 /** A lifecycle Task is carried by Astera (GitHub lifecycle §3.3): no worker is started on it by request. */
 const LIFECYCLE_NO_WORKER = 'Astera carries this Task through GitHub itself; it has no worker'
@@ -1230,8 +1361,9 @@ const stillStarting = (open: readonly Dispatch[], now: string): Reply | null => 
 }
 /** Whether stopping this Dispatch has a session to kill. A placeholder that got past `stillStarting`
  *  is a start that died: no pty was ever opened for it, so there is nothing to release. An external review
- *  never had a session (its `acp:` id names no pty), so there is nothing to release either. */
-const releases = (d: Dispatch): boolean => !isPlaceholderSessionId(d.sessionId) && !d.externalReviewer && !d.externalAgent
+ *  never had a session (its `acp:` id names no pty), so there is nothing to release either, and the session of a Task
+ *  another computer works is there. */
+const releases = (d: Dispatch): boolean => !isPlaceholderSessionId(d.sessionId) && !d.externalReviewer && !d.externalAgent && !d.remote
 
 /** The Job's latest Run **while it still runs**, else undefined. `jobs run` refuses on it, and a fire
  *  skips on it (`run-spawn --unless-running`; the user's ruling of 2026-09-25 on U1): the same test in
@@ -1292,7 +1424,8 @@ const runMoves = (s: OrchState, job: Job, run: JobRun, now: string): boolean => 
  *   has no account (tasksMissingAccounts); a coordinator starts it.
  * - `failed` under the circuit break, and `dispatched` with its Dispatch closed: **only a coordinator**
  *   starts them again (`worker-start --retry-of`). Nothing in the app does: slotsToFill takes `ready`
- *   only, and recovery acts on open Dispatches alone.
+ *   only, and recovery acts on open Dispatches alone. (`runs resume` puts the ones a stop left back to
+ *   `ready` on a Run the loop places: state.ts resumeRun.)
  * - `pending`: when each of its dependencies can still complete (`canComplete`), since recomputeReady
  *   frees it only once they are all `completed`.
  */
@@ -1344,7 +1477,7 @@ const startable = (tasks: readonly Task[], coordinated: boolean): Set<string> =>
  * 질문을 먼저 본다. 열린 질문이 있는 회차는 Task 가 전부 terminal 이어도 아직 사람을 기다리는
  * 중이고, 그쪽이 스크립트가 먼저 알아야 하는 사실이다.
  */
-const waitEndingFor = (s: OrchState, runId: string, now: string): WaitEnding | null => {
+const waitEndingFor = (s: OrchState, runId: string, now: string, blocks: ReadonlyMap<string, SessionBlock>): WaitEnding | null => {
   const run = s.runs.find((r) => r.id === runId)
   if (!run) return null
   const job = s.jobs.find((j) => j.id === run.jobId)
@@ -1352,6 +1485,13 @@ const waitEndingFor = (s: OrchState, runId: string, now: string): WaitEnding | n
   const open = s.gates.find((g) => g.status === 'open' && g.runId === runId)
   if (open) return { ...base, state: 'waiting', questionId: open.id, taskId: open.taskId }
   if (run.paused === true || job?.paused === true) return { ...base, state: 'paused' }
+  // Headless runtime design §4: a session of the Run waits on its own screen for a person (a consent, a trust question, a
+  // sign-in, a permission question, an approval). Nothing moves until someone answers it there, which Astera never does.
+  // Only a mark held for BLOCKED_SETTLE_MS ends a wait: rolling answers a rolled session's trust question 400 ms after it
+  // sees it, and a mark read in that window is gone a second later.
+  const settled = Date.parse(now) - BLOCKED_SETTLE_MS
+  const blocked = blockedMarksOf(s, runId, blocks).filter((m) => Date.parse(m.since) <= settled)
+  if (blocked.length > 0) return { ...base, state: 'blocked', blocked }
   // Q3 (S6): every worker of this Run waits for a usage limit to reset, so nothing moves before then.
   // The worker resumes by itself at the reset; this only lets a script stop holding on. No Gate (A58).
   // The coordinator's own wait counts as well (S6 limits D2, limitedUntil).
@@ -1359,6 +1499,29 @@ const waitEndingFor = (s: OrchState, runId: string, now: string): WaitEnding | n
   if (limited) return { ...base, state: 'limited', resetsAt: limited }
   const outcome = outcomeOf(s, runId)
   return outcome === 'running' ? null : { ...base, state: outcome }
+}
+
+const NO_BLOCKS: ReadonlyMap<string, SessionBlock> = new Map()
+
+/** How long a session's mark must hold before a wait ends on it (waitEndingFor). */
+const BLOCKED_SETTLE_MS = 3_000
+
+/** The Host's marks (`blockedSessions`) that are this Run's while it runs: its open Dispatches' sessions, each with its
+ *  Task, then its coordinator's. A mark on a Dispatch that ended, another Run's session or a finished Run is not shown. */
+export const blockedMarksOf = (s: OrchState, runId: string, blocks: ReadonlyMap<string, SessionBlock>): BlockedMark[] => {
+  if (blocks.size === 0 || outcomeOf(s, runId) !== 'running') return []
+  const run = s.runs.find((r) => r.id === runId)
+  if (!run) return []
+  const tasks = new Set(s.tasks.filter((t) => t.runId === runId).map((t) => t.id))
+  const marks: BlockedMark[] = []
+  for (const d of s.dispatches) {
+    if (!tasks.has(d.taskId) || d.outcome || d.endedAt) continue
+    const b = blocks.get(d.sessionId)
+    if (b) marks.push({ who: 'worker', taskId: d.taskId, sessionId: d.sessionId, reason: b.reason, since: b.since })
+  }
+  const c = run.coordinatorSessionId !== undefined ? blocks.get(run.coordinatorSessionId) : undefined
+  if (c && run.coordinatorSessionId !== undefined) marks.push({ who: 'coordinator', sessionId: run.coordinatorSessionId, reason: c.reason, since: c.since })
+  return marks
 }
 
 /** How long past its reset a coordinator's stop still counts (S6 limits D2). A stop that should have
@@ -1491,6 +1654,7 @@ const COORDINATOR_ONLY = new Set([
 const SESSION_TASK_CMDS = new Set(['session-task-start', 'session-task-complete', 'session-task-cancel'])
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 ? v : null)
+
 
 /** 1 이상의 정수만 통과. CLI 는 숫자를 문자열로 넘길 수도 있으므로 둘 다 받는다. */
 const posInt = (v: unknown): number | null => {
@@ -1733,17 +1897,19 @@ const profileRefused = (reason: 'agent-profile-unavailable' | 'agent-profile-no-
 
 /** Who asks, as the agent rules read it: the Host connection's role, and on a remote controller the principal the Host
  *  bound it to (OrchCaller.principal). */
-export type RuleCaller = { sessionId: string; role?: string; principal?: ControllerPrincipal; byToken?: true }
+/** `agentShell`: the CLI runs in the shell of an agent Astera hands no session, and says so (Hermes, spec 2026-12-19
+ *  decision 7; host/orch.ts agentShell). Read with role `cli` only: it is a session's shell to every rule here. */
+export type RuleCaller = { sessionId: string; role?: string; principal?: ControllerPrincipal; byToken?: true; agentShell?: true }
 
-/** A caller that is an agent rather than a person: an agent session's shell (the CLI with a session id), an MCP client
- *  or a plugin. The app and a person's own shell (the CLI with none) are a person's. A remote controller is a person's
+/** A caller that is an agent rather than a person: an agent session's shell (the CLI with a session id, or with the
+ *  agent-shell mark), an MCP client or a plugin. The app and a person's own shell (the CLI with none) are a person's. A remote controller is a person's
  *  only when its client said it is (remote governance design §7.3): an MCP client, a CLI inside an agent session, and
  *  one that did not say (`unsaid`, or no kind) meet every rule an agent here meets. The Runtime's own MCP settings are
  *  not asked of a remote call: MCP authority over a link is decided on the controller's computer (design X1-07). */
 export const agentCaller = (caller: RuleCaller): boolean =>
   caller.role === 'mcp' ||
   caller.role === 'plugin' ||
-  (caller.role === 'cli' && caller.sessionId !== '') ||
+  (caller.role === 'cli' && (caller.sessionId !== '' || caller.agentShell === true)) ||
   (caller.role === 'controller' && caller.principal?.kind !== 'person')
 
 /** Who an ACP agent session belongs to, as its record's `createdBy` names it (S5 Task 9, ADR-UA-11): the agent session
@@ -1796,16 +1962,31 @@ export function acpStartRefusal(e: unknown): Reply {
     if (message.startsWith(`${prefix}:`)) return { status: 409, body: { error: message, code: prefix } }
   if (code === 'NOT_FOUND') return notFound(message)
   if (message.startsWith('CWD_MISSING')) return { status: 400, body: { error: message, code: 'CWD_MISSING' } }
-  // An Antigravity account signs in from a session of its own: `agy` typed in a terminal signs in the PC's (agyAccount.ts)
-  if (code === 'AUTH_REQUIRED' && typeof agent === 'string' && (e as { agentId?: unknown }).agentId === 'google-antigravity')
+  // An agent's account signs in from a session of its own: its program typed in a terminal signs in the PC's (agentAccount.ts)
+  const agentId = (e as { agentId?: unknown } | null)?.agentId
+  if (code === 'AUTH_REQUIRED' && typeof agent === 'string' && signsInInSession(agentId))
     return {
       status: 424,
-      body: { error: `${agent} needs you to sign in. Open a terminal session with it in Astera, sign in there, then try again.`, code, agent, agentId: 'google-antigravity' }
+      body: {
+        // DeepSeek's account signs in with `dsh web` in its sign-in tab, Hermes's with `hermes model` (agentAccount.ts signInStep)
+        error: agentId === 'deepseek-harness'
+          ? `${agent} needs you to sign in. Run \`dsh web\` in a terminal with that account in Astera, sign in there, then try again.`
+          : agentId === 'hermes-agent'
+            ? `${agent} needs you to sign in. Run \`hermes model\` in a terminal with that account in Astera, sign in there, then try again.`
+            : `${agent} needs you to sign in. Open a terminal session with it in Astera, sign in there, then try again.`,
+        code, agent, agentId
+      }
     }
+  // The agent's key beside its name, by which the app words a plugin's agent that cannot start (provider plugin SDK §7)
   if (typeof code === 'string' && typeof agent === 'string')
     return {
       status: 424,
-      body: { error: code === 'AUTH_REQUIRED' ? `${agent} needs you to sign in. Run its command in a terminal, sign in, then try again.` : message, code, agent }
+      body: {
+        error: code === 'AUTH_REQUIRED' ? `${agent} needs you to sign in. Run its command in a terminal, sign in, then try again.` : message,
+        code,
+        agent,
+        ...(typeof agentId === 'string' ? { agentId } : {})
+      }
     }
   // The Host is leaving: nothing was started
   if (code === 'CANCELED') return { status: 409, body: { error: message, code } }
@@ -1974,10 +2155,21 @@ function unconfirmedRefusal(r: Registration, agentId: string): Reply | null {
   return null
 }
 
-const AGY_CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+/** What most agents name a conversation by. */
+const UUID_CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 // OpenCode 1.x and 2.x name a session alike: `ses_` and 26 base62 characters (a range, so a longer one is not turned away)
 const OPENCODE_CONVERSATION_ID = /^ses_[0-9A-Za-z]{20,40}$/
-const HISTORY_STORES: readonly AgentHistoryStore[] = ['agy', 'opencode-v1', 'opencode-v2']
+// Kimi's begins with `session_`, and Pi takes a name a person chose: never one that reads as an option or a path
+const NAMED_CONVERSATION_ID = /^[0-9A-Za-z][0-9A-Za-z_-]{0,99}$/
+/** What a conversation's id looks like in each store that does not name it by a UUID, and how that is said. */
+const CONVERSATION_IDS: Partial<Record<AgentHistoryStore, { shape: RegExp; says: string }>> = {
+  kimi: { shape: NAMED_CONVERSATION_ID, says: 'letters, digits, `-` and `_`' },
+  pi: { shape: NAMED_CONVERSATION_ID, says: 'letters, digits, `-` and `_`' },
+  // `local-` and 64 hex digits (measured on 1.0.7)
+  hermes: { shape: NAMED_CONVERSATION_ID, says: 'letters, digits, `-` and `_`' },
+  'opencode-v1': { shape: OPENCODE_CONVERSATION_ID, says: '`ses_` and its letters and digits' },
+  'opencode-v2': { shape: OPENCODE_CONVERSATION_ID, says: '`ses_` and its letters and digits' }
+}
 
 /** The most a terminal agent's first prompt may hold (release step 7, Task 5): the continue memo's pointer is one line
  *  naming a file, far shorter. */
@@ -2015,13 +2207,14 @@ function firstPromptOf(v: unknown): string | { error: string } {
  *  with its id in its store's shape, or what is wrong with it. Both being given is checked by the caller. */
 function conversationOf(args: Record<string, unknown>): { id: string; store: AgentHistoryStore } | { error: string } | null {
   if (args.conversation === undefined && args.conversationStore === undefined) return null
-  const store = HISTORY_STORES.find((x) => x === args.conversationStore)
-  if (store === undefined) return { error: `--conversation-store is one of ${HISTORY_STORES.join(', ')}` }
+  const store = AGENT_HISTORY_STORES.find((x) => x === args.conversationStore)
+  if (store === undefined) return { error: `--conversation-store is one of ${AGENT_HISTORY_STORES.join(', ')}` }
   const id = str(args.conversation)
-  if (id === null || !(store === 'agy' ? AGY_CONVERSATION_ID : OPENCODE_CONVERSATION_ID).test(id)) return { error: `--conversation is not a conversation id of the ${store} store: ${store === 'agy' ? 'a UUID' : '`ses_` and its letters and digits'}` }
-  // agy keeps its ids lower-case (its folders are named by them), so an upper-case one is the same conversation; an
-  // OpenCode id is case-sensitive and passed as given
-  return { id: store === 'agy' ? id.toLowerCase() : id, store }
+  const other = CONVERSATION_IDS[store]
+  if (id === null || !(other?.shape ?? UUID_CONVERSATION_ID).test(id)) return { error: `--conversation is not a conversation id of the ${store} store: ${other?.says ?? 'a UUID'}` }
+  // An agent that names them by a UUID keeps it lower-case (its folders and files are named by them), so an upper-case one is
+  // the same conversation; any other id is case-sensitive and passed as given
+  return { id: other === undefined ? id.toLowerCase() : id, store }
 }
 
 /** What `sessions create --agent --kind terminal` answers when the Host's agent terminal manager refused or the agent did
@@ -2057,7 +2250,8 @@ function conversationStartRefusal(e: unknown): Reply | null {
 function sendFromAgent(caller: RuleCaller): boolean {
   const fromMcp = caller.role === 'mcp'
   const fromController = caller.role === 'controller' && agentCaller(caller)
-  return (caller.sessionId !== '' && caller.sessionId !== APP_CALLER && caller.sessionId !== HOST_CALLER) || fromMcp || fromController
+  const fromAgentShell = caller.role === 'cli' && caller.agentShell === true
+  return (caller.sessionId !== '' && caller.sessionId !== APP_CALLER && caller.sessionId !== HOST_CALLER) || fromMcp || fromController || fromAgentShell
 }
 /** A person's send (a shell, the app) is a person's prompt, written marked down to the pty or process: it ends what a
  *  finished Run's or an ended attempt's session still holds, and an agent's or the Host's does not (observe deferred fix
@@ -2165,6 +2359,7 @@ async function sendToAcp(
     const message = e instanceof Error ? e.message : String(e)
     const code = (e as { code?: unknown } | null)?.code
     if (code === 'NOT_FOUND') return notFound(`unknown session: ${id}`)
+    if (code === 'COMMAND_WITHHELD') return { status: 409, body: { error: message, code } }
     return conflict(code === 'BUSY' ? message : `could not send to ${id}: ${message}`)
   }
   return okBody(wait ? { id, sent: true, turn: await pollTurn(waitFor, timeoutMs) } : { id, sent: true })
@@ -2228,6 +2423,8 @@ export function answerRefusal(caller: RuleCaller): Reply | null {
   // An MCP client calls with an empty session id, so it passed the check above. The MCP gate does
   // not list chats-answer; this refusal keeps the gate from being the only barrier (MCP P1 §2).
   if (caller.role === 'mcp') return denied('chats answer is for a person: run it from a shell, not from an MCP client')
+  // An agent's shell with no session says so (Hermes)
+  if (caller.role === 'cli' && caller.agentShell === true) return denied("chats answer is for a person: run it from your own shell, not from an agent's shell")
   // A controller has no session either (orch.ts drops it)
   if (caller.role === 'controller' && agentCaller(caller))
     return denied(withUnsaidNote(caller, `chats answer is for a person: answer it from your own Astera or shell, not from ${REMOTE_AGENT}`))
@@ -2290,6 +2487,413 @@ export function sandboxedCaller(deps: Pick<OrchServerDeps, 'sessionSandboxed'>, 
   // Answered in the same turn when the answer is (the Host's is a read of its registries): a command that commits before
   // its first await keeps doing so
   return sessionInSandbox(deps, caller.sessionId)
+}
+
+/** **A server shell is for a person at a paired computer with full control** (server terminal design 1.1): nobody else's
+ *  command reaches one. Not an agent, an MCP client or a controller that did not say it is a person (agentCaller), not a
+ *  read-only pairing, and not this machine's app or CLI either, which open a local terminal instead. Each pairing reaches
+ *  only the shells it opened: another's answers as not there. Nothing typed into one is logged. */
+async function terminalsCommand(deps: OrchServerDeps, caller: RuleCaller, cmd: ServerShellCommand, args: Record<string, unknown>, s: OrchState): Promise<Reply> {
+  const principal = caller.role === 'controller' ? caller.principal : undefined
+  if (!principal || agentCaller(caller) || principal.permission !== 'full-control')
+    return coded(403, 'a server terminal is for a person at a paired computer with full control', 'RUNTIME_PERMISSION_DENIED')
+  const port = deps.serverShells
+  if (!port) return coded(501, 'this Host offers no server terminals', 'NOT_OFFERED')
+  const owner = principal.clientId
+  const who = fileWriterOf(caller)
+  const size = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 10_000
+  const idOf = (): string | null => (typeof args.id === 'string' && args.id !== '' ? args.id : null)
+  const notFound = (id: string): Reply => coded(404, `no terminal ${id} of this computer on this server`, 'SHELL_NOT_FOUND')
+  const ended = (id: string): Reply => coded(409, `terminal ${id} has ended`, 'SHELL_ENDED')
+  switch (cmd) {
+    case 'terminals-open': {
+      const key = str(args.root)
+      if (!key) return bad('--root is required: a project id, or a name only one project has')
+      if (!size(args.cols) || !size(args.rows)) return bad('terminals-open needs whole --cols and --rows from 1')
+      const found = findProjectByKey(s, key)
+      if ('error' in found)
+        return found.error === 'AMBIGUOUS_ROOT'
+          ? { status: 400, body: { error: `more than one project is called ${key}: name one by its id`, code: 'AMBIGUOUS_ROOT', ids: found.ids } }
+          : coded(404, `no project has the id or name ${key}`, 'ROOT_NOT_FOUND')
+      const project = found.project
+      if (!isFolder(project.path)) return coded(404, 'the project folder is not there any more', 'ROOT_NOT_FOUND')
+      const r = await port.open({ owner, projectId: project.id, root: project.path, title: project.name, cols: args.cols, rows: args.rows })
+      if (!r.ok) return coded(r.code === 'RUNTIME_BUSY' ? 429 : 500, r.message, r.code)
+      deps.log?.(`terminals-open ${who} ${project.id} ${r.row.id}`)
+      return okBody({ id: r.row.id, ptyId: r.row.ptyId, projectId: r.row.projectId, title: r.row.title })
+    }
+    case 'terminals-list':
+      return okBody({ shells: port.list(owner) })
+    case 'terminals-input': {
+      const id = idOf()
+      if (!id) return bad('terminals-input needs --id')
+      if (typeof args.data !== 'string' || args.data === '') return bad('terminals-input needs --data')
+      if (args.data.length > SESSION_INPUT_MAX) return bad(`terminals-input takes at most ${SESSION_INPUT_MAX} characters at a time`)
+      const r = port.input(owner, id, args.data)
+      return r === 'ok' ? okBody({ written: args.data.length }) : r === 'ended' ? ended(id) : notFound(id)
+    }
+    case 'terminals-resize': {
+      const id = idOf()
+      if (!id) return bad('terminals-resize needs --id')
+      if (!size(args.cols) || !size(args.rows)) return bad('terminals-resize needs whole --cols and --rows from 1')
+      const r = port.resize(owner, id, args.cols, args.rows)
+      return r === 'ok' ? okBody({ applied: true }) : r === 'ended' ? ended(id) : notFound(id)
+    }
+    case 'terminals-close': {
+      const id = idOf()
+      if (!id) return bad('terminals-close needs --id')
+      const projectId = port.list(owner).find((row) => row.id === id)?.projectId
+      if (!port.close(owner, id)) return notFound(id)
+      deps.log?.(`terminals-close ${who} ${projectId ?? '?'} ${id}`)
+      return okBody({ closed: true })
+    }
+  }
+}
+
+type FilesCommand =
+  | 'files-list'
+  | 'files-read'
+  | 'files-write'
+  | 'files-search'
+  | 'files-find'
+  | 'files-changes'
+  | 'files-diff'
+  | 'files-image'
+  | 'files-mkdir'
+  | 'files-rename'
+  | 'files-rm'
+  | 'files-history'
+  | 'files-restore'
+  | 'files-watch'
+  | 'files-chunk'
+
+/** Whether a file service answer is a refusal: `'refused' in r` does not narrow an answer that is `{}`. */
+const isRefused = (r: object): r is Refused => 'refused' in r
+
+/** A file service refusal as the reply: its status, its code, and a conflict's current revision. */
+const filesRefused = (r: Refused): Reply => ({
+  status: r.refused.status,
+  body: { error: r.refused.message, code: r.refused.code, ...(r.refused.current !== undefined ? { current: r.refused.current } : {}) }
+})
+
+/** Who a write record names (remote files design, Records and logs): a controller by its name and its declared kind, a
+ *  session by its id, an agent's shell, an MCP client or a plugin by what it is, and anyone else as the person. */
+function fileWriterOf(caller: RuleCaller): string {
+  if (caller.role === 'controller') return `controller:${caller.principal?.name ?? '?'}:${caller.principal?.kind ?? 'unsaid'}`
+  if (caller.role === 'mcp' || caller.role === 'plugin') return caller.role
+  if (caller.agentShell === true) return 'agent-shell'
+  if (caller.sessionId !== '' && caller.sessionId !== APP_CALLER && caller.sessionId !== HOST_CALLER) return `session:${caller.sessionId}`
+  return 'person'
+}
+
+/** Whether a changed file is a credential file, by its place under the project's folder, so a project registered at `.aws`
+ *  itself is closed whole (final review M6). */
+const changedCredential = (root: string, f: ChangedFile): boolean =>
+  isCredentialFile(nodePath.join(root, f.path)) || (f.oldPath !== undefined && isCredentialFile(nodePath.join(root, f.oldPath)))
+
+/** At most this many paths in one `git-*` write, as the local Git panel takes (src/main/git/ipc.ts PATHS_MAX). */
+const GIT_PATHS_MAX = 5000
+/** At most this many characters of a commit message (src/main/git/ipc.ts MESSAGE_MAX). */
+const GIT_MESSAGE_MAX = 64 * 1024
+const GIT_WRITES: ReadonlySet<string> = new Set(SERVER_GIT_WRITES)
+const GIT_REFUSED: Record<ServerGitRefusal['refused'], { status: number; code: string; error: string }> = {
+  'too-large': { status: 413, code: 'TOO_LARGE', error: 'a file is too large to keep a copy of, so nothing was discarded: discard it in a terminal on the server' },
+  'discard-outside': { status: 409, code: 'DISCARD_OUTSIDE_FOLDER', error: 'discarding this rename brings back its old name outside this project\'s folder: discard it in a terminal on the server' },
+  'staged-outside': { status: 409, code: 'STAGED_OUTSIDE_FOLDER', error: 'files outside this project\'s folder are staged and a commit would take them: commit in a terminal on the server' },
+  operation: { status: 409, code: 'OPERATION_IN_PROGRESS', error: 'a rebase, cherry-pick or revert is stopped part way: continue it in a terminal on the server' },
+  'pull-subfolder': { status: 409, code: 'PULL_OUTSIDE_FOLDER', error: 'a pull would change files outside this project\'s folder: pull in a terminal on the server' },
+  'no-upstream': { status: 409, code: 'NO_UPSTREAM', error: 'the branch has no upstream to take: set one in a terminal on the server' },
+  detached: { status: 409, code: 'DETACHED_HEAD', error: 'HEAD is on no branch: use a terminal on the server' },
+}
+
+/**
+ * **The `git` commands** (server terminal and Git writes design, Part 2): a project's Git on this machine for the app's
+ * Git view on a paired computer. The reads (`git-status`, `git-diff`, `git-amend-info`) go to whoever `files-changes`
+ * answers, credential files left out for an agent. A write goes only to a person at a paired computer with full control,
+ * as a server terminal does: not an agent, an MCP client or a controller that did not say it is a person, not a
+ * read-only pairing, and not this machine's app or CLI, whose Git panel writes locally. A sandboxed session gets none.
+ * Paths are checked as the file commands check them; the port keeps every write inside the project's folder. A write
+ * that ran leaves one log line naming who and the project, never a message or a path.
+ */
+async function gitCommand(deps: OrchServerDeps, caller: RuleCaller, cmd: ServerGitCommand, args: Record<string, unknown>, s: OrchState): Promise<Reply> {
+  if (await sandboxedCaller(deps, caller)) return denied('a sandboxed session gets no git command: its sandbox decides what it reaches')
+  const writes = GIT_WRITES.has(cmd)
+  if (writes) {
+    const principal = caller.role === 'controller' ? caller.principal : undefined
+    if (!principal || agentCaller(caller) || principal.permission !== 'full-control')
+      return coded(403, 'a Git write on a server is for a person at a paired computer with full control', 'RUNTIME_PERMISSION_DENIED')
+  }
+  const port = deps.serverGit
+  if (!port) return coded(501, 'this Host offers no server Git', 'NOT_OFFERED')
+  const key = str(args.root)
+  if (!key) return bad('--root is required: a project id, or a name only one project has')
+  const found = findProjectByKey(s, key)
+  if ('error' in found)
+    return found.error === 'AMBIGUOUS_ROOT'
+      ? { status: 400, body: { error: `more than one project is called ${key}: name one by its id`, code: 'AMBIGUOUS_ROOT', ids: found.ids } }
+      : coded(404, `no project has the id or name ${key}`, 'ROOT_NOT_FOUND')
+  const project = found.project
+  const credentials = !agentCaller(caller)
+  const who = fileWriterOf(caller)
+  const credentialPath = (rel: string): boolean => isCredentialFile(nodePath.join(project.path, rel))
+  const pathsOf = (allowAll: boolean): { paths: string[] | 'all' } | Reply => {
+    const v = args.paths
+    if (allowAll && v === 'all') return { paths: 'all' }
+    if (!Array.isArray(v) || v.length === 0 || v.length > GIT_PATHS_MAX || !v.every((p): p is string => typeof p === 'string'))
+      return bad(`--paths is a JSON array of 1 to ${GIT_PATHS_MAX} paths relative to the project${allowAll ? ', or all' : ''}`)
+    for (const p of v) {
+      const r = relPathRefusal(p, { allowEmpty: false })
+      if (r) return coded(r.status, r.message, 'PATH_REFUSED')
+    }
+    return { paths: v }
+  }
+  const noGit = (r: ServerNoGit): Reply =>
+    r.reason === 'not-a-repository'
+      ? coded(409, `project ${project.id} is not in a git repository`, 'NOT_A_REPOSITORY')
+      : coded(409, `git could not answer for project ${project.id}`, 'GIT_FAILED')
+  /** A write's answer: a refusal or no repository by its code, else git's reply as it came, logged. */
+  const wrote = (r: GitWriteReply | ServerNoGit | ServerGitRefusal): Reply => {
+    if ('git' in r) return noGit(r)
+    if ('refused' in r) {
+      const x = GIT_REFUSED[r.refused]
+      return { status: x.status, body: { error: x.error, code: x.code, ...('path' in r ? { path: r.path } : {}) } }
+    }
+    deps.log?.(`${cmd} ${who} ${project.id}`)
+    if (cmd === 'git-discard' || cmd === 'git-pull') deps.lspChanged?.({ root: project.path, paths: [], deleted: [], all: true })
+    return okBody(r)
+  }
+  if (!isFolder(project.path)) return coded(404, 'the project folder is not there any more', 'ROOT_NOT_FOUND')
+  switch (cmd) {
+    case 'git-status': {
+      const r = await port.status(project.path)
+      if ('git' in r) return noGit(r)
+      if (credentials) return okBody(r)
+      const entries = r.status.entries.filter((e) => !credentialPath(e.path) && (e.oldPath === undefined || !credentialPath(e.oldPath)))
+      return okBody({ status: { ...r.status, entries, total: r.status.total - (r.status.entries.length - entries.length) } })
+    }
+    case 'git-diff': {
+      const rel = typeof args.path === 'string' ? args.path : ''
+      const lex = relPathRefusal(rel, { allowEmpty: false })
+      if (lex) return coded(lex.status, lex.message, 'PATH_REFUSED')
+      const side = args.side
+      if (side !== 'staged' && side !== 'working') return bad('--side is staged or working')
+      if (!credentials && credentialPath(rel)) return coded(403, `${JSON.stringify(rel)} is a credential file: an agent does not read its diff`, 'CREDENTIAL_FILE')
+      const r = await port.diff(project.path, rel, side, { credentials })
+      return 'git' in r ? noGit(r) : okBody(r)
+    }
+    case 'git-amend-info': {
+      const r = await port.amendInfo(project.path)
+      return 'git' in r ? noGit(r) : okBody(r)
+    }
+    case 'git-stage':
+    case 'git-unstage': {
+      const p = pathsOf(true)
+      if ('status' in p) return p
+      return wrote(await (cmd === 'git-stage' ? port.stage(project.path, p.paths) : port.unstage(project.path, p.paths)))
+    }
+    case 'git-discard': {
+      const p = pathsOf(false)
+      if ('status' in p) return p
+      return wrote(await port.discard(project.path, p.paths as string[]))
+    }
+    case 'git-commit': {
+      const message = typeof args.message === 'string' ? args.message : ''
+      if (message.trim() === '') return bad('--message is required: the commit message')
+      if (message.length > GIT_MESSAGE_MAX) return bad(`--message takes at most ${GIT_MESSAGE_MAX} characters`)
+      if (args.amend !== undefined && typeof args.amend !== 'boolean') return bad('--amend takes no value')
+      return wrote(await port.commit(project.path, { message, amend: args.amend === true }))
+    }
+    case 'git-fetch':
+      return wrote(await port.fetch(project.path))
+    case 'git-pull':
+      return wrote(await port.pull(project.path))
+    case 'git-push':
+      return wrote(await port.push(project.path))
+  }
+}
+
+/**
+ * **The `files` commands** (remote files design): a registered project's files listed, read, written on the revision the
+ * caller read, searched, found by name, and its uncommitted changes with one file's diff, answered where the project lives. The rules,
+ * in this order: no service here (409); a sandboxed session (403, its sandbox decides what it reaches); the project, by
+ * id or a name only it has; the path's lexical rules; credential files closed to an agent (`agentCaller`). The service
+ * checks the real path on every call. A write leaves one log line, with no content in it.
+ *
+ * Server file operations design: a folder made, an entry renamed, deleted (after a snapshot) or restored leaves one log
+ * line too, naming the paths and nothing they hold; an agent removes, renames or restores no folder. A member the port
+ * does not have is 409 NOT_OFFERED.
+ */
+async function filesCommand(deps: OrchServerDeps, caller: RuleCaller, cmd: FilesCommand, args: Record<string, unknown>, s: OrchState): Promise<Reply> {
+  const port = deps.files
+  if (!port) return conflict('files are read where the project lives, and this caller cannot read them there')
+  if (await sandboxedCaller(deps, caller)) return denied('a sandboxed session gets no file command: its sandbox decides what it reaches')
+  const key = str(args.root)
+  if (!key) return bad('--root is required: a project id, or a name only one project has')
+  const found = findProjectByKey(s, key)
+  if ('error' in found)
+    return found.error === 'AMBIGUOUS_ROOT'
+      ? { status: 400, body: { error: `more than one project is called ${key}: name one by its id`, code: 'AMBIGUOUS_ROOT', ids: found.ids } }
+      : coded(404, `no project has the id or name ${key}`, 'ROOT_NOT_FOUND')
+  const project = found.project
+  const pathOf = (allowEmpty: boolean): { rel: string } | Reply => {
+    const rel = typeof args.path === 'string' ? args.path : ''
+    const r = relPathRefusal(rel, { allowEmpty })
+    return r ? coded(r.status, r.message, 'PATH_REFUSED') : { rel }
+  }
+  const credentials = !agentCaller(caller)
+  const folders = credentials
+  const notOffered = (): Reply => coded(409, `${cmd} is not offered where this project lives`, 'NOT_OFFERED')
+  const who = fileWriterOf(caller)
+  switch (cmd) {
+    case 'files-mkdir': {
+      if (!port.mkdir) return notOffered()
+      const p = pathOf(false)
+      if ('status' in p) return p
+      const r = await port.mkdir(project.path, p.rel, { credentials, folders })
+      if (isRefused(r)) return filesRefused(r)
+      deps.log?.(`files-mkdir ${who} ${project.id} ${p.rel}`)
+      return okBody(r)
+    }
+    case 'files-rename': {
+      if (!port.rename) return notOffered()
+      const p = pathOf(false)
+      if ('status' in p) return p
+      const to = typeof args.to === 'string' ? args.to : ''
+      if (to === '') return bad('--to is required: the new path, relative to the project, written with /')
+      const lex = relPathRefusal(to, { allowEmpty: false })
+      if (lex) return coded(lex.status, lex.message, 'PATH_REFUSED')
+      const r = await port.rename(project.path, p.rel, to, { credentials, folders })
+      if (isRefused(r)) return filesRefused(r)
+      deps.log?.(`files-rename ${who} ${project.id} ${p.rel} ${to}`)
+      deps.lspChanged?.({ root: project.path, paths: [nodePath.join(project.path, to)], deleted: [nodePath.join(project.path, p.rel)], all: true })
+      return okBody(r)
+    }
+    case 'files-rm': {
+      if (!port.rm) return notOffered()
+      const p = pathOf(false)
+      if ('status' in p) return p
+      const r = await port.rm(project.path, p.rel, { credentials, folders })
+      if ('refused' in r) return filesRefused(r)
+      deps.log?.(`files-rm ${who} ${project.id} ${p.rel}`)
+      deps.lspChanged?.({ root: project.path, paths: [], deleted: [nodePath.join(project.path, p.rel)], all: true })
+      return okBody(r)
+    }
+    case 'files-history': {
+      if (!port.history) return notOffered()
+      const r = await port.history(project.path, { credentials })
+      return 'refused' in r ? filesRefused(r) : okBody(r)
+    }
+    case 'files-restore': {
+      if (!port.restore) return notOffered()
+      const id = str(args.id)
+      if (!id) return bad('--id is required: an id from files history')
+      const r = await port.restore(project.path, id, { credentials, folders })
+      if ('refused' in r) return filesRefused(r)
+      deps.log?.(`files-restore ${who} ${project.id} ${r.path}`)
+      deps.lspChanged?.({ root: project.path, paths: [nodePath.join(project.path, r.path)], deleted: [], all: true })
+      return okBody(r)
+    }
+    case 'files-watch': {
+      if (!port.watch) return notOffered()
+      const watch = str(args.watch)
+      if (!watch) return bad('--watch is required: the id of the caller\'s watch loop')
+      const dirs = args.dirs ?? []
+      const files = args.files ?? []
+      if (!Array.isArray(dirs) || !Array.isArray(files)) return bad('--dirs and --files are JSON arrays')
+      const wait = typeof args.wait === 'number' ? args.wait : 25_000
+      const r = await port.watch(project.path, { watch, dirs: dirs as never, files: files as never, wait }, { credentials })
+      return 'refused' in r ? filesRefused(r) : okBody(r)
+    }
+    case 'files-chunk': {
+      if (!port.chunk) return notOffered()
+      const p = pathOf(false)
+      if ('status' in p) return p
+      const since = args.since
+      if (
+        since !== undefined &&
+        (typeof since !== 'object' || since === null || typeof (since as { identity?: unknown }).identity !== 'string' || typeof (since as { size?: unknown }).size !== 'number')
+      )
+        return bad('--since is the identity and size the first piece gave')
+      if (args.bytes !== undefined && typeof args.bytes !== 'boolean') return bad('`bytes` is true or false')
+      const r = await port.chunk(
+        project.path,
+        p.rel,
+        {
+          offset: args.offset as number,
+          length: args.length as number,
+          ...(since !== undefined ? { since: since as { identity: string; size: number } } : {}),
+          ...(args.bytes === false ? { bytes: false } : {})
+        },
+        { credentials }
+      )
+      return 'refused' in r ? filesRefused(r) : okBody(r)
+    }
+    case 'files-list': {
+      const p = pathOf(true)
+      if ('status' in p) return p
+      const r = await port.list(project.path, p.rel, { credentials })
+      return 'refused' in r ? filesRefused(r) : okBody(r)
+    }
+    case 'files-read': {
+      const p = pathOf(false)
+      if ('status' in p) return p
+      const r = await port.read(project.path, p.rel, { credentials })
+      return 'refused' in r ? filesRefused(r) : okBody(r)
+    }
+    case 'files-image': {
+      const p = pathOf(false)
+      if ('status' in p) return p
+      const r = await port.image(project.path, p.rel, { credentials })
+      return 'refused' in r ? filesRefused(r) : okBody(r)
+    }
+    case 'files-write': {
+      const p = pathOf(false)
+      if ('status' in p) return p
+      if (typeof args.text !== 'string') return bad('--text is required: the new content, or - to read it from stdin')
+      const expect = str(args.expect)
+      const create = args.create === true
+      if ((expect === null) === !create) return bad('give exactly one of --expect <revision> (replace the file you read) and --create (a new file)')
+      const r = await port.write(project.path, p.rel, args.text, { ...(expect !== null ? { expect } : { create: true as const }), credentials })
+      if ('refused' in r) return filesRefused(r)
+      deps.log?.(`files-write ${fileWriterOf(caller)} ${project.id} ${p.rel} ${r.revision}`)
+      deps.lspChanged?.({ root: project.path, paths: [nodePath.join(project.path, p.rel)], deleted: [] })
+      return okBody(r)
+    }
+    case 'files-search': {
+      const dir = typeof args.path === 'string' ? args.path : ''
+      const lex = relPathRefusal(dir, { allowEmpty: true })
+      if (lex) return coded(lex.status, lex.message, 'PATH_REFUSED')
+      const query = typeof args.query === 'string' ? args.query : ''
+      const r = await port.search(project.path, query, dir !== '' ? { dir } : {})
+      return 'refused' in r ? filesRefused(r) : okBody(r)
+    }
+    case 'files-find': {
+      const query = typeof args.query === 'string' ? args.query : ''
+      const r = await port.find(project.path, query, { refresh: args.refresh === true, credentials })
+      return 'refused' in r ? filesRefused(r) : okBody(r)
+    }
+    case 'files-changes': {
+      if (!isFolder(project.path)) return coded(404, 'the project folder is not there any more', 'ROOT_NOT_FOUND')
+      const r = await port.changes(project.path)
+      if (r.git === null || credentials) return okBody(r)
+      const files = r.git.files.filter((f) => !changedCredential(project.path, f))
+      return okBody({ git: { ...r.git, files, total: r.git.total - (r.git.files.length - files.length) } })
+    }
+    case 'files-diff': {
+      const fileId = str(args.file)
+      if (!fileId) return bad('--file is required: a file id from files changes')
+      if (!isFolder(project.path)) return coded(404, 'the project folder is not there any more', 'ROOT_NOT_FOUND')
+      const r = await port.diff(project.path, fileId)
+      if ('notChanged' in r) return coded(404, `no changed file ${fileId} in project ${project.id}; read files changes again`, 'FILE_NOT_CHANGED')
+      if ('git' in r)
+        return r.reason === 'not-a-repository'
+          ? coded(409, `project ${project.id} is not in a git repository`, 'NOT_A_REPOSITORY')
+          : coded(409, `git could not read the changes of project ${project.id}`, 'GIT_FAILED')
+      if (!credentials && changedCredential(project.path, r.file))
+        return coded(403, `${JSON.stringify(r.file.path)} is a credential file: an agent does not read its diff`, 'CREDENTIAL_FILE')
+      return okBody(r)
+    }
+  }
 }
 
 /** The commands that hand work on to something that may run outside the caller's sandbox, read before the state
@@ -2458,13 +3062,11 @@ function jobActedOn(s: OrchState, cmd: string, args: Record<string, unknown>): J
   return run ? jobOf(s, run) : s.jobs.find((j) => j.id === id)
 }
 
-/** A Job as a reply shows it to the caller: a remote controller is not shown which controller made it or whose revoke
- *  paused it (ruling R7-3, as sanitizeForController leaves them out of the pushed state). Every other caller gets the
- *  view as it is; the CLI hides both itself (JOB_HIDDEN). */
+/** A Job as a reply shows it to the caller: a remote controller is not shown which controller made it, whose revoke paused
+ *  it (ruling R7-3) or who handed it over, as sanitizeForController leaves them out of the pushed state. Every other caller
+ *  gets the view as it is; the CLI hides them itself (JOB_HIDDEN). */
 function jobForCaller<T extends object>(caller: RuleCaller, view: T): T {
-  if (caller.role !== 'controller' || (!('createdBy' in view) && !('pausedBy' in view))) return view
-  const { createdBy: _maker, pausedBy: _why, ...rest } = view as T & { createdBy?: unknown; pausedBy?: unknown }
-  return rest as T
+  return caller.role === 'controller' ? (jobForController(view) as T) : view
 }
 
 /** jobForCaller on the Job a state change answers with (final review F3): run-create, run-start and run-resume reply
@@ -2607,6 +3209,9 @@ function agentCoordinatorJobOfCaller(s: OrchState, caller: { sessionId: string }
   }
   return undefined
 }
+
+/** Whether a Job with Tasks for other computers would have them placed by an app that does not know of those. */
+const heldByOlderApp = (deps: OrchServerDeps, job: Job | undefined): boolean => job?.computers !== undefined && deps.computers?.keptByApp() === true
 
 /** The same rule asked of the caller alone: any account it names (a reviewer, a session, a coordinator) is its Job's
  *  worker account. Null for anyone who is not an agent coordinator. */
@@ -2857,7 +3462,7 @@ async function sessionAliveOf(deps: OrchServerDeps, cmd: string): Promise<(sessi
  *  through its port). A plugin's check (plugin Phase 5 C7): its plugin must be here, offer checks and be enabled; it is no
  *  run configuration, so the configuration list neither knows it nor is needed for it. Every other id is one of the run
  *  configurations of the Job's project folder. */
-async function checksRefusal(deps: OrchServerDeps, owner: Job, ids: string[]): Promise<Reply | null> {
+export async function checksRefusal(deps: OrchServerDeps, owner: Pick<Job, 'cwd' | 'id'>, ids: string[]): Promise<Reply | null> {
   const pluginRefusal = await pluginCheckRefusal(deps, ids)
   if (pluginRefusal) return pluginRefusal
   const configIds = ids.filter((x) => pluginIdOfCheck(x) === null)
@@ -2937,17 +3542,17 @@ async function coordinatorAgentArgs(
   if (args.coordinatorAccount !== undefined || args.coordinatorProvider !== undefined)
     return bad('--coordinator-agent cannot be combined with --coordinator-account or --coordinator-provider')
   // A profile brings its own accounts, which the worker-account rule would refuse (plan ruling)
-  if (args.agentProfileId !== undefined) return bad('an Antigravity or OpenCode coordinator takes --worker-account, not --agent-profile')
+  if (args.agentProfileId !== undefined) return bad('an agent coordinator takes --worker-account, not --agent-profile')
   if (chat) {
     // A chat coordinator is chosen on the computer that runs it, and works through the Astera tools (chat coordinator)
     if (caller.role === 'controller') return denied('a chat coordinator is chosen on the computer that runs it, not from a paired computer')
     if (!deps.acpSessions || deps.canStartChatCoordinator !== true) return conflict('a chat coordinator is started by the Astera Host')
     if (!(await mcpIsControl(deps))) return conflict(CHAT_COORDINATOR_NEEDS_MCP)
   } else if (!deps.agentTerminals || deps.canStartAgentCoordinator === false)
-    return conflict('an Antigravity or OpenCode coordinator is started by the Astera Host')
+    return conflict('an agent coordinator is started by the Astera Host')
   // eligibleAgents keeps a sandboxed caller out of the worker role only, and the agent runs outside any sandbox (Ruling P1)
   const callerSandboxed = await sandboxedCaller(deps, caller)
-  if (callerSandboxed) return conflict('a sandboxed session cannot start an Antigravity or OpenCode coordinator')
+  if (callerSandboxed) return conflict('a sandboxed session cannot start an agent coordinator')
   const rows = await agentRows(deps)
   if (!Array.isArray(rows)) return rows
   const entry = eligibleAgents(s, { role: 'coordinator', rows, callerSandboxed }).find((e) => e.ref === agentId && e.instance.kind === 'external' && e.kind === (chat ? 'chat' : 'terminal'))
@@ -3198,8 +3803,9 @@ export async function handleCommand(
   deps: OrchServerDeps,
   /** `role` is the Host connection's (OrchCaller.role); absent where no Host connection exists. Only
    *  `'mcp'` changes an answer: an MCP client calls with an empty session id, as a shell does. `principal` is a remote
-   *  controller's (OrchCaller.principal): its kind decides whether the agent rules apply (agentCaller). */
-  caller: { sessionId: string; role?: 'app' | 'cli' | 'mcp' | 'controller' | 'plugin'; principal?: ControllerPrincipal; byToken?: true },
+   *  controller's (OrchCaller.principal): its kind decides whether the agent rules apply (agentCaller). `agentShell` is
+   *  RuleCaller's. */
+  caller: { sessionId: string; role?: 'app' | 'cli' | 'mcp' | 'controller' | 'plugin'; principal?: ControllerPrincipal; byToken?: true; agentShell?: true },
   cmd: string,
   args: Record<string, unknown>
 ): Promise<Reply> {
@@ -3329,6 +3935,20 @@ export async function handleCommand(
     const named = outside instanceof Promise ? await outside : outside
     if (named !== null) return outsideSandbox(named)
   }
+  // **What this Runtime holds a Job's work agent back for, before the state too** (remote short resources design
+  // §5.2): the figures are a disk and a memory read in the Host. Only they are read here. The decision is made further
+  // down, in the turn that reads the state and opens the Dispatch, so a start that waited on the read decides over the
+  // state as it then is. Awaited only by the three commands that start a work agent, and only where a Host gave the
+  // read, so every other command reads the state in the same turn as before.
+  // A read that fails holds nothing back (§5.2), and must not fail the start it was read for.
+  let gateFigures: GateFigures | null = null
+  if (HELD_AT_GATE.has(cmd) && deps.gateFigures) {
+    try {
+      gateFigures = await deps.gateFigures()
+    } catch (err) {
+      deps.log?.(`could not read what this Runtime holds work back for: ${String(err)}`)
+    }
+  }
   const now = deps.now?.() ?? new Date().toISOString()
   const s = deps.getState()
 
@@ -3366,9 +3986,7 @@ export async function handleCommand(
   // `chats answer` is: taken from the app (APP_CALLER), the Host (HOST_CALLER) and a shell (no session).
   if (
     (cmd === 'run-start-marks-clear' || (cmd === 'run-coordinator-stop' && args.gone !== undefined)) &&
-    caller.sessionId !== '' &&
-    caller.sessionId !== APP_CALLER &&
-    caller.sessionId !== HOST_CALLER
+    ((caller.sessionId !== '' && caller.sessionId !== APP_CALLER && caller.sessionId !== HOST_CALLER) || (caller.role === 'cli' && caller.agentShell === true))
   )
     return denied(`${cmd === 'run-start-marks-clear' ? cmd : 'run-coordinator-stop --gone'} is sent by the app or the Host, not from inside an agent session`)
   // isRunCoordinator: this session is coordinating a Run that is **still running**. Kept separate
@@ -3421,8 +4039,8 @@ export async function handleCommand(
    * state keeps moving under it: the loop places other Runs, workers report. Committing `base` then
    * would erase all of that. A caller whose `base` holds nothing uncommitted passes it: `run-spawn`,
    * which a fire calls every time a schedule is due, and the ▶ on a Run row, and a Job-id `run-start`
-   * that has nothing to release. One that releases a gate or makes the first Run cannot, since those
-   * exist only in `base`, and keeps committing `base` as before.
+   * that has nothing to release. One that releases a gate or makes the first Run cannot claim the start
+   * (below), since those exist only in `base`; they are put on the state as it is then (`withFirstStart`).
    *
    * **A rebased hand-over claims the start first** (fix round 1, I1): it commits the Run's
    * `coordinatorStartingAt` on the current state before it starts anything, unless the Run already
@@ -3549,6 +4167,22 @@ export async function handleCommand(
     return 'retired'
   }
 
+  /** `current` with what a Job's `run-start` holds in `base` and has not committed: the gate it released, and the first Run it
+   *  made. Null when that Run is not to be made any more: the Job is gone, or another start made its first Run meanwhile. */
+  const withFirstStart = (current: OrchState, base: OrchState, target: JobRun): OrchState | null => {
+    const released = releaseJob(current, target.jobId)
+    if (!released.ok) return null
+    const made = !s.runs.some((r) => r.id === target.id)
+    if (!made) return current.runs.some((r) => r.id === target.id) ? released.state : null
+    if (current.runs.some((r) => r.jobId === target.jobId)) return null
+    return {
+      ...released.state,
+      jobs: released.state.jobs.map((j) => (j.id === target.jobId ? { ...j, fireCount: target.ordinal } : j)),
+      runs: [...current.runs, target],
+      tasks: [...current.tasks, ...base.tasks.filter((t) => t.runId === target.id)]
+    }
+  }
+
   /** The body of `handToCoordinator`: the worktree, the session, the attach. */
   const startAndAttach = async (
     base: OrchState,
@@ -3562,14 +4196,13 @@ export async function handleCommand(
     // An agent runs outside any sandbox, so a sandboxed Job never starts one (run-create refuses to make such a Job; only a
     // hand-edited file holds one). Refused before the worktree, so there is nothing to clean up.
     if (coord.kind === 'agent' && job.sandboxed === true)
-      return conflict('a sandboxed Job cannot be coordinated by an Antigravity or OpenCode agent')
+      return conflict('a sandboxed Job cannot be coordinated by a registered agent')
     // A chat coordinator works through the Astera tools: refused before the worktree when the MCP access was lowered since the Job
     const chatCoordinator = coord.kind === 'agent' && job.coordinatorAgentKind === 'chat'
     if (chatCoordinator && !(await mcpIsControl(deps))) return conflict(CHAT_COORDINATOR_NEEDS_MCP)
     // **워크트리를 먼저 만든다.** 코디네이터를 띄운 뒤에 만들면 그 세션이 첫 명령을 부르는 사이에
     // 워크트리 없는 Run 을 보게 된다. 실패하면 아래 spawn 실패와 같은 처리다 — 아무것도 바꾸지
     // 않고 거절한다(run-start 라면 `pendingStart` 가 남는다).
-    let withWorktree = base
     // **고아가 되지 않는다.** 아래에서 코디네이터가 못 뜨면 상태는 하나도 안 바뀌므로(주석대로),
     // 방금 여기서 만든 폴더만 실제로 남는다 — 그 회차는 그 폴더를 다시 볼 길이 없다. 그래서 기억해
     // 두었다가 코디네이터 실패에서 지운다(Host S3, risk 6).
@@ -3580,9 +4213,8 @@ export async function handleCommand(
           repoPath: job.cwd,
           name: nameForRun({ id: job.id, objective: job.objective })
         })
-        const recorded = setRunWorktree(withWorktree, target.id, created)
+        const recorded = setRunWorktree(base, target.id, created)
         if (!recorded.ok) return bad(recorded.error)
-        withWorktree = recorded.state
         freshWorktree = created
       } catch (e) {
         return bad(`could not create the run worktree: ${String(e)}`)
@@ -3594,7 +4226,7 @@ export async function handleCommand(
       const briefOf = chatCoordinator ? buildChatHandoverPrompt : buildHandoverPrompt
       // 같은 이유로 `s` 가 아니라 `base` 다 — '실행' 이 방금 베껴 넣은 Task 들과 방금 만든 회차가 그 스냅샷에는 없다
       // (Task 수도, policyOf 가 회차를 찾는 일도 그렇다). 입력은 coordinatorBriefInput 한 곳이 만든다.
-      const brief = briefOf(coordinatorBriefInput(base, job, target.id, coord))
+      const brief = briefOf(coordinatorBriefInput(base, job, target.id, coord, await briefComputers(deps.computers, job)))
       const spawned = await deps.startCoordinator(
         coord.kind === 'account'
           ? {
@@ -3659,34 +4291,35 @@ export async function handleCommand(
     // autoDispatch 는 **지운다** — false 로 두면 JSON 비교에서 "없음" 과 다른 값이 되고, 이
     // 코드베이스는 해당 없는 칸을 두지 않는다(startRun 이 pendingStart 를 지우는 것과 같다). 계획의
     // 칸이므로 Job 에서 지운다. 예약 Job 에는 처음부터 없다(run-create 가 주지 않는다).
-    let onto = withWorktree
-    if (rebase) {
-      onto = deps.getState()
-      // **Another coordinator got the slot meanwhile** (fix round 1, I2): only a start that outlived its
-      // mark's window, or a hand-edited file, gets here. The slot stays as it is, and the session this
-      // call started is stopped, so the Run does not end up with two agents driving it.
-      const current = onto.runs.find((r) => r.id === target.id)
-      if (current?.coordinatorSessionId !== undefined && current.coordinatorSessionId !== sessionId) {
-        deps.log?.(
-          `run ${target.id} already has coordinator ${current.coordinatorSessionId}; ` +
-            `stopping the one this start opened (${sessionId})`
-        )
-        try {
-          if (deps.stopCoordinator) await deps.stopCoordinator(sessionId, 'another coordinator already manages its Run')
-          else deps.log?.(`coordinator ${sessionId} could not be stopped: nothing here can stop a session`)
-        } catch (e) {
-          deps.log?.(`coordinator ${sessionId} could not be stopped: ${String(e)}`)
-        }
-        if (freshWorktree && current.worktree !== freshWorktree && deps.discardRunWorktree)
-          await deps.discardRunWorktree(freshWorktree)
-        await dropStartMark(target.id, now)
-        return okBody(deps.getState().runs.find((r) => r.id === target.id) ?? current)
+    const latest = deps.getState()
+    let onto = rebase ? latest : withFirstStart(latest, base, target)
+    // **Another coordinator got the slot meanwhile** (fix round 1, I2): only a start that outlived its
+    // mark's window, or a hand-edited file, gets here. The slot stays as it is, and the session this
+    // call started is stopped, so the Run does not end up with two agents driving it. A first start whose
+    // Job another start has run, or that is deleted, ends the same way.
+    const current = onto ? onto.runs.find((r) => r.id === target.id) : latest.runs.filter((r) => r.jobId === target.jobId).at(-1)
+    if (onto === null || (current?.coordinatorSessionId !== undefined && current.coordinatorSessionId !== sessionId)) {
+      deps.log?.(
+        current
+          ? `run ${current.id} already has coordinator ${current.coordinatorSessionId ?? '(none)'}; stopping the one this start opened (${sessionId})`
+          : `job ${target.jobId} was deleted while its coordinator came up; stopping ${sessionId}`
+      )
+      try {
+        if (deps.stopCoordinator) await deps.stopCoordinator(sessionId, 'another coordinator already manages its Run')
+        else deps.log?.(`coordinator ${sessionId} could not be stopped: nothing here can stop a session`)
+      } catch (e) {
+        deps.log?.(`coordinator ${sessionId} could not be stopped: ${String(e)}`)
       }
-      if (freshWorktree) {
-        const recorded = setRunWorktree(onto, target.id, freshWorktree)
-        if (recorded.ok) onto = recorded.state
-        else deps.log?.(`run ${target.id}: its fresh run worktree ${freshWorktree} was not recorded: ${recorded.error}`)
-      }
+      if (freshWorktree && current?.worktree !== freshWorktree && deps.discardRunWorktree)
+        await deps.discardRunWorktree(freshWorktree)
+      await dropStartMark(target.id, now)
+      if (!current) return notFound(`unknown job: ${target.jobId}`)
+      return okBody(deps.getState().runs.find((r) => r.id === current.id) ?? current)
+    }
+    if (freshWorktree) {
+      const recorded = setRunWorktree(onto, target.id, freshWorktree)
+      if (recorded.ok) onto = recorded.state
+      else deps.log?.(`run ${target.id}: its fresh run worktree ${freshWorktree} was not recorded: ${recorded.error}`)
     }
     const handed = onto.jobs.map((j) => {
       if (j.id !== job.id) return j
@@ -3920,6 +4553,8 @@ export async function handleCommand(
           github = { ...github, ...defaults }
         }
       }
+      const onComputers = await computersOfNewJob(deps.computers, agentCaller(caller) ? 'agent' : caller.role === 'controller' ? 'paired' : 'person', cwd, args.computers)
+      if (!onComputers.ok) return onComputers.reply
       const latest = deps.getState()
       // **등록되어 있으면 그 프로젝트에 매단다.** 등록은 여기서 하지 않는다 — 프로젝트 목록을
       // 채우는 것은 사람이 프로젝트를 여는 일이고(ipc.ts 의 orch.list), 이 명령은 CLI 로도
@@ -3970,7 +4605,8 @@ export async function handleCommand(
             ...(args.auto === true ? { pendingStart: true } : {}),
             ...(convergence ? { convergence } : {}),
             ...(jobSourceOf(args) ? { source: jobSourceOf(args) } : {}),
-            ...(github ? { github } : {})
+            ...(github ? { github } : {}),
+            ...(onComputers.computers ? { computers: onComputers.computers } : {})
           },
         now
       )
@@ -4011,6 +4647,39 @@ export async function handleCommand(
       const project = findProjectContaining(s, p)
       return project ? okBody(project) : notFound(`no project registered for: ${p}`)
     }
+    case 'files-list':
+    case 'files-read':
+    case 'files-write':
+    case 'files-search':
+    case 'files-find':
+    case 'files-changes':
+    case 'files-diff':
+    case 'files-image':
+    case 'files-mkdir':
+    case 'files-rename':
+    case 'files-rm':
+    case 'files-history':
+    case 'files-restore':
+    case 'files-watch':
+    case 'files-chunk':
+      return filesCommand(deps, caller, routed, args, s)
+    case 'terminals-open':
+    case 'terminals-list':
+    case 'terminals-input':
+    case 'terminals-resize':
+    case 'terminals-close':
+      return terminalsCommand(deps, caller, routed, args, s)
+    case 'git-status':
+    case 'git-diff':
+    case 'git-amend-info':
+    case 'git-stage':
+    case 'git-unstage':
+    case 'git-discard':
+    case 'git-commit':
+    case 'git-fetch':
+    case 'git-pull':
+    case 'git-push':
+      return gitCommand(deps, caller, routed, args, s)
     // **회차를 낸다, 계획이 아니라.** `--job` 은 한 계획의 회차만 추린다. 번호순으로 내보내는
     // 것은 배열에 들어간 순서가 곧 시간순이 아니기 때문이다 — 예약은 발화마다 뒤에 붙지만
     // 사람이 앞 회차를 지우면 그 자리가 메워지지 않는다.
@@ -4033,7 +4702,17 @@ export async function handleCommand(
           return j !== undefined && jobInProject(s, j, project)
         })
       }
-      return okBody([...runs].sort((a, b) => a.ordinal - b.ordinal).map((r) => runView(s, r)))
+      // Which of each Run's sessions wait on their own screen for a person (headless runtime design §4): the status a
+      // person reads in this list says BLOCKED
+      const blocks = deps.blockedSessions?.() ?? NO_BLOCKS
+      return okBody(
+        [...runs]
+          .sort((a, b) => a.ordinal - b.ordinal)
+          .map((r) => {
+            const blocked = blockedMarksOf(s, r.id, blocks)
+            return { ...runView(s, r), ...(blocked.length > 0 ? { blocked } : {}) }
+          })
+      )
     }
     /**
      * 끝날 때까지 기다린다 — CI 가 부르는 자리(공개 CLI 설계 §5·§8).
@@ -4161,7 +4840,8 @@ export async function handleCommand(
       if (args.run !== undefined && run === null) return bad('--run needs a value: the run id')
       if (job !== null && !s.jobs.some((j) => j.id === job)) return notFound(`unknown job: ${job}`)
       if (run !== null && !s.runs.some((r) => r.id === run)) return notFound(`unknown run: ${run}`)
-      if (args.validate !== undefined) {
+      // The checks of a Task on another computer are that computer's, and task-create asks it
+      if (args.validate !== undefined && (args.on === undefined || args.on === HERE)) {
         const parsed = parseCheckIds(args.validate)
         if (!parsed.ok) return bad(parsed.error)
         const ids = parsed.ids
@@ -4175,6 +4855,12 @@ export async function handleCommand(
       const { job: _job, ...rest } = profiled.args
       return handleCommand(deps, caller, 'task-create', { ...rest, run: job ?? run })
     }
+    case 'computers-list':
+      return deps.computers ? listComputers(deps.computers, s, args) : conflict(NO_COMPUTERS)
+    case 'jobs-computers':
+      return deps.computers
+        ? jobComputers({ state: () => deps.getState(), commit: (n) => deps.setState(n), computers: deps.computers, agent: agentCaller(caller) }, args)
+        : conflict(NO_COMPUTERS)
     case 'jobs-wait':
     case 'runs-wait': {
       const id = str(args.id)
@@ -4188,10 +4874,11 @@ export async function handleCommand(
       const probe = (): WaitEnding | null => {
         const cur = deps.getState()
         const now = deps.now?.() ?? new Date().toISOString()
-        if (!byJob) return waitEndingFor(cur, id, now)
+        const blocks = deps.blockedSessions?.() ?? NO_BLOCKS
+        if (!byJob) return waitEndingFor(cur, id, now, blocks)
         const job = cur.jobs.find((j) => j.id === id)
         const run = job && latestRunOf(cur, job)
-        return run ? waitEndingFor(cur, run.id, now) : null
+        return run ? waitEndingFor(cur, run.id, now, blocks) : null
       }
       const timeoutMs =
         typeof args.timeoutMs === 'number' ? args.timeoutMs : DEFAULT_WAIT_TIMEOUT_MS
@@ -4252,12 +4939,23 @@ export async function handleCommand(
       const mine = new Set(s.tasks.filter((t) => t.runId === id).map((t) => t.id))
       const open = s.dispatches.filter((d) => !d.outcome && !d.endedAt && mine.has(d.taskId))
       const retained = open.filter((d) => d.retained)
-      if (retained.length > 0)
+      // **Only the Host's own caller stops over a hold** (remote status design §7.9): stop-all on a Runtime ends
+      // everything a person confirmed, which is wider than the hold, and nothing else clears one (`worker-release`
+      // skips a held worker). From anyone else `force` is not heard, and the refusal stands.
+      const overHold = args.force === true && caller.sessionId === HOST_CALLER
+      if (retained.length > 0 && !overHold)
         return conflict(
           `refusing to stop while ${retained.length} dispatch(es) are held by worker-retain; release them first`
         )
       const starting = stillStarting(open, now)
       if (starting) return starting
+      if (retained.length > 0) {
+        // After the still-starting refusal, so a run that is left for it keeps its holds. The release below reads
+        // the hold from the state, so it is written first.
+        const held = new Set(retained.map((d) => d.id))
+        const current = deps.getState()
+        await deps.setState({ ...current, dispatches: current.dispatches.map((d) => (held.has(d.id) ? { ...d, retained: false } : d)) })
+      }
       for (const d of open.filter(releases)) await deps.releaseWorker({ dispatchId: d.id })
       const stopped = new Set(open.map((d) => d.id))
       const latest = deps.getState()
@@ -4308,7 +5006,7 @@ export async function handleCommand(
         base = deps.getState()
       }
       // Answered with the view `runs get` gives (derived fields included); refusals are commit's.
-      const resumed = resumeRun(base, id)
+      const resumed = resumeRun(base, id, now)
       const reply = await commit(resumed)
       if (!resumed.ok || reply.status !== 200) return reply
       // **A Run `runs stop` paused gets its coordinator back** (the user's decision, 2026-10-01): the
@@ -4354,7 +5052,15 @@ export async function handleCommand(
       const tokens = deps.spentTokens ? runTokensOf(s, run.id, deps.spentTokens()) : {}
       // What its external agents reported, apart from both (universal agents Task 21c); left out when none did
       const external = externalUsageOf(s, run.id)
-      return okBody({ ...runView(s, run), ...(waitingTasks > 0 ? { waitingForApproval: waitingTasks } : {}), ...tokens, ...(external ? { externalUsage: external } : {}) })
+      // Which of its sessions wait on their own screen for a person (headless runtime design §4); left out at none
+      const blocked = blockedMarksOf(s, run.id, deps.blockedSessions?.() ?? NO_BLOCKS)
+      return okBody({
+        ...runView(s, run),
+        ...(waitingTasks > 0 ? { waitingForApproval: waitingTasks } : {}),
+        ...(blocked.length > 0 ? { blocked } : {}),
+        ...tokens,
+        ...(external ? { externalUsage: external } : {})
+      })
     }
     // A finished Run's report, the Host's snapshot stored on the Run (run report design C9, C12). Null for one that
     // finished before reports. For a person in the app or at their own shell: an agent is refused, as it is for the other
@@ -4410,7 +5116,7 @@ export async function handleCommand(
         const cur = deps.getState()
         if (!cur.runs.some((r) => r.id === id)) return { gone: true }
         const extra = journalRows(cur)
-        return { cur, extra, count: ownEvents(cur) + extra.length, ending: waitEndingFor(cur, id, deps.now?.() ?? new Date().toISOString()) }
+        return { cur, extra, count: ownEvents(cur) + extra.length, ending: waitEndingFor(cur, id, deps.now?.() ?? new Date().toISOString(), deps.blockedSessions?.() ?? NO_BLOCKS) }
       }
       const waited = await pollUntil(() => {
         const l = look()
@@ -4576,9 +5282,9 @@ export async function handleCommand(
     //
     // 지우는 방법은 deleteRuns(core/orchestration/state.ts)가 안다 — TTL prune 과 **같은 함수**다.
     //
-    // 워크트리와 브랜치는 건드리지 않는다: 그것은 사용자의 git 저장소이고 지우는 자리가 이미 있다
-    // (파일 탐색기의 워크트리 패널). 앱이 Run 기록을 지우는 것과 사용자의 저장소를 지우는 것은
-    // 다른 무게다.
+    // 워크트리 폴더는 `removeWorktrees` 로 고른 때만 지운다(앱의 삭제 창 체크, `runs delete` 의 기본값).
+    // 커밋되지 않은 변경이 있거나 확인하지 못한 폴더는 남기고(worktreesKept), 머지되지 않은 커밋을 가진
+    // 브랜치는 git 이 지우지 않으므로 남는다(branchesKept). 그 밖의 브랜치는 폴더와 함께 지워진다.
     case 'run-delete': {
       const id = str(args.id)
       if (!id) return bad('--id is required')
@@ -4639,13 +5345,16 @@ export async function handleCommand(
       // 상태를 확인하지 못한 폴더는 지우지 않고(worktreesKept) 그 수와 경로를 응답에 싣는다.
       // 이 명령에는 그것을 넘어서 지우라는 force 플래그가 없다 — 지우려면 사람이 그 폴더를 보고
       // 워크트리 패널에서 지운다.
+      const branches = [...doomed].flatMap((r) => resultBranches(s, r))
+      const merging = [...doomed].flatMap((r) => mergedEnds(s, r))
+      const redone = args.merge === true ? saidRedone(deps, id, [...branches, ...worktrees], merging) : {}
+      const cwd = job?.cwd ?? (run && jobOf(s, run)?.cwd)
       let mergeFacts: { uncommitted: number; unchecked: string[]; dirty: string[]; notMerged: string[] } | null = null
-      if (args.merge === true && worktrees.length > 0) {
+      if (args.merge === true && merging.length > 0) {
         if (!deps.mergeWorktrees) return bad('merging is not available in this build')
-        const cwd = job?.cwd ?? (run && jobOf(s, run)?.cwd)
         if (cwd === undefined) return bad(`no project folder for ${String(id)}`)
-        const merged = await deps.mergeWorktrees(cwd, worktrees)
-        if (!merged.ok) return conflict(merged.reason)
+        const merged = await deps.mergeWorktrees(cwd, merging)
+        if (!merged.ok) return mergeRefused(s, merged)
         mergeFacts = {
           uncommitted: merged.uncommitted ?? 0,
           unchecked: merged.unchecked ?? [],
@@ -4671,14 +5380,15 @@ export async function handleCommand(
       // 커밋되지 않은 변경이 있거나 확인하지 못한 폴더는 남기고 그 사실을 돌려준다. 그 폴더는
       // `worktreesFailed` 가 아니라 `worktreesKept` 로 싣는다 — 실패가 아니라 이유가 있어 남긴 것이다.
       let worktreesFailed: string[] = []
-      let removeFacts: { uncommitted?: number; dirty: string[]; unchecked: string[] } | null = null
+      let removeFacts: { uncommitted?: number; dirty: string[]; unchecked: string[]; branchesKept: string[] } | null = null
       // **세 조건이 모두 참이어야 폴더가 지워진다.** 어느 하나가 거짓이면 조용히 아무 일도 일어나지
       // 않고, 사용자에게는 "체크했는데 폴더가 남았다"로 보인다 — 실제로 그렇게 보고됐고, 그때 로그에
       // 아무 흔적이 없어서 어느 조건이 걸렸는지 알 수 없었다. reapWorktree 는 자기 결과를 남기지만
       // 그것은 불린 뒤의 이야기다. 여기서 한 줄을 남기면 그 물음이 로그로 답해진다.
-      if (args.removeWorktrees === true && toRemove.length > 0 && deps.removeWorktrees) {
-        const r = await deps.removeWorktrees(toRemove)
-        removeFacts = { uncommitted: r.uncommitted, dirty: r.dirty ?? [], unchecked: r.unchecked ?? [] }
+      const results = branches.length > 0 && cwd !== undefined ? { repo: cwd, branches } : undefined
+      if (args.removeWorktrees === true && (toRemove.length > 0 || results) && deps.removeWorktrees) {
+        const r = await (results ? deps.removeWorktrees(toRemove, results) : deps.removeWorktrees(toRemove))
+        removeFacts = { uncommitted: r.uncommitted, dirty: r.dirty ?? [], unchecked: r.unchecked ?? [], branchesKept: r.branchesKept ?? [] }
         const keptHere = new Set([...removeFacts.dirty, ...removeFacts.unchecked])
         for (const p of keptHere) keep.add(p)
         worktreesFailed = r.failed.filter((p) => !keptHere.has(p))
@@ -4710,7 +5420,25 @@ export async function handleCommand(
         ...(counted ? { uncommitted } : {}),
         ...(uncommittedUnchecked.length > 0 ? { uncommittedUnchecked } : {}),
         ...(mergeFacts && mergeFacts.notMerged.length > 0 ? { notMerged: mergeFacts.notMerged } : {}),
-        ...(args.removeWorktrees === true && worktreesKept.length > 0 ? { worktreesKept } : {})
+        ...redone,
+        ...(args.removeWorktrees === true && worktreesKept.length > 0 ? { worktreesKept } : {}),
+        // Branches git kept with their folders gone, their commits never merged (headless runtime design §7)
+        ...(removeFacts && removeFacts.branchesKept.length > 0 ? { branchesKept: removeFacts.branchesKept } : {})
+      })
+    }
+    // `astera runs delete` (headless runtime design §7): a person's run-delete, from their shell or a paired machine. The
+    // clean folders go unless --keep-folders; --merge merges first. An agent never deletes a Run this way.
+    case 'runs-delete': {
+      if (agentCaller(caller))
+        return denied(
+          caller.role === 'controller'
+            ? withUnsaidNote(caller, `runs delete is for a person: run it in your own Astera or shell, not from ${REMOTE_AGENT}`)
+            : 'runs delete is for a person: run it in the app or from your own shell, not from an agent session'
+        )
+      return handleCommand(deps, caller, 'run-delete', {
+        id: args.id,
+        ...(args.merge === true ? { merge: true } : {}),
+        removeWorktrees: args.keepFolders !== true
       })
     }
     // 사람이 '실행' 을 눌렀거나, Run 줄의 ▶ 로 사라진 코디네이터를 다시 띄운다. 부르는 것은 UI 와
@@ -4723,6 +5451,7 @@ export async function handleCommand(
       // "이 회차에 관리자가 있게 하라" 하나이고, 계획의 게이트는 건드리지 않는다. 한때 이 명령은
       // Job id 만 받아 그 줄의 ▶ 가 언제나 404 로 끝났다.
       const namedRun = s.runs.find((r) => r.id === id)
+      if (heldByOlderApp(deps, namedRun ? jobOf(s, namedRun) : s.jobs.find((j) => j.id === id))) return conflict(OLDER_APP)
       if (namedRun) {
         const runJob = jobOf(s, namedRun)
         if (!runJob) return notFound(`unknown job for run: ${id}`)
@@ -4954,6 +5683,10 @@ export async function handleCommand(
       if (latest.dispatches.some((d) => d.taskId === id && !d.outcome && !d.endedAt)) return conflict(`task ${id} already has an open Dispatch`)
       const run = latest.runs.find((r) => r.id === task.runId)
       if (!run) return conflict(`task ${id} is not in a run`)
+      if (pausedForTask(latest, task)) return conflict(`run ${run.id} is paused`)
+      // An external agent's work is a Job's work agent like any other: it waits at the Runtime's gate
+      const waits = heldBack(gateFigures, latest)
+      if (waits) return waits
       const cwd = runRootOf(run, latest.jobs.find((j) => j.id === run.jobId))
       const sessionId = `${EXTERNAL_REVIEW_SESSION_PREFIX}work-${randomBytes(4).toString('hex')}`
       const opened = openDispatch(latest, { taskId: id, provider: 'claude', accountId: '', sessionId, cwd, specPath: '' }, now)
@@ -4963,6 +5696,39 @@ export async function handleCommand(
       await deps.setState({ ...opened.state, dispatches: opened.state.dispatches.map((d) => (d.id === dispatchId ? { ...d, externalAgent } : d)) })
       deps.startExternalWork({ dispatchId })
       return okBody({ dispatchId, cwd })
+    }
+    case 'remote-work-start': {
+      // several-remotes design §11: the dispatch loop's door for a Task another computer works. `base`: the commit it starts
+      // from, which the loop had git make. The computer's own gate decides whether there is room for it, so this one's does not
+      if (caller.sessionId !== APP_CALLER && caller.sessionId !== HOST_CALLER) return denied('remote-work-start is the dispatch loop’s own step')
+      if (!deps.startRemoteWork) return conflict('the Astera Host starts work on another computer, and this process is not it')
+      const id = str(args.task)
+      const base = str(args.base)
+      const computer = str(args.computer)
+      if (!id || !base || !computer) return bad('--task, --base and --computer are required')
+      const latest = deps.getState()
+      const task = latest.tasks.find((t) => t.id === id)
+      if (!task) return notFound(`unknown task: ${id}`)
+      if (!task.placement) return conflict(`task ${id} is not for another computer`)
+      if (task.status !== 'ready') return conflict(`task ${id} is ${task.status}, not ready`)
+      if (workSandboxed(latest, task)) return conflict(`task ${id} must run in a sandbox, which another computer does not give it`)
+      if (latest.dispatches.some((d) => d.taskId === id && !d.outcome && !d.endedAt)) return conflict(`task ${id} already has an open Dispatch`)
+      const run = latest.runs.find((r) => r.id === task.runId)
+      const job = run && jobOf(latest, run)
+      if (!run || !job) return conflict(`task ${id} is not in a run`)
+      // The commit was made after the loop chose this Task: a person may have stopped the Run since
+      if (pausedForTask(latest, task)) return conflict(`run ${run.id} is paused`)
+      const { runtimeId } = task.placement
+      if (!job.computers?.remotes.some((c) => c.runtimeId === runtimeId)) return conflict(`${computer} is not one of the computers of job ${job.id}`)
+      const cwd = runRootOf(run, job)
+      const sessionId = `${REMOTE_SESSION_PREFIX}${randomBytes(4).toString('hex')}`
+      const opened = openDispatch(latest, { taskId: id, provider: task.placement.provider ?? 'claude', accountId: '', sessionId, cwd, specPath: '' }, now)
+      if (!opened.ok) return refused(opened)
+      const dispatchId = opened.value.id
+      const remote: RemoteWork = { key: `plc_${randomBytes(16).toString('hex')}`, runtimeId, computer, base, phase: 'sending' }
+      await deps.setState({ ...opened.state, dispatches: opened.state.dispatches.map((d) => (d.id === dispatchId ? { ...d, remote } : d)) })
+      deps.startRemoteWork({ dispatchId })
+      return okBody({ dispatchId, computer })
     }
     case 'lifecycle-start': {
       // The dispatch loop's own step (GitHub lifecycle §3.3), after it folded every Task worktree into the Run root: a
@@ -5059,16 +5825,17 @@ export async function handleCommand(
       const run = s.runs.find((r) => r.id === id)
       if (!run) return notFound(`unknown run: ${id}`)
       // **run-delete 의 병합과 같은 호출이다.** 대상은 `run.cwd`(프로젝트 폴더)이고 재료는
-      // runWorktrees — Run 워크트리와 아직 합쳐지지 않은 Task 워크트리들이 함께 온다. Task 가
+      // mergedEnds — Run 워크트리와 아직 합쳐지지 않은 Task 워크트리들이 함께 온다. Task 가
       // 하나뿐인 병렬 Run(Run 워크트리는 비고 그 Task 워크트리에만 일이 있다)까지 이 한 호출로
       // 덮이는 것이 `run.worktree` 하나만 합치지 않는 이유다.
-      const worktrees = runWorktrees(s, id)
-      if (worktrees.length === 0) return okBody({ merged: [] })
+      const worktrees = mergedEnds(s, id)
+      const redone = saidRedone(deps, id, [...resultBranches(s, id), ...runWorktrees(s, id)], worktrees)
+      if (worktrees.length === 0) return okBody({ merged: [], ...redone })
       if (!deps.mergeWorktrees) return bad('merging is not available in this build')
       const mergeCwd = jobOf(s, run)?.cwd
       if (mergeCwd === undefined) return bad(`no project folder for ${id}`)
       const merged = await deps.mergeWorktrees(mergeCwd, worktrees)
-      if (!merged.ok) return conflict(merged.reason)
+      if (!merged.ok) return mergeRefused(s, merged)
       // Its work has moved on into the project folder: a completed Task of it is not revised (universal agents Task 12,
       // revise.ts). Stamped on the state as it is after the merge's await, and only when something was merged
       // **Best effort** (fix round 1, Minor 4): the merge is done in git whatever happens here, so a stamp that cannot
@@ -5095,7 +5862,8 @@ export async function handleCommand(
         uncommitted: merged.uncommitted,
         ...(merged.unchecked && merged.unchecked.length > 0 ? { uncommittedUnchecked: merged.unchecked } : {}),
         // 폴더에 닿지 못해 합치지 않은 워크트리. 그 일은 브랜치에 그대로 있다.
-        ...(merged.notMerged && merged.notMerged.length > 0 ? { notMerged: merged.notMerged } : {})
+        ...(merged.notMerged && merged.notMerged.length > 0 ? { notMerged: merged.notMerged } : {}),
+        ...redone
       })
     }
     // 계획의 회차를 하나 더 만들고 **`jobs run` 이 한 회차를 시작하는 그대로 시작한다**(U1, F65).
@@ -5115,6 +5883,7 @@ export async function handleCommand(
     case 'run-spawn': {
       const id = str(args.run)
       if (!id) return bad('--run is required')
+      if (heldByOlderApp(deps, s.jobs.find((j) => j.id === id))) return conflict(OLDER_APP)
       // **`--unless-running` is the fire's** (the user's ruling of 2026-09-25): a fire behaves like
       // `jobs run`, which refuses while the Job's latest Run still runs, so the fire is skipped then.
       // Answered 409 with `running`, the Run it was skipped for. The fire does not retry it: its arming
@@ -5350,6 +6119,49 @@ export async function handleCommand(
       // **쉼표인 이유**: parseArgs 는 같은 플래그를 두 번 주면 뒤가 앞을 덮고, 배열은 JSON_ARRAY 로만
       // 받는다. `ask --options` 가 이미 CSV 이므로 그 관례를 쓴다 — 계정 하나만 주는 기존 호출은
       // 쉼표가 없으므로 그대로 흐른다.
+      // `--validate` 는 쉼표 목록이다(설계 D8) — `--account` 와 같은 규약. 옛 단일 값도 한 칸짜리
+      // 목록으로 저장한다; validateConfigId 는 더 쓰지 않는다(읽기는 checkConfigIdsOf 가 합친다).
+      const validateArg = str(args.validate)
+      let validateIds: string[] | undefined
+      if (validateArg !== null) {
+        const parsed = parseCheckIds(validateArg)
+        if (!parsed.ok) return bad(parsed.error)
+        validateIds = parsed.ids
+      }
+      // A Task on another computer (several-remotes design §16): its accounts and checks are that computer's, so none of
+      // what follows about this one's applies to it
+      const placed = await placeNewTask(
+        {
+          state: () => deps.getState(),
+          ...(deps.computers ? { computers: deps.computers } : {}),
+          agent: agentCaller(caller),
+          sandboxed: callerBoxed,
+          drives: (id) => drivesRun(deps.getState(), caller, id)
+        },
+        runId,
+        args,
+        { accounts: (str(args.account) ?? '').split(',').map((x) => x.trim()).filter((x) => x !== ''), checks: validateIds ?? [] }
+      )
+      if (!placed.ok) return placed.reply
+      if (placed.placement) {
+        const latest = deps.getState()
+        const carried = carriedRefusal(latest, caller, runId, str(args.parent))
+        if (carried) return carried
+        return commit(
+          createTask(
+            latest,
+            {
+              ...(latest.jobs.some((j) => j.id === runId) ? { jobId: runId } : { runId }),
+              title: str(args.title) ?? spec.split('\n')[0].slice(0, DEFAULT_TITLE_MAX),
+              spec,
+              deps: Array.isArray(args.deps) ? (args.deps as string[]) : [],
+              parentId: str(args.parent) ?? undefined,
+              placement: placed.placement
+            },
+            now
+          )
+        )
+      }
       const target = await newTaskTarget(deps, caller, s, {
         runId,
         externalAgent: str(args.externalAgent),
@@ -5379,15 +6191,6 @@ export async function handleCommand(
       const reviewerOn = await reviewerOnModelProfile(deps, caller, reviewer, reviewerModel.named)
       if (!reviewerOn.ok) return reviewerOn.reply
       reviewer = reviewerOn.reviewer
-      // `--validate` 는 쉼표 목록이다(설계 D8) — `--account` 와 같은 규약. 옛 단일 값도 한 칸짜리
-      // 목록으로 저장한다; validateConfigId 는 더 쓰지 않는다(읽기는 checkConfigIdsOf 가 합친다).
-      const validateArg = str(args.validate)
-      let validateIds: string[] | undefined
-      if (validateArg !== null) {
-        const parsed = parseCheckIds(validateArg)
-        if (!parsed.ok) return bad(parsed.error)
-        validateIds = parsed.ids
-      }
       // **getState is read again here, not the entry snapshot `s`.** `listAccounts` above is now
       // awaited (it may be answered across a socket), and this command commits after it — building
       // from `s` would overwrite whatever landed during that await. Exactly the inversion
@@ -5437,8 +6240,10 @@ export async function handleCommand(
           now,
           caller: { sessionId: caller.sessionId, agent: agentCaller(caller) },
           callerBoxed,
-          target: (runId, t, modelProfile) =>
-            newTaskTarget(deps, caller, deps.getState(), {
+          target: async (runId, t, modelProfile) => {
+            const away = await notHere(deps.computers, deps.getState(), runId)
+            if (away) return { ok: false, reply: conflict(away.error) }
+            return newTaskTarget(deps, caller, deps.getState(), {
               runId,
               externalAgent: 'externalAgentId' in t ? t.externalAgentId : null,
               account: 'accounts' in t ? t.accounts : null,
@@ -5447,7 +6252,8 @@ export async function handleCommand(
               callerBoxed,
               hostPlaced: true,
               flags: { externalAgent: '--agent', account: '--agent' }
-            }),
+            })
+          },
           checks: async (runId, ids) => {
             const run = deps.getState().runs.find((r) => r.id === runId)
             const owner = run && jobOf(deps.getState(), run)
@@ -5531,7 +6337,7 @@ export async function handleCommand(
         )
       if (task.consecutiveFailures >= FAILURE_LIMIT)
         return conflict(`task ${id} has failed ${task.consecutiveFailures} times in a row (circuit break); reset it with task-update first`)
-      if ((task.accountIds?.length ?? 0) === 0 && task.externalAgentId === undefined)
+      if ((task.accountIds?.length ?? 0) === 0 && task.externalAgentId === undefined && task.placement === undefined)
         return conflict(`task ${id} names no account to run on`)
       const limit = job?.concurrency ?? DEFAULT_CONCURRENCY
       const mine = new Set(s.tasks.filter((t) => t.runId === run.id).map((t) => t.id))
@@ -5539,6 +6345,9 @@ export async function handleCommand(
       if (openHere >= limit)
         return conflict(`run ${run.id} is at its concurrency limit: ${openHere} of ${limit} workers are open`)
       if (!deps.dispatchTask) return conflict('placing a task on request is done by the Astera Host, and this caller is not one')
+      // Said here, with its code and reason, before the driver is asked: the driver would only answer "not placed"
+      const waits = heldBack(gateFigures, s)
+      if (waits) return waits
       return deps.dispatchTask(id)
     }
     // **One Task and its attempts** (MCP design §3b). Not public: the MCP get_task tool reads it.
@@ -5589,7 +6398,8 @@ export async function handleCommand(
         if (log === null) return okBody({ taskId: id, dispatchId: latest.id, recorded: false, totalLines: 0, more: false, lines: [] })
         return okBody({ taskId: id, dispatchId: latest.id, recorded: true, ...tailWindow(log, skipLines, lines) })
       }
-      const raw = await deps.readWorker({ dispatchId: latest.id, limit: 100000 })
+      // What a Task another computer works printed is there
+      const raw = latest.remote ? TAIL_UNTRACKED : await deps.readWorker({ dispatchId: latest.id, limit: 100000 })
       if (raw === TAIL_UNTRACKED)
         return okBody({ taskId: id, dispatchId: latest.id, recorded: false, totalLines: 0, more: false, lines: [] })
       const window = tailWindow(raw === TAIL_EMPTY ? '' : raw, skipLines, lines)
@@ -5604,8 +6414,13 @@ export async function handleCommand(
       if (run) tasks = tasks.filter((t) => t.runId === run)
       if (str(args.status)) tasks = tasks.filter((t) => t.status === args.status)
       if (args.ready === true) tasks = tasks.filter((t) => t.status === 'ready')
-      if (args.brief === true) return okBody(tasks.map(briefTask))
-      return okBody(tasks)
+      const said = args.brief === true ? briefTask : (t: Task): object => t
+      return okBody(
+        tasks.map((t) => {
+          const computer = placedOn(s, t)
+          return computer === undefined ? said(t) : { ...said(t), computer }
+        })
+      )
     }
     case 'task-update': {
       const id = str(args.id)
@@ -5767,6 +6582,8 @@ export async function handleCommand(
       // Its repairs are Astera's (G3c), through the repair path, never this command (G3a final review)
       if (isLifecycleTask(task)) return conflict(LIFECYCLE_NO_WORKER)
       // An external agent works it, and only Astera starts one (final review I3): an account worker would override the choice
+      if (task.placement !== undefined)
+        return conflict(`task ${taskId} is worked by another computer, which Astera hands it to itself; it takes no worker-start`)
       if (task.externalAgentId !== undefined)
         return conflict(`task ${taskId} is worked by the external agent ${task.externalAgentId}, which Astera starts itself; it takes no worker-start`)
       // A delegated Task is Astera's to place (`tasks delegate`, Task.hostPlaced): the dispatch loop starts its worker through
@@ -5831,6 +6648,11 @@ export async function handleCommand(
         return conflict(
           `run ${run.id} is at its concurrency limit: ${openHere} of ${limit} dispatches are open`
         )
+      // The Runtime's own gate, after the Run's: a Run at its limit is told the nearer reason. This is the one place
+      // every caller passes (the loop, a coordinator, a person's CLI), so it is the gate that counts; the loop's own
+      // look before it only saves the worktree it would have made. A retry waits like a first start.
+      const waits = heldBack(gateFigures, s)
+      if (waits) return waits
 
 
       // **`--worktree` 를 생략한 호출은 "이 Run 이 일하는 자리" 를 뜻한다** — 그것은 Run 이
@@ -5902,6 +6724,7 @@ export async function handleCommand(
             `terminal ${terminal} is a session of ${prevRunId ? `run ${prevRunId}` : 'no known run'}, ` +
               `not of run ${run.id}. --terminal reuses only a session of the same run; start a fresh worker instead`
           )
+        if (prev.remote) return conflict(`terminal ${terminal} is a session of ${prev.remote.computer}; start a fresh worker instead`)
         // An external agent's attempt (acp:...) has no terminal: said so here, not as the provider mismatch its placeholder would be
         if (prev.externalAgent !== undefined || prev.externalReviewer !== undefined || prev.sessionId.startsWith('acp:'))
           return conflict(
@@ -5926,7 +6749,9 @@ export async function handleCommand(
           provider: agent,
           accountId: account,
           sessionId: pendingSessionId,
-          cwd: runJob?.cwd ?? '',
+          // The folder it will work in, where that is known already: a second start in the same one has to see this one
+          // there before it merges anything into it (workingInRunRoot)
+          cwd: terminalCwd ?? (worktree === 'new' || worktree === 'current' ? (runJob?.cwd ?? '') : worktree),
           specPath: '',
           retryOf,
           ...(terminal ? { reusesSession: true } : {})
@@ -5967,7 +6792,15 @@ export async function handleCommand(
           // Task 12)
           ...(revisionNow ? { revision: revisionNow } : {}),
           // A delegated Task's worker commits in the project folder too (a commit per revision for `tasks review`)
-          ...(task.delegation !== undefined ? { delegated: true as const } : {})
+          ...(task.delegation !== undefined ? { delegated: true as const } : {}),
+          ...(runJob?.placed ? { placed: true as const } : {}),
+          // Read from `s`, before this start's own Dispatch was opened: it must not count as a worker in the root
+          start: {
+            root: runRootOf(run, runJob),
+            ends: startEnds(s, taskId),
+            merge: run.worktree !== undefined,
+            busy: workingInRunRoot(s, run.id)
+          }
         })
       } catch (e) {
         // Failure rollback — this is the server's transaction handling, not a pure-layer transition
@@ -6006,6 +6839,7 @@ export async function handleCommand(
         }
         if (leftNothingBehind(e)) await deps.setState(rolledBack, { rollsBack: true })
         else await deps.setState(rolledBack)
+        if (e instanceof StartRefused) return workNotBrought(rolledBack, run, task, e)
         return bad(`failed to start worker: ${e instanceof Error ? e.message : String(e)}`)
       }
 
@@ -6051,6 +6885,7 @@ export async function handleCommand(
       if (outOfScope) return outOfScope
       if (ext?.externalReviewer) return okBody({ output: EXTERNAL_REVIEW_NO_OUTPUT })
       if (ext?.externalAgent) return okBody({ output: EXTERNAL_WORK_NO_OUTPUT })
+      if (ext?.remote) return okBody({ output: remoteWorkOutput(ext.remote) })
       return okBody({
         output: await deps.readWorker({
           dispatchId: id,
@@ -6195,13 +7030,47 @@ export async function handleCommand(
         // 회로 차단에 한 걸음 다가가면서, 그 계정이 언제 풀리는지는 아무도 알지 못한다. 위 주석이
         // 말하는 "이 경로로만 닫히는 세션"은 검토자에게도 똑같이 있다.
         let limitResetsAt: number | null = null
-        // An external agent (Phase 5 A1) runs on no account, so it has no limit to find
-        if (outcome === 'failed' && deps.probeLimit && reporting && !reporting.externalAgent) {
+        // An external agent (Phase 5 A1) runs on no account, so it has no limit to find. An account of another computer has
+        // its own there, and what this one is short of has nothing to do with its failure either
+        if (outcome === 'failed' && deps.probeLimit && reporting && !reporting.externalAgent && !reporting.remote) {
           // The probe reads files — a failure there must not block handling the worker's report.
           try {
             limitResetsAt = await deps.probeLimit(reporting)
           } catch (err) {
             deps.log?.(`limit probe failed dispatch=${reporting.id}: ${String(err)}`)
+          }
+        }
+        // What the Runtime was short of as this report arrived (remote short resources design §5.7). Above the review
+        // branch for the reason the limit probe is: a reviewer that failed on a full disk is no verdict on the work.
+        let short: string | null = null
+        if (outcome === 'failed' && deps.shortNote && reporting && !reporting.remote) {
+          try {
+            short = await deps.shortNote()
+          } catch (err) {
+            deps.log?.(`short-of-resources note failed dispatch=${reporting.id}: ${String(err)}`)
+          }
+        }
+        /** The note as one more status message beside the worker's own report, which stays as sent. Only for a report
+         *  that was taken: one sent again changed nothing, and would say it twice. */
+        const withShort = (next: OrchState, taken: boolean): OrchState => {
+          const task = next.tasks.find((t) => t.id === taskId)
+          if (short === null || !taken || !task) return next
+          return {
+            ...next,
+            messages: [
+              ...next.messages,
+              {
+                id: `msg_${randomBytes(8).toString('hex')}`,
+                runId: runIdOf(task),
+                type: 'status' as MessageType,
+                taskId,
+                dispatchId,
+                subject: 'failed while the Runtime was short',
+                body: `The work agent reported failed; ${short}.`,
+                answered: false,
+                createdAt: now
+              }
+            ]
           }
         }
         /** limitResetsAt 을 그 Dispatch 에 싣고 같은 소식을 status 메시지로도 남긴다. 두 경로(검토
@@ -6314,7 +7183,7 @@ export async function handleCommand(
             now
           )
           if (!r.ok) return refused(r)
-          await deps.setState(withLimit(r.state))
+          await deps.setState(withShort(withLimit(r.state), r.value === 'accepted'))
           // 'alreadyReported' 는 아무것도 닫지 않았다(재전송) — 그때 이미 걷혔다
           if (r.value === 'accepted') dropRollingChain()
           // 판정이 repair Dispatch 를 새로 열었으면 그 부수 효과를 시작한다(repair.ts). **커밋 뒤에만
@@ -6362,7 +7231,7 @@ export async function handleCommand(
           now
         )
         if (!result.ok) return refused(result)
-        await deps.setState(withLimit(result.state))
+        await deps.setState(withShort(withLimit(result.state), result.value === 'accepted'))
         if (result.value === 'accepted') dropRollingChain() // 위 검토 경로와 같은 이유·같은 조건
         // 커밋 뒤에 부른다 — 검증이 먼저 끝나면 아직 validating 이 아닌 Task 에 결과를 쓰게 된다.
         // result.value가 'alreadyReported'인 재전송은 상태를 바꾸지 않았다(첫 호출의 커밋을 그대로
@@ -6638,6 +7507,17 @@ export async function handleCommand(
       if (!gateId) return bad('--id is required')
       if (!resolution) return bad('--resolution is required')
       const gate = s.gates.find((g) => g.id === gateId)
+      // **What a Task on another computer asks is only answered here** (several-remotes design §13): the driver takes the
+      // answer there, and what it does to the Task is that computer's to do. A person's, as it is there
+      const far = gate?.status === 'open' ? askedBy(s, gateId) : undefined
+      if (gate && far) {
+        if (agentCaller(caller))
+          return denied(withUnsaidNote(caller, `a person answers what a task on another computer asks: in the app, or with \`astera questions answer\` from their own shell`))
+        if (gate.kind === 'check-unavailable' && gate.options && !gate.options.includes(resolution)) return bad(`answer one of ${gate.options.join(', ')}`)
+        const answered: Gate = { ...gate, status: 'resolved', resolution, resolvedAt: now }
+        await deps.setState({ ...s, gates: s.gates.map((g) => (g.id === gateId ? answered : g)) })
+        return okBody(answered satisfies AnsweredQuestion)
+      }
       // **A GitHub question takes only the answers it offers, and acts on its round** (GitHub lifecycle G3b2): the plain
       // resolve below would start a fresh round and lose the wait a person chose to keep
       if (gate && isGitHubGateKind(gate.kind) && gate.status === 'open') {
@@ -6778,6 +7658,17 @@ export async function handleCommand(
       }
       if (unknown.length > 0) return bad(`not a finding of task ${taskId}: ${unknown.join(', ')}`)
       if (asked.length === 0) return bad(`task ${taskId} has no findings to fix; name one with --finding`)
+      // On another computer there is no session here to repair in and no folder to check: a next attempt there, sent back with
+      // what is wrong, from the last one's commits
+      if (task.placement) {
+        const instruction = repairInstruction(capAsked(asked), task.checks ?? [])
+        const plan = planRevision(s, taskId, instruction, 'person', now, { folderExists: isFolder })
+        if (!plan.ok) return { status: plan.status, body: { error: plan.error } }
+        const how = { taskId, via: 'revision', asked: capAsked(asked).length }
+        if (args.dryRun === true) return okBody(how)
+        await deps.setState(plan.next)
+        return okBody({ ...how, revision: revisionOf(plan.next.tasks.find((t) => t.id === taskId)!) })
+      }
       const verdict = repairEligibility(s, taskId, isFolder)
       // `reason`, the word the CLI's envelope carries in `details` (cliOutput.ts refusalDetailsOf)
       if (!verdict.ok) return { status: 409, body: { error: verdict.detail, reason: verdict.reason } }
@@ -6959,6 +7850,29 @@ export async function handleCommand(
         },
         args
       )
+    case 'tasks-move': {
+      // A Task started over on another computer of its Job (several-remotes design §12). moveTask.ts has the command. A person's
+      // alone: what a computer that was lost may have done outside the repository is theirs to weigh
+      if (agentCaller(caller)) return denied(withUnsaidNote(caller, 'tasks move is for a person: ask from the app or your own shell, not from inside an agent session'))
+      if (!deps.computers) return conflict(NO_COMPUTERS)
+      return moveTask(
+        {
+          state: () => deps.getState(),
+          now,
+          computers: deps.computers,
+          here: {
+            accounts: async (raw) => {
+              const r = parseAccountList(raw, await deps.listAccounts(), '--account')
+              return r.ok ? r : { ok: false, reply: r.missing ? notFound(r.reason) : bad(r.reason) }
+            },
+            checks: async (job) => (await deps.listRunConfigs?.(job.cwd)) ?? [],
+            refusal: (job, ids) => checksRefusal(deps, job, ids)
+          },
+          commit: (n) => deps.setState(n)
+        },
+        args
+      )
+    }
     case 'tasks-review': {
       // A Task's current revision before a reviewer the caller chose (universal agents Task 13, the plan's task-review).
       // reviewRequest.ts has the command; the review start, the verdict and the state machine are the ones every review
@@ -7059,6 +7973,12 @@ export async function handleCommand(
       }
       const result = collaborationResultOf(s, id, revision, registrations, await changedPathsOf(deps, s, task, revision))
       if (!result) return notFound(`task ${id} has no attempt for revision ${revision ?? revisionOf(task)}`)
+      // A paired machine reads which external agent did the work, not how this Runtime starts it (headless runtime design §6).
+      // What is shown is chosen, so a field added later stays here; command and args read empty, as for a registration
+      // this Runtime no longer has (collabResult.ts).
+      const instance = result.instance
+      if (caller.role === 'controller' && instance?.kind === 'external')
+        return okBody({ ...result, instance: { kind: 'external', id: instance.id, name: instance.name, command: '', args: [], ...(instance.preset === undefined ? {} : { preset: instance.preset }) } })
       return okBody(result)
     }
     case 'agents-eligible': {
@@ -7389,6 +8309,13 @@ export async function handleCommand(
      * COORDINATOR_ONLY 가 아니다 — `sessions send` 와 같은 사용자 결정이다.
      */
     case 'sessions-create': {
+      // Where it was asked from, kept beside the session for a Runtime's overview (remote status design §7.3.1): a
+      // person's pairing, or this machine for a person at it; an agent's keeps nobody
+      const askedFrom = <T extends { id: string }>(made: T): T => {
+        const by = agentCaller(caller) ? SESSION_BY_NOBODY : caller.role === 'controller' && caller.principal ? caller.principal.clientId : SESSION_BY_HERE
+        deps.noteSessionStarter?.(made.id, by)
+        return made
+      }
       // **Refused to a worker session** (the controller's ruling on review 3, I3): a caller with an open
       // Dispatch. A new session runs on any account, in any folder, and holds no Dispatch, so it would
       // be a process outside the worker's role, free to call every COORDINATOR_ONLY command. A
@@ -7529,20 +8456,22 @@ export async function handleCommand(
         }
         if (terminals) {
           try {
-            return okBody(await terminals.create(firstPrompt !== undefined ? { ...started, initialPrompt: firstPrompt } : started, { callerBoxed }))
+            return okBody(askedFrom(await terminals.create(firstPrompt !== undefined ? { ...started, initialPrompt: firstPrompt } : started, { callerBoxed })))
           } catch (e) {
             return agentTerminalStartRefusal(e)
           }
         }
         try {
           return okBody(
-            await deps.acpSessions!.create(
-              {
-                ...started,
-                ...(args.prompt !== undefined ? { prompt: str(args.prompt)! } : {}),
-                ...(unattendedAcp.value !== undefined ? { unattended: unattendedAcp.value } : {})
-              },
-              { callerBoxed }
+            askedFrom(
+              await deps.acpSessions!.create(
+                {
+                  ...started,
+                  ...(args.prompt !== undefined ? { prompt: str(args.prompt)! } : {}),
+                  ...(unattendedAcp.value !== undefined ? { unattended: unattendedAcp.value } : {})
+                },
+                { callerBoxed }
+              )
             )
           )
         } catch (e) {
@@ -7634,7 +8563,7 @@ export async function handleCommand(
       const sandbox = callerBoxed
       try {
         return okBody(
-          await deps.createSession({
+          askedFrom(await deps.createSession({
             kind: sessionKind,
             accountId: account,
             cwd,
@@ -7648,7 +8577,7 @@ export async function handleCommand(
             // an agent, or did not say, is an agent's (remote governance design §7.3)
             ...((caller.role === 'controller' && !agentCaller(caller)) || caller.role === 'app' ? {} : { startedBy: 'agent' as const }),
             ...(agentProfileId !== undefined ? { agentProfileId } : {})
-          })
+          }))
         )
       } catch (e) {
         return bad(`could not start the session: ${e instanceof Error ? e.message : String(e)}`)
@@ -8057,12 +8986,26 @@ export async function handleExit(
       deps.log?.(`limit probe failed dispatch=${open.id}: ${String(err)}`)
     }
   }
-  // getState is read again here — the state may have changed during the await above, and calling
+  // What the Runtime was short of as the session ended (remote short resources design §5.7): asked only for a session
+  // that was a work agent's, and before the state is read, as the probe above is
+  let short: string | null = null
+  if (open && deps.shortNote) {
+    try {
+      short = await deps.shortNote()
+    } catch (err) {
+      deps.log?.(`short-of-resources note failed dispatch=${open.id}: ${String(err)}`)
+    }
+  }
+  // getState is read again here — the state may have changed during the awaits above, and calling
   // setState with the pre-await snapshot would overwrite and lose that change (the write inversion
   // this has caused before). The same snapshot is kept in `before`: closeDispatch bumps
   // consecutiveFailures, and the review branch below needs the value it had before that bump.
   const before = deps.getState()
-  const r = closeDispatch(before, { ...e, ...(limitResetsAt !== null ? { limitResetsAt } : {}) }, now)
+  const r = closeDispatch(
+    before,
+    { ...e, ...(limitResetsAt !== null ? { limitResetsAt } : {}), ...(short !== null ? { note: short } : {}) },
+    now
+  )
   if (!r.ok || r.value === null) return
   const closed = r.value
   const task = r.state.tasks.find((t) => t.id === closed.taskId)

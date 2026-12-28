@@ -3,7 +3,7 @@
 // (ipc.ts), so none is read as an option. None throws.
 import { git } from '../../core/worktrees/git'
 import type { GitBranchCreate, GitCheckoutRequest, GitTagCreate, GitWriteReply } from '../../core/git/panelTypes'
-import { thrown, withTempFile, write, type Run } from './writes'
+import { thrown, withTempFile, write, type Run } from '../../core/git/writes'
 
 const NUL = String.fromCharCode(0)
 

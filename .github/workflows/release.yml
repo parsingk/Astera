@@ -6,16 +6,16 @@ name: Release
 # them where possible, and publishes them to GitHub Releases. Installed apps pick up the new version
 # through electron-updater.
 #
-# The shape is validate -> {windows, macos, linux} -> publish. Publish is a separate job because every
-# platform's assets must land before the release goes public — latest.yml / latest-mac.yml /
+# The shape is validate -> {windows, macos, linux} -> sign-linux -> check -> attest -> publish. Publish is a separate job
+# because every platform's assets must land before the release goes public — latest.yml / latest-mac.yml /
 # latest-linux.yml are the update feeds, so a release with only some platforms' assets attached would
 # advertise an installer that does not exist yet.
 #
 # Code signing is FAIL-OPEN on Windows and macOS: when the relevant secrets/variables are not
 # configured the signing steps are skipped and the release ships unsigned, exactly as before. Once
 # signing is attempted, however, it is FAIL-CLOSED: a signing or notarization failure fails the build
-# rather than shipping a half-signed release. Linux has no signing path at all — the AppImage and the
-# deb ship unsigned, which is what that distribution channel expects.
+# rather than shipping a half-signed release. On Linux the AppImage and the app's deb ship unsigned,
+# which is what that distribution channel expects; the Host package's SHA256SUMS is signed by sign-linux.
 #
 # Windows (SignPath, docs/releasing.md has the full walkthrough):
 #   secret   SIGNPATH_API_TOKEN            - SignPath REST API token
@@ -36,7 +36,8 @@ on:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
 
 # Read only by default; a job that must do more says so itself (Plugin Ecosystem spec §4.4): windows reads the Actions
-# API for SignPath, and publish alone writes, to create the release and upload its assets.
+# API for SignPath, attest signs statements about the files (GitHub's attestations), and publish alone writes to the
+# repository, to create the release and upload its assets.
 permissions:
   contents: read
 
@@ -139,7 +140,8 @@ jobs:
       # the script, and lays out resources/host-runtime — the executable the Host runs from, so that a
       # Host outliving the app stops pinning the install directory. It is deliberately fail-closed: a
       # hash mismatch or an unreachable nodejs.org fails the release rather than quietly shipping a
-      # Windows build whose Host still has to be killed to install over.
+      # Windows build whose Host still has to be killed to install over. The step's first line is what makes
+      # it so: PowerShell otherwise goes on past a failed program, and v1.4.16 to v1.5.11 shipped without it.
       #
       # The signing stage below needs no exception for it. Its collection step takes only binaries
       # whose Authenticode status is not already Valid, and node.exe arrives signed by the OpenJS
@@ -148,6 +150,7 @@ jobs:
       - name: Build unpacked app
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           npm run build
           npm run host-runtime
           npx electron-builder --win --publish never
@@ -414,18 +417,161 @@ jobs:
   # runs only on a tag, so a job written inline here could not be tried before the release that
   # depends on it; linux-package.yml can be pushed and rehearsed, and this call runs that same file.
   # It also holds the reason the glibc floor is pinned by a container image rather than a runner
-  # label. There is no signing step for Linux — no counterpart to SignPath or a Developer ID exists
-  # for it, and that distribution channel does not expect one.
+  # label. The app's AppImage and deb are not signed — no counterpart to SignPath or a Developer ID
+  # exists for them, and that distribution channel does not expect one. The Host package's
+  # SHA256SUMS is, by sign-linux below.
   linux:
     needs: validate
     uses: ./.github/workflows/linux-package.yml
+
+  # The Linux Host package's SHA256SUMS, signed (docs/superpowers/specs/2026-12-21-headless-host-package-design.md §3).
+  # **A job that holds only the built files**: no checkout, no npm, so no dependency's install script runs where the key
+  # is, and linux-package.yml (which a branch rehearses) never sees it. Without LINUX_GPG_PRIVATE_KEY it says so and the
+  # release ships SHA256SUMS alone; with it, any failure fails the release, as Windows' and macOS's signing do.
+  # Repository secrets, as theirs are, held by the signing step alone: the job knows only whether the key is set (as the
+  # macOS job's SIGNING), so the download and upload actions never run with it. The passphrase goes in on stdin, never
+  # on a command line.
+  sign-linux:
+    needs: linux
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read # the Linux build's artifact
+    env:
+      LINUX_SIGNING: ${{ secrets.LINUX_GPG_PRIVATE_KEY != '' }}
+    # Whether the release is a signed one, for the check: a yes or no, never the key.
+    outputs:
+      signed: ${{ env.LINUX_SIGNING }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-linux
+          path: linux
+
+      - name: Sign SHA256SUMS
+        env:
+          LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
+          LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          if [ -z "${LINUX_GPG_PRIVATE_KEY}" ]; then
+            echo "Linux signing skipped: LINUX_GPG_PRIVATE_KEY is not set; the release ships SHA256SUMS alone"
+            exit 0
+          fi
+          cd linux
+          GNUPGHOME="$(mktemp -d)"
+          export GNUPGHOME
+          chmod 700 "$GNUPGHOME"
+          trap 'rm -rf "$GNUPGHOME"' EXIT
+          printf '%s\n' "$LINUX_GPG_PRIVATE_KEY" | gpg --batch --import
+          # The sums are checked against the files before they are vouched for.
+          sha256sum -c SHA256SUMS
+          printf '%s' "$LINUX_GPG_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --armor --detach-sign SHA256SUMS
+          gpg --batch --verify SHA256SUMS.asc SHA256SUMS
+
+      - name: Upload the signature
+        if: env.LINUX_SIGNING == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-linux-signature
+          path: linux/SHA256SUMS.asc
+          if-no-files-found: error
+          retention-days: 1
+
+  # The whole release, before anything vouches for it or puts it on a page (scripts/release-assets.mjs,
+  # docs/superpowers/specs/2026-12-26-release-checks-design.md §5.9): every file there and none beside, each update feed
+  # against the bytes it names, the Host package's sums, and their signature by the public key a person is told to use. A
+  # job of its own, because it installs a package (yaml) and the one that publishes may write to the repository.
+  check:
+    needs: [windows, macos, linux, sign-linux]
+    runs-on: ubuntu-latest
+    outputs:
+      sums: ${{ steps.sums.outputs.sums }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci --ignore-scripts
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: release-assets
+          pattern: release-*
+          merge-multiple: true
+
+      - name: Check the release's files
+        env:
+          TAG: ${{ github.ref_name }}
+          SIGNED: ${{ needs.sign-linux.outputs.signed }}
+        run: |
+          signed=''
+          if [ "$SIGNED" = 'true' ]; then signed='--signed'; fi
+          node scripts/release-assets.mjs check release-assets --version "${TAG#v}" $signed
+
+      - name: Say which files those were
+        id: sums
+        run: |
+          {
+            echo 'sums<<END_OF_SUMS'
+            (cd release-assets && sha256sum -- *)
+            echo 'END_OF_SUMS'
+          } >> "$GITHUB_OUTPUT"
+
+  # Where each file came from, as a statement GitHub signs and anybody can check (`gh attestation verify <file> --repo
+  # parsingk/Astera`), and for the Host package what is in it. Like sign-linux, a job that holds only the built files: no
+  # checkout and no npm, so nothing else runs where such a statement can be made. The statements are public and stay.
+  attest:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read # the builds' artifacts
+      id-token: write # who signs: this workflow, by name
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: release-assets
+          pattern: release-*
+          merge-multiple: true
+
+      # The very files the check job read, all of them and no other. They are downloaded anew here, and a run of this job
+      # alone a day later would find only the artifacts that are left.
+      - name: The files that were checked
+        env:
+          SUMS: ${{ needs.check.outputs.sums }}
+        run: |
+          printf '%s\n' "$SUMS" > "$RUNNER_TEMP/checked"
+          (cd release-assets && sha256sum -c --strict "$RUNNER_TEMP/checked")
+          [ "$(ls release-assets | wc -l)" -eq "$(wc -l < "$RUNNER_TEMP/checked")" ]
+
+      - uses: actions/attest@v4
+        with:
+          subject-path: release-assets/*
+
+      - name: The version, without the tag's v
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/attest@v4
+        with:
+          subject-path: |
+            release-assets/astera-host-*.tar.gz
+            release-assets/astera-host_*.deb
+          sbom-path: release-assets/astera-host-${{ steps.version.outputs.version }}-linux-x64.spdx.json
 
   # The release is created as a draft and only made public once every asset is attached. That
   # ordering is the whole point: latest.yml / latest-mac.yml ARE the update feeds, so a half-built
   # release would advertise an installer that isn't there yet. policy.json rides along because the
   # app fetches it from releases/latest/download/policy.json.
   publish:
-    needs: [windows, macos, linux]
+    needs: [windows, macos, linux, sign-linux, check, attest]
     runs-on: ubuntu-latest
     permissions:
       contents: write # creating the release and uploading its assets
@@ -462,6 +608,16 @@ jobs:
           pattern: release-*
           merge-multiple: true
 
+      # The very files the check job read, all of them and no other. They are downloaded anew here, and a run of this job
+      # alone a day later would find only the artifacts that are left.
+      - name: The files that were checked
+        env:
+          SUMS: ${{ needs.check.outputs.sums }}
+        run: |
+          printf '%s\n' "$SUMS" > "$RUNNER_TEMP/checked"
+          (cd release-assets && sha256sum -c --strict "$RUNNER_TEMP/checked")
+          [ "$(ls release-assets | wc -l)" -eq "$(wc -l < "$RUNNER_TEMP/checked")" ]
+
       # Notes come from scripts/build-release-notes.cjs rather than gh's --generate-notes: that flag
       # builds its list out of pull requests, and this repository commits straight to the branch, so
       # it yielded nothing but a Full Changelog link on every release through v1.0.3. The script
@@ -477,6 +633,13 @@ jobs:
             gh release create "$tag" --draft --title "$tag" \
               --notes "$(node scripts/build-release-notes.cjs "$tag")"
           gh release upload "$tag" release-assets/* policy.json --clobber
+
+      # GitHub's own digest of each file it holds, against the files that were checked: a run repeated over a half-made
+      # draft must not publish what the first one left there.
+      - name: Check what the draft holds
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/release-assets.mjs uploaded release-assets --tag '${{ github.ref_name }}' --with policy.json
 
       - name: Publish the release
         env:

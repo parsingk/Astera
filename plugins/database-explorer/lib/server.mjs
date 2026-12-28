@@ -22,6 +22,7 @@ import { checkProfile, fingerprint, isProfileId, secretName } from './profile.mj
 import { cellOf, createResults, PAGE_BYTES } from './results.mjs'
 import { checkScan, scan, value } from './redisRead.mjs'
 import { checkStatement, explainText, schema } from './sql.mjs'
+import { createStructures } from './structure.mjs'
 import { createWrites } from './write.mjs'
 
 /**
@@ -160,6 +161,7 @@ export function createServer(deps) {
   /** @param {{ ok: true } | { ok: false, problem: string, detail: string }} r */
   const answer = (r) => (r.ok ? { v: 1, ...r } : refuse(r.problem, r.detail))
   const exports = createExports({ newId })
+  const structures = createStructures({ connections, jobs, post: deps.post, now: deps.now, newId, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, withinCall })
 
   /** @type {Record<string, (m: Record<string, unknown>, from: { panel: string }) => Promise<object> | object>} */
   const handlers = {
@@ -481,6 +483,34 @@ export function createServer(deps) {
       return answer(await imports.dismiss(/** @type {string} */ (m.profileId)))
     },
 
+    // A table's structure (structure editor design): read, changed by a plan approved once, run as a job. A production
+    // profile may be read
+    async 'structure.read'(m) {
+      const p = profileOf(m.profile, true)
+      return p.ok ? answer(await structures.read(p.profile, m)) : p.answer
+    },
+    async 'structure.choices'(m) {
+      const p = profileOf(m.profile, true)
+      return p.ok ? answer(await structures.choices(p.profile, m)) : p.answer
+    },
+    'structure.piece'(m) {
+      return answer(structures.piece(m.piece, m.offset))
+    },
+    async 'structure.plan'(m) {
+      const p = profileOf(m.profile, true)
+      return p.ok ? answer(await structures.plan(p.profile, m)) : p.answer
+    },
+    'structure.act'(m) {
+      const bv = badView(m.view)
+      if (bv) return bv
+      return answer(structures.act(/** @type {string} */ (m.view), m.planId))
+    },
+    'structure.status'(m) {
+      const bad = badId(m.profileId)
+      if (bad) return bad
+      return answer(structures.status({ profileId: /** @type {string} */ (m.profileId), database: m.database, table: m.table }))
+    },
+
     // The agent requests waiting in the panel's project, and how many wait in others
     'agent.pending'(m) {
       if (typeof m.project !== 'string' || !PROJECT_KEY.test(m.project)) return refuse('bad-message', 'project is the panel’s project key')
@@ -513,8 +543,8 @@ export function createServer(deps) {
     },
 
     cancel(m) {
-      // An import ends by its own run, which says how far it got; any other job by the jobs' cancel
-      return { v: 1, ok: true, cancelled: typeof m.jobId === 'string' && (imports.cancel(m.jobId) || jobs.cancel(m.jobId)) }
+      // An import and a change of structure end by their own run, which says how far it got; any other job by the jobs' cancel
+      return { v: 1, ok: true, cancelled: typeof m.jobId === 'string' && (imports.cancel(m.jobId) || structures.cancel(m.jobId) || jobs.cancel(m.jobId)) }
     },
 
     renew(m) {
@@ -558,6 +588,7 @@ export function createServer(deps) {
     stop() {
       requests.stopAll()
       imports.stopAll()
+      structures.stopAll()
       jobs.stopAll()
       void connections.dropAll()
     }

@@ -61,6 +61,26 @@ const deps = (over: Partial<Parameters<typeof reattachSessions>[0]> = {}) => {
 }
 
 describe('reattachSessions', () => {
+  // Server terminal design 1.1: a Host lists no paired computer's shell to an app (host/ptyHost.ts). Were one ever
+  // listed, it is a person's live shell on this machine, held for another computer: not this app's to adopt or to end.
+  it('leaves a server shell alone: neither adopted, attached, killed nor refused', async () => {
+    const h = deps({ list: async () => [entry({ id: 'p-sh', meta: { kind: 'shell', id: 'sh_1', restore: { owner: 'c1', projectId: 'p1', title: 'repo' } } })] })
+    expect(await reattachSessions(h.d as never)).toEqual({ adopted: 0, refused: 0, sessions: [], chats: [] })
+    expect(h.killed).toEqual([])
+    expect(h.attached).toEqual([])
+    expect(h.adopted).toEqual([])
+  })
+
+  // Server runs design §5.2: a run the server started for a paired computer is hidden the same way, and left alone the same
+  // way were it ever listed
+  it('leaves a server run alone: neither adopted, attached, killed nor refused', async () => {
+    const h = deps({ list: async () => [entry({ id: 'p-run', meta: { kind: 'server-run', id: 'run_1', restore: { projectId: 'p1', by: 'c1' } } })] })
+    expect(await reattachSessions(h.d as never)).toEqual({ adopted: 0, refused: 0, sessions: [], chats: [] })
+    expect(h.killed).toEqual([])
+    expect(h.attached).toEqual([])
+    expect(h.adopted).toEqual([])
+  })
+
   it('hands each entry to the manager its kind names, and asks the Host to replay', async () => {
     const h = deps()
     const res = await reattachSessions(h.d as never)

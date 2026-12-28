@@ -32,19 +32,25 @@ import {
   isIntegrationTask,
   pendingMerges,
   runRootOf,
+  startEnds,
   workingInRunRoot,
   worksInCurrentRoot,
-  worktreeDepsOf
+  worktreeDepsOf,
+  type End
 } from '../integrate'
 import { reapableChildRuns } from '../reap'
 import { lostAttemptOf } from '../../recovery/candidates'
-import { lifecycleToStart, slotsToFill, tasksMissingAccounts, type Slot } from '../schedule'
-import { coordinatorStarting, jobOf, workSandboxed, type OrchState } from '../state'
-import { DEFAULT_CONCURRENCY, FAILURE_LIMIT, type JobRun, type Message, type Task } from '../types'
+import { awayTasks } from '../remotePlacement'
+import { appDriven, lifecycleToStart, slotsToFill, slotsWithin, tasksMissingAccounts, type Slot } from '../schedule'
+import type { Admission, Hold } from '../../remote/limits'
+import { holdFigure, holdRefusal, refusedHold } from '../../remote/holdText'
+import { coordinatorStarting, jobOf, pausedForTask, workSandboxed, type OrchState } from '../state'
+import { DEFAULT_CONCURRENCY, FAILURE_LIMIT, revisionOf, type JobRun, type Message, type Task } from '../types'
 import { tasksOwnedBy } from '../running'
 import { outcomeOf } from '../view'
 import { ptyDriver } from '../../sessions/sessionDriver'
-import type { Integration } from './integrateGit'
+import type { Integration, MergeSource } from './integrateGit'
+import { StartRefused, type TaskEnd } from './startCommit'
 
 /** 15초 — 세션 스케줄러의 TICK_MS 와 같은 값이다 */
 export const ORCH_FIRE_TICK_MS = 15_000
@@ -61,6 +67,9 @@ export const ORCH_FIRE_TICK_MS = 15_000
 export const COORDINATOR_NUDGE_MS = 90_000
 /** How often a worktree the reap gave up on is tried again, quietly (final review I2). */
 export const REAP_QUIET_RETRY_MS = 60 * 60_000
+/** How often, at most, the loop looks whether a worktree it gave up on for good is gone from disk (remote short
+ *  resources design §5.8), so that a removal by hand clears it. A look is one stat, never a kill or a git call. */
+export const REAP_GONE_CHECK_MS = 60_000
 
 /** The idle workers of finished Runs (audit OR-1): each Dispatch closed, not retained, the latest of its session, and of
  *  a Task the finished Run owns. One sweep with its indexes built once; it walked every Dispatch per finished Run and
@@ -122,6 +131,12 @@ const nextTry = (prev: Retry | undefined, nowMs: number): { entry: Retry; wait: 
   return { entry: { tries, nextAt: nowMs + wait, capped, gaveUp: false }, wait }
 }
 
+/** What a refused command said, for a question a person reads: its sentence, and the whole body only when it has none. */
+export const saidBy = (body: unknown): string => {
+  const error = (body as { error?: unknown } | null | undefined)?.error
+  return typeof error === 'string' && error !== '' ? error : JSON.stringify(body)
+}
+
 /** A refused fire's reason for its log line: the reply's `error`, and the file to repair when it names one (`repair`, a
  *  store that cannot be read). Empty when the reply says neither. */
 const failureOf = (body: unknown): string => {
@@ -136,9 +151,27 @@ export interface DispatchLoopContext {
   accounts(): Account[] | Promise<Account[]>
   loginStatus(accountId: string): Promise<boolean>
   lang(): Lang
-  forkRunWorktree(a: { repoPath: string; name: string }): Promise<string>
-  integrate(runRoot: string, merges: string[]): Promise<Integration>
+  /** `base`: the commit another computer's work order starts from (Job.placed), in place of the branch the project is on. */
+  forkRunWorktree(a: { repoPath: string; name: string; base?: string }): Promise<string>
+  integrate(runRoot: string, merges: End[]): Promise<Integration>
+  /** Tasks that other computers work (several-remotes design §11), in the process that carries them: the Host. Absent, they
+   *  wait. */
+  remotes?: {
+    /** Whether the computer answers now. One not heard from lately is asked, and the loop runs again once it answers. */
+    answers(runtimeId: string): boolean
+    nameOf(runtimeId: string): Promise<string>
+    /** The commit such a Task starts from: what `root` stands on, with the work of `ends` in it, and no folder touched
+     *  (startCommit.ts). Throws StartRefused. */
+    startCommit(root: string, ends: End[]): Promise<string>
+  }
   reap(worktreePath: string): Promise<boolean>
+  /** True on a Host other computers may connect to (remote short resources design §5.8): a worktree that will not be
+   *  removed is then given up for good and listed (`leftover`), not tried hourly. Nobody is at such a computer to
+   *  close the window that keeps a folder, and the hourly kill, poll and failed git remove would go on for as long as
+   *  the Host lives. Absent or false (the app, a Host that is no remote): the hourly quiet retry, as before. */
+  reapGivesUp?(): boolean
+  /** Whether the folder is no longer on disk: the one look a given-up worktree still gets. Absent: never gone. */
+  gone?(worktreePath: string): Promise<boolean>
   isRegisteredWorktree(p: string): boolean
   sessionAlive(sessionId: string): boolean
   /** True only when this process **knows** the session has ended for real (limits pass L1): the Host's
@@ -175,17 +208,25 @@ export interface DispatchLoopContext {
   }
   /** Asked on entry and again before each slot (§4.3). */
   mayStart(): boolean
+  /** May more work agents of Jobs start on this computer now, and how many (remote short resources design §5.2)?
+   *  Only a Host gives it, and it holds work back only on a computer used as a remote. Asked once per round that has
+   *  slots, before any worktree is made for them: a slot past the room stays `ready` and is looked at again on the
+   *  next round. It is the loop's own look, to save the work of a start that would be held; the gate that counts is
+   *  the command layer's, in `worker-start`. Optional: without it every slot is placed. */
+  admission?(): Promise<Admission>
   log(m: string): void
   nowMs(): number
 }
 
 /** How one placed slot ended (`placeSlot`). `gate` is a slot that cannot start until a person acts,
  *  `wait` one that starts later on its own (an integration step first), `refused` a `worker-start` that
- *  answered 400 or more, `leaving` a Host that is retiring, `started` a worker that is up. */
+ *  answered 400 or more, `leaving` a Host that is retiring, `started` a worker that is up, `held` a start the
+ *  Runtime holds back for now (short of disk or memory, or at its limit): a wait that carries its answer. */
 type SlotEnd =
   | { kind: 'started'; reply: { status: number; body: unknown } }
   | { kind: 'refused'; reply: { status: number; body: unknown } }
   | { kind: 'leaving'; reply: { status: number; body: unknown } }
+  | { kind: 'held'; reply: { status: number; body: unknown }; hold: Hold }
   | { kind: 'gate'; reason: string; why: string }
   | { kind: 'wait'; why: string }
 
@@ -210,6 +251,13 @@ export interface DispatchLoop {
   armOnly(): void
   /** The armed next fire of a schedule template, or null: what orchSnapshotOf shows as nextFireAt (N3). */
   nextFireOf(runId: string): number | null
+  /** The worktrees this loop gave up removing for good (remote short resources design §5.8), by path. Empty where
+   *  `reapGivesUp` is not true: there each is still tried hourly, and nothing shows it. In memory only, as the retry
+   *  itself is: a restarted process starts over with every worktree. */
+  leftover(): string[]
+  /** One more removal of each of those, when a person asks for the checks (design §5.10). One that goes is forgotten.
+   *  Alone, never beside a pass, and only in a process that still drives. Never rejects. */
+  retryLeftover(): Promise<void>
 }
 
 /** The module reads every `c.*` at each call, never a copy taken at construction (C5): the app and the
@@ -508,6 +556,78 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
    * person's call does with it stays in `dispatchOne` (an answer). `why` is the same fact as `reason`,
    * in English, for that answer: some reasons are Gate questions in the app's language.
    */
+  /** The work Task `at` builds on conflicts, so an agent merges it: its integration Task is made here, and `at` waits for it.
+   *  Two callers: the integration step below, and a `worker-start` that answers START_CONFLICT, which is how the work of an
+   *  earlier revision of the Task itself, no dependency's, is found to conflict with the Run root (exec/startCommit.ts). */
+  const askIntegration = async (
+    at: { runId: string; taskId: string },
+    state: OrchState,
+    task: Task,
+    runRoot: string,
+    accounts: readonly string[],
+    work: { reason: string; worktrees: MergeSource[] }
+  ): Promise<SlotEnd> => {
+    const existing = integrationTaskFor(state, at.taskId)
+    // 통합 Task 가 이미 completed 인데 아직 깨끗하지 않다면 넘길 곳이 없다 — 두 번째
+    // 통합 Task 를 만들지 않기로 했으므로 사람에게 간다. 조용히 넘기면 사용자에게
+    // 남는 것은 '완료된 통합 Task 와 이유 없이 서 있는 Task' 뿐이어서 문제가 보이지
+    // 않는다(실패한 통합 Task 는 그래프에서 스스로 보이므로 그쪽은 Gate 가 아니다).
+    // No account to run the integration Task on, and no agent profile to give one (Phase 5 A1 final review M12): the
+    // Tasks it folds in ran on none either, so a person merges by hand
+    const owner = state.runs.find((r) => r.id === at.runId)
+    if (!existing && accounts.length === 0 && (owner ? jobOf(state, owner) : undefined)?.agentProfileId === undefined)
+      return {
+        kind: 'gate',
+        reason: `워크트리를 합치다 충돌이 나서 통합 Task 가 필요한데, 그것을 돌릴 계정이 없습니다(합칠 Task 들이 계정 없이 돌았습니다). ${runRoot} 에서 직접 병합한 뒤 이 질문에 답하세요: ${work.reason}`,
+        why: `the worktrees it depends on conflict, and no account is there to run the integration task on: ${work.reason}`
+      }
+    if (existing) {
+      return {
+        kind: 'gate',
+        reason: `통합 Task 가 끝났는데도 워크트리를 합칠 수 없습니다: ${work.reason}`,
+        why: `the worktrees it depends on still cannot be merged although the integration task finished: ${work.reason}`
+      }
+    }
+    // 통합 Task 도 **task-create 로** 만든다 — 앱이 createTask 를 직접 부르지 않는다.
+    // 문은 하나다. `runId` 도 명시한다: 그 인자가 없으면 task-create 는 '가장 마지막에
+    // 만들어진 Run' 을 쓰고(server.ts), 그것은 이 슬롯의 Run 이 아닐 수 있다.
+    const created = await c.handle('task-create', {
+      runId: at.runId,
+      // task-create 은 계정을 요구한다 — 통합 Task 도 워커가 띄우는 Task 다. 기다리는 Task 의 계정을 그대로
+      // 넘긴다(lifecycle Task 는 계정이 없으므로 부르는 쪽이 합칠 Task 의 계정을 준다).
+      ...(accounts.length > 0 ? { account: accounts.join(',') } : {}),
+      // parentId 가 "이 Task 의 통합 Task" 라는 표식이다 — 다음 바퀴에 그것을 보고
+      // 두 번 만들지 않는다(integrate.ts 의 integrationTaskFor).
+      parent: at.taskId,
+      deps: worktreeDepsOf(state, at.taskId),
+      // 제목은 그래프에 뜨므로 사람의 말(한국어)이고 — 같은 파일의 Gate 질문이
+      // 그렇다 — spec 본문은 에이전트가 읽으므로 영어다(buildSpecFile 의 의무 절과
+      // 같은 이유). 둘 다 i18n 카탈로그에 넣지 않는다: 그 카탈로그는 렌더러의 문구를
+      // 위한 것이고 이 문구는 main 에서 조립된다. 80자로 자르는 것은 title 을 주지
+      // 않았을 때 task-create 가 하는 것과 같은 길이다.
+      title: `워크트리 병합: ${task.title}`.slice(0, 80),
+      spec: buildIntegrationSpec({
+        mergeInto: runRoot,
+        reason: work.reason,
+        worktrees: work.worktrees
+      })
+    })
+    if (created.status >= 400) {
+      return {
+        kind: 'gate',
+        reason: `워크트리를 합칠 통합 Task 를 만들지 못했습니다: ${saidBy(created.body)}`,
+        why: `the integration task that merges the worktrees it depends on could not be made: ${saidBy(created.body)}`
+      }
+    }
+    log(`scheduler: integration task created for task=${at.taskId} — ${work.reason}`)
+    // 이번 회차에서 이 Task 는 띄우지 않는다. 통합 Task 는 방금의 setState 로 스케줄러가
+    // 한 바퀴 더 돌 때 스스로 슬롯이 된다(deps 가 이미 전부 completed 이므로 ready 다).
+    return {
+      kind: 'wait',
+      why: `the worktrees it depends on must be merged first, so an integration task was made for that (${String((created.body as { id?: unknown } | null)?.id ?? '')}); it runs first`
+    }
+  }
+
   /** 통합 단계(아래 placeSlot 과 lifecycle Task 의 시작이 함께 쓴다): `at` 의 의존이 자기 워크트리에서 돌았다면
    *  그 커밋을 Run 뿌리로 합치고, 기다려야 하면 그 끝을, 아니면 null 을 준다. `accounts` 는 충돌 때 만드는 통합
    *  Task 의 계정이다. */
@@ -526,18 +646,20 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     // 들)를 보고 통합 Task 를 위한 통합 Task 를 만들고, 그것이 끝없이 이어진다 — 새 Task 는
     // 매번 새 id 라서 아래의 attempted 가 막지 못한다(integrate.ts 에 자세히 적었다).
     const merges = isIntegrationTask(task) ? [] : pendingMerges(state, at.taskId)
+    // **이미 통합 Task 가 있으면 새로 만들지 않는다.** 아직 끝나지 않았으면 그것을
+    // 기다린다. 실패했어도 만들지 않는다 — 즉시 실패하는 통합은 상태 변경마다 Task 를
+    // 하나씩 늘리게 되고 그것은 경계가 없다. 보이는 정지가 조용한 쌓임보다 낫다(실패한
+    // Task 는 그래프에 그대로 남고, 거기서 다시 띄우는 것이 사람의 길이다).
+    // A revised Task waits for it with no dependency to merge too: what it merges is that Task's own earlier work
+    // (askIntegration, on worker-start's answer)
+    const existing = merges.length > 0 || revisionOf(task) > 1 ? integrationTaskFor(state, at.taskId) : undefined
+    if (existing && existing.status !== 'completed') {
+      log(
+        `scheduler: task=${at.taskId} waits for integration task=${existing.id} (${existing.status})`
+      )
+      return { kind: 'wait', why: `it waits for its integration task ${existing.id} (${existing.status}) to finish` }
+    }
     if (merges.length > 0) {
-      // **이미 통합 Task 가 있으면 새로 만들지 않는다.** 아직 끝나지 않았으면 그것을
-      // 기다린다. 실패했어도 만들지 않는다 — 즉시 실패하는 통합은 상태 변경마다 Task 를
-      // 하나씩 늘리게 되고 그것은 경계가 없다. 보이는 정지가 조용한 쌓임보다 낫다(실패한
-      // Task 는 그래프에 그대로 남고, 거기서 다시 띄우는 것이 사람의 길이다).
-      const existing = integrationTaskFor(state, at.taskId)
-      if (existing && existing.status !== 'completed') {
-        log(
-          `scheduler: task=${at.taskId} waits for integration task=${existing.id} (${existing.status})`
-        )
-        return { kind: 'wait', why: `it waits for its integration task ${existing.id} (${existing.status}) to finish` }
-      }
       // Run 뿌리에서 도는 워커가 있으면 합치지 않는다 — 그 워커가 읽은 트리를 그
       // 아래에서 갈아치우는 일이고, 그 실패는 조용하다(integrate.ts 에 이유가 있다).
       // 다음 상태 변경에 다시 본다. 그 워커가 끝나는 것 자체가 상태 변경이다.
@@ -553,71 +675,20 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
       // (슬롯이 없을 때 계정 조회 앞에서 빠지는 것과 같은 성격이다).
       const integration = await c.integrate(runRoot, merges)
       if (integration.kind === 'human') {
-        return { kind: 'gate', reason: integration.reason, why: integration.reason }
+        return { kind: 'gate', reason: integration.reason, why: integration.why }
       }
-      if (integration.kind === 'agent') {
-        // 통합 Task 가 이미 completed 인데 아직 깨끗하지 않다면 넘길 곳이 없다 — 두 번째
-        // 통합 Task 를 만들지 않기로 했으므로 사람에게 간다. 조용히 넘기면 사용자에게
-        // 남는 것은 '완료된 통합 Task 와 이유 없이 서 있는 Task' 뿐이어서 문제가 보이지
-        // 않는다(실패한 통합 Task 는 그래프에서 스스로 보이므로 그쪽은 Gate 가 아니다).
-        // No account to run the integration Task on, and no agent profile to give one (Phase 5 A1 final review M12): the
-        // Tasks it folds in ran on none either, so a person merges by hand
-        const owner = state.runs.find((r) => r.id === at.runId)
-        if (!existing && accounts.length === 0 && (owner ? jobOf(state, owner) : undefined)?.agentProfileId === undefined)
-          return {
-            kind: 'gate',
-            reason: `워크트리를 합치다 충돌이 나서 통합 Task 가 필요한데, 그것을 돌릴 계정이 없습니다(합칠 Task 들이 계정 없이 돌았습니다). ${runRoot} 에서 손으로 합친 뒤 이 질문에 답하세요: ${integration.reason}`,
-            why: `the worktrees it depends on conflict, and no account is there to run the integration task on: ${integration.reason}`
-          }
-        if (existing) {
-          return {
-            kind: 'gate',
-            reason: `통합 Task 가 끝났는데도 워크트리를 합칠 수 없습니다: ${integration.reason}`,
-            why: `the worktrees it depends on still cannot be merged although the integration task finished: ${integration.reason}`
-          }
-        }
-        // 통합 Task 도 **task-create 로** 만든다 — 앱이 createTask 를 직접 부르지 않는다.
-        // 문은 하나다. `runId` 도 명시한다: 그 인자가 없으면 task-create 는 '가장 마지막에
-        // 만들어진 Run' 을 쓰고(server.ts), 그것은 이 슬롯의 Run 이 아닐 수 있다.
-        const created = await c.handle('task-create', {
-          runId: at.runId,
-          // task-create 은 계정을 요구한다 — 통합 Task 도 워커가 띄우는 Task 다. 기다리는 Task 의 계정을 그대로
-          // 넘긴다(lifecycle Task 는 계정이 없으므로 부르는 쪽이 합칠 Task 의 계정을 준다).
-          ...(accounts.length > 0 ? { account: accounts.join(',') } : {}),
-          // parentId 가 "이 Task 의 통합 Task" 라는 표식이다 — 다음 바퀴에 그것을 보고
-          // 두 번 만들지 않는다(integrate.ts 의 integrationTaskFor).
-          parent: at.taskId,
-          deps: worktreeDepsOf(state, at.taskId),
-          // 제목은 그래프에 뜨므로 사람의 말(한국어)이고 — 같은 파일의 Gate 질문이
-          // 그렇다 — spec 본문은 에이전트가 읽으므로 영어다(buildSpecFile 의 의무 절과
-          // 같은 이유). 둘 다 i18n 카탈로그에 넣지 않는다: 그 카탈로그는 렌더러의 문구를
-          // 위한 것이고 이 문구는 main 에서 조립된다. 80자로 자르는 것은 title 을 주지
-          // 않았을 때 task-create 가 하는 것과 같은 길이다.
-          title: `워크트리 병합: ${task.title}`.slice(0, 80),
-          spec: buildIntegrationSpec({
-            mergeInto: runRoot,
-            reason: integration.reason,
-            worktrees: integration.worktrees
-          })
-        })
-        if (created.status >= 400) {
-          return {
-            kind: 'gate',
-            reason: `워크트리를 합칠 통합 Task 를 만들지 못했습니다: ${JSON.stringify(created.body)}`,
-            why: `the integration task that merges the worktrees it depends on could not be made: ${JSON.stringify(created.body)}`
-          }
-        }
-        log(`scheduler: integration task created for task=${at.taskId} — ${integration.reason}`)
-        // 이번 회차에서 이 Task 는 띄우지 않는다. 통합 Task 는 방금의 setState 로 스케줄러가
-        // 한 바퀴 더 돌 때 스스로 슬롯이 된다(deps 가 이미 전부 completed 이므로 ready 다).
-        return {
-          kind: 'wait',
-          why: `the worktrees it depends on must be merged first, so an integration task was made for that (${String((created.body as { id?: unknown } | null)?.id ?? '')}); it runs first`
-        }
-      }
+      if (integration.kind === 'agent') return askIntegration(at, state, task, runRoot, accounts, integration)
     }
     return null
   }
+
+  /** The accounts an integration Task runs on when the Task that waits for it has none: those of the one most recently
+   *  completed among `of` that had any. */
+  const latestAccounts = (of: (Task | undefined)[]): string[] =>
+    of
+      .filter((t): t is Task => t !== undefined && t.status === 'completed' && (t.accountIds?.length ?? 0) > 0)
+      .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
+      .at(-1)?.accountIds ?? []
 
   /** A ready lifecycle Task (GitHub lifecycle §3.3): every Task worktree folded into the Run root first, then
    *  `lifecycle-start` moves it to validating and starts its checks there. No account and no worker: an integration
@@ -634,19 +705,15 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
         reason: '이 Run 에는 자기 브랜치가 없어 GitHub 으로 가져갈 수 없습니다',
         why: 'the run has no branch of its own to carry through GitHub'
       }
-    const latestDone = task.deps
-      .map((id) => state.tasks.find((t) => t.id === id))
-      .filter((t): t is Task => t !== undefined && t.status === 'completed' && (t.accountIds?.length ?? 0) > 0)
-      .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
-      .at(-1)
-    const waiting = await integrateBefore(l, state, task, runRootOf(run, jobOf(state, run)), latestDone?.accountIds ?? [])
+    const accounts = latestAccounts(task.deps.map((id) => state.tasks.find((t) => t.id === id)))
+    const waiting = await integrateBefore(l, state, task, runRootOf(run, jobOf(state, run)), accounts)
     if (waiting) return waiting
     const started = await c.handle('lifecycle-start', { task: l.taskId })
     if (started.status >= 400)
       return {
         kind: 'gate',
-        reason: `GitHub 전달을 시작하지 못했습니다: ${JSON.stringify(started.body)}`,
-        why: `the GitHub lifecycle could not start: ${JSON.stringify(started.body)}`
+        reason: `GitHub 전달을 시작하지 못했습니다: ${saidBy(started.body)}`,
+        why: `the GitHub lifecycle could not start: ${saidBy(started.body)}`
       }
     log(`scheduler: lifecycle task=${l.taskId} checks its run's root`)
     return null
@@ -675,14 +742,15 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
         const runJob = jobOf(state, run)
         const created = await c.forkRunWorktree({
           repoPath: runJob?.cwd ?? '',
-          name: nameForRun({ id: run.jobId, objective: runJob?.objective ?? '' })
+          name: nameForRun({ id: run.jobId, objective: runJob?.objective ?? '' }),
+          ...(runJob?.placed ? { base: runJob.placed.base } : {})
         })
         const set = await c.handle('run-worktree-set', { run: run.id, worktree: created })
         if (set.status >= 400)
           return {
             kind: 'gate',
-            reason: `Run 워크트리를 기록하지 못했습니다: ${JSON.stringify(set.body)}`,
-            why: `the run worktree could not be recorded: ${JSON.stringify(set.body)}`
+            reason: `Run 워크트리를 기록하지 못했습니다: ${saidBy(set.body)}`,
+            why: `the run worktree could not be recorded: ${saidBy(set.body)}`
           }
         log(`scheduler: run=${run.id} works in ${created}`)
         // **상태를 다시 읽는다 — run 만이 아니라 state 도.** run 은 아래 runRoot 와 limit
@@ -717,6 +785,14 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     return null
   }
 
+  /** A slot whose Run a person stopped since it was picked: reading the accounts, making its folder and its commit take a while.
+   *  Null while the Run goes on. Asked right before each start. */
+  const stoppedMeanwhile = (slot: Slot): SlotEnd | null => {
+    if (!pausedForTask(c.getState(), slot)) return null
+    log(`scheduler: task=${slot.taskId} is not started — its Run was stopped meanwhile`)
+    return { kind: 'wait', why: `its run ${slot.runId} was stopped while the start was being prepared` }
+  }
+
   /** A Task an external agent works (Phase 5 A1): no account to pick, and it works in the Run root itself, never in a
    *  worktree of its own, so it shares that folder with nobody (the rule the integration Task keeps, below). The Task's
    *  dependencies that ran in their own worktrees are merged in first, as for any Task; a conflict's integration Task runs on
@@ -743,24 +819,73 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     if (!inCurrentRoot) {
       // A conflict's integration Task runs on the accounts of the latest completed Task it folds in, as the lifecycle
       // Task's does (startLifecycle); with none, integrateBefore puts the conflict to a person (final review M12)
-      const latestDone = task.deps
-        .map((id) => state.tasks.find((t) => t.id === id))
-        .filter((t): t is Task => t !== undefined && t.status === 'completed' && (t.accountIds?.length ?? 0) > 0)
-        .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
-        .at(-1)
-      const waiting = await integrateBefore(slot, state, task, runRoot, latestDone?.accountIds ?? [])
+      const accounts = latestAccounts(task.deps.map((id) => state.tasks.find((t) => t.id === id)))
+      const waiting = await integrateBefore(slot, state, task, runRoot, accounts)
       if (waiting) return waiting
     }
     if (workingInRunRoot(c.getState(), slot.runId)) {
       log(`scheduler: task=${slot.taskId} waits — a worker is still working in ${runRoot}`)
       return { kind: 'wait', why: `an external agent works in ${runRoot} itself, and a worker is still working there` }
     }
+    const stopped = stoppedMeanwhile(slot)
+    if (stopped) return stopped
     const reply = await c.handle('external-work-start', { task: slot.taskId })
+    const hold = refusedHold(reply)
+    if (hold) return { kind: 'held', reply, hold }
+    if (reply.status === 409 && typeof (reply.body as { retry?: unknown })?.retry === 'string') return { kind: 'leaving', reply }
+    return reply.status >= 400 ? { kind: 'refused', reply } : { kind: 'started', reply }
+  }
+
+  /** A Task another computer works (several-remotes design §11): nothing of it runs here, so it needs no account, no folder and
+   *  no merge into one. What it needs is a commit that has the work it builds on, which git makes beside every folder. */
+  const placeRemote = async (slot: Slot, runtimeId: string): Promise<SlotEnd> => {
+    const remotes = c.remotes
+    if (!remotes) return { kind: 'wait', why: 'the Astera Host starts it on its computer, and this process is not it' }
+    // Where a coordinator from outside works in the project folder itself, its Tasks start from what stands there
+    if (!worksInCurrentRoot(c.getState(), slot.taskId)) {
+      const unmade = await ensureRunWorktree(slot)
+      if (unmade) return unmade
+    }
+    const state = c.getState()
+    const run = state.runs.find((r) => r.id === slot.runId)!
+    const task = state.tasks.find((t) => t.id === slot.taskId)!
+    const computer = await remotes.nameOf(runtimeId)
+    const merging = integrationTaskFor(state, task.id)
+    if (merging && merging.status !== 'completed') {
+      log(`scheduler: task=${task.id} waits for integration task=${merging.id} (${merging.status})`)
+      return { kind: 'wait', why: `it waits for its integration task ${merging.id} (${merging.status}) to finish` }
+    }
+    const runRoot = runRootOf(run, jobOf(state, run))
+    let base: string
+    try {
+      base = await remotes.startCommit(runRoot, startEnds(state, task.id))
+    } catch (e) {
+      if (!(e instanceof StartRefused)) throw e
+      if (e.code === 'START_BUSY') return { kind: 'wait', why: e.message }
+      if (e.code !== 'START_CONFLICT') return { kind: 'refused', reply: { status: 409, body: { error: e.message, code: e.code } } }
+      if (appDriven(state, run))
+        return askIntegration(slot, state, task, runRoot, latestAccounts(state.tasks.filter((t) => t.runId === run.id)), {
+          reason: e.message,
+          worktrees: e.ends
+        })
+      // How a conflict is settled is the coordinator's where one drives, as it is when its own worker-start answers one
+      const body =
+        `Task ${task.id} was not started on ${computer}: ${e.message.replace(/\.$/, '')}. Make a task that merges them with task-create --parent ${task.id}` +
+        `${task.deps.length > 0 ? ` --deps '${JSON.stringify(task.deps)}'` : ''} and start it ` +
+        `${run.worktree !== undefined ? 'without --worktree' : 'with --worktree new --name <name>'}. ${task.id} starts by itself once that one is completed.`
+      if (!state.messages.some((m) => m.taskId === task.id && m.body === body))
+        await c.handle('send', { type: 'escalation', taskId: task.id, subject: `${task.id} waits for a merge`, body })
+      return { kind: 'wait', why: `what it builds on conflicts, and its coordinator was told: ${e.message}` }
+    }
+    const stopped = stoppedMeanwhile(slot)
+    if (stopped) return stopped
+    const reply = await c.handle('remote-work-start', { task: task.id, base, computer })
     if (reply.status === 409 && typeof (reply.body as { retry?: unknown })?.retry === 'string') return { kind: 'leaving', reply }
     return reply.status >= 400 ? { kind: 'refused', reply } : { kind: 'started', reply }
   }
 
   const placeSlot = async (slot: Slot, accounts: Account[], loggedIn: Set<string>): Promise<SlotEnd> => {
+    if (slot.placement !== undefined) return placeRemote(slot, slot.placement.runtimeId)
     if (slot.externalAgentId !== undefined) return placeExternal(slot)
     // 사람이 이 Task 에 계정을 지정했으면 그 목록의 첫 계정, 아니면 그 provider 의 기본
     // 계정. 판정은 core 에 있다(accountToDispatchOn) — 이 파일에는 테스트가 닿지 않는다.
@@ -907,6 +1032,8 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     // 채운다. 판정은 candidates 와 같은 규칙(가장 최근 Dispatch 가 잃은 것인가)이고, 사람이 멈춘
     // 시도(closedBy)나 결과를 보고한 시도는 잃은 것이 아니므로 잇지 않는다.
     const lost = lostAttemptOf(c.getState(), slot.taskId)
+    const stopped = stoppedMeanwhile(slot)
+    if (stopped) return stopped
     const reply = await c.handle('worker-start', {
       task: slot.taskId,
       agent: slotProvider,
@@ -914,6 +1041,11 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
       ...placement,
       ...(lost ? { retryOf: lost.id } : {})
     })
+    // **A start the Runtime holds back is a wait, not a Gate and not a leaving Host** (remote short resources design
+    // §5.2). It is read before the `retry` test below on purpose: it opened no Dispatch and committed nothing, the
+    // Task is still `ready`, and the next round asks again.
+    const hold = refusedHold(reply)
+    if (hold) return { kind: 'held', reply, hold }
     // **떠나는 Host 의 거절은 Gate 가 아니다**(R15). 물러나는 Host 는 retire 가 온 순간부터 모든
     // 시작을 거절하고, worker-start 는 그것을 `retry` 를 실은 409 로 답한다 — "이 Task 를 못
     // 띄운다" 가 아니라 "나중에, 다음 운전자에게 같은 명령을" 이다. 그 자리에 Gate 를 열면 사람이
@@ -923,7 +1055,38 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     // 건너뛴다 — 떠나는 Host 가 세션을 닫고 git 을 돌리지 않는다. 다음 운전자의 첫 바퀴가 둘 다 본다.
     if (reply.status === 409 && typeof (reply.body as { retry?: unknown })?.retry === 'string')
       return { kind: 'leaving', reply }
+    // What the Task builds on could not be put in its folder (exec/startCommit.ts). The step above merged its dependencies,
+    // so what conflicts is mostly its own earlier revision; an agent merges it, as it does theirs
+    const { code, details } = (reply.body ?? {}) as { code?: unknown; details?: { reason: string; lacking: TaskEnd[] } }
+    if (reply.status === 409 && code === 'START_CONFLICT' && details)
+      return askIntegration(slot, c.getState(), task, runRoot, slot.accountIds, { reason: details.reason, worktrees: details.lacking })
+    if (reply.status === 409 && code === 'START_BUSY' && details) return { kind: 'wait', why: details.reason }
     return reply.status >= 400 ? { kind: 'refused', reply } : { kind: 'started', reply }
+  }
+
+  /** The Runtime's gate, asked. A gate that cannot answer holds nothing back: the command layer's own still decides. */
+  const admissionNow = async (): Promise<Admission> => {
+    if (!c.admission) return { ok: true, room: Infinity }
+    try {
+      return await c.admission()
+    } catch (e) {
+      log(`scheduler: the Runtime's gate could not be asked (${String(e)}) — nothing is held back on its account`)
+      return { ok: true, room: Infinity }
+    }
+  }
+  /** Why work last waited, so a wait is said once and not at every save while it lasts. Null: nothing waits. */
+  let waitNote: string | null = null
+  const noteWaiting = (n: number, hold: Hold | null): void => {
+    if (n === 0) {
+      if (waitNote !== null) log('scheduler: the Runtime has room again — what waited starts')
+      waitNote = null
+      return
+    }
+    const why = hold?.why ?? 'limit'
+    if (waitNote === why) return
+    waitNote = why
+    const figure = hold ? `${hold.why}: ${holdFigure(hold)}` : 'its limit on work agents at once'
+    log(`scheduler: new Job work waits for the Runtime (${figure}; ${n} held) — nothing failed, it starts by itself`)
   }
 
   // 자동 진행. **setState 뒤에 매단다** — 새 Task 가 ready 가 되거나 자리가 비는 경로가 일곱이고
@@ -935,6 +1098,16 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
   // CLI 가 지나는 검사(회로 차단, 열린 Dispatch, 실패 롤백)를 앱만 건너뛰는 두 번째 문이 생긴다.
   let scheduling = false
   let scheduleAgain = false
+  /** The Tasks that would start now if their computer answered. Only of those is a computer asked: one whose Job is paused, or
+   *  has no place free, is not dialled for it. */
+  const silentTasks = (): ReadonlySet<string> => {
+    const silent = new Set<string>()
+    for (;;) {
+      const quiet = slotsToFill(c.getState(), silent).filter((x) => x.placement !== undefined && c.remotes?.answers(x.placement.runtimeId) !== true)
+      if (quiet.length === 0) return silent
+      for (const x of quiet) silent.add(x.taskId)
+    }
+  }
   /** Who waits for `scheduling` to drop: a `dispatchOne` that arrived during a pass. */
   let idleWaiters: Array<() => void> = []
   const wakeIdle = (): void => {
@@ -990,7 +1163,7 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
         // `UI_CALLER` 는 열린 Dispatch 를 갖지 않으므로 COORDINATOR_ONLY 가드를 지난다
         // (server.ts 의 isWorker 판정). 실패는 로그로만 남긴다 — 이 자리에서 할 수 있는 것이
         // 없고, 다음 바퀴에 같은 질문이 다시 후보로 올라온다.
-        for (const id of unattendedQuestions(c.getState(), (sessionId) => c.sessionAlive(sessionId))) {
+        for (const id of unattendedQuestions(c.getState(), (sessionId) => c.sessionAlive(sessionId), c.nowMs())) {
           const answered = await c.handle('reply', { id, body: NO_COORDINATOR_ANSWER })
           log(
             answered.status >= 400
@@ -1012,11 +1185,26 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
             await gateSlot(l.taskId, `GitHub 전달을 시작하지 못했습니다: ${String(e)}`)
           }
         }
-        const slots = slotsToFill(c.getState()).filter((s) => !attempted.has(s.taskId))
+        // Not of work another computer handed over and does not ask for any more (several-remotes design §12)
+        const passed = (): ReadonlySet<string> => new Set([...attempted, ...awayTasks(c.getState(), c.nowMs())])
+        const skip = passed()
+        const silent = silentTasks()
+        let slots = slotsToFill(c.getState(), silent).filter((s) => !skip.has(s.taskId))
         // 띄울 자리가 없으면 계정 조회까지 가지 않는다. 이 함수는 **모든 저장마다** 불리고 그
         // 대부분은 띄울 것이 없는 저장이다 — 아래 조회에 계정마다 파일(macOS 에서는 Keychain)
         // 읽기가 하나씩 붙으므로, 빈 바퀴에 그것을 치르면 상태를 쓰는 모든 명령이 그만큼 느려진다.
         if (slots.length === 0) continue
+        // **The Runtime's gate, once per round that has slots** (remote short resources design §5.2), before a
+        // worktree is made for any of them. What is past the room is left exactly as it is: `ready`, not in
+        // `attempted`, so the next round (a save, or the 15 s tick) looks again. The slots are chosen over the state
+        // as it is after the gate answered, since its read of the disk is an await.
+        if (c.admission) {
+          const answer = await admissionNow()
+          const within = slotsWithin(c.getState(), answer.ok ? answer.room : 0, passed(), silent)
+          slots = within.slots
+          noteWaiting(Object.values(within.held).reduce((a, b) => a + b, 0), answer.ok ? null : answer.hold)
+          if (slots.length === 0) continue
+        }
         // 계정 조회는 **바퀴마다 한 번**이다. 슬롯마다 부르면 같은 파일 읽기가 슬롯 수만큼 되풀이되고,
         // 활성화 전체에 한 번만 부르면 do-while 이 여러 바퀴 도는 동안(그 사이 워커가 실제로 뜬다)
         // 로그인 상태가 낡는다. "한 바퀴 = 한 스냅숏"이 그 둘의 가운데다.
@@ -1051,8 +1239,11 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
               return
             }
             if (end.kind === 'gate') await gateSlot(slot.taskId, end.reason)
-            else if (end.kind === 'refused')
-              await gateSlot(slot.taskId, `이 Task 를 시작하지 못했습니다: ${JSON.stringify(end.reply.body)}`)
+            else if (end.kind === 'refused' && !stoppedMeanwhile(slot))
+              await gateSlot(slot.taskId, `이 Task 를 시작하지 못했습니다: ${saidBy(end.reply.body)}`)
+            // Held by the command layer's gate after this loop's own look let it through (another start took the
+            // place, or the disk filled meanwhile): the slot waits, and the others of this round are still tried
+            else if (end.kind === 'held') noteWaiting(1, end.hold)
           } catch (e) {
             await gateSlot(slot.taskId, `이 Task 를 시작하지 못했습니다: ${String(e)}`)
           }
@@ -1089,22 +1280,33 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
       // A worktree that will not go (a file Windows keeps locked) is tried again after a growing wait, and given up
       // on after the waits reach their cap a few times (audit OR-4): it was a kill, a 5 s poll and a failed git
       // remove on every pass.
-      const reapable = reapableChildRuns(c.getState(), (p) => c.isRegisteredWorktree(p))
-      const stillThere = new Set(reapable.flatMap((r) => r.worktrees))
-      for (const p of [...reapRetry.keys()]) if (!stillThere.has(p)) reapRetry.delete(p)
+      const reapable = reapableNow()
       for (const r of reapable)
         for (const w of r.worktrees) {
           const nowMs = c.nowMs()
           const retry = reapRetry.get(w)
           if (retry && nowMs < retry.nextAt) continue
+          if (retry?.gaveUp && reapGivesUp()) {
+            // Given up for good (remote short resources design §5.8): no kill, no poll and no git. One look, at most
+            // once a minute, whether a person removed the folder by hand; then one reap clears what Git still holds
+            retry.nextAt = nowMs + REAP_GONE_CHECK_MS
+            if (!(await isGone(w))) continue
+            if (await c.reap(w)) reapRetry.delete(w)
+            continue
+          }
           if (retry && !retry.gaveUp && retry.capped >= COORDINATOR_STOP_RETRY_CAP_TRIES) {
             // Said once, then tried again quietly every hour (final review I2): a worker someone held, or a folder
-            // a window kept open, lets it go later, and a driver (often the Host) lives for days.
+            // a window kept open, lets it go later, and a driver (often the Host) lives for days. Not on a Host other
+            // computers connect to: there it is given up for good and listed
             retry.gaveUp = true
-            log(`run=${r.runId}: gave up removing its worktree ${w} after ${retry.tries} attempts; trying again hourly`)
+            log(
+              `run=${r.runId}: gave up removing its worktree ${w} after ${retry.tries} attempts; ${
+                reapGivesUp() ? 'the checks list it, and it is tried once more when they are asked for or once it is removed by hand' : 'trying again hourly'
+              }`
+            )
           }
           if (await c.reap(w)) reapRetry.delete(w)
-          else if (retry?.gaveUp) reapRetry.set(w, { ...retry, nextAt: nowMs + REAP_QUIET_RETRY_MS })
+          else if (retry?.gaveUp) reapRetry.set(w, { ...retry, nextAt: nowMs + (reapGivesUp() ? REAP_GONE_CHECK_MS : REAP_QUIET_RETRY_MS) })
           else reapRetry.set(w, nextTry(retry, nowMs).entry)
         }
     } finally {
@@ -1113,6 +1315,54 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
       // 남아 스케줄러가 앱이 사는 내내 다시는 돌지 않는다.
       scheduling = false
       wakeIdle()
+    }
+  }
+
+  /** The finished child Runs whose worktrees are to be removed now. An entry of a worktree that is no longer one of
+   *  them is forgotten here. */
+  const reapableNow = (): ReturnType<typeof reapableChildRuns> => {
+    const reapable = reapableChildRuns(c.getState(), (p) => c.isRegisteredWorktree(p))
+    const stillThere = new Set(reapable.flatMap((r) => r.worktrees))
+    for (const p of [...reapRetry.keys()]) if (!stillThere.has(p)) reapRetry.delete(p)
+    return reapable
+  }
+  const reapGivesUp = (): boolean => {
+    try {
+      return c.reapGivesUp?.() === true
+    } catch {
+      return false
+    }
+  }
+  /** A look that fails, or no way to look, is "still there": a given-up worktree is never reaped on a guess. */
+  const isGone = async (p: string): Promise<boolean> => {
+    try {
+      return (await c.gone?.(p)) === true
+    } catch {
+      return false
+    }
+  }
+  const leftover = (): string[] => (reapGivesUp() ? [...reapRetry].filter(([, r]) => r.gaveUp).map(([p]) => p) : [])
+  const retryLeftover = async (): Promise<void> => {
+    if (leftover().length === 0) return
+    // As `dispatchOne`: a reap kills a worker and runs git, so it never runs beside a pass's own
+    while (scheduling) await new Promise<void>((resolve) => idleWaiters.push(resolve))
+    scheduling = true
+    try {
+      if (!c.mayStart()) return
+      reapableNow()
+      for (const w of leftover()) {
+        if (!c.mayStart()) return
+        const retry = reapRetry.get(w)
+        if (await c.reap(w)) reapRetry.delete(w)
+        else if (retry) reapRetry.set(w, { ...retry, nextAt: c.nowMs() + REAP_GONE_CHECK_MS })
+      }
+    } catch (err) {
+      log(`could not try the left-behind worktrees again: ${String(err)}`)
+    } finally {
+      scheduling = false
+      wakeIdle()
+      // As after a placement on request: a pass that arrived while this held the loop ran nothing; it runs now.
+      if (scheduleAgain) void runScheduler().catch((e) => log(`scheduler: the pass after a retry of left-behind worktrees failed: ${String(e)}`))
     }
   }
 
@@ -1133,7 +1383,7 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
       // The lifecycle Task has no account by design: the loop starts it (G3a final review M6)
       if (task.kind === 'lifecycle') return refuse('Astera carries this Task through GitHub itself; it has no worker')
       // An external agent works a Task with none (Phase 5 A1, final review I4)
-      if ((task.accountIds?.length ?? 0) === 0 && task.externalAgentId === undefined)
+      if ((task.accountIds?.length ?? 0) === 0 && task.externalAgentId === undefined && task.placement === undefined)
         return refuse(`task ${taskId} names no account to run on; give it one with tasks add --account`)
       if (s.dispatches.some((d) => d.taskId === taskId && !d.outcome && !d.endedAt))
         return refuse(`task ${taskId} already has a worker`)
@@ -1153,6 +1403,14 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
       const mine = new Set(s.tasks.filter((t) => t.runId === run.id).map((t) => t.id))
       const openHere = s.dispatches.filter((d) => mine.has(d.taskId) && !d.outcome && !d.endedAt).length
       if (openHere >= limit) return refuse(`run ${run.id} is at its concurrency limit: ${openHere} of ${limit} workers are open`)
+      if (task.placement && c.remotes?.answers(task.placement.runtimeId) !== true)
+        return refuse(`${(await c.remotes?.nameOf(task.placement.runtimeId)) ?? task.placement.runtimeId} does not answer now; task ${taskId} starts once it does`)
+      // The Runtime's gate, before a worktree is made for the Task: the answer is the one `worker-start` gives. A Task
+      // another computer works waits at that computer's own
+      if (c.admission && task.placement === undefined) {
+        const answer = await admissionNow()
+        if (!answer.ok) return holdRefusal(answer.hold)
+      }
       const accounts = await c.accounts()
       const loggedIn = new Set(
         (await Promise.all(accounts.map(async (a) => ((await c.loginStatus(a.id)) ? a.id : null)))).filter(
@@ -1162,16 +1420,18 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
       if (!c.mayStart()) return refuse('this process stopped placing Jobs while the task was being placed')
       // Built as slotsToFill builds it
       const slot: Slot =
-        task.externalAgentId !== undefined
-          ? { runId: task.runId, taskId, accountIds: [], externalAgentId: task.externalAgentId }
-          : { runId: task.runId, taskId, accountIds: task.accountIds as string[] }
+        task.placement !== undefined
+          ? { runId: task.runId, taskId, accountIds: [], placement: task.placement }
+          : task.externalAgentId !== undefined
+            ? { runId: task.runId, taskId, accountIds: [], externalAgentId: task.externalAgentId }
+            : { runId: task.runId, taskId, accountIds: task.accountIds as string[] }
       const end = await placeSlot(slot, accounts, loggedIn)
       if (end.kind === 'started') {
         log(`scheduler: task=${taskId} placed on request`)
         const body = (end.reply.body ?? {}) as Record<string, unknown>
         return { status: end.reply.status, body: { ...body, taskId, runId: task.runId } }
       }
-      if (end.kind === 'refused' || end.kind === 'leaving') return end.reply
+      if (end.kind === 'refused' || end.kind === 'leaving' || end.kind === 'held') return end.reply
       log(`scheduler: task=${taskId} was asked for and not placed — ${end.why}`)
       return refuse(`task ${taskId} was not placed: ${end.why}`)
     } finally {
@@ -1345,6 +1605,8 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
   return {
     run: runScheduler,
     dispatchOne,
+    leftover,
+    retryLeftover,
     fireTick: orchFireTick,
     nudge: nudgeSleepingCoordinators,
     /** 운전하지 않는 동안에는 **무장을 들고 있지 않고 버린다.** 들고 있으면 서 있지 않던 동안 지나간

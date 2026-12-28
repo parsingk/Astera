@@ -32,7 +32,7 @@ describe('index.ts 의 창 닫기 가드는 업데이트 설치에도 창을 닫
   const index = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'index.ts'), 'utf8')
 
   it('앱의 종료와 업데이터의 설치를 함께 본다', () => {
-    expect(index).toMatch(/const isLeaving = watchLeaving\(app, squirrel\)/)
+    expect(index).toMatch(/const isLeaving = watchLeaving\(app, squirrel, quitGuard\.held\)/)
   })
 
   it('창을 트레이로 숨기는 것은 나가는 중이 아닐 때뿐이다', () => {

@@ -3,7 +3,8 @@
 import type { RemoteApi, RuntimeDetail } from '../../../core/types'
 import type { ComparisonRow, ComparisonState } from '../../../core/controlPlane/compare'
 import { localTime } from './findingsText'
-import { LINK_FAILURE_KEYS as LINK_KEYS } from '../../../core/remote/linkFailures'
+import { linkFailureOf, linkFailureText, type LinkFailure } from '../../../core/remote/linkFailures'
+import { isHostOff } from '../lib/serverLinks'
 
 type T = (key: never, params?: Record<string, string | number>) => string
 type ThisMachine = Awaited<ReturnType<RemoteApi['thisMachine']>>
@@ -19,19 +20,25 @@ export function thisMachineLine(s: ThisMachine, t: T): string {
 }
 
 /** A link failure's sentence, or null for a code that is not one of them. */
-export function linkLine(code: string, t: T): string | null {
-  return Object.hasOwn(LINK_KEYS, code) ? (t as (k: string) => string)(LINK_KEYS[code]) : null
+export function linkLine(code: string, t: T, reason?: string): string | null {
+  const failed = linkFailureOf(code, reason)
+  return failed === null ? null : linkFailureText(failed, t as (k: string) => string)
 }
 
 /** What a ping found: who answered, a link failure in plain words, or the code it failed with. */
 export function pingLine(p: Ping, t: T): string {
   const tt = t as (k: string, p?: Record<string, string | number>) => string
-  if (!p.ok) return linkLine(p.code, t) ?? tt('settings.remote.paired.offline', { code: p.code })
+  // R3 gap 2: SSH reached the server and its Astera is off
+  if (!p.ok && isHostOff(p.code, p.reason)) return tt('settings.remote.paired.hostOff')
+  if (!p.ok) return linkLine(p.code, t, p.reason) ?? tt('settings.remote.paired.offline', { code: p.code })
   return tt('settings.remote.paired.online', { version: p.hello?.asteraVersion ?? '?', platform: p.hello?.platform ?? '?' })
 }
 
-/** A paired Runtime that did not answer the last time this app asked it, or null (review minor). */
-export function pairedStateLine(r: { offline: boolean | null }, t: T): string | null {
+/** A paired Runtime that did not answer the last time this app asked it, or null (review minor). `refused`: what answered
+ *  instead of it, as its link knows (lib/serverLinks.ts). */
+export function pairedStateLine(r: { offline: boolean | null; offlineReason?: string | null }, t: T, refused?: LinkFailure): string | null {
+  if (refused !== undefined) return linkFailureText(refused, t as (k: string) => string)
+  if (r.offline === true && isHostOff('RUNTIME_OFFLINE', r.offlineReason)) return (t as (k: string) => string)('settings.remote.paired.hostOff')
   return r.offline === true ? (t as (k: string) => string)('settings.remote.paired.notAnswering') : null
 }
 
@@ -102,7 +109,7 @@ export function versionLine(d: { facts: { asteraVersion: string } | null; here: 
   const tt = t as (k: string, p?: Record<string, string | number>) => string
   if (d.facts === null) return null
   const both = tt('settings.remote.detail.versions', { there: d.facts.asteraVersion, here: d.here })
-  return d.older ? `${both} ${tt('settings.remote.detail.updateThere')}` : both
+  return d.older ? `${both} · ${tt('settings.remote.detail.updateThere')}` : both
 }
 
 // A record rather than a list, so tsc flags a state added to compare.ts and not here.
@@ -153,7 +160,7 @@ type ReadState = Pick<RuntimeDetail, 'answering' | 'refusal' | 'snapshot'>
 
 /** The link failed for a reason with its own sentence (ruling R17-1), on either path: a read that asked, or a refusal
  *  remembered a moment ago. */
-const linkFailed = (d: ReadState): boolean => d.refusal !== undefined && d.answering !== true && Object.hasOwn(LINK_KEYS, d.refusal.code)
+const linkFailed = (d: ReadState): boolean => d.refusal !== undefined && d.answering !== true && linkFailureOf(d.refusal.code, d.refusal.reason) !== null
 
 /** Whether the detail's refusal says the Runtime does not answer. A read that asked says so in `answering`; one answered
  *  from the refusal remembered a moment ago did not ask (`answering` null), so its code says it (ruling R16-1). */
@@ -168,7 +175,8 @@ const notAnswering = (d: ReadState): boolean =>
 export function answerLine(d: ReadState, t: T): string | null {
   const tt = t as (k: string, p?: Record<string, string | number>) => string
   if (d.answering === true) return tt('settings.remote.detail.answers')
-  if (linkFailed(d)) return linkLine(d.refusal?.code ?? '', t)
+  if (d.refusal && isHostOff(d.refusal.code, d.refusal.reason)) return tt('settings.remote.paired.hostOff')
+  if (linkFailed(d)) return linkLine(d.refusal?.code ?? '', t, d.refusal?.reason)
   return notAnswering(d) ? tt('settings.remote.paired.offline', { code: d.refusal?.code ?? '' }) : null
 }
 

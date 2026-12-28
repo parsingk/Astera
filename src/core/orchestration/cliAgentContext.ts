@@ -82,7 +82,7 @@ const SESSION = {
       {
         name: 'coordinator-agent',
         value: '<agentId>',
-        about: 'a registered Antigravity or OpenCode agent that coordinates instead of an account (its ext_ id, one, not a list)'
+        about: 'a registered agent that opens in a terminal (Google Antigravity and OpenCode, for example), which coordinates instead of an account (its ext_ id, one, not a list)'
       },
       {
         name: 'coordinator-kind',
@@ -108,7 +108,8 @@ const SESSION = {
       { name: 'max-total-minutes', value: '<n>', about: 'time budget per Task; needs --convergence' },
       { name: 'github-lifecycle', about: 'carry the work through a pull request and GitHub CI (origin must be GitHub, and yours to push)' },
       { name: 'github-checks', value: '<name,...>', about: 'CI checks that decide beside the ones the repository requires; needs --github-lifecycle' },
-      { name: 'auto', about: "this Job's workers are placed for you, and it holds until `run-start`" }
+      { name: 'auto', about: "this Job's workers are placed for you, and it holds until `run-start`" },
+      { name: 'computers', value: '<here,name,…>', about: 'the computers its Tasks may run on; a person’s choice, refused from an agent session' }
     ]
   },
   'run-configs': {
@@ -218,6 +219,15 @@ const SESSION = {
     detail: 'The dispatch loop starts it itself (Phase 5): it opens the Dispatch and runs the agent over ACP; anyone else is refused.',
     flags: [req('task', '<taskId>', 'the Task an external agent works')]
   },
+  'remote-work-start': {
+    summary: 'hand a Task to the computer that works it',
+    detail: 'The dispatch loop starts it itself: it opens the Dispatch and the Host sends the work there; anyone else is refused.',
+    flags: [
+      req('task', '<taskId>', 'the Task another computer works'),
+      req('base', '<commit>', 'the commit it starts from'),
+      req('computer', '<name>', 'what that computer is called here')
+    ]
+  },
   'lifecycle-start': {
     summary: "start a GitHub lifecycle Task's checks in its run's root",
     detail: 'The dispatch loop starts it itself, once every Task worktree is folded into the run root (GitHub lifecycle); anyone else is refused.',
@@ -296,7 +306,8 @@ const SESSION = {
       { name: 'title', value: '<text>', about: "a short name (default: the spec's first line)" },
       { name: 'deps', value: '<json array>', about: 'the Task ids this one waits for' },
       { name: 'validate', value: '<configId,…>', about: 'run configurations that must pass' },
-      { name: 'parent', value: '<taskId>', about: 'the Task this one was split out of' },
+      { name: 'on', value: '<computer|here>', about: 'the computer of the Job it runs on (from `jobs computers`; default: this one); --account and --validate are then that computer’s own, and Astera starts it' },
+      { name: 'parent', value: '<taskId>', about: 'the waiting Task this one merges the work for, when starting it answered START_CONFLICT; for nothing else' },
       { name: 'review', about: 'have the result reviewed before it counts as done' }
     ]
   },
@@ -659,6 +670,12 @@ const NOT_SWITCHED = [
   'projects-add',
   'runtime-start',
   'runtime-stop',
+  'runtime-shutdown',
+  'runtime-limits',
+  'runtime-update',
+  'runtime-restore',
+  'runtime-logs',
+  'runtime-diagnose',
   'runtime-status',
   'runtime-serve',
   'runtime-pair',
@@ -671,6 +688,14 @@ const NOT_SWITCHED = [
   'runtimes-get',
   'runtimes-ping',
   'runtimes-expect',
+  'runtimes-disconnect',
+  'runtimes-reconnect',
+  // A Runtime no app runs (headless runtime design §2), answered in the CLI process from the profile (src/cli/settings.ts).
+  'settings-get',
+  'settings-set',
+  // Its account folders (headless runtime design §3), answered in the CLI process (src/cli/accountsEdit.ts).
+  'accounts-add',
+  'accounts-remove',
   // Answered by the Host's plugin manager (src/host/plugins/commands.ts), beside `projects-add`.
   'plugins-install',
   'plugins-list',
@@ -832,6 +857,7 @@ const MEANING: Record<CliErrorCode, string> = {
   RUN_FAILED: 'a wait ended with the Job or run in failure',
   RUNTIME_NOT_FOUND: 'no paired Runtime has that id or name (--runtime)',
   RUNTIME_OFFLINE: 'the paired Runtime could not be reached',
+  RUNTIME_DISCONNECTED: 'this computer disconnected from that Runtime on purpose; nothing is dialled until a person reconnects it',
   RUNTIME_AUTH_FAILED: 'the Runtime no longer knows this controller: it was revoked, or never paired',
   RUNTIME_IDENTITY_CHANGED: "the Runtime's key is not the one this controller pinned at pairing",
   RUNTIME_PROTOCOL_MISMATCH: 'the Runtime speaks another remote protocol; update the older side',
@@ -895,6 +921,13 @@ const GLOBAL: readonly AgentContextFlag[] = [
     required: false,
     about:
       'this call\'s own id. Present the same id again and a command that already took effect is not done twice: the Host replays what it answered the first time. `astera requests show --id <id>` asks what became of it.'
+  },
+  {
+    name: 'retry',
+    takesValue: false,
+    required: false,
+    about:
+      "with --request-id: this call resends one whose answer was lost. A Host that restarted no longer holds the first attempt's receipt, so it answers RUNTIME_OUTCOME_UNKNOWN and runs nothing instead of doing it twice. The retryCommand a lost answer hands back carries it."
   },
   { name: 'help', takesValue: false, required: false, about: 'print usage and exit 0 instead of running' }
 ]

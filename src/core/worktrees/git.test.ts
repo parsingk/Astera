@@ -194,6 +194,19 @@ describe('git 어댑터', () => {
     expect(rows.some((r) => path.resolve(r.path) === path.resolve(wt) && r.branch === 'x')).toBe(true)
   })
 
+  it('listGitWorktrees says the commit each one stands on, and none for a branch with no commit yet', async () => {
+    const wt = path.join(repo, '.wt-detached')
+    await git(['worktree', 'add', '--detach', wt, 'refs/heads/main'], { cwd: repo })
+    const at = (await git(['rev-parse', 'HEAD'], { cwd: repo })).stdout
+    expect((await listGitWorktrees(repo)).map((r) => [r.branch, r.head])).toEqual([
+      ['main', at],
+      [null, at]
+    ])
+    const unborn = await tempDir('astera-wt-unborn-')
+    await git(['init', '-b', 'main'], { cwd: unborn })
+    expect((await listGitWorktrees(unborn))[0]).toEqual({ path: expect.any(String), branch: 'main' })
+  })
+
   it('listGitWorktrees: git repo가 아니면 GIT_REMOVE_FAILED', async () => {
     const notRepo = await tempDir('astera-wt-notrepo-')
     await expect(listGitWorktrees(notRepo)).rejects.toThrow(/GIT_REMOVE_FAILED/)

@@ -76,19 +76,21 @@ function parseNumstat(out: string): Map<string, { additions?: number; deletions?
 }
 
 /** The files that differ between `base` and `head`, or the working tree when `head` is null (tracked files only).
- *  Null when git cannot answer (an unknown commit, a folder that is not a repo). */
+ *  `pathspec` keeps the list to one folder (a project registered below its repository's top); paths stay the
+ *  repository's own. Null when git cannot answer (an unknown commit, a folder that is not a repo). */
 export async function readChanges(
   repo: string,
   base: string,
   head: string | null,
   run: GitRun = defaultRun,
-  o: { maxFiles?: number } = {}
+  o: { maxFiles?: number; pathspec?: string } = {}
 ): Promise<ChangedFile[] | null> {
   const maxFiles = o.maxFiles ?? CHANGES_MAX_FILES
   const opts = { cwd: repo, timeoutMs: TIMEOUT_MS, trim: false }
+  const paths = o.pathspec !== undefined ? [o.pathspec] : []
   const [names, nums] = await Promise.all([
-    run([...QUOTEPATH_OFF, ...NO_INDEX_WRITE, 'diff', ...PLAIN, '--name-status', '-z', '-M', ...range(base, head), '--'], opts),
-    run([...QUOTEPATH_OFF, ...NO_INDEX_WRITE, 'diff', ...PLAIN, '--numstat', '-z', '-M', ...range(base, head), '--'], opts)
+    run([...QUOTEPATH_OFF, ...NO_INDEX_WRITE, 'diff', ...PLAIN, '--name-status', '-z', '-M', ...range(base, head), '--', ...paths], opts),
+    run([...QUOTEPATH_OFF, ...NO_INDEX_WRITE, 'diff', ...PLAIN, '--numstat', '-z', '-M', ...range(base, head), '--', ...paths], opts)
   ])
   if (!names.ok || !nums.ok) return null
   const counts = parseNumstat(nums.stdout)
@@ -141,8 +143,14 @@ export async function readRangeDiff(
   return { diff: at < 0 ? '' : cut.slice(0, at + 1), truncated: true }
 }
 
-/** git with its output read up to `maxBytes`: past it git is stopped, so a file of any size costs no more than that. */
-function gitBounded(args: string[], cwd: string, maxBytes: number): Promise<{ ok: boolean; out: Buffer; cut: boolean }> {
+/** git with its output read up to `maxBytes`: past it git is stopped, so a file of any size costs no more than that.
+ *  `okExit` are the exit codes that answer (`git diff --no-index` exits 1 when the files differ). */
+function gitBounded(
+  args: string[],
+  cwd: string,
+  maxBytes: number,
+  okExit: number[] = [0]
+): Promise<{ ok: boolean; out: Buffer; cut: boolean }> {
   return new Promise((resolve) => {
     const chunks: Buffer[] = []
     let size = 0
@@ -172,7 +180,7 @@ function gitBounded(args: string[], cwd: string, maxBytes: number): Promise<{ ok
       }
     })
     child.on('error', () => finish({ ok: false, out: Buffer.alloc(0), cut: false }))
-    child.on('close', (code) => finish({ ok: code === 0, out: Buffer.concat(chunks), cut: false }))
+    child.on('close', (code) => finish({ ok: code !== null && okExit.includes(code), out: Buffer.concat(chunks), cut: false }))
   })
 }
 
@@ -189,11 +197,11 @@ export async function readFileDiff(
 }
 
 /** A diff git prints for `args`, cut at a line past `maxBytes`: read up to the bound, or through `run` when one is given
- *  (tests). Null when git fails. */
+ *  (tests). Null when git fails, which is any exit code outside `okExit` (default 0). */
 export async function boundedDiff(
   args: string[],
   repo: string,
-  o: { maxBytes?: number; run?: GitRun } = {}
+  o: { maxBytes?: number; run?: GitRun; okExit?: number[] } = {}
 ): Promise<{ diff: string; truncated: boolean } | null> {
   const r = await boundedDiffBytes(args, repo, o)
   return r && { diff: r.out.toString('utf8'), truncated: r.truncated }
@@ -204,16 +212,17 @@ export async function boundedDiff(
 export async function boundedDiffBytes(
   args: string[],
   repo: string,
-  o: { maxBytes?: number; run?: GitRun } = {}
+  o: { maxBytes?: number; run?: GitRun; okExit?: number[] } = {}
 ): Promise<{ out: Buffer; truncated: boolean } | null> {
   const maxBytes = o.maxBytes ?? DIFF_MAX_BYTES
+  const okExit = o.okExit ?? [0]
   let out: Buffer
   if (o.run) {
     const r = await o.run(args, { cwd: repo, timeoutMs: TIMEOUT_MS, trim: false })
-    if (!r.ok) return null
+    if (!r.ok && !(r.exitCode !== undefined && okExit.includes(r.exitCode))) return null
     out = Buffer.from(r.stdout)
   } else {
-    const r = await gitBounded(args, repo, maxBytes)
+    const r = await gitBounded(args, repo, maxBytes, okExit)
     if (!r.ok) return null
     out = r.out
   }

@@ -816,3 +816,25 @@ pre.view.run {
     transition: none;
   }
 }
+
+/* ---- Where the page is drawn (plugin results in tabs, lib/tabs.js): the sidebar's view has the tests alone, the
+   result's tab the result alone */
+.view-side .split,
+.view-tab .split {
+  grid-template-columns: minmax(0, 1fr);
+}
+.view-side .detail,
+.view-tab .bar,
+.view-tab #other-row,
+.view-tab #trusted,
+.view-tab #card,
+.view-tab .toolbar,
+.view-tab .tree,
+.view-tab .status-line,
+.view-tab #run-note,
+.view-tab #output-wrap {
+  display: none;
+}
+.view-tab .app {
+  padding: 12px 0;
+}

@@ -10,7 +10,7 @@ import type { GitCheckoutRequest, GitStashSave, GitStashTarget, GitWriteReply } 
 import { NO_EDITOR } from './operations'
 import { readOperation } from './reads'
 import { checkout } from './refWrites'
-import { startStopping, thrown, write, type Run } from './writes'
+import { startStopping, thrown, write, type Run } from '../../core/git/writes'
 
 const READ = { timeoutMs: 30_000 }
 const MOVED: GitWriteReply = { ok: false, reason: 'moved', output: '' }

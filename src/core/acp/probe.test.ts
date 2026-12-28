@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { mkdtempSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -6,6 +7,8 @@ import { probeReviewer } from './probe'
 import { nodeProcFactory } from '../sessions/nodeProcFactory'
 import type { ProcFactory, ProcLike } from '../sessions/proc'
 import { JSONRPC_LINE_MAX_CHARS } from './jsonRpc'
+import { fakeAgent } from './__fixtures__/fakeAcpV1.js'
+import { rememberSecretValues } from '../remote/redact'
 
 const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), '__fixtures__', 'fakeAgent.mjs')
 const base = { cwd: os.tmpdir(), spawn: nodeProcFactory, baseEnv: process.env, platform: process.platform, clientVersion: 't' }
@@ -15,6 +18,16 @@ describe('probeReviewer', () => {
   it('answers the agent info after initialize and session/new', async () => {
     const r = await probeReviewer({ ...base, reviewer: fake('approve') })
     expect(r).toEqual({ ok: true, agent: { name: 'fake-agent', title: 'Fake Agent', version: '0.0.1' } })
+  }, 20_000)
+
+  // UA-48: the answer reaches Settings, agent-checks.json and `agents doctor --probe`, so the agent's words about itself are
+  // redacted there as a chat's handshake is (acpResume.ts shownHandshake)
+  it('redacts a secret the agent puts in its own name and version', async () => {
+    const secret = 'probe-secret-7f3a9c2e1b'
+    rememberSecretValues([secret])
+    const agent = fakeAgent({ agentInfo: { name: `fake ${secret}`, version: `1.0.0-${secret}` }, turns: [] }, mkdtempSync(path.join(os.tmpdir(), 'astera-probe-')))
+    const r = await probeReviewer({ ...base, reviewer: { command: agent.command, args: agent.args } })
+    expect(r).toEqual({ ok: true, agent: { name: 'fake [redacted]', version: '1.0.0-[redacted]' } })
   }, 20_000)
 
   it('maps a sign-in request to sign-in', async () => {
@@ -61,6 +74,14 @@ describe('probeReviewer', () => {
     expect(caps).toEqual([JSONRPC_LINE_MAX_CHARS])
   }, 20_000)
 
+  it("gives the agent the variables its start needs, over the registration's", async () => {
+    let env: Record<string, string | undefined> | undefined
+    const spy: ProcFactory = (f, a, o) => ((env = o.env), nodeProcFactory(f, a, o))
+    const r = await probeReviewer({ ...base, baseEnv: { ...process.env, START: 'registered' }, spawn: spy, reviewer: fake('approve'), resolve: async (x) => ({ ok: true, file: x.command, args: x.args, env: { START: 'needed' } }) })
+    expect(r).toMatchObject({ ok: true })
+    expect(env?.START).toBe('needed')
+  }, 20_000)
+
   it('never throws when the spawn itself throws', async () => {
     const r = await probeReviewer({ ...base, spawn: () => { throw new Error('boom') }, reviewer: fake('approve') })
     expect(r).toMatchObject({ ok: false, kind: 'protocol', message: expect.stringContaining('boom') })
@@ -75,6 +96,35 @@ describe('probeReviewer', () => {
     }
     await probeReviewer({ ...base, spawn: spy, reviewer: fake('approve') })
     expect(kills.length).toBe(1)
+  }, 20_000)
+
+  // Hermes's dialect: a cold gateway's open limit, and the close grace that spares the gateway every Hermes window shares
+  // (spec 2026-12-19; final review M10). The close shows the dialect was handed: its input closed, nothing killed.
+  it('lets a Hermes agent end by itself after a success, killing nothing', async () => {
+    const calls = { kills: 0, inputEnded: 0, exited: false }
+    const spy: ProcFactory = (f, a, o): ProcLike => {
+      const p = nodeProcFactory(f, a, o)
+      return {
+        get pid() {
+          return p.pid
+        },
+        onLine: (cb) => p.onLine(cb),
+        write: (line, by) => p.write(line, by),
+        onExit: (cb) => p.onExit((e) => ((calls.exited = true), cb(e))),
+        kill: () => (calls.kills++, p.kill()),
+        ...(p.endInput ? { endInput: () => (calls.inputEnded++, p.endInput?.()) } : {})
+      }
+    }
+    const r = await probeReviewer({
+      ...base,
+      spawn: spy,
+      reviewer: { command: 'hermes', args: ['acp'], preset: 'hermes' },
+      resolve: async () => ({ ok: true, file: process.execPath, args: [fixture, 'approve'], env: {} }),
+      version: async () => null
+    })
+    expect(r.ok).toBe(true)
+    for (let i = 0; i < 100 && !calls.exited; i++) await new Promise((done) => setTimeout(done, 50))
+    expect(calls).toEqual({ kills: 0, inputEnded: 1, exited: true })
   }, 20_000)
 
   it('refuses an agent older than its preset’s minimum with both versions, and starts nothing', async () => {
@@ -92,6 +142,13 @@ describe('probeReviewer', () => {
   it('answers the version it found beside the agent info', async () => {
     const r = await probeReviewer({ ...base, reviewer: fake('approve'), version: async () => ({ version: '2.0.0', min: '1.0.0', refusal: null }) })
     expect(r).toEqual({ ok: true, agent: { name: 'fake-agent', title: 'Fake Agent', version: '0.0.1' }, cliVersion: '2.0.0' })
+  }, 20_000)
+
+  it('names Pi and its own version, not the adapter that answers for it', async () => {
+    const pi = { ...fake('approve'), command: 'pi', preset: 'pi' as const, args: ['acp'] }
+    const resolve = async (): Promise<{ ok: true; file: string; args: string[] }> => ({ ok: true, file: fake('approve').command, args: fake('approve').args })
+    const r = await probeReviewer({ ...base, reviewer: pi, resolve, version: async () => ({ version: '1.10.0', min: '1.6.1', refusal: null }) })
+    expect(r).toEqual({ ok: true, agent: { name: 'pi', title: 'Pi', version: '1.10.0' }, cliVersion: '1.10.0' })
   }, 20_000)
 
   it('starts the agent as the leader of its own process group', async () => {

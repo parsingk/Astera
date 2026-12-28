@@ -17,9 +17,9 @@ import { useI18n } from "../../i18n/I18nProvider";
 import type { MessageKey } from "../../../../core/i18n";
 import type { ConvToolOutcome } from "../../../../core/history/convTypes";
 
-/** The five kinds Task 8's mapping table names. Anything else is not a kind at all — it keeps the
- *  tool's own name, in both the row's verb and the group's count. */
-type ToolKind = "read" | "find" | "edit" | "create" | "run";
+/** The five kinds Task 8's mapping table names, and the four more an ACP agent says. Anything else is not a kind at all:
+ *  it keeps the tool's own name, in both the row's verb and the group's count. */
+type ToolKind = "read" | "find" | "edit" | "create" | "run" | "delete" | "move" | "fetch" | "tool";
 
 /** The tool-name to kind mapping. Code, not copy — see the brief's table for why Grep and Glob share
  *  "find" and everything else passes its own name through untranslated. */
@@ -42,6 +42,18 @@ const KIND_BY_TOOL: Readonly<Record<string, ToolKind>> = {
   apply_patch: "edit",
   web_search: "find",
   tool_search: "find",
+  // An ACP agent names no tool, only its kind (core/acpSessions/conversation.ts, which says "tool" for none)
+  read: "read",
+  search: "find",
+  edit: "edit",
+  execute: "run",
+  delete: "delete",
+  move: "move",
+  fetch: "fetch",
+  think: "tool",
+  switch_mode: "tool",
+  other: "tool",
+  tool: "tool",
 };
 
 const VERB_KEY: Readonly<Record<ToolKind, MessageKey>> = {
@@ -50,6 +62,10 @@ const VERB_KEY: Readonly<Record<ToolKind, MessageKey>> = {
   edit: "conversation.verb.edit",
   create: "conversation.verb.create",
   run: "conversation.verb.run",
+  delete: "conversation.verb.delete",
+  move: "conversation.verb.move",
+  fetch: "conversation.verb.fetch",
+  tool: "conversation.verb.tool",
 };
 
 const GROUP_KEY: Readonly<Record<ToolKind, MessageKey>> = {
@@ -58,6 +74,10 @@ const GROUP_KEY: Readonly<Record<ToolKind, MessageKey>> = {
   edit: "conversation.group.edit",
   create: "conversation.group.create",
   run: "conversation.group.run",
+  delete: "conversation.group.delete",
+  move: "conversation.group.move",
+  fetch: "conversation.group.fetch",
+  tool: "conversation.group.tool",
 };
 
 const isToolKind = (k: string): k is ToolKind => Object.hasOwn(GROUP_KEY, k);
@@ -91,7 +111,7 @@ export function groupKeyOf(toolName: string): ToolLabel {
 }
 
 export interface ToolGroupCount {
-  /** One of the five kinds, or an unrecognized tool's own name — same fallback as `verbKeyOf`. */
+  /** One of the kinds above, or an unrecognized tool's own name — same fallback as `verbKeyOf`. */
   kind: string;
   count: number;
 }

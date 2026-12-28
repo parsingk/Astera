@@ -7,6 +7,7 @@ import { pluginThemeProblem, type PluginThemeDecl } from './pluginThemes'
 import type { ThemeColors, ThemeId } from '../theme/themes'
 import { BROKER_LIMITS, originOf, type OriginAccess } from './broker'
 import { isSidebarIcon, type SidebarIconName } from './sidebarIcons'
+import { agentDeclarationsOf, agentsEnginesProblem, type AgentDeclaration } from './agentDeclarations'
 
 /** The Plugin API versions this Astera speaks (spec §28): versioned apart from the Host protocol. API 2 (Workspace &
  *  Plugin Platform V2, spec E2) adds a UI page, contributed commands and panels, and an engines range, and makes the host
@@ -80,10 +81,12 @@ export const PLUGIN_UI_PERMISSIONS = [
   'themes.register',
   'network.request',
   'files.read',
-  'files.write'
+  'files.write',
+  'agents.register'
 ] as const
-/** The UI permission that needs no page (Phase 2 remaining): a theme is colours, which the app applies itself. */
-const PAGELESS_UI_PERMISSIONS: readonly string[] = ['themes.register']
+/** The UI permissions that need no page: a theme is colours, which the app applies itself (Phase 2 remaining); a declared
+ *  agent is a program Astera starts itself (provider plugin SDK design §6). */
+const PAGELESS_UI_PERMISSIONS: readonly string[] = ['themes.register', 'agents.register']
 export type PluginUiPermission = (typeof PLUGIN_UI_PERMISSIONS)[number]
 
 /** The permission a capability cannot work without (plugin Phase 3 N4): `event` and `notification` hand the plugin
@@ -116,6 +119,7 @@ export function contributionPermissionProblem(c: PluginContributions, permission
   if ((c.statusBar?.length ?? 0) > 0 && !permissions.includes('commands.register')) return 'contributing status bar items needs the commands.register permission'
   if ((c.themes?.length ?? 0) > 0 && !permissions.includes('themes.register')) return 'contributing themes needs the themes.register permission'
   if (c.panels.some((p) => (p.fileTypes?.length ?? 0) > 0) && !permissions.includes('files.read')) return 'a panel’s fileTypes needs the files.read permission'
+  if ((c.agents?.length ?? 0) > 0 && !permissions.includes('agents.register')) return 'contributing agents needs the agents.register permission'
   return null
 }
 
@@ -149,6 +153,8 @@ export interface PluginContributions {
   statusBar?: { id: string; text: string; command: string }[]
   /** Colour themes over a built-in base (pluginThemes.ts). */
   themes?: PluginThemeDecl[]
+  /** Agents Astera starts itself, over ACP or in a terminal (agentDeclarations.ts). */
+  agents?: AgentDeclaration[]
 }
 
 export interface PluginManifest {
@@ -207,7 +213,7 @@ export function npmNameProblem(name: unknown): string | null {
 
 /** A relative path that cannot leave the folder it is read in, on any platform, and is not a URL (spec E2 refuses a
  *  remote entrypoint). */
-const pathProblem = (field: string, v: string): string | null => {
+export const pathProblem = (field: string, v: string): string | null => {
   if (/^[\\/]/.test(v) || /^[A-Za-z]:/.test(v)) return `${field} ${v} is not relative to the plugin`
   if (/^[A-Za-z][A-Za-z0-9+.-]+:/.test(v)) return `${field} ${v} is a URL; it must be a file in the plugin`
   if (v.split(/[\\/]/).includes('..')) return `${field} ${v} leaves the plugin`
@@ -369,6 +375,8 @@ function contributionsOf(v: unknown, problems: string[]): PluginContributions {
     themes.push({ id: th.id as string, title: th.title as string, base: th.base as ThemeId, colors: { ...(th.colors as Partial<ThemeColors>) } })
   }
   if (themes.length > 0) out.themes = themes
+  const agents = agentDeclarationsOf(v.agents, problems)
+  if (agents.length > 0) out.agents = agents
   return out
 }
 
@@ -547,7 +555,7 @@ function agentToolsOf(v: unknown, problems: string[]): AgentToolDecl[] {
 type Comparator = { op: '>=' | '>' | '<=' | '<' | '='; at: [number, number, number] }
 
 /** The comparators of an engines range, or null when it is not one Astera reads. */
-function comparatorsOf(range: string): Comparator[] | null {
+export function comparatorsOf(range: string): Comparator[] | null {
   const parts = range.trim().split(/\s+/).filter((p) => p !== '')
   if (parts.length === 0) return null
   const out: Comparator[] = []
@@ -621,8 +629,11 @@ export function parseManifest(pkg: unknown): { ok: true; manifest: PluginManifes
   }
   // A themes-only plugin is declarative: colours the app applies itself (Phase 2 remaining)
   const declaresThemes = v2 && isObject(astera.contributes) && Array.isArray(astera.contributes.themes) && astera.contributes.themes.length > 0
-  if (v2 && !hasEntry && !hasUi && !declaresThemes)
-    problems.push('astera needs an entry, a ui, themes or a mix: the Node file Astera starts, the page its panels show, the themes it adds')
+  // A plugin that declares agents needs nothing else: Astera starts them itself (provider plugin SDK design §6)
+  const declaresAgents = isObject(astera.contributes) && Array.isArray(astera.contributes.agents) && astera.contributes.agents.length > 0
+  if (!v2 && declaresAgents) problems.push('astera.contributes.agents needs Plugin API 2')
+  if (v2 && !hasEntry && !hasUi && !declaresThemes && !declaresAgents)
+    problems.push('astera needs an entry, a ui, themes, agents or a mix: the Node file Astera starts, the page its panels show, the themes or agents it adds')
   const capabilities = namesOf('astera.capabilities', astera.capabilities, PLUGIN_CAPABILITIES, 'capability', problems)
   let asked: unknown = astera.permissions
   if (!v2 && Array.isArray(asked)) {
@@ -676,6 +687,10 @@ export function parseManifest(pkg: unknown): { ok: true; manifest: PluginManifes
   const range = v2 && isObject(engines) ? engines.astera : undefined
   if (range !== undefined && (typeof range !== 'string' || comparatorsOf(range) === null))
     problems.push(`engines.astera ${JSON.stringify(range)} is not a range Astera reads: ${ENGINES_FORM}`)
+  else if ((contributes.agents?.length ?? 0) > 0) {
+    const floor = agentsEnginesProblem(typeof range === 'string' ? range : undefined)
+    if (floor !== null) problems.push(floor)
+  }
   const min = astera.minAsteraVersion
   if (min !== undefined && (typeof min !== 'string' || !SEMVER.test(min)))
     problems.push(`astera.minAsteraVersion ${JSON.stringify(min)} is not a semver version`)
@@ -701,7 +716,8 @@ export function parseManifest(pkg: unknown): { ok: true; manifest: PluginManifes
       contributes,
       ...(network !== undefined && network.origins.length > 0 ? { network } : {}),
       ...(agentTools.length > 0 ? { agentTools } : {}),
-      trust: hasEntry ? 'trusted' : hasUi ? 'restricted-ui' : 'declarative'
+      // A declared agent is a program that runs with the person's rights, whatever else the plugin has
+      trust: hasEntry || (contributes.agents?.length ?? 0) > 0 ? 'trusted' : hasUi ? 'restricted-ui' : 'declarative'
     }
   }
 }

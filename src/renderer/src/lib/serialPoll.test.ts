@@ -6,6 +6,23 @@ afterEach(() => vi.useRealTimers())
 // Phase 6 review C1: a Runtime that answers slowly must still have its answer drawn. One request at a time, the next
 // only after the last answered, so the newest request is always the one whose answer comes.
 describe('startSerialPoll', () => {
+  // R3 gap 1: the remote Jobs poll slows down while the window is hidden instead of stopping
+  it('reads the interval each turn', async () => {
+    vi.useFakeTimers()
+    let calls = 0
+    let hidden = false
+    const stop = startSerialPoll(async () => void calls++, () => (hidden ? 15_000 : 5_000))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls).toBe(1)
+    hidden = true
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(calls).toBe(2)
+    await vi.advanceTimersByTimeAsync(14_999)
+    expect(calls).toBe(2)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(calls).toBe(3)
+    stop()
+  })
   it('never starts a request while one is pending, and waits the interval after each answer', async () => {
     vi.useFakeTimers()
     let pending = 0

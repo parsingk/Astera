@@ -7,7 +7,8 @@ Markdown files, with the drawing beside the source as you type, and export a dia
 
 - Opens a `.mmd` or `.mermaid` file (one diagram) or a Markdown file (each ```` ```mermaid ```` block, one at a time,
   picked by its number and line). Open it from the panel's **Open** button, or choose **Open in Mermaid** on a file in
-  the file tree.
+  the file tree. **Open** in the sidebar opens each file in a tab of its own; on an Astera older than 1.5.12 the editor is
+  in the sidebar itself.
 - Draws the diagram 300 ms after you stop typing. A diagram Mermaid cannot read says so, with the line of the file it
   stopped at; the last drawing stays, dimmed, until the source reads again.
 - **Save** writes the file through Astera, only if it has not changed since the panel read it and has no unsaved changes

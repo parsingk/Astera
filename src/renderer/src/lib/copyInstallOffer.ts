@@ -6,7 +6,7 @@ export interface CopyInstallOfferDeps {
   /** The manual-install copy this app runs from, or null (main's `update:copyLocation`, manualInstallCopyOf). */
   copyLocation(): Promise<string | null>
   /** Installs that copy into /Applications and arranges the relaunch from there (main's `update:installCopy`). */
-  installCopy(): Promise<{ ok: true } | { ok: false; message: string }>
+  installCopy(): Promise<{ ok: true } | { ok: false; message: string } | { ok: false; cancelled: true }>
   confirm(): Promise<boolean>
   quit(): void
   t(key: MessageKey, params?: MessageParams): string
@@ -34,7 +34,8 @@ export async function offerCopyInstall(d: CopyInstallOfferDeps): Promise<void> {
           if (!(await d.confirm())) return
           const r = await d.installCopy()
           if (r.ok) d.quit()
-          else d.error(d.t('update.copy.failed', { message: r.message }))
+          // kept their unsaved files when main asked: they just chose that, so there is nothing to say
+          else if (!('cancelled' in r)) d.error(d.t('update.copy.failed', { message: r.message }))
         })()
       }
     }

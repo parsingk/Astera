@@ -9,7 +9,7 @@ const R: ExternalReviewer = { id: 'ext_0000000a', name: 'Mine', command: '/opt/x
 const NO_SECRET: ExternalReviewer = { id: 'ext_0000000b', name: 'Plain', command: '/opt/y', args: [] }
 const SEARCH: AgentSearchRecord = {
   searchedAt: '2026-12-14T00:00:00.000Z',
-  programs: { claude: '/bin/claude', codex: null, agy: null, opencode: '/bin/opencode', gemini: null, copilot: null, dsh: null }
+  programs: { claude: '/bin/claude', codex: null, agy: null, opencode: '/bin/opencode', gemini: null, copilot: null, dsh: null, hermes: null, grok: null, kimi: null, qwen: null, pi: null }
 }
 const input = (over: Partial<AgentStateInput> = {}): AgentStateInput => ({
   search: SEARCH, checks: {}, stored: { [R.id]: ['MY_API_KEY'] }, trustUnavailable: false, found: {}, platform: 'win32', ...over
@@ -52,6 +52,14 @@ describe('unregisteredStateOf and nativeStateOf', () => {
     expect(unregisteredStateOf('opencode', input({ search: null }))).toEqual({ state: 'unsearched' })
     expect(unregisteredStateOf('opencode', input())).toEqual({ state: 'found', found: true, path: '/bin/opencode' })
     expect(unregisteredStateOf('gemini-cli', input())).toEqual({ state: 'not-installed', found: false })
+  })
+  it('a declared agent nobody registered: the Host looked for its plugin\u2019s program, as main\u2019s search does not', () => {
+    const key = '@acme/mock-agents:mock'
+    expect(unregisteredStateOf(key, input({ found: { [key]: true } }))).toEqual({ state: 'found', found: true })
+    expect(unregisteredStateOf(key, input({ found: { [key]: false } }))).toEqual({ state: 'not-installed', found: false })
+    // Not looked for (asleep, or the list not read): never a guess that it is not installed
+    expect(unregisteredStateOf(key, input())).toEqual({ state: 'unsearched' })
+    expect(unregisteredStateOf(key, input({ search: null, found: { [key]: true } }))).toEqual({ state: 'found', found: true })
   })
   it('native: unsearched, not-installed, no-account, accounts', () => {
     expect(nativeStateOf('claude', 1, input({ search: null }))).toEqual({ state: 'unsearched' })

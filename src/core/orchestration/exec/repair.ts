@@ -13,6 +13,7 @@ import {
   isPlaceholderSessionId,
   type AskedFinding,
   type Dispatch,
+  type Job,
   type Task
 } from '../types'
 import { capAsked } from '../taskRepair'
@@ -109,7 +110,7 @@ export function repairSectionOf(s: OrchState, task: Task, d: Dispatch): RepairSe
 
 /** An account worker's repair spec: the Task, a revision's request, the knowledge, the commit obligation and the repair
  *  section (repairSectionOf), all from the one state slice `s`. */
-function repairSpec(s: OrchState, task: Task, d: Dispatch, run: { cwd: string }, knowledge: KnowledgeFiles | undefined): string {
+function repairSpec(s: OrchState, task: Task, d: Dispatch, run: Pick<Job, 'cwd' | 'placed'>, knowledge: KnowledgeFiles | undefined): string {
   // A lifecycle Task's own words describe Astera's carrying: its repair is asked to satisfy the Run's (G3c1 final review I1)
   const brief = isLifecycleTask(task) ? lifecycleBriefOf(s, task) : { title: task.title, spec: task.spec }
   // A repair of a revision past the first is still asked to make that revision's change (universal agents Task 12)
@@ -121,6 +122,7 @@ function repairSpec(s: OrchState, task: Task, d: Dispatch, run: { cwd: string },
     dispatchId: d.id,
     // startWorker 가 cwd !== runCwd 로 같은 판정을 한다 — 여기서는 파일을 통째로 넘기므로 직접 정한다
     ...commitDuty(task.delegation !== undefined, d.cwd, run.cwd),
+    ...(run.placed ? { placed: true as const } : {}),
     knowledge,
     ...(revision ? { revision } : {}),
     repair: repairSectionOf(s, task, d)
@@ -136,7 +138,7 @@ const rollFromOf = (s: OrchState, task: Task): { rollFrom?: string[] } => {
  *  knowledge 스캔이 끝난 뒤(그 사이 값이 바뀌었을 수 있다), 한 번은 이미 수행됐는지 보려고. 두 자리 모두
  *  같은 조건이라 함수로 뽑았다: Dispatch 가 없거나, repair 가 아니거나, 이미 끝났거나, specPath 가 이미
  *  채워져 있으면(=이미 한 번 수행됐다, Important 3) 더 할 일이 없다. */
-function liveRepairDispatch(s: OrchState, dispatchId: string): { task: Task; d: Dispatch; run: { cwd: string } } | null {
+function liveRepairDispatch(s: OrchState, dispatchId: string): { task: Task; d: Dispatch; run: Job } | null {
   const d = s.dispatches.find((x) => x.id === dispatchId)
   if (!d || !d.repair || d.endedAt || d.specPath) return null
   const task = s.tasks.find((x) => x.id === d.taskId)

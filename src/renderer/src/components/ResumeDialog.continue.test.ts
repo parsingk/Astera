@@ -86,7 +86,10 @@ import { LimitResumeRow } from './LimitResumeRow'
 const acct = (id: string, label: string, provider?: 'codex'): Account => ({ id, label, configDir: `C:/${id}`, color: '#fff', createdAt: '2026-01-01T00:00:00Z', ...(provider ? { provider } : {}) })
 const a1 = acct('a1', 'Work')
 const a2 = acct('a2', 'Home')
+const a3 = acct('a3', 'Side')
+const a4 = acct('a4', 'Spare')
 const b1 = acct('b1', 'Cx', 'codex')
+const b2 = acct('b2', 'Cx two', 'codex')
 const claudeEntry: HistoryEntry = {
   id: 'a1:s1',
   accountId: 'a1',
@@ -105,13 +108,13 @@ const oc = { id: 'ext_0000000b', name: 'OpenCode', command: 'opencode', args: []
 const AGT_ROW = { id: 'agt_0123456789ab', kind: 'terminal', title: null, cwd: 'D:/work/astera', alive: true, state: 'unknown', agent: { id: 'google-antigravity', instanceId: agy.id, name: 'Antigravity', adapter: 'pty' } }
 const ACP_ROW = { id: 'acp_0123456789ab', kind: 'chat', title: null, cwd: 'D:/work/astera', alive: true, state: 'running', agent: { id: 'opencode', instanceId: oc.id, name: 'OpenCode', adapter: 'acp' }, lifecycle: 'ready' }
 
-let world: { loggedIn: Set<string>; reviewers: Array<Record<string, unknown>>; profile: string | null; brief: unknown; host: unknown }
+let world: { roll: { accountIds: string[]; prompt?: string } | null; loggedIn: Set<string>; reviewers: Array<Record<string, unknown>>; profile: string | null; brief: unknown; host: unknown }
 let api: ReturnType<typeof makeApi>
 function makeApi() {
   return {
     accounts: { loginStatus: vi.fn(async (id: string) => world.loggedIn.has(id)) },
     slack: { getConfig: vi.fn(async () => ({})) },
-    sessions: { resumeDefaults: vi.fn(async () => ({ roll: null, schedule: null, agentProfileId: world.profile })) },
+    sessions: { resumeDefaults: vi.fn(async () => ({ roll: world.roll, schedule: null, agentProfileId: world.profile })) },
     system: { pathExists: vi.fn(async () => true) },
     agentAccounts: { state: vi.fn(async () => ({ presets: {}, commandExists: {}, searchedAt: null })) },
     settings: { getReviewerSettings: vi.fn(async () => ({ reviewers: world.reviewers })) },
@@ -123,7 +126,7 @@ function makeApi() {
 
 beforeEach(() => {
   hooks.reset()
-  world = { loggedIn: new Set(), reviewers: [], profile: null, brief: { pointer: 'PTR', text: 'MEMO' }, host: { status: 200, body: AGT_ROW } }
+  world = { roll: null, loggedIn: new Set(), reviewers: [], profile: null, brief: { pointer: 'PTR', text: 'MEMO' }, host: { status: 200, body: AGT_ROW } }
   api = makeApi()
   vi.stubGlobal('window', { api })
   availability.current = { hostOk: true, reason: null, enabled: true, checking: false }
@@ -187,6 +190,7 @@ async function open(entry: HistoryEntry, o: { accounts?: Account[]; kind?: 'term
     onConfirm,
     onOpenAgentTerminal,
     onOpenAgentSession,
+    redraw: again,
     html: (): string => renderToStaticMarkup(tree as React.ReactElement),
     all,
     picker: (): El | undefined => all().find((e) => e.type === SessionAccountSelect),
@@ -240,18 +244,21 @@ const TAIL =
   '<label class="row check-small"><input type="checkbox" disabled=""/>session.new.slackNotify<span class="check-note">session.new.slackNeedsWebhook</span></label>' +
   '<label class="row check-small"><input type="checkbox"/>session.new.bypassPermissions</label>' +
   '<div class="row right"><button>common.cancel</button><button class="primary">session.resume.confirm</button></div></div></div>'
+/** The account row's first slot, as New Session's: 계정 1 before its list. */
+const slot1 = (inner: string): string => `<div class="account-slot"><span class="slot-label">session.new.accountSlotPrimary</span>${inner}</div>`
+const ADD = '<button class="add-account">session.new.addAccountSlot</button>'
 const field = (inner: string): string => `<div class="field"><label>session.field.account</label>${inner}</div>`
 const hint = (agent: string): string => `<span class="roll-prompt-hint">session.resume.otherAgent {&quot;agent&quot;:&quot;${agent}&quot;}</span>`
 
 describe('세션 이어하기 with only the entry’s own kind', () => {
   // The person's rule: with only the entry's own kind the window is exactly as before, field for field, once loaded too
-  it('is the Claude entry’s window as before: its logged-in accounts, the original first, and nothing else', async () => {
+  it('is the Claude entry’s window as before: its logged-in accounts, the original first, and the way to add another', async () => {
     world.loggedIn = new Set(['a1', 'a2'])
     const d = await open(claudeEntry, { accounts: [a1, a2] })
     const accountSelect = renderToStaticMarkup(
       createElement(AccountSelect, { accounts: [a1, a2], value: 'a1', onChange: () => {}, suffixOf: (a: Account) => (a.id === 'a1' ? 'session.resume.originalAccountSuffix' : null) })
     )
-    expect(d.html()).toBe(HEAD + KINDS + ROWS + field(accountSelect) + ROLL + TAIL)
+    expect(d.html()).toBe(HEAD + KINDS + ROWS + field(slot1(accountSelect) + ADD) + ROLL + TAIL)
     const select = d.all().find((e) => e.type === AccountSelect)!
     expect((select.props.accounts as Account[]).map((a) => a.id)).toEqual(['a1', 'a2'])
     expect(d.picker()).toBeUndefined()
@@ -284,6 +291,128 @@ describe('세션 이어하기 with only the entry’s own kind', () => {
     await g.confirm()
     expect(api.history.continueBrief).not.toHaveBeenCalled()
     expect(api.orch.command).toHaveBeenCalledWith('D:/work/astera', 'sessions-create', expect.objectContaining({ conversation: 'c1', conversationStore: 'agy' }))
+  })
+})
+
+// The person's ask (2026-12-17): a conversation resumed from History rolls between accounts, set as New Session sets it
+describe('세션 이어하기 with several accounts', () => {
+  type Dialog = Awaited<ReturnType<typeof open>>
+  const slots = (d: Dialog): El[] => d.all().filter((e) => e.type === AccountSelect)
+  const order = (d: Dialog): unknown[] => slots(d).map((e) => e.props.value)
+  const offered = (d: Dialog, i: number): string[] => (slots(d)[i].props.accounts as Account[]).map((a) => a.id)
+  const set = async (d: Dialog, i: number, id: string): Promise<void> => {
+    ;(slots(d)[i].props.onChange as (id: string) => void)(id)
+    await d.redraw()
+  }
+  const add = (d: Dialog): El | undefined => d.all().find((e) => e.type === 'button' && e.props.className === 'add-account')
+  const press = async (d: Dialog, b: El | undefined): Promise<void> => {
+    if (!b) throw new Error('no button')
+    ;(b.props.onClick as () => void)()
+    await d.redraw()
+  }
+  const removes = (d: Dialog): El[] => d.all().filter((e) => e.type === 'button' && e.props.className === 'slot-remove')
+  const rollBox = (d: Dialog): El => {
+    const label = d.all().find((e) => e.type === 'label' && JSON.stringify(e.props.children).includes('session.new.rollLabel'))!
+    return elements(label.props.children).find((e) => e.type === 'input')!
+  }
+
+  it('adds a logged-in account of the same service, which turns rolling on, and sends the order', async () => {
+    world.loggedIn = new Set(['a1', 'a2', 'b1'])
+    const d = await open(claudeEntry, { accounts: [a1, a2, a3, b1] })
+    expect(order(d)).toEqual([])
+    // Another kind is offered too, so the first slot is the grouped list
+    expect(d.picker()!.props.value).toEqual({ kind: 'account', id: 'a1' })
+    await press(d, add(d))
+    expect(order(d)).toEqual(['a2'])
+    // a3 is signed out and b1 is Codex's
+    expect(offered(d, 0)).toEqual(['a2'])
+    expect(add(d)).toBeUndefined()
+    expect(rollBox(d).props).toMatchObject({ checked: true, disabled: true })
+    expect(d.html()).toContain('session.new.multiAccountAuto')
+    expect(d.html()).toContain('session.new.accountSlotRoll {&quot;slot&quot;:2}')
+    await d.confirm()
+    expect(d.onConfirm.mock.calls[0][0]).toMatchObject({ accountIds: ['a1', 'a2'], roll: true })
+  })
+
+  it('takes at most three, each once, and lets one be changed or taken out', async () => {
+    world.loggedIn = new Set(['a1', 'a2', 'a3', 'a4'])
+    const d = await open(claudeEntry, { accounts: [a1, a2, a3, a4] })
+    await press(d, add(d))
+    await press(d, add(d))
+    expect(order(d)).toEqual(['a1', 'a2', 'a3'])
+    expect(add(d)).toBeUndefined()
+    expect(offered(d, 1)).toEqual(['a2', 'a4'])
+    await set(d, 1, 'a4')
+    expect(order(d)).toEqual(['a1', 'a4', 'a3'])
+    await press(d, removes(d)[0])
+    expect(order(d)).toEqual(['a1', 'a3'])
+    await press(d, removes(d)[0])
+    expect(order(d)).toEqual(['a1'])
+    // Back to one: the box is the person's again
+    expect(rollBox(d).props).toMatchObject({ checked: false, disabled: false })
+    await d.confirm()
+    expect(d.onConfirm.mock.calls[0][0]).toMatchObject({ accountIds: ['a1'], roll: false })
+  })
+
+  it('opens on the order the conversation rolled in, and it can be changed', async () => {
+    world.loggedIn = new Set(['a1', 'a2', 'a3'])
+    world.roll = { accountIds: ['a2', 'a1'], prompt: '계속' }
+    const d = await open(claudeEntry, { accounts: [a1, a2, a3] })
+    expect(order(d)).toEqual(['a1', 'a2'])
+    await press(d, add(d))
+    expect(order(d)).toEqual(['a1', 'a2', 'a3'])
+    await press(d, removes(d)[0])
+    await d.confirm()
+    expect(d.onConfirm.mock.calls[0][0]).toMatchObject({ accountIds: ['a1', 'a3'], roll: true, rollPrompt: '계속' })
+  })
+
+  it('keeps what was set when the account to resume on changes', async () => {
+    world.loggedIn = new Set(['a1', 'a2', 'a3'])
+    const d = await open(claudeEntry, { accounts: [a1, a2, a3] })
+    await press(d, add(d))
+    // One of the chain goes first, the others after it
+    await set(d, 0, 'a2')
+    expect(order(d)).toEqual(['a2', 'a1'])
+    // One that is not in it takes the first one's place
+    await set(d, 0, 'a3')
+    expect(order(d)).toEqual(['a3', 'a1'])
+  })
+
+  it('never mixes services: another service’s account starts alone and adds its own', async () => {
+    world.loggedIn = new Set(['a1', 'a2', 'b1', 'b2'])
+    const d = await open(claudeEntry, { accounts: [a1, a2, b1, b2] })
+    await press(d, add(d))
+    await d.pick({ kind: 'account', id: 'b1' })
+    expect(order(d)).toEqual([])
+    await press(d, add(d))
+    expect(order(d)).toEqual(['b2'])
+    await d.confirm()
+    expect(d.onConfirm.mock.calls[0][0]).toMatchObject({ accountIds: ['b1', 'b2'], roll: true, continueFrom: { entryId: 'a1:s1' } })
+  })
+
+  it('shows them for an agent’s conversation continued on an account too', async () => {
+    world.loggedIn = new Set(['a1', 'a2'])
+    world.reviewers = [agy]
+    const d = await open(agentEntry, { accounts: [a1, a2] })
+    await d.pick({ kind: 'account', id: 'a2' })
+    await press(d, add(d))
+    expect(order(d)).toEqual(['a1'])
+    await d.confirm()
+    expect(d.onConfirm.mock.calls[0][0]).toMatchObject({ accountIds: ['a2', 'a1'], roll: true, continueFrom: { entryId: 'agent:antigravity:c1' } })
+  })
+
+  it('has none for an agent, which does not roll', async () => {
+    world.loggedIn = new Set(['a1', 'a2'])
+    world.reviewers = [agy]
+    const d = await open(claudeEntry, { accounts: [a1, a2] })
+    await press(d, add(d))
+    await d.pick({ kind: 'agent', id: agy.id })
+    expect(order(d)).toEqual([])
+    expect(add(d)).toBeUndefined()
+    // Its one slot is New Session's agent form's
+    expect(d.html()).toContain('<div class="account-slot single"><span class="slot-label">session.new.accountSlotPrimary</span>')
+    const g = await open(agentEntry, { accounts: [a1, a2] })
+    expect(add(g)).toBeUndefined()
   })
 })
 
@@ -603,7 +732,7 @@ describe('세션 이어하기’s account row while its reads land', () => {
     const accountSelect = renderToStaticMarkup(
       createElement(AccountSelect, { accounts: [a1, a2], value: 'a1', onChange: () => {}, suffixOf: (a: Account) => (a.id === 'a1' ? 'session.resume.originalAccountSuffix' : null) })
     )
-    expect(d.html()).toBe(HEAD + KINDS + ROWS + field(accountSelect) + ROLL + TAIL)
+    expect(d.html()).toBe(HEAD + KINDS + ROWS + field(slot1(accountSelect) + ADD) + ROLL + TAIL)
     expect(api.agentAccounts.state).not.toHaveBeenCalled()
   })
 

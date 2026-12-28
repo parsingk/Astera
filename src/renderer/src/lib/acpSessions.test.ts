@@ -285,6 +285,8 @@ describe('acpFactsProblem', () => {
     // A Runtime's session: the link is what is down, and the session keeps running there
     expect(acpFactsProblem({ status: 502, body: { error: 'runtime unreachable' } }, true)).toEqual({ key: 'remote.session.reconnecting' })
     expect(acpFactsProblem({ status: 404, body: { error: 'x' } }, true)).toEqual({ key: 'acp.session.notFound' })
+    // R3 re-check: a server whose Astera is off is not a link that comes back by itself
+    expect(acpFactsProblem({ status: 503, body: { error: 'x', code: 'RUNTIME_OFFLINE', reason: 'gateway-closed' } }, true)).toEqual({ key: 'remote.session.hostOff' })
   })
 })
 
@@ -313,6 +315,7 @@ describe('acpRefusalMessage', () => {
       ],
       [{ status: 409, body: { code: 'UNSUPPORTED_CAPABILITY', error: 'cannot resume' } }, { key: 'acp.session.cannotResume', params: { agent: 'Gemini CLI' } }],
       [{ status: 409, body: { code: 'ATTACHMENT_UNSUPPORTED', error: 'session acp_x\'s agent does not take images' } }, { key: 'acp.session.attachmentUnsupported', params: { agent: 'Gemini CLI' } }],
+      [{ status: 409, body: { code: 'COMMAND_WITHHELD', error: '/yolo would let work act without asking' } }, { key: 'acp.session.commandWithheld', params: { agent: 'Gemini CLI' } }],
       [{ status: 409, body: { code: 'ENFORCE_UNAVAILABLE', error: 'ENFORCE_UNAVAILABLE: acp-agent' } }, { key: 'session.spawn.enforce.acpAgent' }],
       [{ status: 409, body: { code: 'SANDBOX_UNAVAILABLE', error: 'SANDBOX_UNAVAILABLE: acp-agent' } }, { key: 'session.spawn.sandbox.acpAgent' }],
       [

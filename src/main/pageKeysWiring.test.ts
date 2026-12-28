@@ -25,7 +25,7 @@ describe('the app’s keys in a page, wired', () => {
   it('watches every page the app shows: a live plugin panel through the panel guests, a browser tab where it attaches', () => {
     const index = read('index.ts')
     expect(index).toContain('watchKeys: (guest) => pageKeys.watch(guest)')
-    expect(index).toContain('installPreviewGuards(win, (id) => agentGuests.isAgentGuest(id), panelGuests, pageKeys)')
+    expect(index).toContain('installPreviewGuards(win, (id) => agentGuests.isAgentGuest(id), panelGuests, pageKeys, remoteGuests)')
     // The panel guests registerIpc builds when index.ts handed it none watch too
     expect(read('ipc.ts')).toContain('watchKeys: (guest) => pageKeys.watch(guest)')
     // After the plugin partition's guests are taken, so a browser tab's guest, an agent's included, is watched once

@@ -4,6 +4,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { EventEmitter } from 'node:events'
 import { HookEventWatcher } from './eventWatcher'
+import { withoutForeign } from '../log/foreign'
 
 describe('HookEventWatcher', () => {
   let dir: string
@@ -57,6 +58,8 @@ describe('HookEventWatcher', () => {
     await watcher.drain(file)
     expect(events.map((e) => e.payload)).toEqual([{ ok: true }])
     expect(logs.some((l) => l.includes('parse skipped'))).toBe(true)
+    // A hook's line can hold what a person typed: marked as somebody else's words, which a diagnostic file leaves out
+    expect(withoutForeign(logs.map((l) => `2026-12-26T05:03:21.000Z ${l}`)).join('')).not.toContain('{broken')
   })
 
   it('drain: 멀티바이트(한글·이모지) 내용을 byte offset으로 정확히 증분 처리한다', async () => {

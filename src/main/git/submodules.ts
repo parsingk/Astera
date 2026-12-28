@@ -5,8 +5,8 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { git } from '../../core/worktrees/git'
 import type { GitSubmodule, GitWriteReply } from '../../core/git/panelTypes'
-import { networkEnv } from './remotes'
-import { write, type Run } from './writes'
+import { networkEnv } from '../../core/git/remotes'
+import { write, type Run } from '../../core/git/writes'
 
 const NUL = String.fromCharCode(0)
 const READ = { timeoutMs: 30_000 }

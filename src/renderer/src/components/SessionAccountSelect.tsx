@@ -3,13 +3,14 @@ import type { Account } from '../../../core/types'
 import { PICK_KIND_LABEL, pickOfValue, pickUsageSummary, pickValue, type PickGroup, type SessionPick } from '../lib/sessionPick'
 import { useI18n } from '../i18n/I18nProvider'
 import { AccountSelect } from './AccountSelect'
+import type { AgentBadgeKind } from '../lib/agentStatusBar'
 import { AgentBadge, ProviderBadge } from './ProviderBadge'
 import { Select, type SelectOption } from './Select'
 
 type T = (key: MessageKey, params?: MessageParams) => string
 
-function groupLabel(kind: PickGroup['kind'], t: T): string {
-  return kind === 'custom' ? t('session.pick.group.custom') : PICK_KIND_LABEL[kind]
+function groupLabel(g: PickGroup, t: T): string {
+  return g.kind === 'custom' ? t('session.pick.group.custom') : g.kind === 'plugin' ? (g.name ?? '') : PICK_KIND_LABEL[g.kind]
 }
 
 /** The grouped list of New Session's picker: accounts under Claude and Codex, agents under their kind. */
@@ -26,9 +27,19 @@ export function sessionPickOptions(groups: readonly PickGroup[], t: T): SelectOp
       out.push({
         value,
         label: it.name,
-        icon: <AgentBadge kind={g.kind as 'antigravity' | 'opencode' | 'custom'} />,
-        group: groupLabel(g.kind, t),
-        meta: it.missing ? t('session.pick.missing') : it.untrusted === true ? t('agents.trust.needed') : it.unverified === true ? t('session.pick.unverified') : usage ? t(usage.key, usage.params) : undefined,
+        icon: <AgentBadge kind={g.kind as AgentBadgeKind} agentId={it.agentId} />,
+        group: groupLabel(g, t),
+        meta: it.missing
+          ? t('session.pick.missing')
+          : it.untrusted === true
+            ? t('agents.trust.needed')
+            : it.unverified === true
+              ? t('session.pick.unverified')
+              : usage
+                ? t(usage.key, usage.params)
+                : it.pcLogin === true
+                  ? t('session.pick.pcLogin')
+                  : undefined,
         disabled: it.disabled,
         triggerMeta: g.kind === 'custom' ? t('session.pick.group.custom') : undefined
       })

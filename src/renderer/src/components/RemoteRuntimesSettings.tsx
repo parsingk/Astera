@@ -8,7 +8,14 @@ import { PROVIDERS, PROVIDER_META } from '../../../core/providers/meta'
 import { useI18n } from '../i18n/I18nProvider'
 import { toast } from '../lib/toast'
 import { confirmModal } from '../lib/confirm'
+import { createOffWatch } from '../lib/remoteOff'
+import { canTurnOnServer, isHostOff, noteServerPing, reconnectServer, serverLinkOf } from '../lib/serverLinks'
+import { DIAGNOSTICS_CAPABILITY } from '../../../core/diagnostics/types'
+import { RemoteDiagnostics, RemoteDiagnosticsWindows, type RemoteDiagnosticsOpen } from './RemoteDiagnostics'
+import { ServerDownloadsStrip } from './ServerDownloads'
 import { Select } from './Select'
+import { RuntimeConnectCard } from './RuntimeConnectCard'
+import { RemoteNowSection, type NowPreview } from './RemoteNowSection'
 import { localTime } from './findingsText'
 import { coverageRowLabel, modeLabel } from './securityText'
 import {
@@ -28,6 +35,7 @@ import {
   thisMachineLine,
   versionLine
 } from './remoteRuntimesText'
+import { howToInstallUrl, startFailure } from '../lib/remoteUpdate'
 
 type ThisMachine = Awaited<ReturnType<RemoteApi['thisMachine']>>
 type Choice = Awaited<ReturnType<RemoteApi['addresses']>>[number]
@@ -40,20 +48,30 @@ type Made = { pairing: string; expiresAt: string; permission: string; pairingId?
  *  token stays in main. */
 export function RemoteRuntimesSettings({
   onChanged,
-  focusRuntimeId
+  focusRuntimeId,
+  toConnect,
+  onOpenProjects,
+  previewsOf,
+  onClosePreview
 }: {
   /** A Runtime was paired or removed: the Jobs view reads its list again. */
   onChanged?: () => void
   /** The Runtime a finding's button opened this tab for (remote governance design §6.3): its detail opens. */
   focusRuntimeId?: string
+  /** The install screen's [연결] opened this tab (remote verification design F5): the connect form takes the focus, once the
+   *  sections above it stand as they will. */
+  toConnect?: boolean
+  /** 프로젝트 열기 after connecting (remote workspace screens design §2.3): the App shows the explorer's picker there. */
+  onOpenProjects?: (runtimeId: string) => void
+  /** This app's own preview tabs of a Runtime, which "지금" lists beside what runs there (remote status design §7.7). */
+  previewsOf?: (runtimeId: string) => NowPreview[]
+  /** Closes one of them. */
+  onClosePreview?: (tabId: string) => void
 } = {}): React.JSX.Element {
   const { t } = useI18n()
   const [mine, setMine] = useState<ThisMachine | undefined>(undefined)
   const [paired, setPaired] = useState<RemoteRuntimeInfo[] | null>(null)
   const [pings, setPings] = useState<Record<string, string>>({})
-  const [pairing, setPairing] = useState('')
-  const [name, setName] = useState('')
-  const [busy, setBusy] = useState(false)
   /** This computer's controls: the addresses it offers, the one chosen, a pairing being made and the one made. */
   const [choices, setChoices] = useState<Choice[]>([])
   const [listen, setListen] = useState('')
@@ -69,6 +87,9 @@ export function RemoteRuntimesSettings({
   const [openId, setOpenId] = useState<string | null>(null)
   const [detail, setDetail] = useState<RuntimeDetail | { code: string; message: string } | null>(null)
   const [reading, setReading] = useState(false)
+  /** The window of a Runtime's logs, or the question before its diagnostic file is saved. Held here, not in the detail that
+   *  opened it, which goes when the Runtime stops answering. */
+  const [diagnostics, setDiagnostics] = useState<RemoteDiagnosticsOpen | null>(null)
   /** Which detail read is the latest: a slower answer to an earlier one, or one for a row closed since, is dropped. */
   const detailRead = useRef(0)
 
@@ -87,6 +108,13 @@ export function RemoteRuntimesSettings({
     )
   }, [])
   useEffect(reload, [reload])
+  /** The Runtimes whose Astera is off: asked now and then while they are listed, since nothing else would say they are back. */
+  const offIds = (paired ?? []).filter((r) => r.disconnected !== true && r.offline === true && isHostOff('RUNTIME_OFFLINE', r.offlineReason)).map((r) => r.runtimeId).join('\n')
+  useEffect(() => {
+    if (offIds === '') return
+    const watch = createOffWatch({ ids: offIds.split('\n'), ping: (id) => window.api.remote.ping(id).then((r) => r.ok), back: reload, sleep: (ms) => new Promise((r) => setTimeout(r, ms)), paused: () => document.hidden })
+    return () => watch.stop()
+  }, [offIds, reload])
   // The paired Runtimes' reports, read once when the tab opens (§5.4), never awaited first: the list shows at once and is
   // read again when they are in, for what they changed (an older version, last seen). readReports never rejects.
   useEffect(() => {
@@ -266,6 +294,50 @@ export function RemoteRuntimesSettings({
   }
   /** Runtimes with a ping in flight (audit UI-9). */
   const [pinging, setPinging] = useState<Set<string>>(new Set())
+  /** The Runtime whose Astera is being turned on (R3 gap 2), one at a time. */
+  const [starting, setStarting] = useState<string | null>(null)
+  const turnOnServer = async (id: string): Promise<void> => {
+    if (starting !== null) return
+    setStarting(id)
+    try {
+      const r = await window.api.remote.startServer(id)
+      reload()
+      if (r.ok) {
+        setPings((p) => ({ ...p, [id]: pingLine(r.ping, t as never) }))
+        // The banner and status bar for that server say it too (R3 final review)
+        noteServerPing(id, r.ping)
+      } else toast.error(startFailure(r, paired?.find((x) => x.runtimeId === id)?.name ?? id, t as never))
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err))
+    } finally {
+      setStarting(null)
+    }
+  }
+  /** The Runtime being connected to again (remote status design §7.8), one at a time. */
+  const [reconnecting, setReconnecting] = useState<string | null>(null)
+  const reconnect = async (id: string): Promise<void> => {
+    if (reconnecting !== null) return
+    setReconnecting(id)
+    try {
+      await reconnectServer(id, (why) => toast.error(failureLine({ ok: false, ...why }, t as never)))
+    } finally {
+      setReconnecting(null)
+      reload()
+      onChanged?.()
+    }
+  }
+  /** "지금" disconnected from the open Runtime or turned its Astera off: the list is read again, and whoever else lists
+   *  the Runtimes is told. A disconnected Runtime has no detail, so the one that was open closes with it. */
+  const nowChanged = (id: string): void => {
+    if (serverLinkOf(id).disconnected && openNow.current === id) {
+      detailRead.current++
+      setOpen(null)
+      setDetail(null)
+      setReading(false)
+    }
+    reload()
+    onChanged?.()
+  }
   const remove = async (r: RemoteRuntimeInfo): Promise<void> => {
     const ok = await confirmModal({
       title: t('settings.remote.paired.remove'),
@@ -278,27 +350,6 @@ export function RemoteRuntimesSettings({
     reload()
     onChanged?.()
   }
-  const pair = async (): Promise<void> => {
-    setBusy(true)
-    try {
-      const done = await window.api.remote.add(pairing.trim(), name.trim() || undefined)
-      if (!done.ok) {
-        toast.error(failureLine(done, t as never))
-        return
-      }
-      toast.success(t('settings.remote.pair.done', { name: String(done.runtime.name ?? done.runtime.runtimeId) }))
-      setPairing('')
-      setName('')
-      reload()
-      onChanged?.()
-    } catch (err) {
-      // Said, not left unhandled (audit UI-9).
-      toast.error(err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusy(false)
-    }
-  }
-
   return (
     <div className="settings-stack">
       <p className="settings-hint">{t('settings.remote.hint')}</p>
@@ -420,12 +471,19 @@ export function RemoteRuntimesSettings({
               }}
             >
               <span>
-                {r.name} · {r.address}:{r.port} · {r.permission === 'read-only' ? t('settings.remote.paired.readOnly') : t('settings.remote.paired.fullControl')} ·{' '}
+                {r.name} ·{' '}
+                {r.ssh
+                  ? (t as (k: MessageKey, p: Record<string, string | number>) => string)('settings.remote.connect.list.ssh', { destination: r.ssh.destination })
+                  : (t as (k: MessageKey, p: Record<string, string | number>) => string)('settings.remote.connect.list.pair', { address: r.address, port: r.port })}{' '}
+                · {r.permission === 'read-only' ? t('settings.remote.paired.readOnly') : t('settings.remote.paired.fullControl')} ·{' '}
                 {r.lastSeenAt ? t('settings.remote.paired.lastSeen', { at: new Date(r.lastSeenAt).toLocaleString() }) : t('settings.remote.paired.neverSeen')}
-                {pings[r.runtimeId] ? (
+                {/* Disconnected on purpose (remote status design §7.8): that, and nothing of a Runtime nobody asked */}
+                {r.disconnected === true ? (
+                  <span className="settings-hint"> · {t('settings.remote.now.disconnected.state')}</span>
+                ) : pings[r.runtimeId] ? (
                   <span className="settings-hint"> · {pings[r.runtimeId]}</span>
                 ) : (
-                  pairedStateLine(r, t as never) && <span className="settings-hint"> · {pairedStateLine(r, t as never)}</span>
+                  pairedStateLine(r, t as never, serverLinkOf(r.runtimeId).refused) && <span className="settings-hint"> · {pairedStateLine(r, t as never, serverLinkOf(r.runtimeId).refused)}</span>
                 )}
                 {/* An older Runtime says so on its row (§4.3); a newer one is shown in its detail, not flagged here */}
                 {r.older && r.asteraVersion !== undefined && appVersion !== '' && (
@@ -433,33 +491,78 @@ export function RemoteRuntimesSettings({
                 )}
               </span>
               <span>
-                <button
-                  className="settings-gen-refresh"
-                  aria-expanded={openId === r.runtimeId}
-                  ref={(el) => {
-                    if (el) detailButtons.current.set(r.runtimeId, el)
-                    else detailButtons.current.delete(r.runtimeId)
-                  }}
-                  onClick={() => toggleDetail(r.runtimeId)}
-                >
-                  {t('settings.remote.detail.open')}
-                </button>{' '}
-                <button className="settings-gen-refresh" onClick={() => void ping(r.runtimeId)}>
-                  {t('settings.remote.paired.ping')}
-                </button>{' '}
+                {r.disconnected !== true && (
+                  <>
+                    <button
+                      className="settings-gen-refresh"
+                      aria-expanded={openId === r.runtimeId}
+                      ref={(el) => {
+                        if (el) detailButtons.current.set(r.runtimeId, el)
+                        else detailButtons.current.delete(r.runtimeId)
+                      }}
+                      onClick={() => toggleDetail(r.runtimeId)}
+                    >
+                      {t('settings.remote.detail.open')}
+                    </button>{' '}
+                  </>
+                )}
+                {/* R3 gap 2: its Astera off, turned on from here by a pairing with full control over SSH */}
+                {r.disconnected !== true && r.offline === true && isHostOff('RUNTIME_OFFLINE', r.offlineReason) && canTurnOnServer(r) && (
+                  <>
+                    <button className="settings-gen-refresh" disabled={starting !== null} onClick={() => void turnOnServer(r.runtimeId)}>
+                      {starting === r.runtimeId ? t('workspace.server.link.turningOn') : t('workspace.server.link.turnOn')}
+                    </button>{' '}
+                  </>
+                )}
+                {/* Why it is off is in its files, which its own command line reads over the same route (remote logs and
+                    diagnosis design §5.7). One from before that has no such command */}
+                {r.disconnected !== true && r.offline === true && isHostOff('RUNTIME_OFFLINE', r.offlineReason) && canTurnOnServer(r) && r.capabilities?.includes(DIAGNOSTICS_CAPABILITY) === true && (
+                  <RemoteDiagnostics place="row" bytes={null} onOpen={(what) => setDiagnostics({ what, runtimeId: r.runtimeId, name: r.name })} />
+                )}
+                {/* One it cannot turn on (read-only, or not over SSH) says the command to run there instead */}
+                {r.disconnected !== true && r.offline === true && isHostOff('RUNTIME_OFFLINE', r.offlineReason) && !canTurnOnServer(r) && (
+                  <>
+                    <span className="settings-hint">{t('workspace.server.link.hostOffHelp')}</span>{' '}
+                  </>
+                )}
+                {/* 다시 연결 in the place of 확인: a disconnected Runtime is not asked until it is connected to again */}
+                {r.disconnected === true ? (
+                  <button className="settings-gen-refresh" disabled={reconnecting !== null} onClick={() => void reconnect(r.runtimeId)}>
+                    {t('settings.remote.now.reconnect')}
+                  </button>
+                ) : (
+                  <button className="settings-gen-refresh" onClick={() => void ping(r.runtimeId)}>
+                    {t('settings.remote.paired.ping')}
+                  </button>
+                )}{' '}
                 <button className="ghost danger" onClick={() => void remove(r)}>
                   {t('settings.remote.paired.remove')}
                 </button>
               </span>
             </div>
+            {/* Its diagnostic file on its way here, and where it went */}
+            <ServerDownloadsStrip about={r.runtimeId} />
             {/* One live region for as long as the detail is open, only its text changing: a region mounted with its text
                 already in it is not announced */}
-            {openId === r.runtimeId && (
+            {/* "지금" first (remote status design §7.7), as soon as the detail opens: it reads the Runtime itself. A Runtime
+                whose Astera is off has nothing to say and its row offers 켜기 */}
+            {openId === r.runtimeId && r.disconnected !== true && !(r.offline === true && isHostOff('RUNTIME_OFFLINE', r.offlineReason)) && (
+              <RemoteNowSection
+                runtime={r}
+                previews={previewsOf?.(r.runtimeId) ?? []}
+                onClosePreview={(tabId) => onClosePreview?.(tabId)}
+                onChanged={() => nowChanged(r.runtimeId)}
+                onOff={reload}
+                onDiagnostics={(what) => setDiagnostics({ what, runtimeId: r.runtimeId, name: r.name })}
+              />
+            )}
+            {openId === r.runtimeId && r.disconnected !== true && (
               <p className="settings-hint" role="status">
                 {detail === null ? t('settings.remote.detail.loading') : ''}
               </p>
             )}
             {openId === r.runtimeId &&
+              r.disconnected !== true &&
               detail !== null &&
               ('code' in detail ? (
                 <p className="settings-hint is-warning">{failureLine({ ok: false, ...detail }, t as never)}</p>
@@ -470,29 +573,22 @@ export function RemoteRuntimesSettings({
         ))}
       </div>
 
-      <div className="settings-group">
-        <div className="settings-field-label">{t('settings.remote.pair.title')}</div>
-        <p className="settings-hint">{t('settings.remote.pair.hint')}</p>
-        <input
-          className="settings-gen-input"
-          aria-label={t('settings.remote.pair.title')}
-          placeholder="astera-pair:v1:…"
-          value={pairing}
-          onChange={(e) => setPairing(e.target.value)}
-          spellCheck={false}
-          autoComplete="off"
+      {diagnostics !== null && (
+        <RemoteDiagnosticsWindows
+          open={diagnostics}
+          off={paired?.some((r) => r.runtimeId === diagnostics.runtimeId && r.offline === true && isHostOff('RUNTIME_OFFLINE', r.offlineReason)) ?? false}
+          onClose={() => setDiagnostics(null)}
         />
-        <input
-          className="settings-gen-input"
-          aria-label={t('settings.remote.pair.name')}
-          placeholder={t('settings.remote.pair.name')}
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
-        <button className="primary" disabled={busy || !pairing.trim().startsWith('astera-pair:')} onClick={() => void pair()}>
-          {t('settings.remote.pair.button')}
-        </button>
-      </div>
+      )}
+
+      <RuntimeConnectCard
+        takeFocus={toConnect === true && mine !== undefined && paired !== null}
+        onConnected={() => {
+          reload()
+          onChanged?.()
+        }}
+        {...(onOpenProjects !== undefined && { onOpenProjects })}
+      />
     </div>
   )
 }
@@ -567,7 +663,17 @@ export function RuntimeDetailView(p: { detail: RuntimeDetail; busy: boolean; onR
         <div className="settings-field-label">{t('settings.remote.detail.health')}</div>
         <p className="settings-hint">{d.lastSeenAt === null ? t('settings.remote.paired.neverSeen') : t('settings.remote.paired.lastSeen', { at: localTime(d.lastSeenAt) })}</p>
         {answer !== null && <p className={d.answering === true ? 'settings-hint' : 'settings-hint is-warning'}>{answer}</p>}
-        {versions !== null && <p className={d.older && !cannotReport ? 'settings-hint is-warning' : 'settings-hint'}>{versions}</p>}
+        {versions !== null && (
+          <div className="remote-actions">
+            <p className={d.older && !cannotReport ? 'settings-hint is-warning' : 'settings-hint'}>{versions}</p>
+            {/* An older one is installed anew there by a person: the page says how (remote update design §6) */}
+            {d.older && (
+              <button className="settings-gen-refresh" onClick={() => void window.api.system.openExternal(howToInstallUrl)}>
+                {t('settings.remote.detail.howToInstall')}
+              </button>
+            )}
+          </div>
+        )}
         {d.facts !== null && <p className="settings-hint">{t('settings.remote.detail.os', { platform: d.facts.platform })}</p>}
         {freshnessLines(d, t as never).map((line) => (
           <p key={line} className="settings-hint">

@@ -20,6 +20,16 @@ describe('hostRollingLog (S6 R10)', () => {
       await fs.rm(dir, { recursive: true, force: true })
     }
   })
+  it('takes a credential out of a line', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-rlog-'))
+    try {
+      hostRollingLog(dir, '[host]')('refused --token abc123def')
+      flushAllLogsSync()
+      expect(await fs.readFile(path.join(dir, 'rolling.log'), 'utf8')).toMatch(/\[host\] refused --token \[redacted\]\n/)
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
   it('never throws, even when the folder is gone', () => {
     expect(() => hostRollingLog(path.join(os.tmpdir(), 'astera-no-such', 'x'), '[host]')('x')).not.toThrow()
     const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)

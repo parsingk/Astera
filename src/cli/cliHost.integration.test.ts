@@ -1168,7 +1168,7 @@ describe('the public CLI against a real Host (§48, §49)', { timeout: 60_000 },
     // Inside an agent session the approval itself would be refused, so it is refused now, saying who can give it.
     const agent = await astera(['plugins', 'install', '--path', folder], { ...h.env, ASTERA_SESSION: 'sess_agent' })
     expect(agent.code, agent.stdout).toBe(5)
-    expect(agent.envelope.error?.message).toContain('not an agent session (ASTERA_SESSION is set)')
+    expect(agent.envelope.error?.message).toContain('not an agent session (an Astera agent session or agent shell)')
 
     const installed = okData(await astera(['plugins', 'install', '--path', folder, '--yes'], h.env), 'plugins install --yes')
     expect(installed).toMatchObject({ id: 'astera-hello', status: 'stopped', permissions: ['jobs.read'], dir: path.join(h.profileDir, 'plugins', 'installed', 'astera-hello') })
@@ -1557,6 +1557,32 @@ describe('the public CLI against a real Host (§48, §49)', { timeout: 60_000 },
     // A folder no project holds is a 4.
     const outside = await astera(['projects', 'find', '--path', os.tmpdir()], h.env)
     expect(outside.code).toBe(4)
+  })
+
+  // Remote files design: the Host answers the files commands from this machine's disk and git, with the app closed
+  it('files write --create, files read and files changes answer from the Host', async () => {
+    const project = await makeRepo('astera-cli-int-files-')
+    cleanups.push(() => rmrf(project))
+    const seed = ensureProject(emptyState(), { path: project, now: '2026-12-20T00:00:00.000Z' })
+    const h = await hostRig({ repo: false, seed: seed.state })
+    const id = seed.project.id
+
+    const written = okData(await astera(['files', 'write', '--root', id, '--path', 'notes.txt', '--text', 'hello\n', '--create'], h.env), 'files write')
+    expect(written).toMatchObject({ size: 6 })
+    expect(await fs.readFile(path.join(project, 'notes.txt'), 'utf8')).toBe('hello\n')
+
+    const read = okData(await astera(['files', 'read', '--root', id, '--path', 'notes.txt'], h.env), 'files read')
+    expect(read).toMatchObject({ content: 'hello\n', revision: written.revision })
+
+    const changes = okData(await astera(['files', 'changes', '--root', id], h.env), 'files changes')
+    expect((changes.git as { files: Array<{ path: string; status: string }> }).files).toEqual([
+      expect.objectContaining({ path: 'notes.txt', status: 'added' })
+    ])
+
+    // A stale revision is a 6 whose details carry the code and the revision the file has now
+    const stale = await astera(['files', 'write', '--root', id, '--path', 'notes.txt', '--text', 'x', '--expect', 'abc'], h.env)
+    expect(stale.code).toBe(6)
+    expect(stale.envelope.error).toMatchObject({ details: { code: 'REVISION_CONFLICT', current: written.revision } })
   })
 
   // §49 "Unix socket cleanup". What is left at an address is cleared only when nothing answers there.

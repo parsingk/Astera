@@ -5,6 +5,9 @@
 import { PLUGIN_API_VERSIONS, isSemver, npmNameProblem, satisfiesRange, type PluginManifest, type PluginTrust } from './manifest'
 import { isSidebarIcon, type SidebarIconName } from './sidebarIcons'
 import { parseStrictJson } from './strictJson'
+import { compareVersions } from '../versions'
+
+export { compareVersions }
 
 export const CATALOG_SCHEMA_VERSION = 1
 /** No artifact is larger than this, whatever an entry says (design: at most `sizeBytes` and never over 50 MiB). */
@@ -464,30 +467,6 @@ export function isRevoked(c: Pick<Catalog, 'revoked'>, id: string, version: stri
 }
 
 export const isExpired = (c: Pick<Catalog, 'expires'>, now: number): boolean => now > c.expires
-
-/** -1, 0 or 1 by release, then a prerelease before its release, its dot parts compared as semver does: numbers by
- *  value and below words, words by text, a shorter run of equal parts first (final review m6). */
-export function compareVersions(a: string, b: string): number {
-  const parse = (v: string): [number[], string[]] => {
-    const [core, pre = ''] = v.split('+')[0].split(/-(.*)/s)
-    return [core.split('.').map(Number), pre === '' ? [] : pre.split('.')]
-  }
-  const [ca, pa] = parse(a)
-  const [cb, pb] = parse(b)
-  for (let i = 0; i < 3; i++) if (ca[i] !== cb[i]) return ca[i] < cb[i] ? -1 : 1
-  if (pa.length === 0 || pb.length === 0) return pa.length === pb.length ? 0 : pa.length === 0 ? 1 : -1
-  for (let i = 0; i < Math.min(pa.length, pb.length); i++) {
-    const x = pa[i]
-    const y = pb[i]
-    if (x === y) continue
-    const nx = /^\d+$/.test(x)
-    const ny = /^\d+$/.test(y)
-    if (nx && ny) return Number(x) < Number(y) ? -1 : 1
-    if (nx !== ny) return nx ? -1 : 1
-    return x < y ? -1 : 1
-  }
-  return pa.length === pb.length ? 0 : pa.length < pb.length ? -1 : 1
-}
 
 /** Whether `v` runs on `p` (PE-E): a version that names no platform runs on every one. */
 export function runsOn(v: Pick<CatalogVersion, 'platforms'>, p: CatalogPlatform): boolean {

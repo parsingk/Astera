@@ -35,9 +35,10 @@ const themeDoc: ThemeDoc = {
 const startTheme: unknown = ipcRenderer.sendSync('plugin-ui.theme')
 if (typeof startTheme === 'string') whenRoot(themeDoc, () => applyThemeStyle(themeDoc, startTheme))
 
-/** What main pushes: a file the person opened in this panel, a message from the plugin's Host code, and a new theme
+/** What main pushes: a file the person opened in this panel, a message from the plugin's Host code, what this tab was asked
+ *  for again (plugin results in tabs), and a new theme
  *  (the preload's own: written, then announced to the page as `astera:themechange`, never a listener the page adds). */
-const listeners: Record<string, Set<Listener>> = { 'files.open': new Set(), 'host.message': new Set() }
+const listeners: Record<string, Set<Listener>> = { 'files.open': new Set(), 'host.message': new Set(), 'panels.open': new Set() }
 ipcRenderer.on('plugin-ui.event', (_e, kind: unknown, value: unknown) => {
   if (kind === 'theme') {
     if (typeof value !== 'string') return
@@ -102,5 +103,11 @@ contextBridge.exposeInMainWorld('astera', {
   // Batch C design §1b: Astera's own window for making a Job from one of the plugin's items, in this panel's project
   jobs: {
     fromSource: (itemId: unknown) => call('jobs.fromSource', { itemId })
+  },
+  // Plugin results in tabs: what the person picked here opens as a tab of this panel (core/plugins/panelTabs.ts)
+  panels: {
+    open: (options: unknown) => call('panels.open', isObject(options) ? options : {}),
+    update: (change: unknown) => call('panels.update', isObject(change) ? change : {}),
+    onOpen: (fn: unknown) => listen('panels.open', 'panels.onOpen', fn)
   }
 })

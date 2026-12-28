@@ -5,6 +5,7 @@ import path from 'node:path'
 import { openSecretStore } from '../secrets/secretStore'
 import type { ControlPlaneReport } from '../controlPlane/report'
 import {
+  disconnectedMessage,
   factsNoter,
   factsOf,
   listPairedRuntimes,
@@ -205,6 +206,75 @@ describe('facts, snapshot and expected list per Runtime', () => {
     expect((await r.list())[0].expected).toEqual(['skill-b', 'mcp-a', 'cmd-c'])
   })
 
+  // Remote status design §7.8: this computer disconnected from a Runtime on purpose. The mark is the pairing's, in the
+  // file, so it survives a restart and every surface of this computer reads the same one
+  describe('the disconnected mark', () => {
+    it('setDisconnected writes the mark and keeps every other field', async () => {
+      const r = await openRuntimeRegistry(store())
+      await r.add({ ...p('rt_a'), ssh: { destination: 'box' } }, 'tok')
+      await r.noteFacts('rt_a', facts('T'))
+      await r.setExpected('rt_a', ['skill-b'])
+      const before = (await r.list())[0]
+      expect(await r.setDisconnected('rt_a', true)).toEqual({ ...before, disconnected: true })
+      expect(await r.list()).toEqual([{ ...before, disconnected: true }])
+      expect(await r.token('rt_a')).toBe('tok')
+    })
+    it('clearing it takes the key out of the file', async () => {
+      const r = await openRuntimeRegistry(store())
+      await r.add(p('rt_a'), 'tok')
+      await r.setDisconnected('rt_a', true)
+      expect(await r.setDisconnected('rt_a', false)).toEqual(p('rt_a'))
+      expect(JSON.parse(await fs.readFile(registryFile(), 'utf8'))).toEqual({ runtimes: [p('rt_a')] })
+    })
+    it('an unknown id answers null and writes nothing', async () => {
+      const r = await openRuntimeRegistry(store())
+      await r.add(p('rt_a'), 'tok')
+      const stamp = await registryStamp(path.join(profile, 'runtimes'))
+      expect(await r.setDisconnected('rt_x', true)).toBeNull()
+      expect(await registryStamp(path.join(profile, 'runtimes'))).toBe(stamp)
+    })
+    it('setting it twice writes once', async () => {
+      const r = await openRuntimeRegistry(store())
+      await r.add(p('rt_a'), 'tok')
+      await r.setDisconnected('rt_a', true)
+      const stamp = await registryStamp(path.join(profile, 'runtimes'))
+      expect(await r.setDisconnected('rt_a', true)).toMatchObject({ disconnected: true })
+      expect(await registryStamp(path.join(profile, 'runtimes'))).toBe(stamp)
+    })
+    it('a re-pair clears it and keeps what the person expects there', async () => {
+      const r = await openRuntimeRegistry(store())
+      await r.add(p('rt_a'), 'tok')
+      await r.setExpected('rt_a', ['skill-b'])
+      await r.setDisconnected('rt_a', true)
+      await r.add({ ...p('rt_a'), disconnected: true }, 'two')
+      expect(await r.list()).toEqual([{ ...p('rt_a'), expected: ['skill-b'] }])
+    })
+    it('the other writes keep it', async () => {
+      const r = await openRuntimeRegistry(store())
+      await r.add(p('rt_a'), 'tok')
+      await r.setDisconnected('rt_a', true)
+      await r.touch('rt_a', 'T2')
+      await r.noteFacts('rt_a', facts('T'))
+      await r.setExpected('rt_a', ['skill-b'])
+      expect((await r.list())[0].disconnected).toBe(true)
+    })
+    it('only true is the mark: a hand-edited value reads as connected', async () => {
+      const r = await openRuntimeRegistry(store())
+      await r.add(p('rt_a'), 'tok')
+      for (const odd of ['yes', 1, null, {}]) {
+        await fs.writeFile(registryFile(), JSON.stringify({ runtimes: [{ ...p('rt_a'), disconnected: odd }] }))
+        expect((await r.list())[0]).not.toHaveProperty('disconnected')
+      }
+    })
+    // Final review M6: a name may hold a space ("Office Mac", or whatever the Runtime's own hello said), and a command
+    // pasted with it would be refused. The id never does, and it is what the CLI's own next step prints
+    it('the refusal names the Runtime by its name, the command by its id, and the app’s button', () => {
+      expect(disconnectedMessage({ name: 'Office Mac', runtimeId: 'rt_a' })).toBe(
+        'Office Mac is disconnected on this computer. Reconnect it with "astera runtimes reconnect --id rt_a", or with Reconnect in the app\'s Settings.'
+      )
+    })
+  })
+
   it('an id with no profile changes nothing in all three', async () => {
     const r = await openRuntimeRegistry(store())
     await r.add(p('rt_a'), 'tok')
@@ -335,5 +405,32 @@ describe('facts, snapshot and expected list per Runtime', () => {
     expect(calls).toEqual([['rt_a', expect.objectContaining({ asteraVersion: '1.5.0', capabilities: ['pty.seq', 'pty.checkpoint'] })]])
     await note({ ...hi, asteraVersion: '1.5.1' })
     expect(calls).toHaveLength(2)
+  })
+})
+
+describe('an SSH route in the profile (managed SSH design §3 step 6)', () => {
+  it('a profile keeps its SSH route through a write and a read', async () => {
+    const r = await openRuntimeRegistry(store())
+    const ssh = { destination: 'build-box', remoteCommand: '/opt/x/astera', hostKey: 'SHA256:abc' }
+    await r.add({ ...p('rt_a'), address: '127.0.0.1', ssh }, 'tok')
+    const [got] = await r.list()
+    expect(got.ssh).toEqual(ssh)
+    expect(got.address).toBe('127.0.0.1')
+  })
+  it('a direct profile has no ssh key at all', async () => {
+    const r = await openRuntimeRegistry(store())
+    await r.add(p('rt_a'), 'tok')
+    expect('ssh' in (await r.list())[0]).toBe(false)
+  })
+  it("an ssh part that does not read is kept as null, not dropped, so the profile is never dialled directly", async () => {
+    const s = store()
+    const r = await openRuntimeRegistry(s)
+    await r.add(p('rt_a'), 'tok')
+    await s.withLock((tx) => tx.write('runtimes.json', JSON.stringify({ runtimes: [{ ...p('rt_a'), ssh: { destination: 7 } }] })))
+    const [got] = await r.list()
+    expect(got.ssh).toBeNull()
+    expect(got.runtimeId).toBe('rt_a')
+    await s.withLock((tx) => tx.write('runtimes.json', JSON.stringify({ runtimes: [{ ...p('rt_a'), ssh: { destination: 'h', hostKey: 3 } }] })))
+    expect((await r.list())[0].ssh).toBeNull()
   })
 })

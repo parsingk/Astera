@@ -4,10 +4,9 @@
 // asked of the installed program, so it reads like `agents list`. No pair of agents is named here: what decides is the
 // catalog entry's role status and the policy `resolveAgent` applies (kind, role, sandbox).
 import type { OrchState } from '../orchestration/state'
-import { BUILTIN_CATALOG, customEntry } from './catalog'
 import { resolveAgent, type AdmissionContext, type AgentInstance } from './resolve'
 import type { Availability, CatalogEntry, Role } from './types'
-import type { AgentRow } from './view'
+import { rowEntryOf, type AgentRow } from './view'
 
 /** The roles a Task or Run hands to another agent, in the order they are listed. `interactive` is no such role. */
 export const COLLABORATION_ROLES = ['worker', 'reviewer', 'coordinator'] as const satisfies readonly Role[]
@@ -31,9 +30,9 @@ export interface EligibleAgent {
   ref: string
 }
 
-/** The catalog entry a row is of: a built-in one, or a registered agent's `custom.<ext id>`. */
-export const entryOf = (row: AgentRow): CatalogEntry | undefined =>
-  row.agentId.startsWith('custom.') ? customEntry(row.agentId, row.name) : BUILTIN_CATALOG.find((e) => e.id === row.agentId)
+/** The catalog entry a row is of: a built-in one, a registered agent's `custom.<ext id>`, or a declared agent's (view.ts
+ *  rowEntryOf). */
+export const entryOf = (row: AgentRow): CatalogEntry | undefined => rowEntryOf(row)
 
 /** The catalog's own words for a role status short of `supported`, as resolveAgent reads them for an unsupported role. */
 export const statusReasonOf = (entry: CatalogEntry, role: Role, status: Availability): string | undefined =>

@@ -7,6 +7,7 @@ import { readGitHubLifecycleDefaults } from '../core/settings/githubLifecycle'
 import childProcess from 'node:child_process'
 import dns from 'node:dns'
 import { createPluginManager } from './plugins/manager'
+import { agentsInUseOf, createDeclaredReader } from './plugins/agentsInUse'
 import { createPanelBroker } from './plugins/panelBroker'
 import { createPanelNet } from './plugins/panelNet'
 import { pluginsRoot } from './plugins/registry'
@@ -23,7 +24,7 @@ import { createHostAudit } from './audit/auditCommands'
 import { createAuditRecorder, dispatchOfWithTurns, registrySessionFacts } from './audit/recorder'
 import { createAuditSources, pruneEnforceFiles } from './audit/sources'
 import { extensionPaths, profilePaths } from '../core/profile/paths'
-import { t } from '../core/i18n'
+import { t, type MessageKey } from '../core/i18n'
 import { openTokenStore } from './tokens/store'
 import { createTokenSources, tokenOwnerOf } from './tokens/sources'
 import { readAuditPolicy } from '../core/audit/policy'
@@ -52,10 +53,14 @@ import { createPendingCalls } from '../core/orchestration/commandPluginTools'
 import { readMcpAccess } from '../core/settings/mcpAccess'
 import { hostCompletionChecks } from './completionChecks'
 import { PLUGIN_STOP_CAP_MS, createPluginRuntime } from './plugins/runtime'
-import { existsSync, promises as fsp, readFileSync, rmSync } from 'node:fs'
-import { defaultCwdProbe, setProbeLog } from '../core/sessions/pathProbe'
+import { existsSync, promises as fsp, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { defaultCwdProbe, defaultProbe, findOnPath, setProbeLog } from '../core/sessions/pathProbe'
+import { lookupTools } from '../core/runtime/toolLookup'
+import { usePiAdapter } from '../core/acp/piAdapter'
+import { defaultSpawnChecks } from '../core/sessions/manager'
 import { createRequire } from 'node:module'
 import os from 'node:os'
+import { createLoginPathCache, withLoginPath } from '../core/sessions/loginPath'
 import path from 'node:path'
 import tls from 'node:tls'
 import * as pty from 'node-pty'
@@ -67,6 +72,10 @@ import { hideForkedConsoleWindows } from './childWindows'
 import { trustSystemCa } from './systemCa'
 import { openHostLog, logUncaughtExceptions, logUnhandledRejections } from './log'
 import { flushAll, flushAllLogsSync } from '../core/log/logWriter'
+import { doneOpening, hasRecords, openProfileVersion } from '../core/profile/versionFile'
+import { makeCopy } from '../core/profile/versionCopies'
+import { installedAt } from '../core/runtime/installed'
+import { connectHost } from '../core/host/connect'
 import { startHostServer } from './server'
 import { HOST_EXIT, listenExitCode } from './exitCodes'
 import { controllerRecordsFile, createControllerRegistry } from './controllers'
@@ -79,9 +88,36 @@ import { PtyRegistry } from './registry'
 import { createConhostReaper, reapWindowsConsoleHosts } from './conhostReaper'
 import { createRemoteSessions, type RemoteSessions } from './remoteSessions'
 import { createChatTools } from './chatTools'
-import { asteraMcpServer } from '../core/acp/mcpServer'
+import { asteraMcpServer, asteraShuttleWarm } from '../core/acp/mcpServer'
 import { createAcpSessionManager, type AcpSessionManager } from './acpSessions'
 import { createAgentTerminals } from './agentTerminals'
+import { createServerShells } from './serverShells'
+import { loginShellSpawn, SERVER_SHELL_CAPABILITY } from '../core/remote/serverShells'
+import { SERVER_RUN_CAPABILITY, SERVER_TESTS_CAPABILITY } from '../core/remote/serverRuns'
+import { createServerRuns } from './runs/serverRuns'
+import { createServerTests } from './runs/serverTests'
+import { endRunTree } from './runs/endRun'
+import { createRunOutputs, projectReadRules } from './runs/serverOutputs'
+import { createMediaProbe, findFfprobe } from './media/probe'
+import { createOverview } from './overview/answer'
+import { createLiveSampler } from './overview/live'
+import { createHostAdmission, type HostAdmission } from './admission'
+import { createSessionStarters } from './overview/starters'
+import { hostChecks, hostStatusChecks, overviewRowInputs, stopAllOver } from './overview/wiring'
+import { overviewRows } from './overview/rows'
+import { gatherFacts, loginName, scrubNamesHere } from './diagnostics/facts'
+import { createDiagnosticsService } from './diagnostics/service'
+import { keepLogsBounded } from './logBounds'
+import { lspLogFile } from './lsp/session'
+import { DIAGNOSTICS_CAPABILITY } from '../core/diagnostics/types'
+import { toolVersionsHere } from '../core/runtime/toolVersions'
+import { stopAll } from './overview/stopAll'
+import { OVERVIEW_CAPABILITY } from '../core/remote/overview'
+import { probeDepsFor, probeLocal } from '../core/runtime/statusProbe'
+import { readContinuitySettings } from '../core/settings/continuitySettings'
+import { SERVER_LINK_CAPABILITY, SERVER_MEDIA_CAPABILITY } from '../core/remote/outputs'
+import { SERVER_GIT_CAPABILITY } from '../core/remote/serverGit'
+import { SERVER_LSP_CAPABILITY } from '../core/remote/serverLsp'
 import { sweepSnapshotCopies } from '../core/agentHistory/snapshot'
 import { createAgentInput } from './agentInput'
 import { createAgentLimitResume } from './agentLimitResume'
@@ -92,10 +128,11 @@ import { readPolicyMode } from '../core/audit/policy'
 import { attachPtyHost } from './ptyHost'
 import { attachProcHost } from './procHost'
 import { sessionHeldIn, sessionSandboxedIn } from './sandboxedSession'
+import { createBlockedSessions } from './blockedSessions'
 import { ProcRegistry } from './procRegistry'
 import { createProcHolders, procHeldBy } from './procHolders'
 import { nodeProcSpawn } from './nodeProc'
-import { HOST_FEATURE_ORCH, HOST_FEATURE_REQUESTS, HOST_PROTOCOL, HOST_YIELD_JOURNAL, HOST_YIELD_PERSON_WRITES, HOST_YIELD_UNDERSTANDING, HOST_YIELD_WORK_UNITS, HOST_YIELD_WORKSPACE, HOST_YIELD_WORKTREES } from '../core/host/protocol'
+import { HOST_FEATURE_ORCH, HOST_FEATURE_REQUESTS, HOST_FEATURE_REQUEST_RETRY, HOST_PROTOCOL, HOST_YIELD_DISPATCH, HOST_YIELD_JOURNAL, HOST_YIELD_PERSON_WRITES, HOST_YIELD_UNDERSTANDING, HOST_YIELD_WORK_UNITS, HOST_YIELD_WORKSPACE, HOST_YIELD_WORKTREES } from '../core/host/protocol'
 import { createHostJournal } from './hostJournal'
 import { createHostEventLog } from './eventLog'
 import { hostNotifier } from './pluginNotify'
@@ -105,6 +142,7 @@ import { createHostUnderstanding } from './hostUnderstanding'
 import { createHostWorkUnits, readWorkUnitTracking, wireSessionExits, workUnitSessionsOf, type HostWorkUnits } from './hostWorkUnits'
 import { readHostMerges, hostMergesPathIn } from '../core/git/hostMerges'
 import { readFileRetrying } from '../core/renameRetry'
+import { waitsOnRemotes } from '../core/orchestration/remotePlacement'
 import { outcomeOf } from '../core/orchestration/running'
 import { makeDescriptors } from '../core/providers/descriptor'
 import { readRange } from '../core/git/range'
@@ -112,6 +150,9 @@ import { createHostOrch } from './orch'
 import { chatNewsPort } from './chatNewsPort'
 import { chatSlotHolders, watchChatCoordinators, type ChatCoordinatorWatch } from './chatCoordinatorWatch'
 import { composeHostDriving } from './drivingWiring'
+import { createRemoteComputers } from './remoteComputers'
+import { createRemoteLinks } from './remoteLinks'
+import { offerAuthSock } from '../core/remote/sshTransport'
 import { composeHostRolling } from './rollingWiring'
 import { hostFeatures } from './features'
 import { loadSlackSdk } from './slackSdk'
@@ -174,13 +215,29 @@ import { auditWriteTargets } from '../core/review/auditWrites'
 import { createMcpHttpSupervisor } from './mcpHttp'
 import { createGatewaySupervisor } from './gatewaySupervisor'
 import { attachGatewayLink } from './gatewayLink'
-import { readRemoteSettings } from '../core/remote/settings'
+import { readRemoteSettings, remoteOpen, writeLimits } from '../core/remote/settings'
+import { UPDATE_CAPABILITY } from '../core/remote/update'
+import { createHostUpdater, type HostUpdater } from './update/updater'
+import { workingReader } from './update/wiring'
+import { handOver } from './update/handOver'
+import { HOST_LAUNCH_ENV } from '../core/host/spawn'
+import { LIMIT_DEFAULTS, LIMITS_CAPABILITY, holdRulesChanged, limitsOf, type RuntimeLimits } from '../core/remote/limits'
+import { PLACEMENTS_CAPABILITY } from '../core/remote/placements'
 import { loadIdentity, type RuntimeIdentity } from '../core/remote/identity'
 import { readMcpHttp } from '../core/settings/mcpHttp'
-import { readLanguageServers } from '../core/settings/languageServers'
+import { languageServersOf, readLanguageServers } from '../core/settings/languageServers'
 import { createNpm } from './plugins/npm'
 import { createLspInstaller } from './lsp/install'
 import { LSP_STOP_CAP_MS, createLspManager } from './lsp/manager'
+import { createLspOpenSets } from './lsp/openSets'
+import { createLspProblemStore } from './lsp/problemStore'
+import { isPathWithin } from '../core/files/tree'
+import type { LspServerStatus } from '../core/lsp/model'
+import { LSP_WATCH_SKIP, createLspRootWatch, watchTree, withWatchNotes } from './lsp/rootWatch'
+import { createRootFollower } from './lsp/rootFollower'
+import { watchTurn } from '../core/files/watchTurn'
+import { requireCli } from '../core/sessions/requireCli'
+import { createInterpreterLookup, pathInterpreters, venvInterpreterFor } from '../core/lsp/interpreter'
 import { utf8CtypeFor } from '../core/terminal/utf8Locale'
 
 // Before any session or terminal is spawned: a Host started under no locale (the app from the Finder, or launchd)
@@ -220,6 +277,27 @@ const LEAVE_LOG_FLUSH_CAP_MS = 1_000
  *  land by then is dropped with the process, and the Run's outcome never depended on it. */
 const RUN_REPORT_IDLE_CAP_MS = 3_000
 
+/** Where a path leads once every link is followed, or null when it leads nowhere. */
+const realOrNull = (p: string): string | null => {
+  try {
+    return realpathSync(p)
+  } catch {
+    return null
+  }
+}
+
+/** A file's text, or null when it is not there or cannot be read. */
+const readOrNull = (p: string): string | null => {
+  try {
+    return readFileSync(p, 'utf8')
+  } catch {
+    return null
+  }
+}
+
+/** Set once the Host listens: clients and their sessions may be on it from then on. */
+let serving = false
+
 async function main(): Promise<void> {
   // Before anything can create a child: node-pty forks a helper on every ConPTY kill, and from 1.3.20
   // this process is a console-subsystem node.exe, so that helper would be handed a console window of
@@ -234,6 +312,7 @@ async function main(): Promise<void> {
   const log = openHostLog({ path: process.env.ASTERA_HOST_LOG ?? path.join(profileDir, 'host', 'host.log') })
   // Path probes that time out (an offline drive on PATH, or a session folder on one) are told here.
   setProbeLog((m) => log.write(m))
+  usePiAdapter({ script: path.join(__dirname, 'pi-acp.js'), dir: profilePaths(profileDir).agentTerminals, gitBash: defaultSpawnChecks((m) => log.write(m)).gitBash })
   // Final review C1, the belt: a rejection nobody handled is logged and never ends the Host (and every
   // session in it). Each path keeps its own catch; this only keeps a miss from being fatal.
   logUnhandledRejections(process, log)
@@ -247,6 +326,39 @@ async function main(): Promise<void> {
   // from the Path Windows keeps before anything is spawned. Never fatal: the inherited PATH otherwise.
   if (await completeWindowsPath().catch(() => false)) log.write('PATH completed from the Path Windows keeps')
   const addr = hostAddress({ profileDir, platform: process.platform, tmpDir: os.tmpdir(), protocol: HOST_PROTOCOL })
+
+  // **Which version wrote this profile, before anything of it is opened** (remote update design §5.6): the journal, the
+  // events, the worktrees and the sessions below are all read before this Host takes its address. The running version is
+  // its own package's: `ASTERA_HOST_VERSION` is the version of whoever started it, which is another when an old `serve`
+  // starts a host.js a new package put in its place.
+  const ownRoot = path.join(__dirname, '..', '..', '..')
+  const ownPackage = installedAt({ launchedAs: null, ownRoot, realpath: () => null, readFile: readOrNull })
+  const runningVersion = ownPackage?.version ?? process.env.ASTERA_HOST_VERSION ?? '0.0.0'
+  const opened = await openProfileVersion({
+    profileDir,
+    mine: runningVersion,
+    package: ownPackage !== null,
+    pid: process.pid,
+    hostAnswers: async () => {
+      const conn = await connectHost({ address: addr.address, profileDir, app: runningVersion, log: () => {} })
+      if ('error' in conn) return conn.error !== 'unreachable'
+      conn.close()
+      return true
+    },
+    records: () => hasRecords(profileDir),
+    copy: async (from) => {
+      const made = await makeCopy({ profileDir, writtenBy: from, madeFor: `before ${runningVersion}`, now: new Date() })
+      log.write(`version: ${runningVersion} runs here for the first time after ${from ?? 'an earlier version'}; what that wrote is kept as ${made.name}${made.left ? `, without ${made.left.join(', ')}` : ''}`)
+    },
+    log: (m) => log.write(m)
+  })
+  if (!opened.ok) {
+    const why = `Astera ${runningVersion} does not start on this profile: its records were written by the newer version ${opened.writtenBy}. Install ${opened.writtenBy} or later, or put back a copy from before it with: astera runtime restore`
+    log.write(why)
+    process.stderr.write(`astera-host: ${why}\n`)
+    flushAllLogsSync()
+    process.exit(HOST_EXIT.newerRecords)
+  }
 
   // Where node-pty's own JavaScript lives, for the check below. `createRequire(__filename)` rather
   // than `require.resolve` written bare: this file is bundled, and the explicit form is the one no
@@ -382,9 +494,11 @@ async function main(): Promise<void> {
    *  reached the promise. The Host then sat there with its pipe closed and its sessions still running,
    *  and the rejection went nowhere because the promise was only `void`ed. The registry guards each
    *  kill now, and this guards the rest of the path. */
-  const leave = (why?: string): void => {
+  const leave = (why?: string, code: number = 0): void => {
     // The idle and retire paths have already said why in the server's own log line; a signal has not.
     if (why) log.write(`${why} — leaving`)
+    // A wait for a new version ends with this Host, whatever it leaves for. Never throws.
+    updater?.dispose()
     // **The driver stops first** (S4+S5, the review of Task 12): no tick from here on, no commit, load
     // or app coming or going starts a pass, and a pass already under way stops at its next `mayStart`
     // (drivingWiring.ts) — before the spawner's own retiring flag is set below. From here on this Host
@@ -452,6 +566,8 @@ async function main(): Promise<void> {
       // The language servers stop with it too (Phase 3 Part 3): each sent shutdown and exit, then killed with what it
       // started; capped the same way, and awaited beside the plugins. An install still running ends with npm's.
       lspNpm.stopAll()
+      lspOpenSets.dispose()
+      lspRootWatch.close()
       const lspStopped = disposeWithin(lspManager.stopAll(), LSP_STOP_CAP_MS, () => log.write(`the language servers were still stopping after ${LSP_STOP_CAP_MS / 1000} s; leaving anyway`))
       const pluginsStopped = disposeWithin(pluginRuntime.stopAll(), PLUGIN_STOP_CAP_MS, () =>
         log.write(`the plugins were still stopping after ${PLUGIN_STOP_CAP_MS / 1000} s; leaving anyway`)
@@ -510,6 +626,8 @@ async function main(): Promise<void> {
           await disposeWithin(pluginAudit.drain(), LEAVE_LOG_FLUSH_CAP_MS, () => {})
           // And the tokens read since the last save, capped the same way. Never rejects.
           await disposeWithin(tokenStore.save(), LEAVE_LOG_FLUSH_CAP_MS, () => {})
+          // A server run killed here did not finish: its configuration keeps the result it had (server tests final review I2)
+          serverRuns.closing()
           registry.killAll()
           procs.killAll()
           // Every buffered log line on disk before the exits below are armed (stage 3, task 3). First the
@@ -522,7 +640,9 @@ async function main(): Promise<void> {
           // Both deferred, and both unref'd: see EXIT_SETTLE_MS. Unref'd so that a Host whose loop
           // empties on its own is not held open by its own way out. Armed after the settle, so the
           // hammer never lands while a spawn is still being waited for.
-          setTimeout(() => process.exit(0), EXIT_SETTLE_MS).unref()
+          // A loop that empties before the timer ends the process too, with the same code
+          process.exitCode = code
+          setTimeout(() => process.exit(code), EXIT_SETTLE_MS).unref()
           setTimeout(() => process.kill(process.pid, 'SIGKILL'), EXIT_HAMMER_MS).unref()
         })
     })()
@@ -530,7 +650,7 @@ async function main(): Promise<void> {
 
   // Shared with `orch` below so the version the handshake reports and the version `orch-call status`
   // answers never drift apart.
-  const hostVersion = process.env.ASTERA_HOST_VERSION ?? '0.0.0'
+  const hostVersion = runningVersion
 
   /** Session work units (E2 §4): built below, once `orch` exists, and only with a spawner. Declared here
    *  because the worktrees' `git-op` and the rolling's events reach it, and both are built first. */
@@ -626,6 +746,7 @@ async function main(): Promise<void> {
   const captureNode = process.versions.electron ? undefined : process.execPath
   const spawner = createHostSpawner({
     profileDir,
+    requireCli,
     // Synced first, so a spawn right after an import finds the listener open
     gatewayPort: () => mcpGateway.sync(),
     env: process.env,
@@ -678,9 +799,36 @@ async function main(): Promise<void> {
   // rig builds too (N11). **Only with a spawner** (R7): a Host that cannot start a worker cannot place
   // one, and one that announced `dispatch` anyway would stop the app's own loop in front of a Host that
   // places nothing. `orch` and `server` are assigned below; every closure here runs long after both.
+  // The server user's login shell PATH (server runs design §5.2, §5.12): a Host run as a service has its unit's fixed
+  // PATH and no $SHELL, so the shell comes from the passwd entry. One cache for the checks and the server runs, warmed
+  // now so the first one already has it.
+  const loginPath = createLoginPathCache({
+    platform: process.platform,
+    shell: () => {
+      try {
+        return os.userInfo().shell || process.env.SHELL || undefined
+      } catch {
+        return process.env.SHELL || undefined
+      }
+    }
+  })
+  void loginPath.fresh()
+  /** The Runtime's gate for a Job's work agent (remote short resources design §5.2). Built below, once the sampler
+   *  and the orchestration it reads exist; until then, and on a computer not used as a remote, nothing is held back. */
+  let admission: HostAdmission | null = null
+  let updater: HostUpdater | null = null
+  /** Whether other computers may connect to this Host, as the supervisor's settings read last said (set below, where
+   *  that read is). False until then. */
+  let remoteOpenNow: () => boolean = () => false
+  // Closed with the driving, which holds them for as long as it drives
+  const remoteLinks = createRemoteLinks({ profileDir, version: hostVersion })
   const wiring = spawner
     ? composeHostDriving({
         profileDir,
+        admission: () => admission,
+        reapGivesUp: () => remoteOpenNow(),
+        remotes: remoteLinks,
+        loginPath,
         launch,
         platform: process.platform,
         env: process.env,
@@ -765,6 +913,18 @@ async function main(): Promise<void> {
       const account = (await readAccountEntries(path.join(profileDir, 'accounts.json'))).find((a) => a.id === accountId)
       return account !== undefined && providerOf(account) === 'claude'
     },
+    log: (m) => log.write(m)
+  })
+
+  // The agent sessions whose screen waits on a person (headless runtime design §4): a consent, a trust question, a
+  // sign-in, a permission question, an approval. Read by `runs get`, `runs wait` and `runs follow`; nothing answers them.
+  const blockedSessions = createBlockedSessions({
+    registry,
+    providerOf: async (accountId) => {
+      const account = (await readAccountEntries(path.join(profileDir, 'accounts.json'), readFileRetrying)).find((a) => a.id === accountId)
+      return account !== undefined ? providerOf(account) : null
+    },
+    now: () => new Date().toISOString(),
     log: (m) => log.write(m)
   })
 
@@ -897,6 +1057,30 @@ async function main(): Promise<void> {
     conversationBinding: (c) => acpSessions?.conversationBinding(c),
     modelProfiles: modelProfilePort,
     launch,
+    // Typed once, as no person's; `agentInput` is made below
+    deliver: (id, text) =>
+      void agentInput.deliver(id, text, 'news').then((r) => {
+        if (!r.ok) log.write(`agent terminal ${id}: its first prompt was not given (${r.code})`)
+      }, (e: unknown) => log.write(`agent terminal ${id}: its first prompt was not given (${e instanceof Error ? e.message : String(e)})`)),
+    log: (m) => log.write(m)
+  })
+  // Server terminal design 1.1: a shell a person at a paired computer opens in one of this Host's projects. The server
+  // user's login shell, from the Host's worker environment (no token, no agent session's marks)
+  const serverShells = createServerShells({
+    ptys: registry,
+    spawn: () =>
+      loginShellSpawn(process.platform, {
+        userShell: (() => {
+          try {
+            return os.userInfo().shell
+          } catch {
+            return null
+          }
+        })(),
+        ...(process.env.SHELL ? { envShell: process.env.SHELL } : {}),
+        locate: async (file) => (await findOnPath(process.env.PATH ?? '', file, defaultProbe)).at
+      }),
+    env: () => hostWorkerBaseEnv(process.env),
     log: (m) => log.write(m)
   })
   // Their last answers are read from a copy of the agent's store in the temp folder; copies an earlier Host left there (it
@@ -931,7 +1115,20 @@ async function main(): Promise<void> {
         entry: (id, token) =>
           asteraMcpServer({ platform: process.platform, shuttlePath: spawner.orchEnvNow()?.cliPath ?? null, comSpec: process.env.ComSpec, sessionId: id, token, profileDir }),
         register: (t, id, f) => mcpGateway.registerSession(t, id, f),
-        forget: (id) => mcpGateway.forgetSession(id)
+        forget: (id) => mcpGateway.forgetSession(id),
+        // Its help printed and nothing else; ended if it has not gone in 30 s
+        warm: () => {
+          const w = asteraShuttleWarm({ platform: process.platform, shuttlePath: spawner.orchEnvNow()?.cliPath ?? null, comSpec: process.env.ComSpec })
+          if (w === null) return
+          try {
+            const child = childProcess.spawn(w.command, w.args, { stdio: 'ignore', windowsHide: true })
+            child.on('error', () => {})
+            const timer = setTimeout(() => child.kill(), 30_000)
+            child.on('exit', () => clearTimeout(timer))
+          } catch (e) {
+            log.write(`chat tools: not warmed: ${String(e)}`)
+          }
+        }
       })
     : undefined
   acpSessions = createAcpSessionManager({
@@ -1089,11 +1286,21 @@ async function main(): Promise<void> {
   // link's hello names.
   const remoteStore = openSecretStore({ dir: path.join(profileDir, 'remote'), profileDir })
   let remoteEnabled = false
+  /** What this Runtime holds back for when it runs short (remote short resources design §5.1), as last read. */
+  let runtimeLimits: RuntimeLimits = { ...LIMIT_DEFAULTS }
+  remoteOpenNow = () => remoteEnabled
   let remoteIdentity: RuntimeIdentity | null = null
   const gateway = createGatewaySupervisor({
     settings: async () => {
       const s = await readRemoteSettings(profileDir)
-      remoteEnabled = s.enabled
+      // A Runtime shut down from another computer is closed as one with Remote off is (remote status design §7.10): no
+      // Gateway, and Remote does not hold this Host from leaving idle
+      const before = { open: remoteEnabled, limits: runtimeLimits }
+      remoteEnabled = remoteOpen(s)
+      // The limits as the file now has them (`astera runtime limits` writes it and asks for this read). The loop is
+      // woken when they, or whether they apply at all, changed: work that waited for the old ones may start now
+      runtimeLimits = limitsOf(s.limits)
+      if (holdRulesChanged(before, { open: remoteEnabled, limits: runtimeLimits })) wiring?.driving.kick('the limits changed')
       if (s.enabled) remoteIdentity = await loadIdentity(remoteStore).catch(() => null)
       return s
     },
@@ -1120,7 +1327,7 @@ async function main(): Promise<void> {
           bootId,
           platform: process.platform,
           pathStyle: process.platform === 'win32' ? 'windows' : 'posix',
-          capabilities: ['remote.jobs', 'remote.retry', 'remote.changed-files', 'remote.diff', 'pty.seq', 'pty.checkpoint', REPORT_CAPABILITY]
+          capabilities: ['remote.jobs', 'remote.retry', 'remote.changed-files', 'remote.diff', 'pty.seq', 'pty.checkpoint', 'remote.files', 'remote.files-find', 'remote.files-image', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk', SERVER_SHELL_CAPABILITY, SERVER_GIT_CAPABILITY, SERVER_LSP_CAPABILITY, SERVER_RUN_CAPABILITY, SERVER_TESTS_CAPABILITY, SERVER_MEDIA_CAPABILITY, SERVER_LINK_CAPABILITY, DIAGNOSTICS_CAPABILITY, REPORT_CAPABILITY, OVERVIEW_CAPABILITY, LIMITS_CAPABILITY, PLACEMENTS_CAPABILITY, ...(ownPackage !== null ? [UPDATE_CAPABILITY] : [])]
         }),
         log: (m) => log.write(m),
         onReady: events.ready,
@@ -1151,7 +1358,7 @@ async function main(): Promise<void> {
       version: hostVersion,
       pid: process.pid,
       startedAt: server.startedAt,
-      features: [HOST_FEATURE_ORCH, HOST_FEATURE_REQUESTS, ...announcedFeatures()]
+      features: [HOST_FEATURE_ORCH, HOST_FEATURE_REQUESTS, HOST_FEATURE_REQUEST_RETRY, ...announcedFeatures()]
     }),
     orch: { call: (a) => orch.call(a) },
     log: (m) => log.write(m),
@@ -1187,8 +1394,44 @@ async function main(): Promise<void> {
     audit: pluginAudit,
     watchCatalog: {},
     // A plugin the catalog turned off has its panels' requests in flight ended, as a disable does (PE-D part 2a)
-    onTurnedOff: (id) => panelBroker.cancelAll(id)
+    onTurnedOff: (id) => panelBroker.cancelAll(id),
+    // Provider plugin SDK design §5: the agents the plugins declare, read again after each change of the list
+    onListChanged: () => readDeclaredAgents(),
+    // §8: an update, a turn off and a removal wait for the sessions and Task work of the plugin's agents, or end the
+    // sessions first when a person asks
+    agentsInUse: async (pluginId) =>
+      agentsInUseOf(pluginId, {
+        sessions: [...(acpSessions?.rows() ?? []), ...agentTerminals.list()],
+        inFlight: wiring?.checks.externalInFlight() ?? new Set(),
+        state: orch.loaded() ? orch.state() : null,
+        regs: (await readReviewerSettings(path.join(profileDir, 'app-settings.json'))).reviewers
+      }),
+    endAgentSessions: (ids) => endAgentSessions(ids)
   })
+  /** Ends agent sessions as a person's close does: a chat with session/close, a terminal killed. One that will not end is
+   *  logged and the rest still end. */
+  async function endAgentSessions(ids: readonly string[]): Promise<void> {
+    await Promise.all(
+      ids.map((id) =>
+        (acpSessions?.has(id) ? acpSessions.stop(id) : agentTerminals.stop(id)).catch((e: unknown) =>
+          log.write(`plugins: the agent session ${id} could not be ended: ${e instanceof Error ? e.message : String(e)}`)
+        )
+      )
+    )
+  }
+  // The Host's list of declared agents, read now and after each change (createDeclaredReader); the Task work of an agent
+  // put to sleep ends by its own driver's poll (externalWork, externalReview: declaredStopOf)
+  const declaredReader = createDeclaredReader({
+    list: () => plugins.listNow(),
+    sessions: () => [...(acpSessions?.rows() ?? []), ...agentTerminals.list()],
+    record: (e) => pluginAudit.record(e),
+    end: (ids) => endAgentSessions(ids),
+    log: (m) => log.write(m)
+  })
+  function readDeclaredAgents(): void {
+    void declaredReader()
+  }
+  readDeclaredAgents()
   // A plugin panel's network requests, panel secrets, lasting state and messages to its Host code, asked by the app once
   // main has decided which plugin the panel is and that the person just acted (PE-B part 1)
   const panelBroker = createPanelBroker({ profileDir, records: () => plugins.records(), net: createPanelNet(), runtime: pluginRuntime, audit: pluginAudit, calls: pluginCalls, agentCalls: agentCallLog })
@@ -1221,15 +1464,111 @@ async function main(): Promise<void> {
   const lspInstaller = createLspInstaller({ profileDir, npm: lspNpm })
   /** The app connection whose open set the servers serve (final review M6). */
   let lspSyncSocket: number | null = null
+  // Server language servers (design §5.2): what a paired computer reads with its waiting call
+  const lspStore = createLspProblemStore({ stat: (p) => fsp.stat(p).then((st) => ({ mtimeMs: st.mtimeMs }), () => null), platform: process.platform })
+  let lspStates: LspServerStatus[] = []
+  const lspRootWatch = createLspRootWatch({
+    watch: (root, on, failed) => {
+      let h: { close(): void } | null = null
+      let closed = false
+      const ready = watchTree(root, LSP_WATCH_SKIP, on, failed).then((x) => {
+        if (closed) x.close()
+        else h = x
+      })
+      return {
+        ready,
+        close: () => {
+          closed = true
+          h?.close()
+        }
+      }
+    },
+    exists: (p) => fsp.access(p).then(() => true, () => false),
+    saved: (paths, deleted) => lspManager.saved(paths, deleted),
+    unwatchedChanged: () => lspStore.servers(withWatchNotes(lspStates, lspRootWatch.unwatched()))
+  })
   const lspManager = createLspManager({
     profileDir,
     exec: process.execPath,
     env: process.env,
     installer: lspInstaller,
     settings: () => readLanguageServers(path.join(profileDir, 'app-settings.json')),
-    emit: (files) => server.broadcast({ t: 'lsp-diagnostics', files }),
-    state: (servers) => server.broadcast({ t: 'lsp-state', servers }),
+    emit: (files) => {
+      server.broadcast({ t: 'lsp-diagnostics', files })
+      lspStore.files(files)
+    },
+    state: (servers) => {
+      server.broadcast({ t: 'lsp-state', servers })
+      lspStates = servers
+      lspStore.servers(withWatchNotes(servers, lspRootWatch.unwatched()))
+      lspRoots.follow()
+    },
     log: (m) => log.write(m)
+  })
+  const lspRoots = createRootFollower({
+    watch: lspRootWatch,
+    theirs: () => lspOpenSets.controllerRoots(),
+    status: () => lspManager.status(),
+    restartRoot: (root) => lspManager.restartRoot(root)
+  })
+  // More files changed at once than the system can tell of (remote verification design F3)
+  watchTurn.onLost(() => {
+    void lspRoots.lost().then((roots) => {
+      if (roots.length === 0) return
+      log.write(`files changed faster than they could be followed: the language servers of ${roots.length} project(s) were started again`)
+    })
+  })
+  // Server language servers (design §5.1): the app's open files and each paired computer's, joined for the manager; a
+  // computer's root gets this machine's own Python (design §5.3), found by looking, never by running anything
+  const lspFileThere = (p: string): Promise<boolean> => fsp.access(p).then(() => true, () => false)
+  const lspInterpreterLookup = createInterpreterLookup({
+    exists: lspFileThere,
+    listOutside: () => pathInterpreters({ env: process.env, exists: lspFileThere, platform: process.platform }),
+    platform: process.platform
+  })
+  // Server runs (server runs design §5.2): a paired computer's ▶ on a server project, run here from the configurations in
+  // this profile's run-configs.json, with the login shell's PATH first
+  // Their test results (design §5.9): kept as a run of a configuration naming a report ends, apart from the results this
+  // machine's own app keeps; a watching computer hears of one through the runs' watch
+  const serverTests = createServerTests({ dir: path.join(profileDir, 'server-test-results'), configsFile: path.join(profileDir, 'run-configs.json') })
+  const serverRuns = createServerRuns({
+    registry,
+    platform: process.platform,
+    endTree: endRunTree,
+    env: process.env,
+    configsFile: path.join(profileDir, 'run-configs.json'),
+    loginPath,
+    log: (m) => log.write(`server runs: ${m}`),
+    t: (key, params) => t(wiring ? wiring.checks.langNow() : 'en', key as MessageKey, params),
+    onExited: (s, cwd) => {
+      void serverTests.recordExit(s, cwd).then(
+        (kept) => {
+          if (kept) serverRuns.changed(s.projectPath)
+        },
+        (e: unknown) => log.write(`server runs: test result of run ${s.runId} not kept: ${e instanceof Error ? e.message : String(e)}`)
+      )
+      // What the run made (remote render and outputs design §7.4): never rejects, and tells the run's row itself
+      void runOutputs.recordExit(s, cwd)
+    }
+  })
+  // A media file's facts (design §7.6): the remote's own ffprobe, found on the PATH the person's login shell builds.
+  // Astera installs none; without one the rows keep their sizes and the window reads what its player reports
+  const mediaProbe = createMediaProbe({
+    find: () => findFfprobe({ loginPath, env: process.env, platform: process.platform }),
+    log: (m) => log.write(`media: ${m}`)
+  })
+  // A finished run's videos and images (design §7.4), each kept only if the project's read rules give it
+  const runOutputs = createRunOutputs({
+    ...projectReadRules(),
+    probe: mediaProbe,
+    set: (runId, o) => serverRuns.setOutputs(runId, o),
+    held: (runId) => serverRuns.rootOf(runId) !== null,
+    log: (m) => log.write(`server runs: ${m}`)
+  })
+  const lspOpenSets = createLspOpenSets({
+    sync: (open, interpreters) => lspManager.sync(open, interpreters),
+    interpreterFor: async (root) => lspInterpreterLookup(root, await readLanguageServers(path.join(profileDir, 'app-settings.json')).catch(() => languageServersOf({ python: { enabled: false } }))),
+    platform: process.platform
   })
   // Agent Profiles (design §4): the store this Host owns. A profile cannot be deleted while a live session holds it
   // (the session's note carries `agentProfileId`) or unfinished orchestration work does (a Job, a Task, an open
@@ -1370,7 +1709,7 @@ async function main(): Promise<void> {
   // The one input path into agent sessions for the scheduler and Slack (release step 5): typed only when the agent is
   // free. An agent terminal's pty is the live `kind: 'agent'` one of that id, never a shell tab's or a session's.
   const agentInput = createAgentInput({
-    agentTurn: (id) => agentTerminals.turnOf(id),
+    agentTurn: (id, since) => agentTerminals.turnOf(id, since),
     agentPty: (id) => {
       const pty = registry.sessionPty(id)
       return pty !== null && registry.metaOf(pty)?.kind === 'agent' ? pty : null
@@ -1393,8 +1732,204 @@ async function main(): Promise<void> {
     now: () => Date.now(),
     log: (m) => log.write(m)
   })
+  // **A Runtime's overview** (remote status design §7): the machine's figures, what runs here and the checks, read only
+  // when someone asks. One sampler for the Host's life, so every window that asks within two seconds shares a reading.
+  // `orch` is read inside the closures, which run long after it is built below.
+  const sessionStarters = createSessionStarters()
+  const overviewSampler = createLiveSampler({
+    platform: process.platform,
+    profileDir,
+    projectRoots: () => orch.state().projects.map((p) => p.path),
+    // The disk Job worktrees are made on is the one a Job fills (remote short resources design §5.2). A Host with no
+    // spawner makes none.
+    worktreeRoot: () => (spawner ? worktrees.root() : null)
+  })
+  // Only while other computers may connect (design §3): the figures are the sampler's own, shared with every status
+  // asked within two seconds, and nothing is measured on a timer
+  const hostAdmission = (admission = createHostAdmission({
+    remote: async () => ({ open: remoteEnabled, limits: runtimeLimits }),
+    disk: () => overviewSampler.disk(),
+    memory: () => overviewSampler.memory(),
+    state: () => orch.state()
+  }))
+  // **Changing to the version installed over this one** (remote update design): a Host from the Host package only, which is
+  // replaced under a running one. Where it was launched from says what is installed now.
+  const launchedAs = process.env[HOST_LAUNCH_ENV.launchedAs] ?? null
+  /** Who started this process: a `serve` that was killed is no longer its parent. */
+  const startedBy = process.ppid
+  const installedVersion = (): string | null => installedAt({ launchedAs, ownRoot, realpath: realOrNull, readFile: readOrNull })?.version ?? null
+  if (ownPackage !== null)
+    updater = createHostUpdater({
+      running: hostVersion,
+      installed: async () => installedVersion(),
+      working: workingReader({
+        state: () => orch.state(),
+        sessions: () => hostSessions.listSessions(),
+        conversations: () => acpSessions?.rows() ?? [],
+        sessionTurn: (id) => hostSessions.sessionTurn(id),
+        chatTurn: (id) => {
+          const conversation = acpSessions?.turnOf(id)
+          if (conversation !== undefined) return { status: conversation.status, open: conversation.prompt !== null }
+          const chat = rollingWiring?.chats?.turnOf(id) ?? null
+          return chat === null ? null : { status: chat.status, open: rollingWiring?.chats?.hasOpenRequest(id) ?? false }
+        },
+        heldTasks: () => hostAdmission.heldTasks(),
+        checking: (id) => wiring?.checks.checking(id) ?? false,
+        lastOutputAt: (id) => registry.lastOutput(id),
+        runs: () => serverRuns?.live() ?? [],
+        shells: () => serverShells?.all() ?? [],
+        now: () => Date.now()
+      }),
+      hasApp: () => server.hasApp(),
+      hold: (version) => hostAdmission.setUpdate(version),
+      wake: () => wiring?.driving.kick('the change of version was called off'),
+      settle: (ms) => orch.settle(ms),
+      handOver: () => {
+        const own = hostCliPaths(process.env, existsSync)
+        return handOver({ served: process.env[HOST_LAUNCH_ENV.served] === '1', orphaned: process.ppid !== startedBy, launchedAs, cli: 'missing' in own ? null : own, profileDir, pid: process.pid, env: process.env, spawn: childProcess.spawn, log: (m) => log.write(m) })
+      },
+      leave: () => leave('changing to the installed version', HOST_EXIT.updated),
+      log: (m) => log.write(m),
+      now: () => Date.now(),
+      after: (ms, fn) => {
+        const t = setTimeout(fn, ms)
+        return () => clearTimeout(t)
+      }
+    })
+  const ffprobeFound = async (): Promise<boolean> => (await findFfprobe({ loginPath, env: process.env, platform: process.platform })) !== null
+  const overviewInputs = overviewRowInputs({
+    state: () => orch.state(),
+    sessions: () => hostSessions.listSessions(),
+    acp: acpSessions,
+    ptys: registry,
+    procs,
+    starters: sessionStarters,
+    hostStartedAt: () => server.startedAt,
+    chats: rollingWiring?.chats ?? null,
+    serverRuns,
+    serverShells,
+    lsp: lspManager
+  })
+  /** What the checks are judged by, for the window (`hostChecks`) and with their sentences for the diagnostic file. */
+  const checkDeps: Parameters<typeof hostStatusChecks>[0] = {
+    probe: () => probeLocal({ ...probeDepsFor({ platform: process.platform, env: process.env, profileDir, version: hostVersion }), installedVersion }),
+    runningVersion: hostVersion,
+    disk: () => overviewSampler.disk(),
+    ffprobe: ffprobeFound,
+    // On a computer used as a remote the disk and the memory are judged by the gate's own limits (design §5.10)
+    remote: async () => {
+      const limits = await hostAdmission.limits()
+      return limits ? { limits } : null
+    },
+    memory: () => overviewSampler.memory(),
+    // The worktrees it gave up removing, after one more try at each (bounded, design §5.10)
+    leftover: async () => {
+      await wiring?.driving.retryLeftover()
+      return wiring?.driving.leftover() ?? []
+    },
+    gateway: () => gateway.status()
+  }
+  /** The environment a worker of this Host gets: what the tools and the addresses are looked for with. */
+  const workerEnv = (): NodeJS.ProcessEnv => withLoginPath(hostWorkerBaseEnv(process.env), loginPath.current())
+  const signInAccounts = async (): Promise<Array<{ id: string; label: string; provider: 'claude' | 'codex'; configDir: string }>> =>
+    (await readAccountEntries(path.join(profileDir, 'accounts.json'), readFileRetrying)).map((a) => ({ id: a.id, label: a.label, provider: providerOf(a), configDir: a.configDir }))
+  const toolVersions = toolVersionsHere({ platform: process.platform, env: workerEnv, accounts: signInAccounts, cli: claudeVersions })
+  const runningCounts = async (): Promise<ReturnType<typeof overviewRows>['counts']> => overviewRows({ ...(await overviewInputs()), caller: { clientId: null, permission: 'full-control' } }).counts
+  // The logs, the diagnostic file and the internet check (remote logs and diagnosis design §5.3, §5.5, §5.9)
+  const diagnostics = createDiagnosticsService({
+    profileDir,
+    now: () => new Date(),
+    env: workerEnv,
+    accounts: signInAccounts,
+    roots: async () => orch.state().projects.map((p) => p.path),
+    names: () => scrubNamesHere({ home: os.homedir(), user: loginName(), hostname: os.hostname(), displayName: remoteIdentity?.displayName ?? null, platform: process.platform }),
+    facts: async (network) => {
+      const { install } = await probeLocal(probeDepsFor({ platform: process.platform, env: process.env, profileDir, version: hostVersion }))
+      return gatherFacts(
+        {
+          profileDir,
+          madeBy: { by: 'host' },
+          astera: async () => ({ running: hostVersion, installed: installedVersion() ?? install.version, kind: install.kind }),
+          startedAt: server.startedAt,
+          memory: () => overviewSampler.memory(),
+          disk: () => overviewSampler.disk(),
+          checks: hostStatusChecks(checkDeps),
+          tools: toolVersions,
+          paired: async () => controllers.list().length,
+          limits: async () => runtimeLimits,
+          counts: runningCounts
+        },
+        network
+      )
+    }
+  })
+  const overview = createOverview({
+    now: () => Date.now(),
+    hostStartedAt: () => server.startedAt,
+    platform: process.platform,
+    sampler: overviewSampler,
+    rowInputs: overviewInputs,
+    jobContinuity: async () => (await readContinuitySettings(path.join(profileDir, 'app-settings.json'))).enabled,
+    hasApp: () => server.hasApp(),
+    ownRss: () => process.memoryUsage().rss,
+    checks: hostChecks(checkDeps),
+    tools: toolVersions,
+    logBytes: () => diagnostics.logBytes(),
+    // The limits and what waits (remote short resources design §5.3): the gate's own answer, so the overview and the
+    // Jobs view agree
+    limits: () => hostAdmission.limits(),
+    waiting: async () => {
+      const now = await hostAdmission.now()
+      return { n: now.n, hold: now.hold }
+    },
+    ...(updater ? { update: () => updater!.view() } : {})
+  })
   const orch = createHostOrch({
     profileDir,
+    overview,
+    // Stop-all (design §7.9): the runs through this Host's own `runs-stop`, over a worker's hold; the sessions through its
+    // own `sessions-stop`; the server runs and terminals through their services
+    stopAll: () =>
+      stopAll(
+        stopAllOver({
+          state: () => orch.state(),
+          hostStop: (id) => orch.handle('runs-stop', { id, force: true }),
+          sessions: async () => [...(await hostSessions.listSessions()), ...(acpSessions?.rows() ?? [])],
+          chatHeldByHost: (id) => rollingWiring?.chats?.has(id) ?? false,
+          stopSession: async (id) => (await remoteSessions?.change('sessions-stop', { id }, () => {})) ?? { status: 501 },
+          serverRuns,
+          serverShells,
+          sleep: (ms) => new Promise((r) => setTimeout(r, ms))
+        })
+      ),
+    // The disk and media checks of `astera runtime status` (design §7.4): the registered projects live in this Host's
+    // state, and it is this Host's PATH ffprobe is run from. The disk alone: no CPU reading is taken for a status
+    statusFacts: async () => ({ disk: await overviewSampler.disk(), ffprobe: await ffprobeFound(), memory: await overviewSampler.memory() }),
+    // What this Runtime holds back and its limits (remote short resources design §5.3, §5.5), for `jobs-view` and
+    // `runtime-status`
+    holdNow: () => hostAdmission.now(),
+    placements: { runtimeId: () => remoteIdentity?.runtimeId },
+    computers: createRemoteComputers({
+      links: remoteLinks,
+      keptByApp: () => server !== undefined && server.appsKeep(HOST_YIELD_DISPATCH),
+      log: (m) => log.write(m)
+    }),
+    runtimeLimits: () => hostAdmission.limits(),
+    // A change of the limits from a paired computer (design §5.5): the file, then in force at once, without waiting
+    // for the supervisor's next read, then the loop is woken, since work that waited for the old limits may start now
+    setLimits: async (patch) => {
+      const limits = await writeLimits(profileDir, patch)
+      runtimeLimits = limits
+      wiring?.driving.kick('the limits changed')
+      return limits
+    },
+    ...(updater ? { updater, updateNow: () => updater!.view() } : {}),
+    ...(wiring ? { leftover: { retry: () => wiring.driving.retryLeftover(), list: () => wiring.driving.leftover() } } : {}),
+    // What runs here, counted from the registries with no reading of the machine (design §7.9): `astera runtime
+    // shutdown` asks this of a Runtime that may be misbehaving
+    running: runningCounts,
+    diagnostics,
+    noteSessionStarter: (id, by) => sessionStarters.note(id, by),
     runReports: { finished: (id) => runReportPoster?.finished(id) },
     useRecorder,
     version: hostVersion,
@@ -1404,7 +1939,20 @@ async function main(): Promise<void> {
     panelBroker,
     pluginCalls,
     extensions,
-    lsp: { installer: lspInstaller, manager: lspManager },
+    lsp: {
+      installer: lspInstaller,
+      // A paired computer reads the states with the note of a root the Host could not watch
+      manager: { ...lspManager, status: () => withWatchNotes(lspManager.status(), lspRootWatch.unwatched()) },
+      // Server language servers (design §5.2): a paired computer's open set and the problems it waits for
+      server: {
+        openSets: lspOpenSets,
+        store: lspStore,
+        interpreterFor: async (root) => lspInterpreterLookup(root, await readLanguageServers(path.join(profileDir, 'app-settings.json')).catch(() => languageServersOf({ python: { enabled: false } }))),
+        venvFound: (root) => venvInterpreterFor(root, lspFileThere, process.platform)
+      }
+    },
+    // Server runs (server runs design §5.3): a paired computer's run configurations and runs
+    serverRuns: { runs: serverRuns, tests: serverTests, loginPath, probe: mediaProbe },
     agentProfiles,
     modelProfiles,
     // The same store and check the agent managers start a session on a profile with, for `sessions create`
@@ -1464,6 +2012,13 @@ async function main(): Promise<void> {
     // The agent terminal sessions (S5b Task 7): `sessions create --agent --kind terminal`, and `sessions list --acp`. Their
     // read, send and turn go through `sessions`, which joins their rows
     agentTerminals,
+    serverShells,
+    // Server language servers (design §5.1): the Host's own writes reach its language servers at once; `all` reads every
+    // open file under the root again (a folder or a pull changed files nobody named)
+    lspChanged: (c) => {
+      const again = c.all ? lspOpenSets.all().filter((f) => isPathWithin(c.root, f.path)).map((f) => f.path) : []
+      lspManager.saved([...new Set([...c.paths, ...again])], c.deleted)
+    },
     agentInput,
     now: () => new Date().toISOString(),
     // The handshake's own string, not a second one taken here: `requests show` answers with it so a
@@ -1472,7 +2027,7 @@ async function main(): Promise<void> {
     hostStartedAt: () => server.startedAt,
     // The same two registries `liveCounts` counts — this Host's own sessions, which `status` must be
     // able to answer with no app attached.
-    runningSessions: () => registry.liveCount() + procs.liveCount(),
+    runningSessions: () => registry.holdingCount() + procs.liveCount(),
     // What the restart cleanup inside `store.load` is judged against — the evidence the app used to
     // have to ask this Host for and could be told nothing about (design §6). A worker session is a
     // pty, so only `registry` is read: a line process is a chat session, and no `Dispatch.sessionId`
@@ -1517,17 +2072,21 @@ async function main(): Promise<void> {
       acp,
       // An agent terminal session's usage and model in its facts (S5b Task 5), and its stop and resume (Task 6); its status
       // comes through `sessions`
-      agentTerminals
+      agentTerminals,
+      log: (m) => log.write(m)
     })),
     // Whether a caller's session runs in the sandbox, from its pty's or chat proc's note: what it starts then starts in
     // the sandbox too (final fix pass, C3)
     sessionSandboxed: (sessionId) => sessionSandboxedIn({ ptys: registry, procs }, sessionId),
+    // Which sessions wait on their own screen for a person, for a Run's `blocked` (headless runtime design §4)
+    blockedSessions: () => blockedSessions.snapshot(),
     // Whether the session is one this Host holds at all, for `caller-sandboxed` (remote governance design §7.4)
     sessionHeld: (sessionId) => sessionHeldIn({ ptys: registry, procs }, sessionId),
     // `sessions create` (CLI spec §14): the spawner's path for a terminal session, the chat manager's for
     // a chat one (sessionCreate.ts). Without a spawner both refuse with 6.
     createSession: createHostSessionStarter({
       spawner,
+      requireCli,
       chats: rollingWiring?.chats ?? null,
       rolling: rollingWiring?.rolling ?? null,
       readAccounts: () => readAccountEntries(path.join(profileDir, 'accounts.json')),
@@ -1620,7 +2179,10 @@ async function main(): Promise<void> {
     mcpHttp,
     // `runtime-reload` and `runtime-status`, and revocation closing live connections (remote runtime design §2.9, §3.3).
     gateway,
-    closeControllerConns: (conns) => gateway.link()?.closeConns(conns)
+    closeControllerConns: (conns) => gateway.link()?.closeConns(conns),
+    // The agents check of `runtime status` (headless Host package design §4): what this Host, and the workers it
+    // starts, find on its own PATH. Windows keeps its own lookup and is outside that check.
+    lookupTools: process.platform === 'win32' ? undefined : () => lookupTools(process.env.PATH ?? '', defaultProbe)
   })
   // The run report's comment on a finished Run's pull request (run report C2, R8). The Slack side goes through the Host's Slack wiring (C13).
   runReportPoster = createRunReportPoster({
@@ -1803,6 +2365,7 @@ async function main(): Promise<void> {
       onTokenCall: (id) => chatWatch?.used(id),
       address: addr.address,
       hostKey,
+      onAuthSock: offerAuthSock,
       // Read at each proof, so a key made after this Host started is the one checked
       appKey: () => readAppKeySync(profileDir),
       bootId,
@@ -1843,7 +2406,7 @@ async function main(): Promise<void> {
         if (m.t === 'lsp-sync') {
           if (from.greeted && from.role === 'app') {
             lspSyncSocket = from.socket
-            lspManager.sync(m.open, m.interpreters)
+            lspOpenSets.app(m.open, m.interpreters)
             if (m.refresh) lspManager.refresh()
           }
           return true
@@ -1864,7 +2427,7 @@ async function main(): Promise<void> {
         // the open set takes it away: an old one noticed late after a reconnect must not close the new one's files
         if (from.role === 'app' && from.socket === lspSyncSocket) {
           lspSyncSocket = null
-          lspManager.appGone()
+          lspOpenSets.appGone()
         }
         // Phase 8 (N2): what this socket paused is resumed, so a dead app does not leave a pty frozen.
         handlePty?.socketGone(from.socket)
@@ -1887,10 +2450,12 @@ async function main(): Promise<void> {
       // worse half of two answers. The idle timer asks the same question (server.ts), so a Host
       // `astera host start` started stays while a run is in flight, and still leaves holding nothing.
       liveCounts: () => ({
-        sessions: registry.liveCount() + procs.liveCount(),
+        // A server shell or a server run does not hold the Host: it ends with it (registry.holdingCount)
+        sessions: registry.holdingCount() + procs.liveCount(),
         runs: orch.runningRuns(),
-        // Remote on: the Host waits for controllers instead of leaving idle (remote runtime N3).
-        remote: remoteEnabled
+        // Remote on: the Host waits for controllers instead of leaving idle (remote runtime N3). A Job that waits for another
+        // computer needs it the other way round.
+        remote: remoteEnabled || waitsOnRemotes(orch.state(), Date.now())
       }),
       orch,
       // Announced only when there is a spawner, so an app can tell a Host that starts sessions itself,
@@ -1939,6 +2504,8 @@ async function main(): Promise<void> {
       },
       log
     })
+    serving = true
+    await doneOpening(profileDir)
   } catch (err) {
     // Losing the bind race is the normal outcome of two apps starting at once, and it is not a
     // failure: the other Host serves them both. Any other listen failure is one, and says so in its
@@ -1992,6 +2559,13 @@ async function main(): Promise<void> {
   // never keeps the Host alive, and by the writes between. Never rejects, and a profile that never observed has no folder
   // to read.
   keepPruning(profileDir, { log: (m) => log.write(m) })
+  // And its own stderr and the language servers' logs (remote logs and diagnosis design §5.10): here at the start, then on
+  // timers that never keep the Host alive
+  keepLogsBounded({
+    profileDir,
+    log: (m) => log.write(m),
+    inUse: () => lspManager.status().filter((s) => s.status === 'starting' || s.status === 'running').map((s) => lspLogFile(profileDir, s.server, s.root))
+  })
 
   // An older app is not shown the agent terminals' ptys: its hello leaves HOST_YIELD_AGENT_TERMINALS out (S5b Task 8)
   handlePty = attachPtyHost({ registry, broadcast: (m, to) => server.broadcast(m, to), yieldsOf: (socket) => server.yieldsOf(socket) })
@@ -2000,9 +2574,19 @@ async function main(): Promise<void> {
   // The leftovers of a Host that died with workspaces open (spec, Lifecycle): killed when their start
   // time still matches, then the file is cleared. A launch waits for this. Never rejects.
   void workspaces.sweepLeftovers().catch((err) => log.write(`workspace leftovers: ${String(err)}`))
+  // What work orders of paired computers left behind (several-remotes design §10): their files, and the commits held for them
+  void orch.sweepPlacements().catch((err: unknown) => log.write(`placements: ${String(err)}`))
 
   for (const signal of ['SIGINT', 'SIGTERM'] as const)
     process.on(signal, () => leave(signal))
 }
 
-void main()
+// A start that failed before anyone could reach this Host ends the process, with why: left running it would hold nothing,
+// and ending with 0 reads to `astera runtime serve` as another Host at the address. Once it serves, every path keeps its
+// own catch, and a miss is never fatal (logUnhandledRejections).
+void main().catch((e: unknown) => {
+  if (serving) return
+  process.stderr.write(`astera-host: the Host could not start: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}\n`)
+  flushAllLogsSync()
+  process.exit(HOST_EXIT.uncaught)
+})

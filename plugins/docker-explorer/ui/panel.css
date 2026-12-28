@@ -784,3 +784,43 @@ button.fold[aria-expanded='false'] .chev {
   color: var(--astera-text, #fafafa);
   overflow-wrap: anywhere;
 }
+
+/* ---- Where the page is drawn (plugin results in tabs, lib/view.js placeOf): the sidebar's view has the lists alone, a
+   container's tab its details alone, filling its height */
+.view-side .split {
+  grid-template-columns: minmax(0, 1fr);
+}
+.view-side .detail,
+.view-tab .bar,
+.view-tab #ctx-override,
+.view-tab #agents-row,
+.view-tab #trusted,
+.view-tab #main-tabs,
+.view-tab #list-tools,
+.view-tab #containers,
+.view-tab #activity,
+.view-tab #status-line {
+  display: none;
+}
+.view-tab .app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  min-height: 0;
+  padding: 12px 0;
+}
+.view-tab #pane-containers,
+.view-tab .split,
+.view-tab .detail,
+.view-tab #detail-body,
+.view-tab #detail-body > .pane {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+}
+.view-tab pre.view {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
+}

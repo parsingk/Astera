@@ -40,23 +40,29 @@ describe('coordinatorBriefInput', () => {
 })
 
 describe('chatCoordinatorBriefOf', () => {
-  it('is the chat brief of the Run whose slot names the session, from its Tasks as they are now', () => {
-    const planning = chatCoordinatorBriefOf(stateOf(), ID)!
+  const briefOf = (state: Parameters<typeof chatCoordinatorBriefOf>[0], id: string) => chatCoordinatorBriefOf(state, id, async () => undefined)
+  it('is the chat brief of the Run whose slot names the session, from its Tasks as they are now', async () => {
+    const planning = (await briefOf(stateOf(), ID))!
     expect(planning).toContain('PLAN THIS JOB FIRST')
     expect(planning).toContain('run_1')
     expect(planning).toContain('Fix login')
     expect(planning).toContain('accountId=acc_w')
     expect(planning).toContain('list_run_configs jobId=job_1')
-    const laidOut = chatCoordinatorBriefOf(stateOf({ tasks: [task('t_1')] }), ID)!
+    const laidOut = (await briefOf(stateOf({ tasks: [task('t_1')] }), ID))!
     expect(laidOut).toContain('THE PLAN IS ALREADY MADE')
     expect(laidOut).not.toContain('PLAN THIS JOB FIRST')
   })
 
-  it('is null for a session no Run holds, a Job that is not a chat one, a finished Run, a Job that is gone and an account coordinator', () => {
-    expect(chatCoordinatorBriefOf(stateOf(), 'acp_bbbbbbbbbbbb')).toBeNull()
-    expect(chatCoordinatorBriefOf(stateOf({ job: { coordinatorAgentKind: undefined } }), ID)).toBeNull()
-    expect(chatCoordinatorBriefOf(stateOf({ run: { endedAt: '2026-12-14T01:00:00.000Z' } }), ID)).toBeNull()
-    expect(chatCoordinatorBriefOf(stateOf({ run: { jobId: 'job_gone' } }), ID)).toBeNull()
-    expect(chatCoordinatorBriefOf(stateOf({ job: { coordinatorAccountId: 'acc_c' } }), ID)).toBeNull()
+  it('names the Job’s other computers, asked at that moment', async () => {
+    const t = await chatCoordinatorBriefOf(stateOf(), ID, async (job) => ({ here: true, remotes: [{ name: `box of ${job.id}`, state: 'offline', accounts: [], checks: [] }] }))
+    expect(t).toContain('- box of job_1: does not answer now')
+  })
+
+  it('is null for a session no Run holds, a Job that is not a chat one, a finished Run, a Job that is gone and an account coordinator', async () => {
+    expect(await briefOf(stateOf(), 'acp_bbbbbbbbbbbb')).toBeNull()
+    expect(await briefOf(stateOf({ job: { coordinatorAgentKind: undefined } }), ID)).toBeNull()
+    expect(await briefOf(stateOf({ run: { endedAt: '2026-12-14T01:00:00.000Z' } }), ID)).toBeNull()
+    expect(await briefOf(stateOf({ run: { jobId: 'job_gone' } }), ID)).toBeNull()
+    expect(await briefOf(stateOf({ job: { coordinatorAccountId: 'acc_c' } }), ID)).toBeNull()
   })
 })

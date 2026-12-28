@@ -495,6 +495,9 @@ describe('cost', () => {
 
   it('is empty without cost', () => {
     expect(costLine(report({ cost: undefined }), accounts, 'en')).toBe('')
+    // An account of another computer has its name in the report: this computer knows none by that id
+    expect(costLine(report({ cost: { accountIds: ['acc-1'], remoteAccounts: ['work (build-box)'] } }), new Map([['acc-1', 'Mine']]), 'en')).toBe('Accounts used: Mine, work (build-box).')
+    expect(costLine(report({ cost: { accountIds: [], remoteAccounts: ['work (build-box)'] } }), new Map(), 'en')).toBe('Accounts used: work (build-box).')
   })
 })
 

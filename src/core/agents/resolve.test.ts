@@ -86,6 +86,15 @@ describe('resolveAgent', () => {
     const blocked = resolveAgent(catalogEntry('gemini-cli')!, gemini(false), { ...ctx(), installed: false })
     expect(blocked.chatCoordinator).toMatchObject({ role: 'coordinator', eligible: false, status: 'unverified', reason: expect.stringContaining('NOT_INSTALLED') })
   })
+  // Hermes (spec 2026-12-19): no reviewer and no terminal coordinator, each with its reason; a worker and a chat coordinator
+  it('admits Hermes as a worker and a chat coordinator, and neither as a reviewer nor as a coordinator, saying why', () => {
+    const hermes: AgentInstance = { kind: 'external', id: 'ext_0e0e0e0e', name: 'Hermes Agent', command: 'hermes', args: ['acp'], preset: 'hermes', trusted: true, env: [] }
+    const r = resolveAgent(catalogEntry('hermes-agent')!, hermes, ctx())
+    expect(r.roles.reviewer).toMatchObject({ eligible: false, reason: 'Hermes asks before no ordinary shell command, so a review cannot be held to reading' })
+    expect(r.roles.coordinator).toMatchObject({ eligible: false, reason: "Astera hands Hermes's shell no session, so its terminal cannot coordinate; its chat can" })
+    expect(r.roles.worker.eligible).toBe(true)
+    expect(r.chatCoordinator.eligible).toBe(true)
+  })
   it('resolves a custom registration like any ACP agent', () => {
     const id = catalogIdOf({ id: 'ext_0123abcd', command: 'my-agent', args: [] })
     expect(id).toBe('custom.ext_0123abcd')

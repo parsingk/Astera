@@ -1,5 +1,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { ACCOUNT_PRESETS, isAccountPreset, type AccountPreset } from '../core/agents/agentAccount'
+import { DECLARED_AGENT_KEY } from '../core/agents/declaredKey'
 import { isLang, type Lang } from '../core/i18n'
 import { sanitizeFontFamily } from '../core/terminal/font'
 import type { TerminalFont } from '../core/terminal/font'
@@ -96,14 +98,24 @@ export async function readSkillSettings(filePath: string): Promise<SkillSettings
  *  desktop notification flags.
  *  A null lang means the user has never picked one explicitly — the caller derives it with
  *  pickInitialLang(app.getLocale()). The derived value is not stored. */
+/** The most declared agents whose PC login is remembered as taken out: as many as could ever be registered. */
+const MAX_DECLARED_DISMISSED = 100
+/** Where the file keeps that an agent's PC login was taken out. */
+const PC_LOGIN_DISMISSED_KEY = {
+  antigravity: 'agyPcLoginDismissed', copilot: 'copilotPcLoginDismissed', grok: 'grokPcLoginDismissed', kimi: 'kimiPcLoginDismissed', qwen: 'qwenPcLoginDismissed', pi: 'piPcLoginDismissed',
+  'deepseek-harness': 'dshPcLoginDismissed', hermes: 'hermesPcLoginDismissed'
+} as const satisfies Record<AccountPreset, string>
+
 export class AppSettingsStore {
   private lang: Lang | null = null
   /** The update campaign the user dismissed. The basis for not showing the same campaign again. */
   private dismissedCampaignId: string | null = null
   /** The crash loop the desktop notification last told of (PE-D part 3 final review m10): its Safe Mode time. */
   private pluginsCrashLoopToldAt: number | null = null
-  /** Whether the person took the Antigravity PC login out of the account list (agyAccounts.ts): it is not offered by itself again. */
-  private agyPcLoginDismissed = false
+  /** The agents whose PC login the person took out of the account list (agentAccounts.ts): it is not offered by itself again. */
+  private pcLoginsDismissed = new Set<AccountPreset>()
+  /** The same of declared agents (provider plugin SDK D2), by their keys. */
+  private declaredPcLoginsDismissed = new Set<string>()
   private workUnitTrackingEnabled = SKILL_SETTINGS_DEFAULTS.workUnitTrackingEnabled
   private agentBrowserEnabled = SKILL_SETTINGS_DEFAULTS.agentBrowserEnabled
   private agentAppEnabled = SKILL_SETTINGS_DEFAULTS.agentAppEnabled
@@ -206,7 +218,11 @@ export class AppSettingsStore {
         typeof dismissed === 'string' && dismissed.trim() ? dismissed : null
       const toldAt = (parsed as { pluginsCrashLoopToldAt?: unknown }).pluginsCrashLoopToldAt
       this.pluginsCrashLoopToldAt = typeof toldAt === 'number' && Number.isFinite(toldAt) ? toldAt : null
-      this.agyPcLoginDismissed = (parsed as { agyPcLoginDismissed?: unknown }).agyPcLoginDismissed === true
+      this.pcLoginsDismissed = new Set(ACCOUNT_PRESETS.filter((p) => (parsed as Record<string, unknown>)[PC_LOGIN_DISMISSED_KEY[p]] === true))
+      const declared = (parsed as { declaredPcLoginDismissed?: unknown }).declaredPcLoginDismissed
+      this.declaredPcLoginsDismissed = new Set(
+        Array.isArray(declared) ? declared.filter((k): k is string => typeof k === 'string' && DECLARED_AGENT_KEY.test(k)).slice(0, MAX_DECLARED_DISMISSED) : []
+      )
       this.workUnitTrackingEnabled = gates.workUnitTrackingEnabled
       this.agentBrowserEnabled = gates.agentBrowserEnabled
       this.agentAppEnabled = gates.agentAppEnabled
@@ -295,7 +311,7 @@ export class AppSettingsStore {
         this.lang = null
         this.dismissedCampaignId = null
         this.pluginsCrashLoopToldAt = null
-        this.agyPcLoginDismissed = false
+        this.pcLoginsDismissed = new Set()
         this.workUnitTrackingEnabled = SKILL_SETTINGS_DEFAULTS.workUnitTrackingEnabled
         this.agentBrowserEnabled = SKILL_SETTINGS_DEFAULTS.agentBrowserEnabled
         this.agentAppEnabled = SKILL_SETTINGS_DEFAULTS.agentAppEnabled
@@ -333,7 +349,7 @@ export class AppSettingsStore {
       this.lang = null
       this.dismissedCampaignId = null
       this.pluginsCrashLoopToldAt = null
-      this.agyPcLoginDismissed = false
+      this.pcLoginsDismissed = new Set()
       // The failure branch resets these too — otherwise, on a reload through the same instance, the previous value
       // survives the corrupt-file recovery and leaves a setting enabled that the file does not contain
       this.workUnitTrackingEnabled = SKILL_SETTINGS_DEFAULTS.workUnitTrackingEnabled
@@ -423,12 +439,19 @@ export class AppSettingsStore {
     await this.persist()
   }
 
-  getAgyPcLoginDismissed(): boolean {
-    return this.agyPcLoginDismissed
+  /** Whether the PC login of a built-in agent (`kind` its preset) or of a declared one (its key) was taken out. */
+  getPcLoginDismissed(kind: string): boolean {
+    return isAccountPreset(kind) ? this.pcLoginsDismissed.has(kind) : this.declaredPcLoginsDismissed.has(kind)
   }
 
-  async setAgyPcLoginDismissed(dismissed: boolean): Promise<void> {
-    this.agyPcLoginDismissed = dismissed
+  async setPcLoginDismissed(kind: string, dismissed: boolean): Promise<void> {
+    if (isAccountPreset(kind)) {
+      if (dismissed) this.pcLoginsDismissed.add(kind)
+      else this.pcLoginsDismissed.delete(kind)
+    } else if (DECLARED_AGENT_KEY.test(kind)) {
+      if (!dismissed) this.declaredPcLoginsDismissed.delete(kind)
+      else if (this.declaredPcLoginsDismissed.size < MAX_DECLARED_DISMISSED) this.declaredPcLoginsDismissed.add(kind)
+    } else return
     await this.persist()
   }
 
@@ -772,7 +795,6 @@ export class AppSettingsStore {
       lang?: Lang
       dismissedCampaignId?: string
       pluginsCrashLoopToldAt?: number
-      agyPcLoginDismissed?: true
       workUnitTrackingEnabled?: boolean
       agentBrowserEnabled?: boolean
       agentAppEnabled?: boolean
@@ -803,11 +825,13 @@ export class AppSettingsStore {
       defaultSessionKind?: SessionKind
       firstRunAsked?: false
       firstSessionMade?: false
-    } = {}
+      declaredPcLoginDismissed?: string[]
+    } & { [K in (typeof PC_LOGIN_DISMISSED_KEY)[AccountPreset]]?: true } = {}
     if (this.lang) data.lang = this.lang
     if (this.dismissedCampaignId) data.dismissedCampaignId = this.dismissedCampaignId
     if (this.pluginsCrashLoopToldAt !== null) data.pluginsCrashLoopToldAt = this.pluginsCrashLoopToldAt
-    if (this.agyPcLoginDismissed) data.agyPcLoginDismissed = true
+    for (const p of this.pcLoginsDismissed) data[PC_LOGIN_DISMISSED_KEY[p]] = true
+    if (this.declaredPcLoginsDismissed.size > 0) data.declaredPcLoginDismissed = [...this.declaredPcLoginsDismissed]
     if (this.workUnitTrackingEnabled) data.workUnitTrackingEnabled = true
     if (this.agentBrowserEnabled) data.agentBrowserEnabled = true
     if (this.agentAppEnabled) data.agentAppEnabled = true

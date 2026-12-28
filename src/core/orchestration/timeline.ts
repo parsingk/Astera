@@ -28,6 +28,11 @@ const KIND_RANK: Record<JobEventKind, number> = {
   resumed: 7,
   'runtime-lost': 8,
   recovery: 9,
+  // A move is why the attempt after it began, and a result is there before the report that names it
+  'remote-moved': 1.5,
+  'remote-fetched': 2.5,
+  'remote-lost': 8,
+  'remote-back': 9,
   // The GitHub steps share one rank: one write can record several, and their log order (the padded seq in sourceId)
   // is the order they happened in
   'github-pr-bound': 10,
@@ -101,8 +106,13 @@ function collect(
   }
   // Dispatch 는 runId 를 갖지 않는다 — 이 Run 의 Task 를 통해 고른다
   const own = new Set(tasks.map((t) => t.id))
+  /** The attempt before it at each Task's work, for a move from one computer to another */
+  const before = new Map<string, Dispatch>()
   for (const d of state.dispatches) {
     if (!own.has(d.taskId)) continue
+    const from = before.get(d.taskId)
+    if (!d.review) before.set(d.taskId, d)
+    for (const e of remoteLines(d, from)) events.push({ ...e, taskId: d.taskId, taskTitle: titleOf.get(d.taskId) })
     events.push({
       at: d.startedAt,
       kind: 'dispatch-started',
@@ -113,6 +123,7 @@ function collect(
       // An external agent's work (Phase 5 A1) has a placeholder provider too
       summary: d.externalReviewer ? d.externalReviewer.name : d.externalAgent ? d.externalAgent.name || d.externalAgent.id : d.provider,
       ...(d.externalReviewer ? { externalReviewer: d.externalReviewer } : d.externalAgent ? { externalAgent: d.externalAgent } : { provider: d.provider }),
+      ...(d.remote ? { computer: d.remote.computer, ...(d.remote.sentCommits !== undefined ? { commits: d.remote.sentCommits } : {}) } : {}),
       ...(d.retryOf ? { retry: true } : {}),
       ...(d.review ? { review: true } : {}),
       // 설계 §3(V2). `review` 와 나란히, 같은 이유로 — 자동 수정이 도는 Task 는 구현 하나에 수리
@@ -256,13 +267,39 @@ export function eventCountFor(state: OrchState, runId: string): number {
   return eventCountsOf(state).get(runId) ?? 0
 }
 
+/** An attempt's lines about another computer (several-remotes design §17): the Task was moved there from `before`, the
+ *  attempt before it, that computer stopped answering and answered again, and its commits came back. */
+function remoteLines(d: Dispatch, before: Dispatch | undefined): JobEvent[] {
+  const lines: JobEvent[] = []
+  // Only a move changes the computer; a later revision's first attempt follows one that is not superseded
+  if (!d.review && before && before.remote?.runtimeId !== d.remote?.runtimeId)
+    lines.push({
+      at: d.startedAt,
+      kind: 'remote-moved',
+      sourceId: d.id,
+      summary: '',
+      moved: { ...(before.remote ? { from: before.remote.computer } : {}), ...(d.remote ? { to: d.remote.computer } : {}) }
+    })
+  if (!d.remote) return lines
+  const { computer, breaks = [], breaksDropped = 0, result } = d.remote
+  const of = { summary: computer, computer }
+  for (const [i, b] of breaks.entries()) {
+    const sourceId = `${d.id}:${breaksDropped + i}`
+    lines.push({ at: b.at, kind: 'remote-lost', sourceId, ...of })
+    if (b.backAt !== undefined) lines.push({ at: b.backAt, kind: 'remote-back', sourceId, ...of })
+  }
+  if (result?.commits !== undefined && d.endedAt)
+    lines.push({ at: d.endedAt, kind: 'remote-fetched', sourceId: d.id, ...of, commits: result.commits })
+  return lines
+}
+
 /** Every Run's event count, in one pass over the state (performance audit M1): the Jobs sidebar fold asks it for every
  *  row on every commit, and `collect` per Run walked every list once per row.
  *
  *  **This is the second copy of collect's selection rule**, which the comment above warns about; a test holds the two
  *  together (timeline.test.ts, `eventCountsOf`: every Run's count is its timeline's length, plus the GitHub lines its
  *  full log dropped). A change to what collect emits changes this too: one run-created per Run, one per Task of the Run,
- *  per Dispatch of those Tasks one plus one per stop and one per resume, one per message of the Run that is not in SKIP,
+ *  per Dispatch of those Tasks one plus one per stop and one per resume and its remoteLines, one per message of the Run that is not in SKIP,
  *  per Gate one plus one if resolved, one per GitHub log entry that is a line, and the lines the full log dropped (G7b). */
 export function eventCountsOf(state: OrchState): Map<string, number> {
   const counts = new Map<string, number>()
@@ -280,10 +317,13 @@ export function eventCountsOf(state: OrchState): Map<string, number> {
     if (runs === undefined) runsOfTask.set(t.id, [t.runId])
     else if (!runs.includes(t.runId)) runs.push(t.runId)
   }
+  const before = new Map<string, Dispatch>()
   for (const d of state.dispatches) {
     const runs = runsOfTask.get(d.taskId)
     if (runs === undefined) continue
-    let n = 1
+    // Its lines about another computer, with both lines of each break it no longer keeps
+    let n = 1 + remoteLines(d, before.get(d.taskId)).length + 2 * (d.remote?.breaksDropped ?? 0)
+    if (!d.review) before.set(d.taskId, d)
     for (const e of d.resumes ?? []) n += e.resumedAt !== undefined ? 2 : 1
     for (const runId of runs) add(runId, n)
   }

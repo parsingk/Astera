@@ -1,7 +1,7 @@
 // A remote session as the renderer holds it (remote runtime design Phase 9b): its ref from a Runtime's row, the roll it
 // follows, when its facts call for a notification, the pages of its conversation, and its input batched for the link.
-import { describe, it, expect, vi } from 'vitest'
-import { refOf, followRolls, factsTransition, mergeTurns, InputCoalescer, createSessionArgs, goneOutcome, factsStatus, createFactsReader, pruneBaseline, followAction, remoteChatState, createRemoteAnswer, canStartSession, pollEvery, sameOrNext, callErrorText, answerFailedMessage, type RemoteFacts } from './remoteSessions'
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { refOf, followRolls, factsTransition, mergeTurns, InputCoalescer, createSessionArgs, goneOutcome, factsStatus, createFactsReader, pruneBaseline, followAction, remoteChatState, createRemoteAnswer, canStartSession, pollEvery, sameOrNext, callErrorText, answerFailedMessage, workerRowOf, type RemoteFacts } from './remoteSessions'
 import { SESSION_INPUT_MAX } from '../../../core/remote/sessions'
 
 const row = (over: Record<string, unknown> = {}) => ({
@@ -129,6 +129,37 @@ describe('InputCoalescer', () => {
     await new Promise((r) => setTimeout(r, 10))
     expect(sent.map((s) => s.length)).toEqual([SESSION_INPUT_MAX, 10])
   })
+  // Final review I1: a server shell must not run what was queued behind a send the link lost, nor the tail of a paste
+  // whose head was lost (the spec's late Enter)
+  it('clear empties what is queued and sends none of it', async () => {
+    const sent: string[] = []
+    const c = new InputCoalescer(async (d) => void sent.push(d), { delayMs: 0 })
+    c.push('rm -rf build')
+    c.clear()
+    await new Promise((r) => setTimeout(r, 10))
+    expect(sent).toEqual([])
+    c.push('ls')
+    await new Promise((r) => setTimeout(r, 10))
+    expect(sent).toEqual(['ls'])
+  })
+  it('with dropAfterFailure, a failed send drops the rest of a paste', async () => {
+    const sent: string[] = []
+    let calls = 0
+    const c = new InputCoalescer(
+      async (d) => {
+        calls++
+        if (calls === 1) throw new Error('offline')
+        sent.push(d)
+      },
+      { delayMs: 0, dropAfterFailure: true }
+    )
+    c.push('x'.repeat(SESSION_INPUT_MAX + 10))
+    await new Promise((r) => setTimeout(r, 10))
+    expect(sent).toEqual([])
+    c.push('ls')
+    await new Promise((r) => setTimeout(r, 10))
+    expect(sent).toEqual(['ls'])
+  })
   it('a failed send drops nothing after it', async () => {
     const sent: string[] = []
     let fail = true
@@ -191,6 +222,37 @@ describe('InputCoalescer delivery', () => {
 })
 
 // Phase 9b review M1: what a tab does when its stream is given up.
+// Remote status design §7.8: a stream ended by a disconnect waits for the person, not for a timer
+describe('goneOutcome and a disconnect', () => {
+  it('is its own outcome, never a retry, and an ended session stays ended', () => {
+    expect(goneOutcome('RUNTIME_DISCONNECTED', { ended: false })).toBe('disconnected')
+    expect(goneOutcome('RUNTIME_DISCONNECTED', { ended: true })).toBe('ended')
+    expect(goneOutcome('RUNTIME_OFFLINE', { ended: false })).toBe('retry')
+  })
+})
+
+describe('remoteCall and a disconnect', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  it('an answer with the code marks the link, whoever asked', async () => {
+    const { remoteCall } = await import('./remoteSessions')
+    const { serverLinkOf } = await import('./serverLinks')
+    const command = vi.fn(async () => ({ status: 503, body: { error: 'Office is disconnected on this computer.', code: 'RUNTIME_DISCONNECTED' } }))
+    vi.stubGlobal('window', { api: { orch: { command } } })
+    expect(await remoteCall('rt_rc1', 'sessions-list', {})).toMatchObject({ status: 503 })
+    expect(serverLinkOf('rt_rc1')).toMatchObject({ down: true, disconnected: true })
+    expect(command).toHaveBeenCalledWith('', 'sessions-list', {}, 'rt_rc1')
+  })
+  it('any other answer marks nothing', async () => {
+    const { remoteCall } = await import('./remoteSessions')
+    const { serverLinkOf } = await import('./serverLinks')
+    vi.stubGlobal('window', { api: { orch: { command: vi.fn(async () => ({ status: 503, body: { error: 'down', code: 'RUNTIME_OFFLINE' } })) } } })
+    await remoteCall('rt_rc2', 'sessions-list', {})
+    vi.stubGlobal('window', { api: { orch: { command: vi.fn(async () => ({ status: 200, body: [] })) } } })
+    await remoteCall('rt_rc2', 'sessions-list', {})
+    expect(serverLinkOf('rt_rc2').disconnected).toBe(false)
+  })
+})
+
 describe('goneOutcome', () => {
   it('an ended session stays ended', () => {
     expect(goneOutcome('RUNTIME_PTY_NOT_FOUND', { ended: true })).toBe('ended')
@@ -233,6 +295,20 @@ describe('createFactsReader', () => {
     now = 1600
     await read('rt', 's1')
     expect(asked.length).toBe(3)
+  })
+
+  // 2026-12-17: the facts read right after a send still said ready for up to a second, so the mark that says the agent
+  // is working came late
+  it('asks again at once for a session whose facts were forgotten, also while a read is in flight', async () => {
+    let n = 0
+    const read = createFactsReader(async () => ({ status: 200, body: { n: ++n } }), { now: () => 0 })
+    const before = read('rt', 's1')
+    read.forget('rt', 's1')
+    const after = read('rt', 's1')
+    expect((await before).body).toEqual({ n: 1 })
+    expect((await after).body).toEqual({ n: 2 })
+    read.forget('rt', 's2')
+    expect((await read('rt', 's1')).body).toEqual({ n: 2 })
   })
 })
 
@@ -287,11 +363,22 @@ describe('createRemoteAnswer', () => {
     const answer = createRemoteAnswer(async (runtimeId, cmd, args) => {
       asked.push([runtimeId, cmd, args])
       return { status, body: status === 200 ? {} : { error: 'no such request' } }
-    }, 'rt', 'c1')
+    }, 'rt', 'c1', (m) => `worded:${m.key}`)
     await answer('r1', { kind: 'approval', decision: 'accept' } as never)
     expect(asked).toEqual([['rt', 'sessions-answer', { id: 'c1', request: 'r1', answer: { kind: 'approval', decision: 'accept' } }]])
     status = 404
     await expect(answer('r1', { kind: 'approval', decision: 'accept' } as never)).rejects.toThrow('no such request')
+  })
+
+  // Remote verification design F4: answered on another computer first, which is no English sentence of the Host's
+  it('says that a card is no longer open in the app’s words, of an older Host too', async () => {
+    const said = (body: unknown, status = 409): Promise<void> =>
+      createRemoteAnswer(async () => ({ status, body }), 'rt', 'c1', (m) => `worded:${m.key}`)('r1', { kind: 'approval', decision: 'accept' })
+    await expect(said({ error: 'no open card r1 on session c1', reason: 'not-open' })).rejects.toThrow('worded:acp.session.answerClosed')
+    await expect(said({ error: 'no open card r1 on session c1' })).rejects.toThrow('worded:acp.session.answerClosed')
+    await expect(said({ error: 'no open request: r1 (answered already)' })).rejects.toThrow('worded:acp.session.answerClosed')
+    await expect(said({ error: 'the pipe is gone', reason: 'not-held' })).rejects.toThrow('the pipe is gone')
+    await expect(said({ error: 'card r1 offers accept' }, 400)).rejects.toThrow('card r1 offers accept')
   })
 })
 
@@ -362,6 +449,54 @@ describe('remote chat polling', () => {
     }
   })
 
+  // 2026-12-17: a chat that is being answered is read more often, and at once after a send
+  it('takes its pace anew after each read, and reads at once when asked', async () => {
+    vi.useFakeTimers()
+    try {
+      let n = 0
+      let ms = 2_000
+      const stop = pollEvery(async () => void n++, () => ms)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(n).toBe(1)
+      ms = 500
+      stop.now()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(n).toBe(2)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(n).toBe(4)
+      stop()
+      stop.now()
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(n).toBe(4)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a read asked for while one is in flight runs once, right after it', async () => {
+    vi.useFakeTimers()
+    try {
+      let n = 0
+      let open = (): void => {}
+      const stop = pollEvery(() => {
+        n++
+        return n === 1 ? new Promise<void>((r) => (open = r)) : Promise.resolve()
+      }, 2_000)
+      stop.now()
+      stop.now()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(n).toBe(1)
+      open()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(n).toBe(2)
+      await vi.advanceTimersByTimeAsync(1_999)
+      expect(n).toBe(2)
+      stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('goes on polling after a read that throws, and stops when told', async () => {
     vi.useFakeTimers()
     try {
@@ -380,5 +515,17 @@ describe('remote chat polling', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+// R3 final review I3: the Runtime's session list, read to open a worker's tab: a row, an answer without it, or no answer
+describe('workerRowOf', () => {
+  const row = { id: 's1', kind: 'terminal', alive: true } as never
+  it('finds the row, says ended only when the list came without it, and otherwise says why it did not come', () => {
+    expect(workerRowOf({ status: 200, body: [row] }, 's1')).toBe(row)
+    expect(workerRowOf({ status: 200, body: [row] }, 's2')).toBe('ended')
+    expect(workerRowOf({ status: 503, body: { error: 'the Runtime does not answer', code: 'RUNTIME_OFFLINE' } }, 's1')).toEqual({ failed: 'the Runtime does not answer' })
+    expect(workerRowOf({ status: 500, body: null }, 's1')).toEqual({ failed: '500' })
+    expect(workerRowOf({ status: 200, body: 'x' }, 's1')).toEqual({ failed: '200' })
   })
 })

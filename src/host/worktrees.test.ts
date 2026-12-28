@@ -226,6 +226,19 @@ describe('createHostWorktrees', () => {
     expect(h.ptys.liveEntries()).toHaveLength(1)
     expect((await onDisk()).items).toHaveLength(1)
   })
+  // Headless runtime design §7: a clean folder goes, and a branch whose commits were never merged stays and is named
+  it('removes a clean worktree whose branch holds unmerged commits, and reports that branch kept', async () => {
+    const h = rig()
+    const p = await h.wt.fork({ repoPath: repo, name: 'kept' })
+    // A change of content: an empty commit reads as merged to removeWorktree's squash check, and its branch goes
+    await fs.writeFile(path.join(p, 'work.txt'), 'work')
+    gitSync(p, ['add', 'work.txt'])
+    gitSync(p, ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'work'])
+    const branch = (await onDisk()).items[0].branch as string
+    expect(await h.wt.removeWorktrees([p])).toEqual({ failed: [], uncommitted: 0, branchesKept: [branch] })
+    await expect(fs.stat(p)).rejects.toThrow()
+    expect(gitSync(repo, ['branch', '--list', branch]).trim()).not.toBe('')
+  })
   // Rule 11 and R9: the Host closes the finished worker in the tree and removes it.
   it('removes a worktree after closing the finished session in it', async () => {
     const a = { dispatches: [] as OrchState['dispatches'] }
@@ -346,13 +359,18 @@ describe('createHostWorktrees', () => {
   })
   // Binding 5 and 4: nothing the reap reads may throw, since its callers rely on it never throwing.
   it('never throws on a live entry with no folder, or on a state it cannot read', async () => {
-    const h = rig({ state: () => { throw new Error('state gone') } })
+    let gone = false
+    const h = rig({ state: () => { if (gone) throw new Error('state gone'); return emptyState() } })
     const p = await h.wt.fork({ repoPath: repo, name: 'a' })
+    gone = true
     h.ptys.open({ id: 'pty_nocwd', file: 'x', args: [], opts: { cols: 80, rows: 24, env: {} } as never, meta: { kind: 'session', id: 's0', restore: {} } })
     expect(h.wt.isPathInUse(p)).toBeNull()
     expect(await h.wt.removeWorktrees([p])).toEqual({ failed: [p], uncommitted: 0 })
     await fs.stat(p)
     expect(h.logs.some((l) => /state gone/.test(l))).toBe(true)
+    // A name is given only when it is known whose folders are spoken for
+    await expect(h.wt.fork({ repoPath: repo, name: 'b' })).rejects.toThrow('state gone')
+    gone = false
     const q = await h.wt.fork({ repoPath: repo, name: 'b' })
     const fine = rig()
     fine.ptys.open({ id: 'pty_nocwd', file: 'x', args: [], opts: { cols: 80, rows: 24, env: {} } as never, meta: { kind: 'session', id: 's0', restore: {} } })
@@ -597,6 +615,15 @@ describe('loadWorktreesIfSpawning', () => {
 // Task 12: the four members the Host's dispatch loop takes (integrate, reap, isRegisteredWorktree)
 // and the Host path guard's third list (paths(), B5).
 describe('createHostWorktrees — the loop’s members', () => {
+  // Remote short resources design §5.2: the disk figure of a Runtime measures the disk worktrees are made on
+  it('root() is where new worktrees are made: under the home folder unless a person set another', async () => {
+    const h = rig()
+    expect(h.wt.root()).toBe(path.join(home, 'astera-worktrees'))
+    const made = await h.wt.fork({ repoPath: repo, name: 'where' })
+    // somewhere under it (the repository's own folder sits between)
+    expect(path.relative(h.wt.root(), made).startsWith('..')).toBe(false)
+    expect(path.isAbsolute(path.relative(h.wt.root(), made))).toBe(false)
+  })
   it('paths() lists what fork registered, and isRegistered compares with isSamePath', async () => {
     const h = rig()
     expect(h.wt.paths()).toEqual([])

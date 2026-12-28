@@ -31,8 +31,11 @@ import {
   type ModelIndependence,
   type ReviewIndependence,
   type Job,
+  type JobComputers,
   type JobRun,
-  type Task
+  type PlacedMark,
+  type Task,
+  type TaskPlacement
 } from './types'
 import type { Provider } from '../providers/meta'
 import type { ScheduleRule } from '../scheduler/rule'
@@ -46,6 +49,7 @@ import {
   repairCountOf,
   timeBudgetExceeded,
   reviewRoundOf,
+  runsAgainUnasked,
   unstableChecks,
   type ResolvedPolicy
 } from './convergence'
@@ -70,6 +74,21 @@ export interface OrchState {
    *  them together and must not see them disagree. Operations on it live in ./projects.ts, which
    *  compares paths and so cannot be in this web-safe module. */
   projects: Project[]
+  /** The work orders paired computers handed this one (several-remotes design §7), written in the commit that makes the Job.
+   *  This list, and no receipt, is why one order is never carried out twice: it outlives a restart and its Job. An entry
+   *  without a Job was stopped before it came. The Host's own record. */
+  placements?: { key: string; jobId?: string; at: string; stoppedAt?: string; releasedAt?: string; askedAt?: string }[]
+  /** Remotes that are still to be told that an attempt is over (remotePlacement.ts stampRemoteWork). The Host's own record. */
+  owedStops?: { runtimeId: string; key: string; at: string }[]
+  /** The remotes that a Task ready to start waits for and that do not answer. The Host's own record, for the screens. */
+  silentRemotes?: SilentRemote[]
+}
+
+/** `at`: when it was last heard of. `why`: the code of a cause that a wait does not mend. */
+export interface SilentRemote {
+  runtimeId: string
+  at: string
+  why?: string
 }
 
 export const emptyState = (): OrchState => ({
@@ -315,6 +334,10 @@ export function createJob(
     sandboxed?: boolean
     /** Who made it (Job.createdBy); the caller (run-create) read it from the principal, or gives `{ here: true }`. */
     createdBy?: Job['createdBy']
+    /** Where its Tasks may run (Job.computers); the caller has checked that a person chose them. */
+    computers?: JobComputers
+    /** Another computer's work order (Job.placed). */
+    placed?: PlacedMark
   },
   now: string
 ): Res<Job> {
@@ -348,7 +371,9 @@ export function createJob(
     ...(a.pendingStart ? { pendingStart: true } : {}),
     ...(a.convergence ? { convergence: a.convergence } : {}),
     ...(a.source ? { source: a.source } : {}),
-    ...(a.github ? { github: a.github } : {})
+    ...(a.github ? { github: a.github } : {}),
+    ...(a.computers ? { computers: a.computers } : {}),
+    ...(a.placed ? { placed: a.placed } : {})
   }
   return ok({ ...s, jobs: [...s.jobs, job] }, job)
 }
@@ -449,6 +474,7 @@ export function startJobRun(s: OrchState, jobId: string, now: string): Res<JobRu
     ...(t.agentProfileId !== undefined ? { agentProfileId: t.agentProfileId } : {}),
     // Phase 5 A1: the external agent a planned Task names works every Run's copy of it, on the model profile it names
     ...(t.externalAgentId !== undefined ? { externalAgentId: t.externalAgentId } : {}),
+    ...(t.placement !== undefined ? { placement: structuredClone(t.placement) } : {}),
     ...(t.modelProfileId !== undefined ? { modelProfileId: t.modelProfileId } : {}),
     ...(t.sandboxed ? { sandboxed: true as const } : {}),
     ...(t.validateConfigId !== undefined ? { validateConfigId: t.validateConfigId } : {}),
@@ -579,12 +605,33 @@ export function resumeSchedule(s: OrchState, jobId: string): Res<Job> {
  * 다시 돌리는 것은 그 코디네이터를 되찾는 일이다. Task 가 없는 회차는 다시 돌려도 시작할 것이 없어
  * "다시 움직인다" 로 표시가 걷히지 않았고, 약 30초 뒤의 재시도가 사람이 되찾은 코디네이터를 멈췄다.
  */
-export function resumeRun(s: OrchState, runId: string): Res<JobRun> {
+/**
+ * Lets a paused Run go again. **On a Run the loop places, the Tasks a stop left go back to `ready`** (remote PoC
+ * 2026-12-20): `runs stop` closes their Dispatches and leaves them `dispatched`, and only a coordinator retries a closed
+ * Dispatch (`worker-start --retry-of`), so with no coordinator nothing ever started them again and the Run sat
+ * `running` for ever. A stopped Task is `dispatched`, has no open Dispatch, and its latest attempt was closed by a stop.
+ * A Run a coordinator or its own session drives keeps them for that driver, which retries with the attempt it retries.
+ */
+export function resumeRun(s: OrchState, runId: string, now: string): Res<JobRun> {
   const run = s.runs.find((r) => r.id === runId)
   if (!run) return gone(`unknown run: ${runId}`)
   if (!run.paused) return ok(s, run)
   const { paused: _drop, coordinatorStopPending: _stop, ...resumed } = run
-  return ok({ ...s, runs: s.runs.map((r) => (r.id === runId ? resumed : r)) }, resumed)
+  const loopPlaces = placedByApp(jobOf(s, run), run) && run.coordinatorSessionId === undefined
+  const stopped = (t: Task): boolean =>
+    loopPlaces &&
+    t.runId === runId &&
+    t.status === 'dispatched' &&
+    !s.dispatches.some((d) => d.taskId === t.id && !d.outcome && !d.endedAt) &&
+    latestImplDispatch(s, t.id)?.closedBy === 'stop'
+  return ok(
+    {
+      ...s,
+      runs: s.runs.map((r) => (r.id === runId ? resumed : r)),
+      tasks: s.tasks.map((t) => (stopped(t) ? { ...t, status: 'ready' as const, updatedAt: now } : t))
+    },
+    resumed
+  )
 }
 
 /** The range with `patch` applied: a base is kept once set, a head replaces. Null when nothing changes. */
@@ -721,6 +768,8 @@ export function createTask(
     accountIds?: string[]
     /** Phase 5 A1: an external agent works it instead of accounts. */
     externalAgentId?: string
+    /** It runs on a remote (Task.placement); the caller has checked the computer, its accounts and its checks. */
+    placement?: TaskPlacement
     /** The agent profile's real id (Agent Profiles design §6); the caller (task-create) has resolved it. */
     agentProfileId?: string
     /** The model profile's id its OpenCode agent runs on (model profiles design 3.7); the caller (task-create) has
@@ -755,6 +804,9 @@ export function createTask(
   const missing = a.deps.filter((d) => !known.has(d))
   if (missing.length) return gone(`unknown deps: ${missing.join(',')}`)
   if (a.parentId && !known.has(a.parentId)) return gone(`unknown parent: ${a.parentId}`)
+  // What works and checks it is the remote's: an id of this computer beside it would be looked up in the wrong place
+  if (a.placement && (a.accountIds?.length || a.externalAgentId || a.validateConfigId || a.validateConfigIds?.length || a.reviewRequested))
+    return err('a Task on another computer names that computer’s accounts and checks, not ones here')
   const task: Task = {
     id: newId('tsk'),
     // 없는 칸은 싣지 않는다 — 소유가 둘 중 하나라는 것이 값으로도 보여야 한다
@@ -768,6 +820,7 @@ export function createTask(
     // Task 와 갈라진다(조건부 전개를 쓰는 이유 그대로).
     ...(a.accountIds?.length ? { accountIds: a.accountIds } : {}),
     ...(a.externalAgentId ? { externalAgentId: a.externalAgentId } : {}),
+    ...(a.placement ? { placement: a.placement } : {}),
     ...(a.agentProfileId ? { agentProfileId: a.agentProfileId } : {}),
     ...(a.modelProfileId ? { modelProfileId: a.modelProfileId } : {}),
     ...(a.sandboxed ? { sandboxed: true as const } : {}),
@@ -1895,6 +1948,9 @@ export function applyReviewResult(
   return ok(routed.state, 'accepted')
 }
 
+/** What the question of a review that cannot run says of the way out: a command for the computer the Task is on. */
+export const CLOSE_WITHOUT_REVIEW = '\n끝난 일을 버리지 않고 이 Task 를 닫으려면 task-update --status completed 를 쓰세요.'
+
 /** 검토를 아예 돌릴 수 없을 때. blockForValidation 과 같은 판단이다 — 조용히 통과시키면 "검토됨"과
  *  "검토 못 함"이 화면에서 같아지고, 실패시키면 인프라 문제로 멀쩡한 작업이 재시도 세 번 끝에 회로
  *  차단까지 간다.
@@ -1914,7 +1970,7 @@ export function blockForReview(
     s,
     {
       taskId: a.taskId,
-      question: `검토를 실행할 수 없습니다: ${a.reason}\n끝난 일을 버리지 않고 이 Task 를 닫으려면 task-update --status completed 를 쓰세요.`
+      question: `검토를 실행할 수 없습니다: ${a.reason}${CLOSE_WITHOUT_REVIEW}`
     },
     now
   )
@@ -1950,9 +2006,12 @@ export const settlePendingQuestions = (ms: Message[], dispatchId: string): Messa
  *  it, so refreshing it is correct. No field other than those two is changed. */
 export function closeDispatch(
   s: OrchState,
-  a: { sessionId: string; exitCode: number; limitResetsAt?: number },
+  a: { sessionId: string; exitCode: number; limitResetsAt?: number; note?: string },
   now: string
 ): Res<Dispatch | null> {
+  // What the Runtime was short of when the session ended (remote short resources design §5.7), as the last clause of
+  // the record: the cause is then in the Task's own messages, where a coordinator and a person read it
+  const noted = a.note ? `; ${a.note}.` : '.'
   const dispatch = s.dispatches.find((d) => d.sessionId === a.sessionId && !d.endedAt)
   if (!dispatch) return ok(s, null)
   const task = s.tasks.find((t) => t.id === dispatch.taskId)
@@ -1982,7 +2041,7 @@ export function closeDispatch(
           taskId: task.id,
           dispatchId: dispatch.id,
           subject: 'session ended at a usage limit',
-          body: `exitCode=${a.exitCode}. limitResetsAt=${new Date(a.limitResetsAt).toISOString()}. After that time, a --retry-of on the same account can proceed.`
+          body: `exitCode=${a.exitCode}. limitResetsAt=${new Date(a.limitResetsAt).toISOString()}. After that time, a --retry-of on the same account can proceed${noted}`
         }
       : {
           runId: runIdOf(task),
@@ -1990,7 +2049,7 @@ export function closeDispatch(
           taskId: task.id,
           dispatchId: dispatch.id,
           subject: 'session ended without reporting',
-          body: `exitCode=${a.exitCode}. No worker_done was received.`
+          body: `exitCode=${a.exitCode}. No worker_done was received${noted}`
         },
     now
   ).state
@@ -2078,7 +2137,16 @@ export function gateOrFail(s: OrchState, taskId: string, question: string, now: 
  *  evidence that the work was wrong. */
 export function interruptStalledTask(
   s: OrchState,
-  a: { taskId: string },
+  a: {
+    taskId: string
+    /** What a review that never started is owed, outside a convergence Run. The work ended and no reviewer was opened
+     *  after it: the start was held at a Runtime's gate (remote short resources design §5.2, where nothing of a hold
+     *  is persisted), or the process went away between the two steps. No reviewer was lost, so there is nothing to
+     *  decide: with `'resume'` the answer is `resume: 'review'`, as a convergence Run's is. The load and the resume
+     *  sweep say so, since a start follows theirs. A live Host that finds nothing checking the Task does not, and
+     *  asks a person as before: there the start already failed to happen. */
+    unstartedReview?: 'resume'
+  },
   now: string
 ): {
   state: OrchState
@@ -2096,8 +2164,11 @@ export function interruptStalledTask(
   // convergence Run 은 묻지 않고 다시 돌린다(설계 §10) — check 는 멱등이고, 검토는 새 세션이면
   // 된다. Gate 는 사람의 결정이 필요할 때의 것이고 여기에는 결정할 것이 없다. Task 와 state 는
   // 건드리지 않는다 — 다시 돌리는 것은 이 함수를 부른 쪽의 일이다.
-  if (policyOf(s, task) !== null)
+  // 다른 컴퓨터가 맡긴 일도 같다(runsAgainUnasked).
+  if (runsAgainUnasked(s, task))
     return { state: s, interrupted: null, resume: task.status === 'validating' ? 'validation' : 'review', stuck: false }
+  if (a.unstartedReview === 'resume' && task.status === 'reviewing' && reviewNeverStarted(s, task.id))
+    return { state: s, interrupted: null, resume: 'review', stuck: false }
   // 검토는 질문을 손으로 쓰지 않고 blockForReview 에 맡긴다 — 그 질문에는 "끝난 일을 버리지 않고
   // 이 Task 를 닫으려면 task-update --status completed" 라는 탈출구가 붙어 있고, reviewing Task
   // 에는 그것이 꼭 필요하다: 구현이 끝나고 검증까지 통과했을 수 있는 일인데 resolveGate 는 Task 를
@@ -2119,6 +2190,14 @@ export function interruptStalledTask(
     resume: null,
     stuck: false
   }
+}
+
+/** Whether the review this Task waits in has had no reviewer: its newest Dispatch is its work, ended succeeded. A
+ *  reviewer that did start is the newest Dispatch itself (`review`), whatever became of it. */
+function reviewNeverStarted(s: OrchState, taskId: string): boolean {
+  let last: Dispatch | undefined
+  for (const d of s.dispatches) if (d.taskId === taskId) last = d
+  return last !== undefined && last.review !== true && last.outcome === 'succeeded'
 }
 
 /** The restart cleanup's whole rule, applied to one Dispatch.
@@ -2612,7 +2691,11 @@ export function deleteRuns(s: OrchState, runIds: ReadonlySet<string>): OrchState
     // 프로젝트는 Run 을 지워도 남는다 — Job 이 하나도 없는 저장소도 프로젝트다. 칸을 열거하는
     // 이 모양을 유지하는 것은 위 주석의 이유와 같다: 새 칸이 생기면 타입이 여기서 걸려, 지울지
     // 남길지 사람이 정하게 된다(스프레드로 덮으면 조용히 남는다).
-    projects: s.projects
+    projects: s.projects,
+    // Both outlive the Runs they came from: an order must not be carried out again, and a remote must still be told to stop
+    ...(s.placements ? { placements: s.placements } : {}),
+    ...(s.owedStops ? { owedStops: s.owedStops } : {}),
+    ...(s.silentRemotes ? { silentRemotes: s.silentRemotes } : {})
   }
 }
 

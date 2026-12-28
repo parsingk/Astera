@@ -17,7 +17,7 @@ import { accessSync, constants, existsSync, promises as fs, statSync } from 'nod
 import os from 'node:os'
 import path from 'node:path'
 import { agentDetail, agentRows, findAgent, type AgentCommands } from '../core/agents/view'
-import { catalogEntry, catalogIdOf } from '../core/agents/catalog'
+import { agentEntry, catalogIdOf } from '../core/agents/catalog'
 import { agentErrorOf, codeSuffix } from '../core/agents/errors'
 import { checkOf, contentHashOf } from '../core/agents/agentChecks'
 import type { AgentChecksStore } from '../core/agents/agentChecksFile'
@@ -27,6 +27,8 @@ import { probeReviewer } from '../core/acp/probe'
 import { PROBE_FOLDER_PREFIX } from '../core/acp/probeFolders'
 import type { ReviewerProbe } from '../core/acp/probeTypes'
 import { resolveAgentCommand } from '../core/acp/spawn'
+import { declaredAgentOf, declaredAgents, declaredStartOf } from '../core/agents/declared'
+import { declaredCommandOf } from '../core/agents/declaredStart'
 import type { LaunchGate } from '../core/agents/launchGate'
 import { applyRegistrationEnv } from '../core/agents/registrationEnv'
 import { RepairNeeded } from '../core/settings/repairNeeded'
@@ -101,9 +103,11 @@ const isExecutableFile = (file: string): boolean => {
 }
 
 /** Whether the program a command line starts is there, found the way a start finds it (resolveAgentCommand), without
- *  running it: on win32 the file PATH names (a shim's own file), elsewhere an executable file on PATH or at the path. */
-async function locateProgram(target: { command: string; args: string[] }, platform: NodeJS.Platform): Promise<boolean> {
-  const resolved = await resolveAgentCommand(target, platform).catch(() => ({ ok: false as const }))
+ *  running it: on win32 the file PATH names (a shim's own file), elsewhere an executable file on PATH or at the path.
+ *  `astera plugins test` looks for a declared agent's program with it too. */
+export async function locateProgram({ command }: { command: string }, platform: NodeJS.Platform): Promise<boolean> {
+  // Without its arguments: a chat with Pi starts another program in front of it
+  const resolved = await resolveAgentCommand({ command, args: [] }, platform).catch(() => ({ ok: false as const }))
   if (!resolved.ok) return false
   if (platform === 'win32') {
     const file = resolved.file === 'cmd.exe' ? resolved.args[3] : resolved.file
@@ -133,9 +137,31 @@ export function createHostAgents(d: HostAgentsDeps): AgentCommands {
   }
   const isReply = (x: unknown): x is Reply => !Array.isArray(x) && typeof x === 'object' && x !== null && 'status' in x
 
-  const check = async (t: Target, probe: boolean, keep: readonly string[]): Promise<DoctorCheck> => {
+  /** Whether a registration's program is there: a declared agent's is its plugin's (its script, or its command), and
+   *  one that cannot start is not found. */
+  const lookedFor = async (r: ExternalReviewer, locate: (x: { command: string; args: string[] }) => Promise<boolean>): Promise<boolean> => {
+    if (r.plugin === undefined) return locate({ command: r.command, args: [...r.args] })
+    // Either side runs the same program; a terminal-only agent has no chat side to look through
+    const side = declaredAgentOf(r.plugin)?.acp !== undefined ? 'acp' : 'terminal'
+    const start = declaredStartOf(r, side)
+    if (!start.ok) return false
+    const line = declaredCommandOf(start.agent, side, d.platform)
+    return start.agent.script !== undefined ? existsSync(line.args[0]) : locate({ command: line.command, args: line.args })
+  }
+
+  const check = async (t0: Target, probe: boolean, keep: readonly string[]): Promise<DoctorCheck> => {
+    // A declared agent's program is its plugin's, read now (provider plugin SDK §7); one that cannot start says why
+    const declared = t0.registration?.plugin !== undefined ? declaredStartOf(t0.registration, 'acp') : null
+    if (declared !== null && !declared.ok) {
+      return { ...(t0.registrationId !== undefined ? { registrationId: t0.registrationId } : {}), command: t0.command, installed: false, version: null, min: null, refusal: `${declared.error} (code ${declared.code})` }
+    }
+    const line = declared !== null && declared.ok ? declaredCommandOf(declared.agent, 'acp', d.platform) : null
+    const t: Target = line !== null ? { ...t0, command: line.command, args: line.args } : t0
     const head = { ...(t.registrationId !== undefined ? { registrationId: t.registrationId } : {}), command: t.command }
-    const locate = (): Promise<boolean> => (d.locate ?? ((x) => locateProgram(x, d.platform)))({ command: t.command, args: t.args })
+    const locate = (): Promise<boolean> =>
+      declared?.ok === true && declared.agent.script !== undefined
+        ? Promise.resolve(existsSync(t.args[0]))
+        : (d.locate ?? ((x) => locateProgram(x, d.platform)))({ command: t.command, args: t.args })
     // A registration's program is asked nothing before the launch gate answers; a gate that throws fails the command
     const allowed = t.registration !== undefined ? await d.launch.check(t.registration) : { ok: true as const, env: {} }
     if (!allowed.ok) {
@@ -145,7 +171,9 @@ export function createHostAgents(d: HostAgentsDeps): AgentCommands {
     const installed = await locate()
     // A program that is not there is neither asked nor probed: the refusal says why
     if (!installed) return { ...head, installed, version: null, min: null, refusal: `${t.command} was not found${codeSuffix({ kind: 'not-found' })}` }
-    const agent = { command: t.command, args: t.args, ...(t.preset !== undefined ? { preset: t.preset } : {}) }
+    const env = t.registration?.env
+    const plugin = t.registration?.plugin !== undefined ? { plugin: t.registration.plugin, name: t.registration.name } : {}
+    const agent = { command: t.command, args: t.args, ...(t.preset !== undefined ? { preset: t.preset } : {}), ...(env !== undefined ? { env } : {}), ...plugin }
     // The registration's env, as a start gives it: the version check runs the program, and so does the probe
     const withEnv = (base: NodeJS.ProcessEnv): NodeJS.ProcessEnv => applyRegistrationEnv({ ...base }, allowed.env, d.platform)
     const gate = await (d.version ?? checkAgentVersion)(agent, { platform: d.platform, env: withEnv(d.env()), fresh: true })
@@ -193,14 +221,15 @@ export function createHostAgents(d: HostAgentsDeps): AgentCommands {
       agentId = catalogIdOf(r)
       targets = [asTarget(r)]
     } else {
-      const entry = catalogEntry(id)
-      if (entry === undefined) return notFound(id)
-      agentId = entry.id
+      // A built-in id, a declared agent's key, or the key of registrations whose plugin is gone (provider plugin SDK §7)
+      const entry = agentEntry(id)
       const mine = regs.filter((r) => catalogIdOf(r) === id)
+      if (entry === undefined && mine.length === 0) return notFound(id)
+      agentId = id
       targets =
         mine.length > 0
           ? mine.map(asTarget)
-          : entry.launch !== undefined
+          : entry?.launch !== undefined
             ? [{ command: entry.launch.command, args: [...entry.launch.args], ...(entry.presetKey !== undefined ? { preset: entry.presetKey } : {}) }]
             : []
     }
@@ -264,9 +293,13 @@ export function createHostAgents(d: HostAgentsDeps): AgentCommands {
         d.search().catch(() => null),
         d.checks.read().catch(() => ({})),
         d.stored(regs).catch(() => null),
-        Promise.all(regs.map((r) => locate({ command: r.command, args: [...r.args] }).catch(() => false)))
+        Promise.all(regs.map((r) => lookedFor(r, locate).catch(() => false)))
       ])
-      const found = Object.fromEntries(regs.map((r, i) => [r.id, foundList[i]]))
+      const found: Record<string, boolean> = Object.fromEntries(regs.map((r, i) => [r.id, foundList[i]]))
+      // A declared agent nobody registered: its plugin's program, looked for as a registration's is; an asleep one is not
+      const unregistered = declaredAgents().agents.filter((a) => a.dormant === null && !regs.some((r) => r.plugin === a.key))
+      const lookedList = await Promise.all(unregistered.map((a) => lookedFor({ id: '', name: a.name, command: '', args: [], plugin: a.key }, locate).catch(() => false)))
+      unregistered.forEach((a, i) => (found[a.key] = lookedList[i]))
       const rows = agentRows({
         accounts: await accounts(),
         registrations: regs,

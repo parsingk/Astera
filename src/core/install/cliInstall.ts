@@ -120,7 +120,7 @@ export function locateLineFor(program: string, platform: string, loginShell: str
     }
   }
   if (platform === 'darwin' || platform === 'linux') {
-    // An interactive login shell, as the app's own PATH probe asks (main/loginPath.ts): the PATH line
+    // An interactive login shell, as the app's own PATH probe asks (core/sessions/loginPath.ts): the PATH line
     // Claude Code's note asks for goes in ~/.zshrc or ~/.bashrc, which a non-interactive shell never
     // reads. Its aliases and functions are dropped first, since `command -v` names those before a file.
     // The answer is marked, since an rc file may print before it (parseLocated).

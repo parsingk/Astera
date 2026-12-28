@@ -169,6 +169,77 @@ describe('cliUsage — 세 층', () => {
   })
 })
 
+// Remote short resources design §5.5
+describe('runtime limits', () => {
+  it('is a runtime command with its three flags, and says who it is for and what zero means', () => {
+    expect(NOUNS.runtime).toContain('limits')
+    const u = USAGE['runtime-limits']
+    expect(u.flags?.map((f) => [f.name, f.value])).toEqual([
+      ['job-workers', '<n>'],
+      ['free-disk', '<gb>'],
+      ['free-memory', '<percent>']
+    ])
+    expect(u.summary).toBe('show or change what this Runtime keeps free and how many Job work agents it runs at once')
+    expect(u.detail).toContain('1 to 32')
+    expect(u.detail).toContain('0 to 1000')
+    expect(u.detail).toContain('0 to 50')
+    expect(u.detail).toMatch(/0 never waits/)
+    expect(u.detail).toMatch(/only while other computers may connect/)
+  })
+  it('parses each flag as a number, and with none, and refuses a flag it does not take', () => {
+    expect(parseArgs(['runtime', 'limits', '--job-workers', '4', '--free-disk=10', '--free-memory', '0'])).toMatchObject({
+      cmd: 'runtime-limits',
+      args: { jobWorkers: 4, freeDisk: 10, freeMemory: 0 }
+    })
+    expect(parseArgs(['runtime', 'limits'])).toMatchObject({ cmd: 'runtime-limits', args: {} })
+    expect(parseArgs(['runtime', 'limits', '--job-workers', 'many'])).toEqual({ error: '--job-workers must be a number' })
+    expect(unknownFlagError('runtime-limits', ['--free-disk', '10'])).toBeNull()
+    expect(unknownFlagError('runtime-limits', ['--free-cpu', '10'])).not.toBeNull()
+    expect(spelledCommand('runtime-limits')).toBe('runtime limits')
+  })
+})
+
+// Remote status design §7.10
+describe('runtime shutdown', () => {
+  it('runtime update and runtime restore take the flags their help lists', () => {
+    expect(parseArgs(['runtime', 'update', '--now'])).toMatchObject({ cmd: 'runtime-update', args: { now: true } })
+    expect(parseArgs(['runtime', 'update', '--cancel'])).toMatchObject({ cmd: 'runtime-update', args: { cancel: true } })
+    expect(parseArgs(['runtime', 'restore'])).toMatchObject({ cmd: 'runtime-restore', args: {} })
+    expect(parseArgs(['runtime', 'restore', '--copy', '2026-12-26-0410'])).toMatchObject({ cmd: 'runtime-restore', args: { copy: '2026-12-26-0410' } })
+    expect(unknownFlagError('runtime-update', ['--force'])).not.toBeNull()
+    expect(unknownFlagError('runtime-restore', ['--id', 'x'])).not.toBeNull()
+  })
+
+  // Remote logs and diagnosis design §5.8
+  it('runtime logs and runtime diagnose take the flags their help lists', () => {
+    expect(NOUNS.runtime).toEqual(expect.arrayContaining(['logs', 'diagnose']))
+    expect(parseArgs(['runtime', 'logs', '--name', 'gateway', '--lines', '50'])).toMatchObject({ cmd: 'runtime-logs', args: { name: 'gateway', lines: 50 } })
+    expect(parseArgs(['runtime', 'logs', '--list', '--json'])).toMatchObject({ cmd: 'runtime-logs', json: true, args: { list: true } })
+    expect(parseArgs(['runtime', 'logs', '--follow'])).toMatchObject({ args: { follow: true } })
+    expect(parseArgs(['runtime', 'logs', '--name', 'plugin:@lee+notes', '--page', '--before', '12.0a1b2c3d4e5f:99', '--json'])).toMatchObject({ args: { name: 'plugin:@lee+notes', page: true, before: '12.0a1b2c3d4e5f:99' } })
+    expect(parseArgs(['runtime', 'diagnose', '--all-logs', '--out', 'a.zip'])).toMatchObject({ cmd: 'runtime-diagnose', args: { allLogs: true, out: 'a.zip' } })
+    expect(parseArgs(['runtime', 'diagnose', '--stdout', '--json'])).toMatchObject({ args: { stdout: true } })
+    expect(unknownFlagError('runtime-logs', ['--path', '/etc/passwd'])).not.toBeNull()
+    expect(unknownFlagError('runtime-diagnose', ['--name', 'x'])).not.toBeNull()
+  })
+
+  it('is a runtime command with --force, and says what it leaves and what brings it back', () => {
+    expect(NOUNS.runtime).toContain('shutdown')
+    const u = USAGE['runtime-shutdown']
+    expect(u.flags?.map((f) => f.name)).toEqual(['force'])
+    expect(u.summary).toBe('turn this Runtime off until `astera runtime start`: the Host leaves and nothing connects')
+    expect(u.detail).toContain('--force')
+    expect(u.detail).toContain('astera runtime start')
+  })
+  it('parses with and without --force, and refuses a flag it does not take', () => {
+    expect(parseArgs(['runtime', 'shutdown', '--force'])).toMatchObject({ cmd: 'runtime-shutdown', args: { force: true } })
+    expect(parseArgs(['runtime', 'shutdown'])).toMatchObject({ cmd: 'runtime-shutdown', args: {} })
+    expect(unknownFlagError('runtime-shutdown', ['--force'])).toBeNull()
+    expect(unknownFlagError('runtime-shutdown', ['--now'])).not.toBeNull()
+    expect(spelledCommand('runtime-shutdown')).toBe('runtime shutdown')
+  })
+})
+
 // 텍스트 가드 — docs/cli.md 의 `## Command reference` 블록. ipcConvergenceWiring.test.ts 와 같은
 // 부류다: 두 글이 같은 것을 말하는지는 이 저장소의 어떤 유닛 테스트도 확인하지 못하고, 사람이 읽고
 // 행동하는 것은 문서 쪽이다.
@@ -283,6 +354,16 @@ describe('cliUsage — 전역 플래그는 사용법과 문서에도 있다', ()
       expect(globals, name).toContain(name)
       expect(root, name).toContain(`--${name}`)
     }
+  })
+})
+
+// Hermes Agent (spec 2026-12-19): it opens in a terminal too, asking there before dangerous commands only, and its
+// terminal is handed no Astera session, so it cannot coordinate a Run from there
+describe('cliUsage — sessions create --kind terminal and Hermes', () => {
+  it('names Hermes Agent among the agents that open in a terminal, and says what its terminal asks and cannot do', () => {
+    const d = USAGE['sessions-create'].detail ?? ''
+    expect(d).toContain('Pi, DeepSeek Harness, Hermes Agent and OpenCode open in a terminal')
+    expect(d).toContain('Hermes Agent opens in its own TUI, which asks before dangerous commands only')
   })
 })
 
@@ -893,5 +974,45 @@ describe('usage — the word after the command', () => {
     expect(USAGE['agent-profiles-audit'].detail).toContain('changes nothing')
     expect(USAGE['agent-profiles-audit'].detail).toContain('An agent session may read it')
     expect(USAGE['agent-profiles-audit-ignore'].detail).toContain('refused with 5')
+  })
+})
+
+// The headless runtime's blocked ending (design §4) is an 8 like the other three a person answers: the help of the two
+// waits names it, as docs/cli.md does.
+describe('the waits name the blocked ending', () => {
+  it('runs wait and jobs wait say a session waiting on its own screen for a person ends them', () => {
+    for (const k of ['runs-wait', 'jobs-wait'] as const) expect(USAGE[k].detail, k).toMatch(/its own screen for a person \(8/)
+  })
+})
+
+// Managed SSH design §3: `runtimes add --ssh` and its four flags
+describe('cliUsage — runtimes add --ssh', () => {
+  it('takes --ssh with --host-key, --remote-command, --start and --full-control, and says it opens no port', () => {
+    expect(
+      unknownFlagError('runtimes-add', ['--ssh', 'build-box', '--host-key', 'SHA256:abc', '--remote-command', '/opt/a', '--start', '--full-control', '--name', 'x', '--replace'])
+    ).toBeNull()
+    expect(unknownFlagError('runtimes-add', ['--start=yes'])).toContain('takes no value')
+    expect(USAGE['runtimes-add'].detail).toContain('--ssh')
+    expect(USAGE['runtimes-add'].detail).toContain('no port')
+  })
+})
+
+// Remote status design §7.8
+describe('runtimes disconnect and reconnect', () => {
+  it('are runtimes commands taking the Runtime as --id, and say what each leaves', () => {
+    expect(NOUNS.runtimes).toEqual(['add', 'list', 'remove', 'get', 'ping', 'expect', 'disconnect', 'reconnect'])
+    for (const verb of ['disconnect', 'reconnect'] as const) {
+      const u = USAGE[`runtimes-${verb}`]
+      expect(u.flags?.map((f) => f.name), verb).toEqual(['id'])
+      expect(u.flags?.[0].required, verb).toBe(true)
+      expect(parseArgs(['runtimes', verb, '--id', 'Office']), verb).toMatchObject({ cmd: `runtimes-${verb}`, args: { id: 'Office' } })
+      expect(unknownFlagError(`runtimes-${verb}`, ['--id', 'x']), verb).toBeNull()
+      expect(unknownFlagError(`runtimes-${verb}`, ['--force']), verb).not.toBeNull()
+      expect(spelledCommand(`runtimes-${verb}`), verb).toBe(`runtimes ${verb}`)
+    }
+    expect(USAGE['runtimes-disconnect'].summary).toBe('stop this machine reaching a paired Runtime until `runtimes reconnect`; nothing on the Runtime stops')
+    expect(USAGE['runtimes-reconnect'].summary).toBe('let this machine reach a Runtime it was disconnected from again')
+    expect(USAGE['runtimes-disconnect'].detail).toContain('RUNTIME_DISCONNECTED')
+    expect(USAGE['runtimes-disconnect'].detail).toContain('agent session')
   })
 })

@@ -13,6 +13,7 @@ import {
   type IntegrateContext,
   type ReapContext
 } from './integrateGit'
+import type { End } from '../integrate'
 import { createActionPresenceCheck } from '../../worktrees/presence'
 import { PROBE_TIMEOUT_MS } from '../../sessions/pathProbe'
 
@@ -42,7 +43,7 @@ const logTo = (): ((m: string) => void) => {
 }
 /** A worktree forked off the branch the repo stands on, with one commit of its own. */
 const worked = async (name: string, file = `${name}.txt`, body = name): Promise<string> => {
-  const wt = await forkWorktree({ repoPath: repo, name }, { registry, log: logTo() })
+  const wt = await forkWorktree({ repoPath: repo, name }, { registry, log: logTo(), remembered: () => [] })
   await fs.writeFile(path.join(wt, file), body)
   gitSync(wt, ['add', file]); gitSync(wt, ['commit', '-m', name])
   return wt
@@ -56,20 +57,81 @@ describe('forkWorktree', SLOW_IO, () => {
   it('forks from the branch the project stands on, not the default branch, and registers it', async () => {
     gitSync(repo, ['checkout', '-b', 'feature'])
     await fs.writeFile(path.join(repo, 'only-on-feature.txt'), 'f'); gitSync(repo, ['add', '.']); gitSync(repo, ['commit', '-m', 'f'])
-    const wt = await forkWorktree({ repoPath: repo, name: 'a' }, { registry, log: () => {} })
+    const wt = await forkWorktree({ repoPath: repo, name: 'a' }, { registry, remembered: () => [], log: () => {} })
     await expect(fs.stat(path.join(wt, 'only-on-feature.txt'))).resolves.toBeTruthy()
     expect(registry.list().map((w) => w.path)).toEqual([wt])
   })
+  it('forks from the root it is given, with the work of the ends in it', async () => {
+    const root = await worked('run')
+    const end = await worked('end')
+    const wt = await forkWorktree({ repoPath: repo, name: 'next', start: { root, ends: [end] } }, { registry, log: logTo(), remembered: () => [] })
+    for (const f of ['run.txt', 'end.txt']) await expect(fs.stat(path.join(wt, f))).resolves.toBeTruthy()
+    const info = registry.list().find((w) => w.path === wt)!
+    // Recorded against the branch the Run was forked from: the Run's own is on no remote, so no pull request can name it
+    expect(info.baseRef).toBe('main')
+    // Neither the root nor the end was moved, and the project folder is as it was
+    expect(gitSync(root, ['log', '--format=%s', '-1'])).toBe('run')
+    expect(status()).toBe('')
+  })
+  it('is recorded against the branch the root is on when nobody knows what that was forked from', async () => {
+    const root = path.join(await tempDir('astera-integrate-foreign-'), 'root')
+    gitSync(repo, ['worktree', 'add', '-b', 'side', root])
+    const wt = await forkWorktree({ repoPath: repo, name: 'next', start: { root, ends: [] } }, { registry, log: logTo(), remembered: () => [] })
+    expect(registry.list().find((w) => w.path === wt)!.baseRef).toBe('side')
+  })
+  it('gives no folder an attempt is remembered by, though that one was merged and removed', async () => {
+    const first = await forkWorktree({ repoPath: repo, name: 'part' }, { registry, log: logTo(), remembered: () => [] })
+    gitSync(repo, ['worktree', 'remove', first]); gitSync(repo, ['branch', '-D', registry.list()[0].branch]); await registry.removeEntry(registry.list()[0].id)
+    const next = await forkWorktree({ repoPath: repo, name: 'part' }, { registry, log: logTo(), remembered: () => [first] })
+    expect(next).not.toBe(first)
+    expect(path.basename(next)).toBe('part-2')
+  })
+  it('finds a name of its own when the numbers for one run out', async () => {
+    const prefix = gitSync(repo, ['config', 'user.name']).replace(/ /g, '-')
+    for (const n of ['part', ...Array.from({ length: 19 }, (_, i) => `part-${i + 2}`)]) gitSync(repo, ['branch', `${prefix}/${n}`])
+    const wt = await forkWorktree({ repoPath: repo, name: 'part' }, { registry, log: logTo(), remembered: () => [] })
+    expect(path.basename(wt)).toMatch(/^part-[0-9a-f]{6}$/)
+  })
+  it('forks from the commit it is given, whatever the project folder stands on, and leaves that folder alone', async () => {
+    const base = gitSync(repo, ['rev-parse', 'HEAD'])
+    await fs.writeFile(path.join(repo, 'later.txt'), 'l'); gitSync(repo, ['add', '.']); gitSync(repo, ['commit', '-m', 'later'])
+    const later = gitSync(repo, ['rev-parse', 'HEAD'])
+    gitSync(repo, ['checkout', '--detach'])
+    await fs.writeFile(path.join(repo, 'later.txt'), 'being written')
+    const wt = await forkWorktree({ repoPath: repo, name: 'placed', base }, { registry, log: logTo(), remembered: () => [] })
+    expect(gitSync(wt, ['rev-parse', 'HEAD'])).toBe(base)
+    expect(gitSync(wt, ['symbolic-ref', '--short', 'HEAD'])).toBe(registry.list()[0].branch)
+    // Measured against the default branch, since the folder is on none
+    expect(registry.list()[0].baseRef).toBe('main')
+    expect(gitSync(repo, ['rev-parse', 'HEAD'])).toBe(later)
+    expect(await fs.readFile(path.join(repo, 'later.txt'), 'utf8')).toBe('being written')
+  })
+  it('forks from the commit it is given in a repository with no default branch, detached', async () => {
+    gitSync(repo, ['branch', '-m', 'main', 'trunk']); gitSync(repo, ['checkout', '--detach'])
+    const base = gitSync(repo, ['rev-parse', 'HEAD'])
+    const wt = await forkWorktree({ repoPath: repo, name: 'placed', base }, { registry, log: logTo(), remembered: () => [] })
+    expect(gitSync(wt, ['rev-parse', 'HEAD'])).toBe(base)
+    expect(registry.list()[0].baseRef).toBe('trunk')
+  })
+  it('makes nothing when the ends conflict', async () => {
+    const root = await worked('run', 'same.txt', 'one')
+    const end = await worked('end', 'same.txt', 'two')
+    const before = [registry.list().length, gitSync(repo, ['branch', '--list'])]
+    await expect(forkWorktree({ repoPath: repo, name: 'next', start: { root, ends: [end] } }, { registry, log: logTo(), remembered: () => [] })).rejects.toMatchObject({
+      code: 'START_CONFLICT'
+    })
+    expect([registry.list().length, gitSync(repo, ['branch', '--list'])]).toEqual(before)
+  })
   it('says NO_REPO for a folder that is not a repository', async () => {
     const plain = await tempDir('astera-integrate-plain-')
-    await expect(forkWorktree({ repoPath: plain, name: 'a' }, { registry, log: () => {} })).rejects.toThrow(/NO_REPO/)
+    await expect(forkWorktree({ repoPath: plain, name: 'a' }, { registry, remembered: () => [], log: () => {} })).rejects.toThrow(/NO_REPO/)
   })
   // Stage 4 T1: the project folder is asked before git is spawned in it (the Host's one thread).
   it('says REPO_UNREACHABLE, never NO_REPO, when the project folder does not answer, and makes nothing', async () => {
     const asked: string[] = []
     const err = await forkWorktree(
       { repoPath: repo, name: 'a' },
-      { registry, log: () => {}, probe: async (p) => { asked.push(p); return 'timeout' } }
+      { registry, remembered: () => [], log: () => {}, probe: async (p) => { asked.push(p); return 'timeout' } }
     ).catch((e: unknown) => e)
     expect(String(err)).toMatch(/REPO_UNREACHABLE: folder not reachable/)
     expect(String(err)).not.toMatch(/NO_REPO/)
@@ -78,12 +140,12 @@ describe('forkWorktree', SLOW_IO, () => {
   })
   it('says NO_REPO when the probe finds no folder', async () => {
     await expect(
-      forkWorktree({ repoPath: repo, name: 'a' }, { registry, log: () => {}, probe: async () => 'absent' })
+      forkWorktree({ repoPath: repo, name: 'a' }, { registry, remembered: () => [], log: () => {}, probe: async () => 'absent' })
     ).rejects.toThrow(/NO_REPO/)
   })
   it('says NO_BASE on a detached HEAD', async () => {
     gitSync(repo, ['checkout', '--detach'])
-    await expect(forkWorktree({ repoPath: repo, name: 'a' }, { registry, log: () => {} })).rejects.toThrow(/NO_BASE/)
+    await expect(forkWorktree({ repoPath: repo, name: 'a' }, { registry, remembered: () => [], log: () => {} })).rejects.toThrow(/NO_BASE/)
   })
 })
 
@@ -130,7 +192,7 @@ describe('integrateWorktrees — the rules of the one automatic writer into a re
   // Rule 3 where the scheduler merges: into a Run worktree, whose `.git` is a file and whose markers live
   // in <main>/.git/worktrees/<name>. Mutation check: read markers under `<mergeInto>/.git`; red.
   it('never merges into a worktree in the middle of another operation (its own git dir)', async () => {
-    const root = await forkWorktree({ repoPath: repo, name: 'root' }, { registry, log: () => {} })
+    const root = await forkWorktree({ repoPath: repo, name: 'root' }, { registry, remembered: () => [], log: () => {} })
     const a = await worked('a')
     const dir = gitSync(root, ['rev-parse', '--absolute-git-dir'])
     expect((await fs.stat(path.join(root, '.git'))).isFile()).toBe(true)
@@ -227,10 +289,45 @@ describe('integrateWorktrees — the rules of the one automatic writer into a re
   it('probes then merges one at a time, and stops at a conflict with the folder clean', async () => {
     const a = await worked('a', 'same.txt', 'from a'); const b = await worked('b', 'same.txt', 'from b')
     const r = await integrateWorktrees(repo, [a, b], {}, ctx())
-    expect(r).toMatchObject({ kind: 'agent' }); expect((r as { reason: string }).reason).toMatch(/does not merge cleanly/)
+    expect(r).toMatchObject({ kind: 'agent', conflict: { files: ['same.txt'] } }); expect((r as { reason: string }).reason).toMatch(/does not merge cleanly.*: same\.txt$/)
+    expect((r as { conflict: { branch: string } }).conflict.branch).toMatch(/b$/)
     expect(await fs.readFile(path.join(repo, 'same.txt'), 'utf8')).toBe('from a')
     expect(status()).toBe('')
     await expect(fs.stat(path.join(repo, '.git', 'MERGE_HEAD'))).rejects.toThrow()
+  })
+  // The names go to a person: git would write one that is not ASCII as octal, and a name may hold a space
+  it('names the files that conflict as they are named, and none when git could not even try', async () => {
+    const a = await worked('a', '자막 파일.txt', 'from a'); const b = await worked('b', '자막 파일.txt', 'from b')
+    expect(await integrateWorktrees(repo, [a, b], {}, ctx())).toMatchObject({ conflict: { files: ['자막 파일.txt'] } })
+    const broken: typeof git = (args, opts) => (args[0] === 'merge-tree' ? Promise.resolve({ ok: false, stdout: '', stderr: 'not something we can merge' }) : git(args, opts))
+    expect(await integrateWorktrees(repo, [b], {}, ctx({ git: broken }))).not.toHaveProperty('conflict')
+  })
+  // A conflict between two of them that a third one settled is not met again: the one that holds the others goes first
+  it('merges the worktree that contains others before them, so a settled conflict is not met again', async () => {
+    const a = await worked('a', 'same.txt', 'from a'); const b = await worked('b', 'same.txt', 'from b')
+    const both = await forkWorktree({ repoPath: repo, name: 'both', start: { root: a, ends: [] } }, { registry, log: logTo(), remembered: () => [] })
+    gitSync(both, ['merge', '-s', 'ours', '--no-edit', gitSync(b, ['rev-parse', 'HEAD'])])
+    expect(await integrateWorktrees(repo, [a, b, both], {}, ctx())).toEqual({ kind: 'merged', uncommitted: 0 })
+    expect(await fs.readFile(path.join(repo, 'same.txt'), 'utf8')).toBe('from a')
+    expect([...reaped].sort()).toEqual([a, b, both].sort())
+    for (const w of [a, b, both]) gitSync(repo, ['merge-base', '--is-ancestor', gitSync(w, ['rev-parse', 'HEAD']), 'HEAD'])
+  })
+  it('merges them in order, logged, when git does not say which contains which', async () => {
+    const [a, b] = [await worked('a'), await worked('b')]
+    const blind: typeof git = (args, opts) => (args[0] === 'merge-base' ? Promise.resolve({ ok: false, stdout: '', stderr: 'timed out' }) : git(args, opts))
+    expect(await integrateWorktrees(repo, [a, b], {}, ctx({ git: blind }))).toEqual({ kind: 'merged', uncommitted: 0 })
+    expect(reaped).toEqual([a, b])
+    expect(logs.some((l) => l.includes('timed out'))).toBe(true)
+  })
+  // What a start needs to know before it takes itself back (startCommit.ts bringWork)
+  it('says whether the folder was changed before it stopped, and why in English', async () => {
+    const a = await worked('a', 'same.txt', 'from a'); const b = await worked('b', 'same.txt', 'from b')
+    expect(await integrateWorktrees(repo, [a, b], {}, ctx())).toMatchObject({ kind: 'agent', moved: true })
+    expect(await integrateWorktrees(repo, [b], {}, ctx())).not.toHaveProperty('moved')
+    await fs.writeFile(path.join(repo, 'f.txt'), 'changed')
+    const dirty = await integrateWorktrees(repo, [b], {}, ctx())
+    expect(dirty).not.toHaveProperty('moved')
+    expect(dirty).toMatchObject({ kind: 'human', why: expect.stringMatching(/^[\x20-\x7e]+$/) })
   })
   // Rule 7's other half: a probe that could not run says so (an unborn HEAD on an orphan branch).
   it('tells a probe that could not run apart from a conflict', async () => {
@@ -267,6 +364,16 @@ describe('integrateWorktrees — the rules of the one automatic writer into a re
     const r = await integrateWorktrees(repo, [a], {}, ctx({ git: blind }))
     expect(r).toEqual({ kind: 'merged', uncommitted: 0, unchecked: [a] })
     expect(logs.some((l) => l.includes('could not check uncommitted changes') && l.includes(a))).toBe(true)
+  })
+
+  it('runs no git in a source folder that does not answer, and none in one that is gone, and merges both', async () => {
+    const [a, b] = [await worked('a'), await worked('b')]
+    const ran: string[] = []
+    const seen: typeof git = (args, opts) => { ran.push(opts?.cwd ?? ''); return git(args, opts) }
+    const presence: IntegrateContext['presence'] = async (p) => (p === a ? 'unreachable' : p === b ? 'missing' : (await fs.stat(p).catch(() => null)) ? 'present' : 'missing')
+    expect(await integrateWorktrees(repo, [a, b], {}, ctx({ git: seen, presence }))).toEqual({ kind: 'merged', uncommitted: 0, unchecked: [a] })
+    expect(ran).not.toContain(a); expect(ran).not.toContain(b)
+    for (const f of ['a.txt', 'b.txt']) await expect(fs.stat(path.join(repo, f))).resolves.toBeTruthy()
   })
 
   it('leaves unchecked out when every source status was read', async () => {
@@ -362,6 +469,65 @@ describe('integrateWorktrees — the rules of the one automatic writer into a re
   })
 })
 
+describe('a result that is a branch without a worktree', SLOW_IO, () => {
+  /** A branch with one commit of its own and no folder, as a result taken from another computer leaves it. */
+  const branch = async (name: string, file = `${name}.txt`, body = name): Promise<string> => {
+    const wt = path.join(await tempDir('astera-integrate-far-'), name)
+    gitSync(repo, ['worktree', 'add', '-b', name, wt])
+    await fs.writeFile(path.join(wt, file), body)
+    gitSync(wt, ['add', file]); gitSync(wt, ['commit', '-m', name])
+    const at = gitSync(wt, ['rev-parse', 'HEAD'])
+    gitSync(repo, ['worktree', 'remove', '--force', wt])
+    return at
+  }
+  const real = (over: { log?: (m: string) => void } = {}): ReturnType<typeof worktreeDeps> => {
+    const c = ctx()
+    return worktreeDeps({ integrate: (into, ends, opts) => integrateWorktrees(into, ends, opts, c), reap: async () => true, log: over.log ?? (() => {}) })
+  }
+
+  it('is folded by the integrate, which leaves the branch and reaps nothing for it', async () => {
+    const a = await worked('a')
+    const at = await branch('far')
+    expect(await integrateLive(repo, [a, { branch: 'far', commit: at }], (into, ends) => integrateWorktrees(into, ends, {}, ctx()), { log: () => {} })).toEqual({ kind: 'merged', uncommitted: 0 })
+    for (const f of ['a.txt', 'far.txt']) await expect(fs.stat(path.join(repo, f))).resolves.toBeTruthy()
+    expect(reaped).toEqual([a])
+    expect(gitSync(repo, ['rev-parse', 'refs/heads/far'])).toBe(at)
+  })
+  it('is folded by the final merge, which names it', async () => {
+    const at = await branch('far')
+    expect(await real().mergeWorktrees(repo, [{ branch: 'far', commit: at }])).toEqual({ ok: true, merged: ['far'], uncommitted: 0 })
+    await expect(fs.stat(path.join(repo, 'far.txt'))).resolves.toBeTruthy()
+  })
+  it('is merged by the commit it came with once a person deleted it', async () => {
+    const at = await branch('far')
+    gitSync(repo, ['branch', '-D', 'far'])
+    expect((await integrateWorktrees(repo, [{ branch: 'far', commit: at }], {}, ctx())).kind).toBe('merged')
+    await expect(fs.stat(path.join(repo, 'far.txt'))).resolves.toBeTruthy()
+  })
+  it('that is missing stops the merge, and is named to a person', async () => {
+    const a = await worked('a')
+    const r = await integrateWorktrees(repo, [a, { branch: 'far' }], {}, ctx())
+    expect(r.kind).toBe('human')
+    if (r.kind === 'human') { expect(r.reason).toContain('far'); expect(r.why).toContain('far') }
+    // Nothing was merged before it was found out
+    await expect(fs.stat(path.join(repo, 'a.txt'))).rejects.toThrow()
+    expect(ops).toEqual([])
+  })
+  it('that conflicts goes to an agent with its commit, for no worktree has it checked out', async () => {
+    const at = await branch('far', 'same.txt', 'far')
+    await fs.writeFile(path.join(repo, 'same.txt'), 'here'); gitSync(repo, ['add', '.']); gitSync(repo, ['commit', '-m', 'here'])
+    expect(await integrateWorktrees(repo, [{ branch: 'far' }], {}, ctx())).toMatchObject({ kind: 'agent', worktrees: [{ branch: 'far', commit: at }] })
+    expect(status()).toBe('')
+  })
+  it('goes with its Run once it is merged, and otherwise stays and is named', async () => {
+    await branch('in'); await branch('out'); await branch('squashed')
+    gitSync(repo, ['merge', '--no-edit', 'in'])
+    gitSync(repo, ['merge', '--squash', 'squashed']); gitSync(repo, ['commit', '-m', 'squashed'])
+    expect(await real().removeWorktrees([], { repo, branches: ['in', 'out', 'squashed', 'gone'] })).toEqual({ failed: [], uncommitted: 0, branchesKept: ['out'] })
+    expect(gitSync(repo, ['branch', '--format=%(refname:short)']).split('\n').sort()).toEqual(['main', 'out'])
+  })
+})
+
 describe('reapWorktree (rule 11)', SLOW_IO, () => {
   /** `exitAfterMs` makes a kill land later, as pty.kill does: the session is gone only on its exit event. */
   const sessions = (live: Array<{ id: string; cwd: string }>, exitAfterMs = 0) => ({
@@ -415,6 +581,14 @@ describe('reapWorktree (rule 11)', SLOW_IO, () => {
     expect(await reapWorktree(a.toUpperCase(), reapCtx())).toBe(true)
     expect(registry.list()).toEqual([])
   })
+  // Headless runtime design §7: the removal keeps a branch git will not delete, and says which
+  it('reports the branch it kept when the worktree held unmerged commits', async () => {
+    const a = await worked('a')
+    const branch = registry.list()[0].branch
+    const kept: string[] = []
+    expect(await reapWorktree(a, reapCtx(), (b) => kept.push(b))).toBe(true)
+    expect(kept).toEqual([branch])
+  })
   it('refuses a folder the registry does not list', async () => {
     const plain = await tempDir('astera-integrate-notwt-')
     expect(await reapWorktree(plain, reapCtx())).toBe(false)
@@ -434,7 +608,7 @@ const cleanGit = (async () => ({ ok: true, stdout: '', stderr: '' })) as unknown
 describe('integrateLive', SLOW_IO, () => {
   const answers = (by: Record<string, 'present' | 'missing' | 'unknown'>) => async (p: string) => by[p] as never
   it('skips the folders that are gone and integrates the rest', async () => {
-    const calls: string[][] = []
+    const calls: End[][] = []
     const log = logTo()
     const r = await integrateLive('D:/root', ['D:/gone', 'D:/alive'], async (_into, paths) => { calls.push(paths); return { kind: 'merged', uncommitted: 0 } }, { log, presence: answers({ 'D:/gone': 'missing', 'D:/alive': 'present' }) })
     expect(r).toEqual({ kind: 'merged', uncommitted: 0 })
@@ -442,12 +616,12 @@ describe('integrateLive', SLOW_IO, () => {
     expect(logs.join('\n')).toMatch(/skipping 1 removed worktree/)
   })
   it('with every folder gone there is nothing to merge, and git does not run', async () => {
-    const calls: string[][] = []
+    const calls: End[][] = []
     expect(await integrateLive('D:/root', ['D:/gone'], async (_into, paths) => { calls.push(paths); return { kind: 'merged', uncommitted: 0 } }, { log: logTo(), presence: answers({ 'D:/gone': 'missing' }) })).toEqual({ kind: 'merged', uncommitted: 0 })
     expect(calls).toEqual([])
   })
   it('keeps a folder it could not reach: that is not gone', async () => {
-    const calls: string[][] = []
+    const calls: End[][] = []
     await integrateLive('D:/root', ['D:/far'], async (_into, paths) => { calls.push(paths); return { kind: 'merged', uncommitted: 0 } }, { log: logTo(), presence: answers({ 'D:/far': 'unknown' }) })
     expect(calls).toEqual([['D:/far']])
   })
@@ -493,7 +667,7 @@ describe('worktreeDeps', SLOW_IO, () => {
 
   it('mergeWorktrees merges without reaping and turns a refusal into a reason', async () => {
     const calls: unknown[] = []
-    const d = worktreeDeps({ integrate: async (into, paths, opts) => { calls.push([into, paths, opts]); return { kind: 'human', reason: 'dirty' } }, reap: async () => true, log: () => {}, presence: async () => 'present' })
+    const d = worktreeDeps({ integrate: async (into, paths, opts) => { calls.push([into, paths, opts]); return { kind: 'human', reason: 'dirty', why: 'dirty' } }, reap: async () => true, log: () => {}, presence: async () => 'present' })
     expect(await d.mergeWorktrees('D:/p', ['D:/a'])).toEqual({ ok: false, reason: 'dirty' })
     expect(calls).toEqual([['D:/p', ['D:/a'], { reap: false }]])
   })
@@ -503,6 +677,17 @@ describe('worktreeDeps', SLOW_IO, () => {
     const d = worktreeDeps({ integrate: async () => ({ kind: 'merged', uncommitted: 0 }), reap: async (p) => { tried.push(p); return p === 'D:/ok' }, log: () => {}, presence: async (p) => (p === 'D:/gone' ? 'missing' : 'present'), git: cleanGit })
     expect(await d.removeWorktrees(['D:/gone', 'D:/ok', 'D:/stuck'])).toEqual({ failed: ['D:/stuck'], uncommitted: 0 })
     expect(tried).toEqual(['D:/ok', 'D:/stuck'])
+  })
+  it('removeWorktrees reports the branches its removals kept, and leaves the field out at none', async () => {
+    const d = worktreeDeps({
+      integrate: async () => ({ kind: 'merged', uncommitted: 0 }),
+      reap: async (p, onBranchKept) => { if (p === 'D:/a') onBranchKept?.('astera/t1'); return true },
+      log: () => {},
+      presence: async () => 'present',
+      git: cleanGit
+    })
+    expect(await d.removeWorktrees(['D:/a', 'D:/b'])).toEqual({ failed: [], uncommitted: 0, branchesKept: ['astera/t1'] })
+    expect(await d.removeWorktrees(['D:/b'])).toEqual({ failed: [], uncommitted: 0 })
   })
   // 폴더가 있는지는 비동기로 묻는다(presence.ts). 확인하지 못한 폴더는 없는 것이 아니다.
   it('mergeWorktrees does not drop a folder it could not reach: not merged, reported unchecked', async () => {
@@ -580,7 +765,8 @@ describe('worktreeDeps', SLOW_IO, () => {
 // Stage 2 final review, C1: Git for Windows' `worktree remove` deletes through a junction into the
 // folder it points at. The run-delete removal (worktreeDeps.removeWorktrees → reapWorktree →
 // removeWorktree) takes the links out first. Real git, real junction, so Windows only.
-describe.runIf(process.platform === 'win32')('run-delete removal of a worktree holding a junction to an outside folder', () => {
+// 18 s alone, and past 55 s with its hooks on the broad suite (2026-12-23), where it alone had no slow-I/O timeout
+describe.runIf(process.platform === 'win32')('run-delete removal of a worktree holding a junction to an outside folder', { timeout: 120_000 }, () => {
   it('removes the worktree and leaves the outside folder whole', async () => {
     const outside = await tempDir('astera-integrate-junc-out-')
     await fs.writeFile(path.join(outside, 'keep.txt'), 'precious')

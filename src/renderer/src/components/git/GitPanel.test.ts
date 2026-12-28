@@ -610,3 +610,14 @@ describe('GitPanel', () => {
     expect(choose).not.toContain('() => undefined')
   })
 })
+
+// Server Git writes (design Part 2): the commit box takes its calls; the local panel gives it main's, as it always ran them
+describe('GitPanel commit box calls', () => {
+  it("the local panel gives the commit box main's calls", () => {
+    const box = src.slice(src.indexOf('<CommitBox'), src.indexOf('/>', src.indexOf('<CommitBox')))
+    expect(box).toContain('commit={(req) => window.api.gitPanel.commit(root, req)}')
+    expect(box).toContain('amendInfo={() => window.api.gitPanel.amendInfo(root)}')
+    expect(box).toContain('onPush=')
+  })
+})
+

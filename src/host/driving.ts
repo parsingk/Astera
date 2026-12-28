@@ -46,10 +46,11 @@ import { t } from '../core/i18n'
 import { HOST_YIELD_DISPATCH, HOST_YIELD_RECOVERY } from '../core/host/protocol'
 import { driverOf, readDispatchGate, type DispatchGate, type Driver } from '../core/host/driver'
 import { createDispatchLoop, ORCH_FIRE_TICK_MS, type DispatchLoopContext } from '../core/orchestration/exec/dispatchLoop'
+import type { Hold } from '../core/remote/limits'
 import { sweepStaleSpecFiles } from '../core/orchestration/exec/specFiles'
 import { lostWithNobody } from '../core/orchestration/lostGate'
 import { createLostGateGuard, type LostGateGuard } from './lostGateGuard'
-import { policyOf } from '../core/orchestration/convergence'
+import { runsAgainUnasked } from '../core/orchestration/convergence'
 import { interruptStalledTask, type OrchState } from '../core/orchestration/state'
 import { liveAppPid } from '../core/host/pidFile'
 import { APP_LEFT_GRACE_MS, createAppLeftGrace } from './appGone'
@@ -87,8 +88,18 @@ export interface HostDriving {
   dispatchOne(taskId: string): Promise<{ status: number; body: unknown }>
   /** When a scheduled Job's template fires next (epoch ms), or null: the loop's own arming, for `jobs-view`. */
   nextFireOf(runId: string): number | null
+  /** The Job worktrees this Runtime gave up removing (remote short resources design §5.8), by path: what its
+   *  `worktrees` check and `runtime status` say. Empty on a Host no other computer connects to. */
+  leftover(): string[]
+  /** One more removal of each, for a person who asked for the checks (design §5.10): waited for at most
+   *  `LEFTOVER_RETRY_WAIT_MS`, after which the retry goes on by itself and `leftover` is read as it is. Never rejects. */
+  retryLeftover(): Promise<void>
   dispose(): void
 }
+
+/** How long asking for the checks waits for one more removal of the left-behind worktrees (design §5.10). A removal
+ *  ends a worker and runs git, which a locked folder can hold for long; the checks answer by then regardless. */
+export const LEFTOVER_RETRY_WAIT_MS = 10_000
 
 /** How long a Task nobody is checking must stay exactly as it was before its restart Gate opens
  *  (final review I1). Longer than the Host's own commit-to-start gap (a store write), shorter than a
@@ -139,7 +150,7 @@ export function createHostDriving(d: {
   acp?: () => Pick<AcpSessionManager, 'record' | 'turnOf'> | null
   worktrees: Pick<HostWorktrees, 'fork' | 'integrate' | 'reap' | 'isRegistered'>
   /** B3: the loop's accounts, login and sync lang come from the checks. */
-  checks: Pick<HostChecks, 'resumeSweep' | 'stopForeignValidations' | 'closeOrphanedExternalReviews' | 'checking' | 'accounts' | 'loginStatus' | 'langNow' | 'lang'>
+  checks: Pick<HostChecks, 'resumeSweep' | 'stopForeignValidations' | 'closeOrphanedExternalReviews' | 'checking' | 'retryHeld' | 'accounts' | 'loginStatus' | 'langNow' | 'lang'>
   /** The handover belt (N1): starts one open repair Dispatch that has no spec yet. */
   startRepair(a: { dispatchId: string }): void
   /** `sessionExitCode` answers the loop's `sessionGone` (limits pass L1), `lastOutput` its nudge's Enter; optional for
@@ -151,6 +162,20 @@ export function createHostDriving(d: {
   procs?: Pick<ProcRegistry, 'list'>
   /** A chat coordinator's news door (host/chatNewsPort.ts); without it no chat is sent news. */
   chat?: DispatchLoopContext['chat']
+  /** The Runtime's gate for a Job's work agent (remote short resources design §5.2), read at each start. Absent: the
+   *  loop fills every slot, as a computer that is not used as a remote does. */
+  admission?: DispatchLoopContext['admission']
+  /** The Tasks other computers work (several-remotes design §11): what the loop asks of them, and the driver that goes on with
+   *  what is under way there whenever this Host drives. Absent: such a Task waits. */
+  remotes?: NonNullable<DispatchLoopContext['remotes']> & { resume(): void }
+  /** What the Runtime holds back now and why (design §5.3), for the report to this computer's own app (§5.9). Asked
+   *  at each tick and when an app attaches, only while one is attached. Absent: the report says nothing of it. */
+  holdNow?(): Promise<{ hold: Hold | null; held: Record<string, number>; n: number; away?: string[] }>
+  /** True while other computers may connect to this Host (design §5.8): a worktree that will not be removed is then
+   *  given up for good and listed, not tried hourly. Absent: the hourly retry. */
+  reapGivesUp?(): boolean
+  /** Whether a folder is no longer on disk: the one look a given-up worktree still gets. */
+  gone?(worktreePath: string): Promise<boolean>
   specsDir: string
   log(m: string): void
   nowMs(): number
@@ -207,16 +232,17 @@ export function createHostDriving(d: {
   /** The loop's own check, asked on entry and before each slot (§4.3). */
   const mayStart = (): boolean => last === 'host' && !d.spawner.isRetiring() && d.orch.loaded()
 
-  /** The Tasks outside a convergence Run left `validating` or `reviewing` that nothing is checking:
-   *  no open Dispatch (a live reviewer or repair) and none of this Host's checks (`checking`: its own
+  /** The Tasks outside a convergence Run, and not handed over by another computer (`runsAgainUnasked`), left
+   *  `validating` or `reviewing` that nothing is checking: no open Dispatch (a live reviewer or repair) and none of this Host's checks (`checking`: its own
    *  validator, a review start in flight, or a foreign validation run alive in its folder). Once that
-   *  run is gone, the next tick that drives arms the Task (`tick`). Exactly the Tasks
-   *  the load gates (`interruptStalledTask` with no `resume`), less the ones with work under way. */
+   *  run is gone, the next tick that drives arms the Task (`tick`). The Tasks the load gates
+   *  (`interruptStalledTask` with no `resume`), less the ones with work under way, and the review that never
+   *  started: the load starts that one, and here, where its start has already failed to happen, a person is asked. */
   const unchecked = (s: OrchState): OrchState['tasks'] =>
     s.tasks.filter(
       (t) =>
         (t.status === 'validating' || t.status === 'reviewing') &&
-        policyOf(s, t) === null &&
+        !runsAgainUnasked(s, t) &&
         !s.dispatches.some((x) => x.taskId === t.id && !x.outcome && !x.endedAt) &&
         !d.checks.checking(t.id)
     )
@@ -344,17 +370,57 @@ export function createHostDriving(d: {
     await afterDriveChange(why, 'handover')
   }
 
+  /** What the Runtime holds back, as last read for this computer's own app (remote short resources design §5.9).
+   *  Empty with no app attached: nobody reads it, and what was true then is not told to the next app. */
+  let heldNow: { hold?: Hold; held?: Record<string, number>; away?: string[] } = {}
+  /** The counts in a fixed order, so the same again reads the same. */
+  const heldKey = (h: typeof heldNow): string =>
+    JSON.stringify([h.hold ?? null, Object.entries(h.held ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)), [...(h.away ?? [])].sort()])
+  const reportNow = (): HostDriverReport => ({
+    driver: last,
+    gate: lastGate,
+    ...(heldNow.hold ? { hold: heldNow.hold } : {}),
+    ...(heldNow.held ? { held: { ...heldNow.held } } : {}),
+    ...(heldNow.away ? { away: [...heldNow.away] } : {})
+  })
   /** The report the hook last heard, so an unchanged one is not told again on every tick. */
   let told: HostDriverReport = { driver: last, gate: lastGate }
-  /** Tells `onReport` when the driver or the gate moved. Called from `apply`, which runs right after
-   *  `compute` records the gate it read and on every app coming or going. */
+  let toldHeld = heldKey(heldNow)
+  /** Tells `onReport` when the driver, the gate or what is held back moved. Called from `apply`, which runs right
+   *  after `compute` records the gate it read and on every app coming or going, and from `refreshHold`. */
   const tellReport = (): void => {
-    if (told.driver === last && told.gate === lastGate) return
-    told = { driver: last, gate: lastGate }
+    const key = heldKey(heldNow)
+    if (told.driver === last && told.gate === lastGate && toldHeld === key) return
+    told = reportNow()
+    toldHeld = key
     try {
       d.onReport?.({ ...told })
     } catch (err) {
       log(`could not report the driver: ${String(err)}`)
+    }
+  }
+
+  /** Reads what the Runtime holds back and tells this computer's own app when it changed (remote short resources
+   *  design §5.9). With no app attached nothing is asked and the last reading is forgotten. A read that fails keeps
+   *  the last one. Never rejects. */
+  const refreshHold = async (): Promise<void> => {
+    if (!d.holdNow) return
+    if (!d.server.hasApp()) {
+      heldNow = {}
+      toldHeld = heldKey(heldNow)
+      return
+    }
+    try {
+      const now = await d.holdNow()
+      if (!d.server.hasApp()) return
+      heldNow = {
+        ...(now.hold ? { hold: now.hold } : {}),
+        ...(Object.keys(now.held).length > 0 ? { held: { ...now.held } } : {}),
+        ...(now.away ? { away: [...now.away] } : {})
+      }
+      tellReport()
+    } catch (err) {
+      log(`could not read what the Runtime holds back: ${String(err)}`)
     }
   }
 
@@ -427,6 +493,8 @@ export function createHostDriving(d: {
     forkRunWorktree: (a) => d.worktrees.fork(a),
     integrate: (runRoot, merges) => d.worktrees.integrate(runRoot, merges),
     reap: reapWhileDriving,
+    reapGivesUp: () => d.reapGivesUp?.() === true,
+    gone: async (p) => (await d.gone?.(p)) === true,
     isRegisteredWorktree: (p) => d.worktrees.isRegistered(p),
     sessionAlive: (id) => hostSessionAlive(d.registry, d.procs, id, d.acp?.() ?? null),
     // L1: an ended pty the registry still holds, never a session it never held (that answers null).
@@ -454,6 +522,8 @@ export function createHostDriving(d: {
         }
       : {}),
     ...(d.chat ? { chat: d.chat } : {}),
+    ...(d.admission ? { admission: d.admission } : {}),
+    ...(d.remotes ? { remotes: d.remotes } : {}),
     mayStart,
     log,
     nowMs: () => d.nowMs()
@@ -495,6 +565,8 @@ export function createHostDriving(d: {
   const pass = async (): Promise<void> => {
     await handover
     if (!mayStart()) return
+    // Before anything a person or a slow git could hold up: what is under way on other computers is followed on its own
+    d.remotes?.resume()
     // Recovery first (Phase 3R final review C1): a lost worker holds no slot, so a loop that ran while its recovery
     // read git would fill that slot from the ready queue and leave the lost Task with no room, no worker and no Gate.
     if (d.recovery) {
@@ -502,6 +574,14 @@ export function createHostDriving(d: {
       if (!mayStart()) return
     }
     await gateLost()
+    // What the Runtime's gate held of work already under way, a repair or a reviewer (remote short resources design
+    // §5.2, 5): asked about again before the loop takes the room for something new. It does nothing when nothing is held
+    try {
+      await d.checks.retryHeld()
+    } catch (err) {
+      log(`asking again about the repairs and reviews the Runtime held failed: ${String(err)}`)
+    }
+    if (!mayStart()) return
     await loop.run()
   }
 
@@ -563,6 +643,8 @@ export function createHostDriving(d: {
         await pass()
         await loop.nudge()
       }
+      // After the pass, so the app is told what that pass left waiting
+      await refreshHold()
       // **R5 and R17.** Schedules fire from the process that drives (`driverOf`), whether or not an app
       // is attached: a fired Run starts the way `jobs run` starts one (U1), and the Host does both
       // halves of that headless, a coordinator through its spawner and a placement through this loop.
@@ -668,6 +750,9 @@ export function createHostDriving(d: {
         grace.attached()
       }
       if (appLeft && was === 'host' && last === 'host') grace.left()
+      // The app that attached is told what this Host holds back without waiting for a tick; with none attached it is
+      // forgotten in this turn
+      void refreshHold()
       kick('an app attached or left')
     },
     onLoaded: () => {
@@ -678,7 +763,7 @@ export function createHostDriving(d: {
     },
     tick,
     status: () => ({ driver: last, appAttached: d.server.hasApp() }),
-    report: () => ({ driver: last, gate: lastGate }),
+    report: reportNow,
     dispatchOne: async (taskId) => {
       await compute('a task was asked for')
       if (!mayStart())
@@ -697,6 +782,16 @@ export function createHostDriving(d: {
       return loop.dispatchOne(taskId)
     },
     nextFireOf: (runId) => loop.nextFireOf(runId),
+    leftover: () => loop.leftover(),
+    retryLeftover: () =>
+      new Promise<void>((resolve) => {
+        if (loop.leftover().length === 0) return resolve()
+        const cancel = after(LEFTOVER_RETRY_WAIT_MS, resolve)
+        void loop.retryLeftover().then(() => {
+          cancel()
+          resolve()
+        })
+      }),
     dispose: () => {
       stop()
       grace.dispose()

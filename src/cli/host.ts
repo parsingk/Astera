@@ -9,7 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { HOST_PROTOCOL } from '../core/host/protocol'
 import { connectHost, type HostConnection } from '../core/host/connect'
-import { hostSpawnPlan, hostStderr, resolveHostEntry, type HostCliPaths } from '../core/host/spawn'
+import { LAUNCHED_AS, hostSpawnPlan, hostStderr, resolveHostEntry, type HostCliPaths } from '../core/host/spawn'
 import { hostRuntimeBase, hostRuntimePaths } from '../core/host/runtime'
 import { HOST_STOP_WAIT_MS } from '../core/host/unresponsive'
 import { siblingHostAddresses } from '../host/address'
@@ -19,6 +19,10 @@ import net from 'node:net'
 import { resolveSkillsDir } from './skills'
 import { hostTarget, profilePath } from '../core/publicContract'
 import type { CliError } from '../core/orchestration/cliOutput'
+import { installedAt } from '../core/runtime/installed'
+import { readProfileVersion } from '../core/profile/versionFile'
+import { compareVersions } from '../core/versions'
+import { recordsNewer } from './runtime/recordsNewer'
 import { HOST_WAIT_EVERY_MS, HOST_WAIT_NOTICE_MS, hostWaitLine } from '../core/orchestration/cliKeepalive'
 
 /** What `astera host status` reports. **Answers without a Host**: the content says what is there and
@@ -127,6 +131,48 @@ export function hostStopResult(
       details: { sessions: a.sessions, runs: a.runs }
     }
   }
+}
+
+export type RetireOutcome =
+  | { outcome: 'absent' }
+  | { outcome: 'stopped' }
+  | { outcome: 'refused'; sessions: number; runs: number }
+  | { outcome: 'timeout'; waitedMs: number }
+  /** Something answers at the address and it is not this profile's Host. */
+  | { outcome: 'impostor' }
+
+/**
+ * Asks this profile's Host to leave and waits for it to. `'user'` is `astera host stop`, refused while the Host holds
+ * sessions or runs; `'shutdown'` is `astera runtime shutdown` (remote status design §7.10), which asked what runs first
+ * and is never refused.
+ *
+ * A `retire` that is honoured gets no reply, only the connection ending, so this races three outcomes:
+ * `retire-refused`, the socket closing on its own, or neither ever arriving because the Host's event loop is wedged
+ * and cannot run the code that would send either one.
+ */
+export async function retireHost(a: { address: string; profileDir: string; reason: 'user' | 'shutdown'; timeoutMs: number }): Promise<RetireOutcome> {
+  const connected = await connectHost({ address: a.address, profileDir: a.profileDir, app: CLI_VERSION, log: logToStderr })
+  if ('error' in connected && connected.error === 'impostor') return { outcome: 'impostor' }
+  if ('error' in connected) return { outcome: 'absent' }
+  const outcome = await new Promise<RetireOutcome>((resolve) => {
+    let offMessage: () => void = () => {}
+    let offClose: () => void = () => {}
+    const settle = (r: RetireOutcome): void => {
+      clearTimeout(timer)
+      offMessage()
+      offClose()
+      resolve(r)
+    }
+    const timer = setTimeout(() => settle({ outcome: 'timeout', waitedMs: a.timeoutMs }), a.timeoutMs)
+    timer.unref?.()
+    offMessage = connected.onMessage((m) => {
+      if (m.t === 'retire-refused') settle({ outcome: 'refused', sessions: m.sessions, runs: m.runs })
+    })
+    offClose = connected.onClose(() => settle({ outcome: 'stopped' }))
+    connected.call({ t: 'retire', reason: a.reason })
+  })
+  connected.close()
+  return outcome
 }
 
 /** This file's own copy of the build-time version. `run.ts` has one too (`CLI_VERSION`) but this file
@@ -400,6 +446,8 @@ export function hostSpawnPlanFor(a: {
   profileDir: string
   platform: NodeJS.Platform
   env: NodeJS.ProcessEnv
+  /** `astera runtime serve` starts it (remote update design §5.5). */
+  served?: true
 }): { plan: ReturnType<typeof hostSpawnPlan>; logPath: string } | { error: CliError } {
   const targets = hostStartTargets({
     cliEntry: process.argv[1] ?? '',
@@ -430,9 +478,46 @@ export function hostSpawnPlanFor(a: {
     profileDir: a.profileDir,
     logPath: targets.logPath,
     version: CLI_VERSION,
-    cli: targets.cli
+    cli: targets.cli,
+    ...(a.env[LAUNCHED_AS] ? { launchedAs: a.env[LAUNCHED_AS] } : {}),
+    ...(a.served ? { served: true as const } : {})
   })
   return { plan, logPath: targets.logPath }
+}
+
+/** How long `host start --after` waits for that process: longer than a Host takes on its way out (the commands it took,
+ *  then the spawns it took). */
+export const AFTER_WAIT_MS = 120_000
+
+/** True once no process has this pid, false when one still does after `maxMs`. */
+export async function waitForExit(a: { pid: number; maxMs: number; lives(pid: number): boolean; sleep(ms: number): Promise<void>; now(): number }): Promise<boolean> {
+  const end = a.now() + a.maxMs
+  while (a.lives(a.pid)) {
+    if (a.now() >= end) return false
+    await a.sleep(200)
+  }
+  return true
+}
+
+/** The tree root of the Host package this CLI would be in: cli.js is at <root>/app/out/main. */
+export const ownRoot = (): string => path.join(path.dirname(process.argv[1] ?? ''), '..', '..', '..')
+export const textOrNull = (p: string): string | null => {
+  try {
+    return readFileSync(p, 'utf8')
+  } catch {
+    return null
+  }
+}
+/** The version of the Host package this CLI is from, or null when it is from none. */
+export const ownPackageVersion = (): string | null => installedAt({ launchedAs: null, ownRoot: ownRoot(), realpath: () => null, readFile: textOrNull })?.version ?? null
+
+const pidLives = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM'
+  }
 }
 
 export async function runHostCommand(a: {
@@ -449,6 +534,8 @@ export async function runHostCommand(a: {
   /** `host start --replace`: a Host of an older protocol serving this profile is asked to leave, and
    *  the sessions it holds end with it. The person's choice, never the default. */
   replace?: boolean
+  /** `host start --after <pid>`: only once that process has ended (remote update design §5.5). */
+  after?: number
   /** The notice's timing and its writer. Test injection only. */
   notice?: { firstMs?: number; everyMs?: number; write?: (line: string) => void }
 }): Promise<HostCommandResult> {
@@ -467,6 +554,7 @@ async function runHostCommandNow(a: {
   home: string
   stopTimeoutMs?: number
   replace?: boolean
+  after?: number
 }): Promise<HostCommandResult> {
   if (a.cmd !== 'host-status' && a.cmd !== 'host-start' && a.cmd !== 'host-stop')
     return { ok: false, error: { code: 'FAILED', message: `${a.cmd} is not implemented yet` } }
@@ -513,34 +601,12 @@ async function runHostCommandNow(a: {
   }
 
   if (a.cmd === 'host-stop') {
-    const connected = await connectHost({ address, profileDir, app: CLI_VERSION, log: logToStderr })
-    if ('error' in connected && connected.error === 'impostor') return { ok: false, error: impostorError(address, profileDir) }
-    if ('error' in connected) return hostStopResult({ outcome: 'absent' })
-    // A `retire` that is honoured gets no reply, only the connection ending — so this races three
-    // outcomes: `retire-refused`, the socket closing on its own, or neither ever arriving because the
-    // Host's event loop is wedged and cannot run the code that would send either one.
-    const outcome = await new Promise<HostCommandResult>((resolve) => {
-      let offMessage: () => void = () => {}
-      let offClose: () => void = () => {}
-      const settle = (r: HostCommandResult): void => {
-        clearTimeout(timer)
-        offMessage()
-        offClose()
-        resolve(r)
-      }
-      const waitedMs = a.stopTimeoutMs ?? HOST_STOP_WAIT_MS
-      const timer = setTimeout(() => settle(hostStopResult({ outcome: 'timeout', waitedMs })), waitedMs)
-      timer.unref?.()
-      offMessage = connected.onMessage((m) => {
-        if (m.t === 'retire-refused')
-          settle(hostStopResult({ outcome: 'refused', sessions: m.sessions, runs: m.runs }))
-      })
-      offClose = connected.onClose(() => settle(hostStopResult({ outcome: 'stopped' })))
-      connected.call({ t: 'retire', reason: 'user' })
-    })
-    connected.close()
-    return outcome
+    const left = await retireHost({ address, profileDir, reason: 'user', timeoutMs: a.stopTimeoutMs ?? HOST_STOP_WAIT_MS })
+    return left.outcome === 'impostor' ? { ok: false, error: impostorError(address, profileDir) } : hostStopResult(left)
   }
+
+  if (a.after !== undefined && !(await waitForExit({ pid: a.after, maxMs: AFTER_WAIT_MS, lives: pidLives, sleep, now: Date.now })))
+    return { ok: false, error: { code: 'TIMEOUT', message: `process ${a.after} is still there after ${AFTER_WAIT_MS / 1000} s, so no Host was started`, details: { pid: a.after } } }
 
   // host-start: a Host that is already there is success, not an error — the person asked for a Host
   // to be running, and one is.
@@ -566,6 +632,11 @@ async function runHostCommandNow(a: {
         }
       }
   }
+
+  // Said here, where the person reads it: the Host would refuse the same and be gone (remote update design §5.6)
+  const mine = ownPackageVersion()
+  const writtenBy = mine === null ? null : await readProfileVersion(profileDir)
+  if (mine !== null && writtenBy !== null && compareVersions(writtenBy, mine) > 0) return { ok: false, error: recordsNewer(mine, writtenBy) }
 
   const planned = hostSpawnPlanFor({ profileDir, platform: a.platform, env: a.env })
   if ('error' in planned) return { ok: false, error: planned.error }

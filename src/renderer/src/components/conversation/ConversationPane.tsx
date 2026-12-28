@@ -36,6 +36,7 @@ import { useComposerCompletion } from "./useComposerCompletion";
 import { draftOf, forgetDraft, keepDraft } from "./drafts";
 import {
   isAwaitingReply,
+  isToolRunning,
   isWorkingNow,
   sendPending,
   leavesNoUserTurn,
@@ -80,6 +81,8 @@ export interface ConversationPaneProps {
   /** Opens a file a SendUserFile row names, once main has resolved it (App: media in the viewer,
    *  anything else as a file tab). Absent, the row's file names are plain text. */
   onOpenPath?: (path: string) => void;
+  /** The session's account, which a request card names as the one that asks. */
+  accountLabel?: string | undefined;
   /** What the session's sandboxed start warned about (SessionInfo.sandboxWarnings, Task E fix round 3), said in the line
    *  above the thread. Absent for a session outside the sandbox or with nothing to say. */
   sandboxWarnings?: readonly SandboxStartWarning[];
@@ -379,14 +382,14 @@ function ConversationBannerSlot(): ReactNode {
  *  fixed at module scope and everything that changes arrives through here. */
 const RunningSlotContext = createContext<{
   show: boolean;
-  working: boolean;
+  tool: boolean;
   onStop: () => void;
-}>({ show: false, working: false, onStop: () => {} });
+}>({ show: false, tool: false, onStop: () => {} });
 
 function ConversationRunningSlot(): ReactNode {
-  const { show, working, onStop } = useContext(RunningSlotContext);
+  const { show, tool, onStop } = useContext(RunningSlotContext);
   if (!show) return null;
-  return <RunningNotice working={working} onStop={onStop} />;
+  return <RunningNotice tool={tool} onStop={onStop} />;
 }
 
 function ComposerModelSlot(): ReactNode {
@@ -441,6 +444,7 @@ export function ConversationPane({
   schedState = null,
   cwd,
   onOpenPath,
+  accountLabel,
   sandboxWarnings
 }: ConversationPaneProps): ReactNode {
   const { t } = useI18n();
@@ -1238,15 +1242,16 @@ export function ConversationPane({
    *
    *  Memoised into one object because it is a context value the Thread's slot reads: a fresh object
    *  every render would re-render that slot on every keystroke in the composer beside it. */
+  const toolRunning = isToolRunning(turns);
   const runningSlot = useMemo(
     () => ({
       show: isWorkingNow(pending.length, cliBusy),
-      working: chatStatus === "working",
+      tool: toolRunning,
       // Through the ref, so the memo does not rebuild — and so the button presses the very same stop
       // Escape does, rather than a second path that could drift from it.
       onStop: () => void interruptRef.current()
     }),
-    [pending.length, cliBusy, chatStatus]
+    [pending.length, cliBusy, toolRunning]
   );
   /** What the banner slot is for, in the order paneTransport.ts sets out. */
   const lastPart = turns.at(-1)?.parts.at(-1);
@@ -1265,14 +1270,11 @@ export function ConversationPane({
       onRestart={chat?.bypassOffer ? () => setBypassConfirmOpen(true) : null}
     />
   ) : chatBanner.kind === "request" ? (
-    // Keyed on the request so a new one gets a new card: the old one's `busy`/`submitting` state
-    // would otherwise survive into it, and the person would meet a card whose buttons are already
-    // disabled by an answer they gave to something else.
     <ChatRequestCard
-      key={chatBanner.request.id}
       sessionId={sessionId}
       request={chatBanner.request}
       provider={chat === null ? "codex" : chat.provider}
+      accountLabel={accountLabel}
     />
   ) : chatBanner.kind === "error" ? (
     <ChatNotice text={t("chat.notice.error", { message: chatBanner.message })} />

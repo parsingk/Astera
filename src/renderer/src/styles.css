@@ -634,6 +634,10 @@ button.primary:disabled { background: var(--elevated); border-color: var(--line-
 .account-label { flex: 1; min-width: 0; font-size: 12px; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .color-dot { width: 8px; height: 8px; border-radius: var(--radius-sm); flex-shrink: 0; }
 .account-row .color-dot { width: 9px; height: 9px; }
+/* A plugin's agent that cannot start (its plugin gone or asleep): kept, dimmed, and said when the plugin is gone; its ×
+   stays as readable as any other */
+.account-row.dormant > :not(.account-row-actions) { opacity: 0.55; }
+.account-gone { flex: none; font-size: 11px; color: var(--text-dim); }
 .badge { font-size: 9px; font-family: var(--mono); color: var(--text-dim); background: var(--elevated); border-radius: var(--radius-sm); padding: 0 4px; flex-shrink: 0; }
 .badge.ok { color: var(--ok); background: var(--ok-bg); }
 .login-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--text-faint); flex-shrink: 0; } /* grey, not logged in */
@@ -671,10 +675,55 @@ button.primary:disabled { background: var(--elevated); border-color: var(--line-
 /* provider badge — shared by account rows, the detection list, and history entries */
 .provider-badge { flex: none; display: inline-flex; align-items: center; line-height: 1; opacity: 0.85; }
 .provider-badge.claude { color: var(--brand-claude); font-size: 11px; }
-.provider-badge.antigravity, .provider-badge.opencode, .provider-badge.custom { color: var(--text); }
+.provider-badge:not(.claude, .codex) { color: var(--text); }
 .provider-badge.codex { color: var(--brand-codex); } /* the OpenAI mark — its size is set by the svg attributes */
+/* The empty screen's first-session guide (FirstSessionGuide.tsx, the approved mockup "A. 정돈"): a step number column,
+   the text, and the buttons in one grid; each agent line a state dot, its mark and its name. The start button that
+   follows it takes the guide's width less the number column; without the guide it stays as .placeholder draws it. */
+.first-session-guide { width: 380px; max-width: 100%; display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; column-gap: 12px; row-gap: 10px; align-items: center; color: var(--text); }
+.first-session-step { width: 22px; height: 22px; box-sizing: border-box; border: 1px solid color-mix(in srgb, var(--text-faint) 50%, transparent); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 12px; color: var(--text-dim); }
+.first-session-title { font-size: 14px; font-weight: 600; }
+.first-session-step.next, .first-session-title.next { margin-top: 8px; }
+.first-session-hint { grid-column: 2 / 4; margin-top: -4px; font-size: 13px; color: var(--text-dim); }
+.first-session-agent { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
+.first-session-name { min-width: 0; overflow-wrap: anywhere; } /* a name with no break point wraps inside its cell */
+.first-session-agent .provider-badge { width: 16px; justify-content: center; }
+.first-session-agent .provider-badge svg { width: auto; height: 14px; }
+.first-session-agent .provider-badge.claude { font-size: 14px; }
+.first-session-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+.first-session-dot.need { background: var(--warn); }
+.first-session-guide button { height: 26px; padding: 0 10px; font-size: 12px; }
+.first-session-guide + .placeholder.primary { align-self: stretch; margin: 4px 0 0 34px; height: 40px; font-size: 14px; border-radius: 8px; }
+/* The empty screen (App's .session-empty, drawn while the layout is empty): the start button, and the guide above it on a
+   new install, standing in the middle. Kept to the session area's width (the guide shrinks with it) and scrolling when
+   taller than the area, with 4px of room so a focused button's ring is not clipped. The empty pane grid would take the
+   free height (.panes is flex: 1) and put it at the bottom edge; with no layout it holds nothing, so it takes none. */
+.session-empty { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 16px; max-width: 100%; overflow-y: auto; padding: 4px; box-sizing: border-box; }
+.session-empty > * { flex: none; } /* never squeezed: a short area scrolls instead */
+.session-view:has(> .session-empty) > .panes { flex: none; height: 0; }
 /* 확인 창 안의 곁가지 선택들. 본문과 버튼 줄 사이에 서므로 위아래 여백을 스스로 갖는다 */
 .confirm-choices { display: flex; flex-direction: column; gap: 8px; margin: 2px 0; }
+/* Provider plugin SDK §8: what stands in the way of a confirm (the sessions of a plugin's agents its removal would end), in
+   the warning colours every theme gives; the items in the body's ink so they read as names, their meta quieter. */
+.confirm-notice { display: flex; flex-direction: column; gap: 6px; padding: 10px 14px; font-size: 12.5px; background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 8px; }
+.confirm-notice-title { color: var(--warn-ink); font-weight: 600; }
+.confirm-notice ul { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.confirm-notice li { display: flex; flex-direction: column; gap: 4px; min-width: 0; color: var(--text); }
+.confirm-notice-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.confirm-notice-head > span:not(.provider-badge) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.confirm-notice-meta { color: var(--text-dim); }
+.confirm-notice-note, .confirm-notice-hint { margin: 0; color: var(--text-dim); }
+/* Provider plugin SDK §6: the consent's box of agents is no warning, so it takes the panel's quiet surface; an update that
+   changes what they run keeps the warning colours. Each agent's rows sit under its name, a label column then the line. */
+.confirm-notice.plain { background: var(--bg); border-color: var(--line-soft); }
+.confirm-notice.plain .confirm-notice-title { color: var(--text); }
+.confirm-notice-rows { display: grid; grid-template-columns: minmax(64px, max-content) 1fr; column-gap: 20px; row-gap: 3px; margin: 0 0 2px 20px; }
+.confirm-notice-rows dt { color: var(--text-dim); }
+.confirm-notice-rows dd { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+/* 값 옆의 조용한 말(계정 변수 이름, "Astera 의 Node 로 실행")은 낱말 중간에서 끊지 않고, 자리가 모자라면 다음 줄로 간다 */
+.confirm-notice-rows dd > .confirm-notice-meta { white-space: nowrap; }
+.confirm-notice-rows code { font-family: var(--mono); font-size: 11.5px; color: var(--text); }
+.confirm-notice-rows dd.gone, .confirm-notice-rows dd.gone code { color: var(--text-dim); text-decoration: line-through; }
 /* 영역으로 나뉜 선택들(등록 창의 MCP 서버·스킬·플러그인). 영역 이름은 첫 줄 위에 한 번, 영역 사이의 선은 창 안의
    다른 구분선과 같은 색이다(.plugin-form) */
 .confirm-choices-group { font-size: 11px; color: var(--text-dim); }
@@ -684,6 +733,39 @@ button.primary:disabled { background: var(--elevated); border-color: var(--line-
    버튼은 줄어들지 않으니 늘 보이고, 본문만으로 80% 를 넘는 극단에서는 창 전체가 스크롤한다 */
 .modal.confirm-modal { max-height: 80vh; overflow-y: auto; }
 .confirm-modal .confirm-choices { min-height: 0; overflow-y: auto; }
+/* 플러그인 설치 동의처럼 에이전트 칸(.confirm-notice.plain) 아래에 선택이 있는 창에서는 그 칸이 대신 줄어들고 스크롤한다.
+   목록만 줄어들 수 있으면 권한 하나짜리 목록이 체크 칸 반쪽 높이로 눌렸다. 안내 칸 뒤의 선택은 제 줄을 지킨다 */
+.confirm-modal .confirm-notice.plain { min-height: 0; overflow-y: auto; }
+.confirm-modal .confirm-notice ~ .confirm-choices { flex-shrink: 0; }
+/* 플러그인 설치·업데이트 동의(승인된 시안, 12-20): 머리(타일, 제목, 버전과 출처 한 줄), 가운데 칸들, 아래(신뢰 한 줄과 단추).
+   창은 80vh 에서 멈추고 가운데만 스크롤한다. 머리와 아래는 늘 보인다 */
+.modal.confirm-consent { width: 500px; gap: 0; padding: 0; overflow: hidden; }
+.consent-head { display: flex; align-items: center; gap: 12px; flex-shrink: 0; padding: 18px 20px; }
+.consent-head-text { min-width: 0; }
+.consent-meta { margin: 2px 0 0; font-size: 12px; color: var(--text-faint); overflow-wrap: anywhere; }
+.confirm-consent .consent-body { display: flex; flex-direction: column; gap: 14px; min-height: 0; overflow-y: auto; padding: 0 20px 16px; }
+.confirm-consent .consent-lines { margin: 0; white-space: pre-line; }
+.consent-heading { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--text-dim); }
+.consent-heading.warn { color: var(--warn-ink); }
+.consent-card { border: 1px solid var(--line-soft); border-radius: var(--radius-lg); background: var(--bg); }
+.consent-card + .consent-card { margin-top: 8px; }
+.consent-agent { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 9px 12px; }
+.consent-agent:not(:last-child) { border-bottom: 1px solid var(--line-soft); }
+.consent-agent-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--text); }
+.consent-agent-meta { flex: none; margin-left: auto; font-size: 12px; color: var(--text-dim); }
+.consent-rows { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 16px; row-gap: 6px; margin: 0; padding: 10px 12px; font-size: 12.5px; }
+.consent-rows dt { color: var(--text-dim); }
+.consent-rows dd { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; min-width: 0; margin: 0; overflow-wrap: anywhere; color: var(--text); }
+.consent-code { padding: 1px 6px; border-radius: var(--radius-sm); background: var(--elevated); font-family: var(--mono); font-size: 11.5px; color: var(--text); }
+/* 값 옆의 조용한 말("Astera 의 Node 로 실행")은 낱말 중간에서 끊지 않고, 자리가 모자라면 다음 줄로 간다 */
+.consent-note { white-space: nowrap; color: var(--text-dim); }
+.consent-rows dd.gone, .consent-rows dd.gone .consent-code { color: var(--text-dim); text-decoration: line-through; }
+.consent-choices { display: flex; flex-direction: column; gap: 8px; padding: 9px 12px; }
+.consent-empty { font-size: 12.5px; color: var(--text-dim); }
+.consent-foot { display: flex; align-items: center; gap: 12px; flex-shrink: 0; padding: 12px 20px; border-top: 1px solid var(--line-soft); }
+.consent-trust { display: flex; align-items: center; gap: 6px; min-width: 0; margin-right: auto; font-size: 12px; color: var(--text-faint); }
+.consent-trust svg { flex: none; }
+.consent-foot .row.right { flex: none; }
 /* 그 선택이 무엇을 잃게 하는지 — 라벨 아래 줄로 내려 붙는다(경고가 아니라 사실이라 톤은 흐리게) */
 .confirm-choice-hint { display: block; margin-top: 2px; font-size: 10.5px; color: var(--text-faint); white-space: pre-line; }
 .confirm-text { font-size: 13px; color: var(--text); line-height: 1.5; margin: 0 0 12px; }
@@ -868,8 +950,15 @@ button.source-chip:hover { color: var(--accent); border-color: var(--accent); }
 .tab.file-tab { font-style: normal; }
 /* The name hint on a file tab — the shortest parent path that tells two same-named files apart
    (core/files/tabLabel.ts). Only present when names collide, so it is drawn quietly: dim, smaller than
-   the name, and clipped rather than allowed to push the name out of a narrow pane */
-.tab-hint { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 10px; color: var(--text-faint); }
+   the name, and clipped rather than allowed to push the name out of a narrow pane: it gives up its room
+   before the name gives up any */
+.tab-hint { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 10px; color: var(--text-faint); }
+/* A server file's tab names its Runtime (remote workspace screens design §2.5) */
+.tab-server {
+  flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 0 5px; border-radius: 7px; font-size: 10px; line-height: 14px;
+  color: var(--text-dim); background: var(--surface-hover);
+}
 /* A record tab's status glyph. Same rule as the sidebar's .hiw-g — shape says the status, colour only
    supports it. **The colour is not decided here** — it varies by status, and comes inline from one
    table (UnderstandingIcons' RECORD_GLYPH_COLOR) so the three places (here, .hiw-g, .hiw-st) do not
@@ -962,6 +1051,9 @@ button.source-chip:hover { color: var(--accent); border-color: var(--accent); }
 .remote-session-banners { position: absolute; left: 8px; right: 8px; bottom: 8px; display: flex; flex-direction: column; gap: 4px; pointer-events: none; z-index: 2; }
 .remote-session-banner { align-self: flex-start; padding: 4px 8px; border-radius: 4px; background: var(--elevated); color: var(--text-dim); font-size: 12px; }
 .remote-session-banner.is-error { background: var(--danger-bg); color: var(--danger); }
+/* A server terminal tab's line while its link is down (server terminal design 1.3), with its reconnect. */
+.remote-session-banner.has-action { display: flex; align-items: center; gap: 8px; pointer-events: auto; }
+.remote-session-banner.has-action button { padding: 1px 8px; font-size: 12px; }
 /* The remote sessions dialog's list of sessions running on the Runtime (Phase 9b): one button per session. */
 .remote-session-list { list-style: none; margin: 0; padding: 0; max-height: 180px; overflow-y: auto; border: 1px solid var(--line-soft); border-radius: 6px; }
 .remote-session-list li + li { border-top: 1px solid var(--line-soft); }
@@ -971,6 +1063,59 @@ button.source-chip:hover { color: var(--accent); border-color: var(--accent); }
 .remote-session-name { color: var(--text); }
 .remote-session-meta { font-size: 11px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .remote-sessions-new { margin: 14px 0 6px; padding-top: 12px; border-top: 1px solid var(--line-soft); font-size: 13px; font-weight: 600; color: var(--text); }
+/* The cards above a chat's composer (conversation/RequestCardHead.tsx): an approval, a question, an ended session. Written
+   here rather than in utilities because the global `button` rule above is outside any layer and wins over them. The card
+   is the composer's own colours, and only its dot says it waits on the person, in the colour the tab's mark has. */
+.req-card { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border: 1px solid var(--line-soft); border-radius: var(--radius-lg); background: var(--panel); color: var(--text); font-size: 14px; line-height: 1.45; }
+.req-card-head { display: flex; align-items: flex-start; gap: 10px; }
+.req-card-dot { flex: none; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: var(--warn); }
+.req-card-dot.ended { background: var(--text-faint); }
+.req-card-dot.failed { background: var(--danger); }
+.req-card-title { flex: 1; min-width: 0; margin: 0; font-weight: 600; word-break: keep-all; overflow-wrap: anywhere; }
+.req-card-who { flex: 0 1 auto; display: inline-flex; align-items: center; gap: 5px; max-width: 45%; color: var(--text-dim); font-size: 12px; line-height: 20px; }
+.req-card-who > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The sans face last: Korean in a command's description has no glyph in the monospace ones */
+.req-card-detail { max-height: min(288px, 40vh); overflow: auto; margin: 0; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--bg); font: 12.5px/1.6 'Cascadia Code', 'JetBrains Mono', Consolas, var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; }
+.req-card-detail > span { display: block; margin: 0 -12px; padding: 0 12px; }
+.req-card-detail .sub { color: var(--text-dim); }
+.req-card-detail .add { background: rgba(63, 185, 80, 0.15); }
+.req-card-detail .del { background: rgba(248, 81, 73, 0.15); }
+.req-card-note { flex: 1; min-width: 0; margin: 0; color: var(--text-dim); font-size: 13px; overflow-wrap: anywhere; }
+.req-card-note svg { display: inline; width: 12px; height: 12px; margin-right: 6px; }
+.req-card-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.req-card-actions button { padding: 5px 12px; font-size: 13px; }
+.req-card-actions button.primary { padding: 5px 18px; }
+.req-card-actions button.quiet { background: none; border-color: transparent; color: var(--text-dim); }
+.req-card-actions button.quiet:hover { background: var(--elevated); color: var(--text); }
+.req-card-actions button.quiet:focus-visible { border-color: var(--accent); }
+.req-card-head .req-card-actions { flex: none; margin: -4px 0; }
+/* Its scrollbar runs in the card's own padding, clear of the answers */
+.req-card-questions { display: flex; flex-direction: column; gap: 18px; max-height: 50vh; overflow: auto; margin-right: -14px; padding-right: 14px; }
+.req-card-question > p { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; font-weight: 600; word-break: keep-all; overflow-wrap: anywhere; }
+.req-card-question > p svg { flex: none; width: 14px; height: 14px; color: var(--accent); }
+.req-card-opts { display: flex; flex-direction: column; gap: 6px; }
+.req-card-opt { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 8px 12px; border: 1px solid var(--line-soft); border-radius: var(--radius); background: none; font-size: 13.5px; text-align: start; transition: background var(--ease), border-color var(--ease); }
+.req-card-opt:hover { background: var(--elevated); }
+.req-card-opt.on, .req-card-opt.on:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.req-card-opt > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.req-card-opt b { display: block; font-weight: 600; }
+.req-card-opt i { display: block; font-style: normal; font-size: 12px; color: var(--text-dim); word-break: keep-all; }
+.req-card-mark { flex: none; display: flex; align-items: center; justify-content: center; width: 15px; height: 15px; margin-top: 2px; border: 1px solid var(--text-faint); border-radius: 50%; }
+/* Not --radius-sm: 6px in some themes, which rounds a 15px box into a radio */
+.req-card-mark.box { border-radius: 4px; }
+.on > .req-card-mark.dot { border: 4.5px solid var(--accent); background: var(--accent-ink); }
+.on > .req-card-mark.box { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+.req-card-mark svg { width: 11px; height: 11px; stroke-width: 3.5; }
+label.req-card-opt { cursor: text; }
+label.req-card-opt:focus-within { border-color: var(--accent); }
+.req-card-opt input { flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: var(--text); font: 13.5px/1.45 var(--sans); outline: none; }
+.req-card-opt input::placeholder { color: var(--text-dim); }
+/* In a narrow pane the title keeps the line to itself, and who asks or the buttons go under it (.aui-thread-root is the container) */
+@container (max-width: 440px) {
+  .req-card-head { flex-wrap: wrap; row-gap: 4px; }
+  .req-card-who { flex-basis: 100%; max-width: 100%; padding-left: 18px; }
+  .req-card-head .req-card-actions { flex-basis: 100%; margin: 4px 0 0; }
+}
 .remote-chat-head { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line-soft); font-size: 12px; color: var(--text-dim); }
 /* An ACP or agent terminal session's head row: in a narrow pane it wraps onto more lines, as the other pane bars do, and
    never grows wider than its pane (S5 app check D2, an ACP session's buttons over the next pane's header at about 175 px). */
@@ -1086,12 +1231,14 @@ label.field > span:first-child { display: block; font-size: 12px; color: var(--t
 }
 .kind-segmented .segmented.active { color: var(--text); border-color: var(--accent); background: var(--elevated); }
 .kind-segmented .segmented:disabled { opacity: 0.5; cursor: not-allowed; }
-/* The kind of an account to add or import: one card a kind, its logo over its name, sharing the row. The radio inside is
+/* The kind of an account to add or import: one card a kind, its logo over its name, three a row (the add dialog's five a row
+   is below). The radio inside is
    there for the keyboard and a screen reader (.sr-only); the card shows it picked and focused. `label.account-kind` to win
-   over `.field label`, which would draw it as a field's small caption. */
-.account-kinds { display: flex; gap: 8px; }
+   over `.field label`, which would draw it as a field's small caption. A card never grows: one left alone on a row (a
+   plugin's eleventh) keeps the others' size and starts at the left (provider plugin SDK mockup). */
+.account-kinds { display: flex; flex-wrap: wrap; gap: 8px; }
 label.account-kind {
-  position: relative; flex: 1; min-width: 0; margin: 0; padding: 14px 8px 11px;
+  position: relative; flex: 0 1 calc(33.333% - 6px); min-width: 0; margin: 0; padding: 14px 8px 11px;
   display: flex; flex-direction: column; align-items: center; gap: 8px;
   font-size: 12px; color: var(--text-dim); background: var(--bg);
   border: 1px solid var(--line-soft); border-radius: var(--radius); cursor: pointer;
@@ -1104,6 +1251,13 @@ label.account-kind:hover { color: var(--text); border-color: var(--text-faint); 
 label.account-kind:has(input:checked) { color: var(--text); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--bg)); }
 .account-kind:has(input:checked) .provider-badge { opacity: 1; }
 label.account-kind:has(input:focus-visible) { box-shadow: 0 0 0 2px var(--ring); }
+/* The add dialog alone is wider, its ten kinds five a row (two rows of cards as wide as three a row made them in 460px);
+   the import dialog keeps 460px and three a row. Under 800px it is three a row again, in a dialog the window bounds. */
+.modal.account-add { width: 740px; max-width: calc(100vw - 48px); }
+.account-add label.account-kind { flex-basis: calc(20% - 6.4px); }
+@media (max-width: 799px) {
+  .account-add label.account-kind { flex-basis: calc(33.333% - 6px); }
+}
 /* An agent terminal tab's head row (an ended session, a refused resume): its refusal in the danger colour */
 .agent-terminal-error { color: var(--danger); }
 /* The kind toggle's own hint and disabled-reason note. Scoped to its own class rather than written as
@@ -1323,19 +1477,40 @@ input.settings-reviewer-line { color: var(--text); }
 .settings-reviewer-actions { display: inline-flex; align-items: center; gap: 6px; }
 .settings-reviewer-result { flex-basis: 100%; }
 .settings-reviewer-result .loading-spinner { display: inline-block; vertical-align: middle; }
-/* 에이전트 목록(AgentListSettings): 검토자 행 모양 그대로, 이름과 종류 칸 너비만 정해 상태가 한 줄로 맞는다. 새 색은 없다.
-   한 프리셋을 둘 등록한 행 밑의 등록 줄은 들여 쓰고(들여쓰기 + 이름 칸 = 행의 이름 + 틈 + 종류 칸, 그래서 상태가 같은 자리에
-   선다. .settings-reviewer-name 의 max-width 를 그 너비로 푼다), 행이 펼치는 설치 방법과 자세히는 행 밑 한 줄을 다 쓴다 */
-.agent-list-name { flex: 0 0 160px; cursor: pointer; }
-.agent-list-name:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
-.agent-list-kind { flex: 0 0 72px; }
-.agent-list-sub { padding-left: 16px; }
-.agent-list-sub .agent-list-name { flex-basis: 224px; max-width: 224px; }
-.agent-list-more { flex-basis: 100%; display: flex; flex-direction: column; gap: 4px; padding-left: 16px; }
-/* 머리 줄: 필터 단추는 줄지 않고 글자도 꺾이지 않는다. 검색 칸이 남는 너비를 받고, 모자라면 다음 줄로 내려간다 */
-.agent-list-filters { flex: 0 0 auto; }
-.agent-list-filters .segmented { flex: 0 0 auto; white-space: nowrap; }
-.agent-list-search { flex: 1 1 200px; }
+/* 에이전트 목록(AgentListSettings, 승인된 시안 12-20): 플러그인 탭의 탭, 도구줄, 표를 그대로 쓴다. 줄마다 머리와 같은 칸
+   (로고, 이름과 종류, 상태, 단추). 한 프리셋을 둘 등록한 행 밑의 등록 줄은 로고 자리를 비워 같은 칸에 선다. 단추가 칸을
+   넘으면 다음 줄로 내려간다. 줄 밑에는 사람이 읽을 것(이유, 테스트 결과, 설치 방법, 자세히)이 이름 아래에 선다 */
+.agent-list-top { display: flex; flex-direction: column; gap: 12px; }
+.agent-list-table { border: 1px solid var(--line-soft); border-radius: var(--radius); }
+.agent-list-head, .agent-list-main { display: grid; grid-template-columns: 36px minmax(0, 1fr) 132px 200px; gap: 12px; align-items: center; padding: 10px 14px; }
+.agent-list-head { padding-block: 8px; border-bottom: 1px solid var(--line-soft); font-size: 12px; color: var(--text-faint); }
+.agent-list-entry + .agent-list-entry { border-top: 1px solid var(--line-soft); }
+.agent-list-sub .agent-list-main { padding-block: 6px; }
+.agent-list-tile { color: var(--text); }
+.agent-list-tile .provider-badge svg { width: 18px; height: 18px; }
+.agent-list-tile .provider-badge.claude { font-size: 19px; }
+.agent-list-name { align-self: flex-start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.agent-list-name:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); border-radius: var(--radius-sm); }
+.agent-list-sub .agent-list-name { font-size: 13px; font-weight: 500; }
+.agent-list-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px; }
+.agent-list-actions > button:not(.plugin-icon-btn) { height: 28px; padding: 0 10px; font-size: 12.5px; white-space: nowrap; }
+.agent-list-notes { display: flex; flex-direction: column; gap: 8px; padding: 0 14px 12px 62px; }
+.agent-list-notes .settings-reviewer-result { display: flex; align-items: center; gap: 6px; }
+.agent-list-notes .settings-reviewer-result.is-ok { color: var(--ok); }
+.agent-list-more { display: flex; flex-direction: column; gap: 4px; }
+/* 자세히: 두 쌍씩 한 줄, 긴 값(경로, 출처, 실행 명령, 마지막 테스트)은 한 줄을 다 쓴다 */
+.agent-list-about { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr); column-gap: 16px; row-gap: 5px; margin: 0; padding: 10px 14px; border: 1px solid var(--line-soft); border-radius: var(--radius); font-size: 12.5px; }
+.agent-list-pair { display: contents; }
+.agent-list-pair dt { color: var(--text-dim); }
+.agent-list-pair dd { min-width: 0; margin: 0; overflow-wrap: anywhere; color: var(--text); }
+.agent-list-pair.full dt { grid-column: 1; }
+.agent-list-pair.full dd { grid-column: 2 / -1; }
+.agent-list-code { font-family: var(--mono); font-size: 12px; }
+/* The line under a name wraps rather than cut what it says (the older agent's way to Antigravity) */
+.agent-list-main .agent-list-kind { white-space: normal; }
+/* 시작할 수 없는 플러그인 에이전트(플러그인이 지워졌거나 잠듦): 로고와 이름·종류만 흐리게, 상태·단추와 이유 줄은 그대로 읽힌다 */
+.agent-list-dormant .agent-list-tile,
+.agent-list-dormant .plugin-row-text { opacity: 0.55; }
 .settings-gen-refresh { align-self: flex-start; padding: 5px 10px; border: 1px solid var(--line);
   border-radius: var(--radius); background: var(--bg); color: var(--text); cursor: pointer; font-size: 12px; }
 .settings-gen-refresh:disabled { opacity: 0.5; cursor: default; }
@@ -1407,6 +1582,170 @@ input.settings-reviewer-line { color: var(--text); }
 .remote-actions { display: flex; align-items: center; gap: 8px; }
 .remote-actions.is-end { justify-content: flex-end; }
 .remote-actions-grow { flex: 1; min-width: 0; }
+/* Settings › Remote: "지금" at the head of a paired Runtime's detail (remote status design §7.7): three meter cards, the
+   table of what runs there, the checks, and the three actions, each with the line that says what it ends. A card's level
+   colours its figure and its bar. Only the tokens the other settings use. */
+.remote-now { display: flex; flex-direction: column; gap: 18px; padding: 14px 16px; border: 1px solid var(--line-soft);
+  border-radius: var(--radius-lg); background: var(--panel); }
+.remote-now-block { display: flex; flex-direction: column; gap: 8px; }
+.remote-now-head { display: flex; align-items: baseline; gap: 10px; }
+.remote-now-title { margin: 0; font-size: 13.5px; font-weight: 600; color: var(--text); }
+.remote-now-sub { font-size: 12px; color: var(--text-dim); }
+.remote-now-update { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line-soft));
+  border-radius: var(--radius-lg); background: color-mix(in srgb, var(--accent) 9%, var(--bg)); font-size: 13px; color: var(--text); word-break: keep-all; overflow-wrap: anywhere; }
+.remote-now-update > svg { flex: none; margin-top: 2px; color: var(--accent); }
+.remote-now-update-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.remote-now-update-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.remote-now-update-head > b { font-weight: 600; }
+.remote-now-update-lines { display: flex; flex-direction: column; gap: 3px; margin: 0; }
+.remote-now-update-lines > div { display: flex; flex-wrap: wrap; gap: 0 10px; }
+.remote-now-update-lines dt { flex: 0 0 84px; color: var(--text-dim); }
+.remote-now-update-lines dd { flex: 1 1 160px; min-width: 0; margin: 0; }
+.remote-now-update-text > p { margin: 0; }
+.remote-now-update-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+.remote-now-act.is-primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.remote-now-act.is-primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.1); }
+.remote-now-meters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.remote-now-card { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px 12px;
+  border: 1px solid var(--line-soft); border-radius: var(--radius-lg); background: var(--bg); }
+.remote-now-label, .remote-now-foot { font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
+/* The last line is not one word left alone: the lines are evened out, and a break falls between words */
+.remote-now-foot { text-wrap: balance; word-break: keep-all; }
+/* A level's shape, beside its colour */
+.remote-now-mark { flex: none; margin-left: 6px; vertical-align: -1px; }
+.remote-now-mark.is-warn { color: var(--warn); }
+.remote-now-mark.is-danger { color: var(--danger); }
+.remote-now-figure { min-height: 1.4em; font-family: var(--mono); font-size: 18px; color: var(--text); }
+.remote-now-bar { display: block; height: 6px; border-radius: var(--radius-sm); background: var(--elevated); overflow: hidden; }
+.remote-now-bar > span { display: block; height: 100%; border-radius: var(--radius-sm); background: var(--text-dim); }
+.remote-now-card.is-warn .remote-now-figure { color: var(--warn); }
+.remote-now-card.is-warn .remote-now-bar > span { background: var(--warn); }
+.remote-now-card.is-danger .remote-now-figure { color: var(--danger); }
+.remote-now-card.is-danger .remote-now-bar > span { background: var(--danger); }
+.remote-now-table-wrap { overflow-x: auto; border: 1px solid var(--line-soft); border-radius: var(--radius-lg); background: var(--bg); }
+.remote-now-table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 13px; }
+.remote-now-table th, .remote-now-table td { padding: 6px 12px; border-bottom: 1px solid var(--line-soft); text-align: left;
+  font-weight: 400; color: var(--text); }
+.remote-now-table thead th { font-size: 12px; font-weight: 500; color: var(--text-dim); white-space: nowrap; }
+.remote-now-table tbody tr:last-child th, .remote-now-table tbody tr:last-child td { border-bottom: 0; }
+.remote-now-table tbody th { overflow-wrap: anywhere; }
+.remote-now-table .is-dim { color: var(--text-dim); white-space: nowrap; }
+.remote-now-table .is-num, .remote-now-table .is-act { text-align: right; white-space: nowrap; }
+.remote-now-table td.is-num { font-family: var(--mono); font-size: 12px; }
+.remote-now-row-act { min-height: 24px; padding: 2px 10px; border: 1px solid var(--line-soft); border-radius: var(--radius);
+  background: transparent; color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
+.remote-now-row-act:hover:not(:disabled), .remote-now-act:hover:not(:disabled) { background: var(--elevated); }
+.remote-now-row-act:disabled, .remote-now-act:disabled { opacity: 0.5; cursor: default; }
+.remote-now-row-act:focus-visible, .remote-now-act:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
+.remote-now-row-act.is-end { margin-left: auto; }
+.remote-now-check { display: flex; align-items: baseline; gap: 10px; padding: 8px 12px; border: 1px solid var(--line-soft);
+  border-radius: var(--radius-lg); background: var(--bg); font-size: 13px; }
+.remote-now-check-status { flex: none; font-size: 12px; }
+.remote-now-check.is-warn .remote-now-check-status { color: var(--warn); }
+.remote-now-check.is-fail .remote-now-check-status { color: var(--danger); }
+.remote-now-check-title { font-weight: 600; color: var(--text); }
+.remote-now-check-line { color: var(--text-dim); }
+/* The work folders a check names, one to a line under its words: a long path breaks anywhere rather than widen the block */
+.remote-now-check-paths { display: block; margin-top: 4px; overflow-wrap: anywhere; }
+.remote-now-check-paths code { display: block; font-family: var(--mono); font-size: 12px; color: var(--text-dim); }
+/* "지금": the Job work agents that wait to start, and the limits they wait on (short resources design §6). The line takes
+   the danger tone and its mark only for a shortage of disk or memory; a full count of work agents is said plainly. */
+.remote-now-waiting { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
+.remote-now-waiting .remote-now-mark { margin-left: 0; }
+.remote-now-waiting-why { color: var(--text-dim); }
+.remote-now-waiting.is-danger, .remote-now-waiting.is-danger .remote-now-waiting-why { color: var(--danger); }
+/* The limits: a row is its name, its value and 바꾸기, or a number field with 저장 and 취소 while it is being changed */
+.remote-now-limits { border: 1px solid var(--line-soft); border-radius: var(--radius-lg); background: var(--bg); }
+.remote-now-limit-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0; padding: 8px 12px; font-size: 13px; color: var(--text); }
+.remote-now-limit-row + .remote-now-limit-row { border-top: 1px solid var(--line-soft); }
+/* Settings stacks every form it holds (`.modal form`); the row being changed lies along the line as the others do */
+.remote-now-limits form.remote-now-limit-row { flex-direction: row; gap: 8px 10px; }
+.remote-now-limit-unit { margin-left: -4px; font-family: var(--mono); font-size: 13px; color: var(--text-dim); }
+.remote-now-limit-name, .remote-now-limit-row > label { flex: 1 1 10em; min-width: 0; overflow-wrap: anywhere; }
+.remote-now-limit-value { font-family: var(--mono); font-size: 13px; }
+.remote-now-limit-edit { width: 76px; min-height: 30px; box-sizing: border-box; padding: 3px 8px; border: 1px solid var(--accent);
+  border-radius: var(--radius); background: var(--bg); color: var(--text); font-family: var(--mono); font-size: 13px; text-align: right; }
+.remote-now-limit-edit::-webkit-inner-spin-button { appearance: none; }
+.remote-now-limit-edit:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
+.remote-now-limit-edit[aria-invalid='true'] { border-color: var(--danger); }
+.remote-now-limit-edit:disabled { opacity: 0.5; }
+.remote-now-limit-row .remote-now-row-act { min-height: 30px; padding: 3px 12px; font-size: 12.5px; }
+.remote-now-limit-row .remote-now-row-act.is-primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.remote-now-limit-row .remote-now-row-act.is-primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.1); }
+.remote-now-limit-range { flex-basis: 100%; text-align: right; font-size: 12px; color: var(--danger); }
+.remote-now-tools { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 0 2px; font-size: 12.5px; color: var(--text-dim); }
+.remote-now-tools b { font-family: var(--mono); font-size: 12px; font-weight: 400; color: var(--text); }
+.remote-now-actions { display: flex; flex-direction: column; gap: 8px; padding-top: 14px; border-top: 1px solid var(--line-soft); }
+.remote-now-action { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.remote-now-act { flex: none; min-width: 112px; min-height: 30px; padding: 4px 12px; border: 1px solid var(--line);
+  border-radius: var(--radius); background: var(--bg); color: var(--text); font: inherit; font-size: 12.5px; cursor: pointer; }
+.remote-now-act.is-danger { border-color: var(--danger); color: var(--danger); }
+.remote-now-line { flex: 1; min-width: 12em; font-size: 12.5px; color: var(--text-dim); }
+/* The window of a remote's logs (remote logs and diagnosis design §5.4): the logs on the left, the one picked beside them,
+   filling the window's height so that the lines have the room. */
+.modal.remote-logs { width: min(1120px, calc(100vw - 48px)); height: min(820px, calc(100vh - 48px)); padding: 0; gap: 0; overflow: hidden; }
+.remote-logs-head { flex: none; display: flex; align-items: center; gap: 10px; padding: 12px 14px 12px 20px; border-bottom: 1px solid var(--line-soft); }
+.remote-logs-head h2 { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.remote-logs-main { flex: 1; min-height: 0; display: flex; }
+.remote-logs-list { flex: 0 0 220px; min-height: 0; overflow-y: auto; padding: 4px 10px 14px; border-right: 1px solid var(--line-soft); }
+.remote-logs-list h3 { margin: 12px 10px 4px; font-size: 12px; font-weight: 500; color: var(--text-dim); }
+.remote-logs-item { display: flex; flex-direction: column; width: 100%; min-height: 44px; padding: 6px 10px; border: 0; border-radius: var(--radius-lg); background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.remote-logs-item:hover, .remote-logs-item[aria-current='true'] { background: var(--elevated); }
+.remote-logs-item:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
+.remote-logs-name { overflow-wrap: anywhere; }
+.remote-logs-meta { font-size: 12px; color: var(--text-dim); }
+.remote-logs-one { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.remote-logs-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line-soft); }
+.remote-logs-search { flex: 1 1 180px; max-width: 320px; }
+.remote-logs-note { flex: none; margin: 0; padding: 8px 16px; }
+.remote-log-body { position: relative; flex: 1; min-height: 0; overflow: auto; padding: 10px 16px; background: var(--bg); font-family: var(--mono); font-size: 12px; line-height: 20px; color: var(--text); }
+.remote-log-body:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--ring); }
+/* Out of view a block keeps its place and is not laid out: the browser's own way to draw only what is seen, with which
+   selecting, finding and scrolling go on as in any text */
+.remote-log-block { content-visibility: auto; }
+/* One run of text, the time and what follows it, so that lines are copied as lines: the parts of a row laid out side by
+   side would be copied one under the other */
+.remote-log-line { min-height: 20px; padding-left: calc(14ch + 14px); text-indent: calc(-14ch - 14px); white-space: pre-wrap; overflow-wrap: anywhere; }
+.remote-log-time { display: inline-block; width: calc(14ch + 14px); text-indent: 0; color: var(--text-dim); }
+.remote-log-gap { padding: 6px 0; color: var(--text-dim); text-align: center; }
+.remote-log-text mark { border-radius: 2px; background: color-mix(in srgb, var(--warn) 35%, transparent); color: inherit; }
+.remote-log-text mark.is-current { background: var(--warn); color: var(--bg); }
+.remote-log-older { display: flex; justify-content: center; padding: 0 0 10px; font-family: var(--sans); font-size: 12.5px; color: var(--text-dim); }
+/* The question before a diagnostic file is saved */
+.modal.remote-diagnose { width: 480px; max-width: calc(100vw - 48px); gap: 16px; }
+.remote-diagnose-parts { display: flex; flex-direction: column; gap: 6px; margin: 0; font-size: 13px; }
+.remote-diagnose-parts > div { display: flex; gap: 12px; }
+.remote-diagnose-parts dt { flex: 0 0 auto; min-width: 36px; color: var(--text-dim); }
+.remote-diagnose-parts dd { flex: 1; min-width: 0; margin: 0; word-break: keep-all; overflow-wrap: anywhere; }
+.remote-diagnose-all { display: flex; align-items: flex-start; gap: 10px; font-size: 13px; }
+.remote-diagnose-all input { flex: none; margin: 3px 0 0; }
+.remote-diagnose-hint { display: block; margin-top: 2px; font-size: 12.5px; color: var(--warn); word-break: keep-all; }
+/* Settings › Remote's connect card (remote workspace screens design §1.3): fields stacked with their hint below, the
+   permission as two radio rows, a step (a server key to choose, Remote to turn on, the result, a failure) in a bordered
+   card. A changed key reads as danger, a failure as a warning. Only the tokens the other settings use. */
+.remote-connect { gap: 10px; }
+.remote-connect-field { display: flex; flex-direction: column; gap: 4px; }
+.remote-connect-permission { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; border: 0; }
+.remote-connect-permission label { display: flex; align-items: baseline; gap: 8px; font-size: 13px; color: var(--text); }
+.remote-connect-advanced summary { cursor: pointer; }
+.remote-connect-advanced[open] summary { margin-bottom: 6px; }
+.remote-connect-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line);
+  border-radius: var(--radius-lg); background: var(--panel); }
+.remote-connect-card > strong { font-size: 13.5px; color: var(--text); }
+.remote-connect-card.is-danger { border-color: var(--danger); }
+.remote-connect-card.is-warning { border-color: var(--warn); }
+.remote-connect-keys { display: flex; flex-direction: column; gap: 4px; }
+.remote-connect-key { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border: 1px solid var(--line);
+  border-radius: var(--radius); cursor: pointer; font-size: 12.5px; }
+.remote-connect-key.is-chosen { border-color: var(--accent); background: var(--elevated); }
+.remote-connect-key-type { min-width: 150px; color: var(--text-dim); }
+.remote-connect-key-fp { font-family: var(--mono); color: var(--text); overflow-wrap: anywhere; }
+.remote-connect-check { display: grid; grid-template-columns: 16px 80px 1fr; align-items: baseline; gap: 4px 8px; font-size: 12.5px; }
+.remote-connect-check code, .remote-connect-next code { grid-column: 2 / -1; padding: 4px 8px; border: 1px solid var(--line);
+  border-radius: var(--radius); background: var(--bg); font-family: var(--mono); font-size: 11.5px; overflow-wrap: anywhere; }
+.remote-connect-check.is-ok .remote-connect-mark { color: var(--ok); }
+.remote-connect-check.is-warn .remote-connect-mark, .remote-connect-check.is-fail .remote-connect-mark { color: var(--warn); }
+.remote-connect-next { display: flex; flex-direction: column; gap: 4px; }
 /* Settings › Agent profiles, under a Codex account whose config.toml makes the elevated sandbox its default (Task P): the
    sentence wraps beside Remove, which keeps its width rather than breaking a letter a line. */
 .sandbox-default-row .settings-gen-refresh { flex: none; white-space: nowrap; }
@@ -1918,6 +2257,18 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 
 /* ---------- history ---------- */
 .history-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* The sidebar's home view (SidebarSplit): the accounts and worktrees take up to their share (an inline max-height) and
+   scroll inside it, history takes the rest. The sidebar scrolled as one before, and history, the only part that shrinks,
+   went to zero height under a long list above it. Its minimum is lib/sidebarSplit.ts's HISTORY_MIN_PX. */
+.sidebar-home { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.sidebar-top { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+.sidebar-home > .history-panel { min-height: 120px; }
+/* The edge between them: the panels' own 1px divider, lit like .run-resizer while the pointer is over it. Its negative
+   margins give it a grab area without moving what is above or below. */
+.sidebar-split { flex: none; height: 6px; margin: -3px 0; position: relative; z-index: 1; cursor: row-resize; }
+.sidebar-split::before { content: ''; position: absolute; left: 0; right: 0; top: 3px; height: 1px; background: var(--line); }
+.sidebar-split::after { content: ''; position: absolute; left: 0; right: 0; top: 2px; height: 2px; background: var(--accent); opacity: 0; transition: opacity .12s; }
+.sidebar-split:hover::after, .sidebar-split:active::after { opacity: .8; }
 .history-list { list-style: none; padding: 0; overflow-y: auto; flex: 1; }
 .unread-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex-shrink: 0; }
 .entry-title { flex: 1; min-width: 0; font-size: 11.5px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2016,6 +2367,13 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
    promotes it into a plain (non-italic) user configuration copy (core/run/config.ts promoteSeed). */
 .rcm-item.seed { font-style: italic; color: var(--text-dim); }
 .rcm-form { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow-y: auto; }
+/* RunConfigForm's fields sit in a fieldset only so one `disabled` turns them all off (a server's read-only
+   configuration): it draws nothing of its own, and its children stay the column's items. */
+.rcm-fieldset { display: contents; border: 0; margin: 0; padding: 0; min-width: 0; }
+/* A locked form's fields take no typing: they look it (real check, server runs). */
+.rcm-fieldset:disabled input, .rcm-fieldset:disabled textarea, .rcm-fieldset:disabled button { opacity: 0.5; cursor: not-allowed; }
+/* Why the selected server configuration cannot be changed, over its form. */
+.rcm-locked { font-size: 12px; color: var(--text-dim); }
 /* Every "찾아보기…"/"Browse…" row in the form — a text input or a .path-select next to a button, inside
    a plain .row (display:flex). The buttons carry no class of their own, so the only rule reaching them
    is the global `button`, which sets neither flex-shrink nor white-space. The input's width:100% makes
@@ -2226,6 +2584,8 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 /* 부제 — 열린 Gate 의 질문이나 provider. 긴 질문은 잘린다: 무엇인지(제목)가 먼저이므로 잘릴 쪽은
    이 줄이다. 값이 없는 Task 는 이 요소 자체가 없다(RunDetail) */
 .detail-node-meta { grid-column: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 9px; line-height: 1.3; color: var(--text-faint); }
+/* Its computer does not answer: the warning colour of the glyph, on the line that says so */
+.detail-node.is-lost .detail-node-meta { color: var(--warn); }
 /* 검사 칩 줄 — 2열의 셋째 줄. NODE_H(52) 안에 제목(11.5px×1.25)·meta(9px×1.3)·이 줄(9.5px)이 든다; 요소가 없는
    Task 는 지금 그대로 두 줄이다(RunDetail). 색은 노드 배경이 쓰는 같은 토큰 — 상세 창과 사이드바가 같은 색으로 같은
    상태를 부른다. ~ 는 라운드 사이에 판정이 흔들린 검사(unstable) */
@@ -2287,6 +2647,28 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 .detail-events { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 /* 무엇으로 걸러져 있는지. 이 줄과 아래의 .detail-hidden 이 없으면 걸러 놓은 화면이 이벤트가 원래
    적은 Run 과 똑같이 보인다 */
+/* The chosen Task's computer does not answer: what happens by itself, and the way to another computer */
+.detail-lost { flex: none; display: flex; align-items: center; gap: 12px; margin-bottom: 8px; padding: 8px 10px; border: 1px solid var(--warn-line); border-radius: var(--radius-sm); background: var(--warn-bg); color: var(--warn-ink); font-size: 12px; }
+.detail-lost > span { flex: 1; min-width: 0; word-break: keep-all; overflow-wrap: anywhere; }
+.detail-lost-seen { opacity: 0.85; }
+.detail-lost button { flex: none; }
+.detail-move { flex: none; align-self: flex-start; margin-bottom: 8px; }
+.job-move-body { margin: 0; font-size: 13px; color: var(--text-dim); word-break: keep-all; overflow-wrap: anywhere; }
+/* The computers a Job may use (several-remotes design §17): a line each, with its folder there or what it is short of */
+.job-computers { border: 1px solid var(--line-soft); border-radius: var(--radius); overflow: hidden; background: var(--bg); }
+.field label.job-computer { display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 8px 10px; color: var(--text); }
+.field label.job-computer + .job-computer { border-top: 1px solid var(--line-soft); }
+.job-computer input { flex: none; margin: 2px 0 0; }
+.job-computer:has(input:disabled) .job-computer-name { color: var(--text-faint); }
+.job-computer-what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.job-computer-name { display: flex; align-items: center; gap: 7px; font-size: 13px; }
+.job-computer .status-dot { width: 7px; height: 7px; background: var(--text-faint); }
+.job-computer .status-dot.on { background: var(--ok); }
+.job-computer-at { color: var(--text-faint); overflow-wrap: anywhere; }
+.job-computer-why { color: var(--warn); word-break: keep-all; overflow-wrap: anywhere; }
+.job-computer-reading { display: flex; align-items: center; gap: 6px; }
+.detail-computers { flex: none; font-size: 12px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.detail-eh b.is-lost { color: var(--warn); }
 .detail-filter { flex: none; display: flex; align-items: center; gap: 7px; padding: 0 2px 9px; margin-bottom: 6px; border-bottom: 1px solid var(--line-soft); color: var(--text-dim); font-size: 11.5px; }
 .detail-filter b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .detail-clear { margin-left: auto; background: none; border: 0; padding: 0 2px; color: var(--text-faint); font-size: 12px; cursor: pointer; }
@@ -2440,6 +2822,8 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 .tests-name.link { background: none; border: none; color: var(--text); font: inherit; cursor: pointer; padding: 0; text-align: left; }
 .tests-name.link:hover { text-decoration: underline; }
 .tests-open { margin-left: auto; }
+/* The Run tab's icon button is a 22 px square: a case's 열기 is a word, so it takes its own width (server tests check) */
+.run-panel-btn.tests-open { width: auto; padding: 0 6px; white-space: nowrap; }
 .tests-failure { margin: 2px 0 4px 20px; padding: 6px 8px; background: var(--elevated); border-radius: var(--radius-sm); white-space: pre-wrap; font-size: 11px; max-height: 240px; overflow: auto; }
 .test-icon { flex: none; }
 /* Settings > language servers (Phase 3 Part 3) */
@@ -2489,9 +2873,15 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 .held-tab-name { margin: 0; font-size: 13px; color: var(--text); word-break: break-all; max-width: 100%; }
 /* A plugin's panel (Phase 2 step 3): its guest fills the slot; while it opens, or when it cannot be shown, a note in the held tab's place */
 .plugin-view { flex: 1; min-width: 0; height: 100%; }
+/* A plugin tab's slot can hold the app's remote band over the page (plugin "remote unsupported" marks). Every pane's slot
+   is a column already (.panes.pane-grid .terminal-slot); here the page gives up its fixed height, so the band's is taken
+   from it and not added below the slot */
+.plugin-slot > .plugin-view, .plugin-slot > .plugin-panel-note { flex: 1; min-height: 0; height: auto; }
+.plugin-remote-band { flex: none; padding: 4px 10px; font-size: 12px; color: var(--text-dim); background: var(--elevated); border-bottom: 1px solid var(--line-soft); }
 /* A plugin's sidebar view (Phase 2 remaining): its title over the same guest a panel tab draws */
 .sidebar-plugin { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.sidebar-plugin-head { flex: none; padding: 8px 12px; font-size: 12px; font-weight: 600; color: var(--text-dim); border-bottom: 1px solid var(--line-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar-plugin-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 33px; padding: 2px 8px 2px 12px; font-size: 12px; font-weight: 600; color: var(--text-dim); border-bottom: 1px solid var(--line-soft); }
+.sidebar-plugin-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sidebar-plugin > .plugin-view, .sidebar-plugin > .plugin-panel-note { flex: 1; min-height: 0; height: auto; }
 .plugin-panel-note { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; background: var(--bg); color: var(--text-dim); text-align: center; font-size: 12px; }
 .plugin-panel-note p { margin: 0; max-width: 480px; }
@@ -2528,6 +2918,8 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 .lh-row { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: var(--radius); cursor: pointer; transition: background var(--ease), box-shadow var(--ease); }
 .lh-row:hover { background: var(--elevated); }
 .lh-row.selected { background: var(--line-soft); box-shadow: inset var(--marker-w) 0 0 var(--accent); }
+.lh-row:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
+.lh-row.selected:focus-visible { box-shadow: inset var(--marker-w) 0 0 var(--accent), 0 0 0 2px var(--ring); }
 .lh-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .lh-name { font-size: 13px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lh-path { font-size: 11px; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2749,7 +3141,8 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 /* ---------- CLI not found screen ---------- */
 .cli-missing { margin: auto; max-width: 520px; display: flex; flex-direction: column; gap: 14px; text-align: center; }
 .cli-missing h1 { font-size: 20px; margin: 0; }
-.cli-missing > p { margin: 0; color: var(--text-dim); }
+/* Korean breaks between words, not inside one; `anywhere` lets a long Japanese clause still wrap. */
+.cli-missing > p { margin: 0; color: var(--text-dim); word-break: keep-all; overflow-wrap: anywhere; }
 /* One card per program: what it is on the left, the button on the right. The command is not here —
    it is one click behind the line below, because the reader of this screen has just installed the app
    and may never have opened a terminal. It stays reachable for whoever wants to run it themselves. */
@@ -2759,8 +3152,16 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 .cli-missing-name { font-weight: 600; }
 .cli-missing-what { font-size: 12px; color: var(--text-dim); }
 .cli-missing-head button { flex: none; min-width: 92px; }
+/* The agents a person installs themselves: two a row, each its logo, its name, who makes it and the way to its guide */
+.cli-missing-agents { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: start; }
+.cli-missing-agents .cli-missing-who { flex: 1; min-width: 0; }
+.cli-missing-agents .cli-missing-name { font-size: 13px; }
+.cli-missing-agents .cli-missing-head { gap: 10px; }
+.cli-missing-agents .cli-missing-head button { min-width: 0; }
+.cli-missing-agents .provider-badge { width: 18px; justify-content: center; }
+.cli-missing-agents .provider-badge svg { width: auto; height: 18px; }
 .cli-missing-source { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--text-faint); }
-.cli-missing-row code { background: var(--elevated); color: var(--text); padding: 6px 8px; border-radius: var(--radius-sm); font-size: 12px; word-break: break-all; }
+.cli-missing-row code { background: var(--elevated); color: var(--text); padding: 6px 8px; border-radius: var(--radius-sm); font-size: 12px; overflow-wrap: anywhere; }
 /* A plain-text button: it opens or closes something on this screen, and a second filled button beside
    the real one would compete with it. */
 .cli-missing-link { background: none; border: none; padding: 0; color: var(--accent); font-size: 12px; cursor: pointer; }
@@ -2783,6 +3184,28 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 
 /* ---------- file viewer ---------- */
 .file-truncated { padding: 4px 12px; font-size: 12px; color: var(--warn); background: var(--warn-bg); flex: none; }
+/* A server file's download from its read-only line (server file operations design) */
+.file-truncated-action { margin-left: 8px; padding: 0 6px; font: inherit; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: var(--radius); cursor: pointer; }
+.file-truncated-action:hover { background: var(--elevated); }
+/* The downloads strip at the bottom of the server explorer: a row per download, its name, how far it is and ✕ */
+.server-downloads { flex: none; border-top: 1px solid var(--border); padding: 4px 0; font-size: 12px; }
+.server-download { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; column-gap: 6px; padding: 0 4px 0 12px; min-height: 26px; }
+.server-download-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.server-download-state { color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.server-download-failed .server-download-state { color: var(--warn); }
+.server-download-bar { grid-column: 1 / -1; grid-row: 2; height: 2px; background: var(--elevated); border-radius: 1px; overflow: hidden; margin-bottom: 3px; }
+.server-download-bar > span { display: block; height: 100%; background: var(--accent); transition: width var(--ease); }
+.server-download .link-btn { padding: 0; font: inherit; color: var(--accent); background: transparent; border: 0; cursor: pointer; white-space: nowrap; }
+.server-download .link-btn:hover { text-decoration: underline; }
+.server-download .icon-btn { width: 22px; height: 22px; }
+/* Where a server file is: Runtime › project › path, the server's own spelling in its tooltip */
+.server-crumb {
+  display: flex; gap: 6px; align-items: center; flex: none; min-width: 0;
+  padding: 3px 12px; font-size: 11.5px; color: var(--text-dim); border-bottom: 1px solid var(--border);
+  white-space: nowrap; overflow: hidden;
+}
+.server-crumb-sep { color: var(--text-faint); }
+.server-crumb-path { overflow: hidden; text-overflow: ellipsis; color: var(--text); }
 .file-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text-dim); font-size: 13px; background: var(--panel); z-index: 2; }
 /* 저장되지 않은 파일 표시. .tab-dot 과 같은 방식의 CSS 원이다 — ● 글리프였을 때는 크기가 테마
    서체를 탔고, 그 자리에 lucide Circle 을 넣으면 6px 에서 외곽선이 뭉개진다. */
@@ -3013,6 +3436,7 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
    인데 가장 긴 문구("claude · 리셋 대기 · 2:14:00 · 2번 이어짐", 스페인어는 더 길다)는 250px 쯤을
    요구해서, 자르지 않으면 둘째 줄로 넘어가며 줄 높이가 늘어난다 */
 .jobs-task-meta { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-faint); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.jobs-task-meta.is-lost { color: var(--warn); }
 .jobs-jump { flex: none; color: var(--text-faint); font-size: 12px; }
 /* 넷째부터를 접은 줄. 여는 곳이 없으므로 눌리지 않는다 */
 .jobs-fold { cursor: default; color: var(--text-dim); font-size: 11px; font-variant-numeric: tabular-nums; }
@@ -3044,10 +3468,27 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
    그 숫자들과 한 덩어리로 읽히지 않게 하는 것이다 */
 .jobs-delete { margin-left: auto; display: inline-flex; align-items: center; padding: 2px; background: none; border: 0; color: var(--text-dim); cursor: pointer; }
 .jobs-delete:hover { background: none; color: var(--git-deleted); }
-.jobs-empty { margin: auto; text-align: center; padding: 0 24px; color: var(--text-faint); font-size: 13px; }
+.jobs-empty { margin: auto; text-align: center; padding: 0 24px; color: var(--text-faint); font-size: 13px; word-break: keep-all; overflow-wrap: anywhere; }
 .jobs-empty-hint { margin-top: 6px; font-size: 11.5px; }
 /* 아무것도 움직이지 않는 까닭(한도 L3). 경고 색 한 줄 — 사람이 할 일이 있을 수도 있다는 뜻이지 실패가 아니다 */
-.jobs-stall { margin: 10px 10px 4px; padding: 6px 10px; border: 1px solid var(--warn); border-radius: var(--radius-sm); color: var(--warn); font-size: 12px; text-align: left; }
+.jobs-stall { margin: 10px 10px 4px; padding: 6px 10px; border: 1px solid var(--warn); border-radius: var(--radius-sm); color: var(--warn); font-size: 12px; text-align: left;
+  word-break: keep-all; overflow-wrap: anywhere; }
+/* The Runtime starts no new work because its disk or memory is short (short resources design §6): a line at the top of the
+   Jobs view in the danger tone, with a mark that is not colour, what is short in figures, and the way to its detail. */
+.jobs-hold { display: flex; align-items: center; gap: 8px; margin: 10px 10px 4px; padding: 6px 10px; border: 1px solid var(--danger-line);
+  border-radius: var(--radius-sm); background: var(--danger-bg); color: var(--danger); font-size: 12px; text-align: left; }
+.jobs-hold > svg { flex: none; }
+.jobs-hold > span { flex: 1; min-width: 0; word-break: keep-all; overflow-wrap: anywhere; }
+.jobs-hold-figure { opacity: 0.8; white-space: nowrap; }
+.jobs-hold button { flex: none; min-height: 22px; padding: 1px 8px; border: 1px solid var(--danger-line); border-radius: var(--radius-sm);
+  background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.jobs-hold button:hover { background: color-mix(in srgb, var(--danger) 14%, transparent); }
+.jobs-hold button:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
+/* News, not a shortage: the remote changes to its new version once its work is done (remote update design §6) */
+.jobs-hold.is-info { border-color: color-mix(in srgb, var(--accent) 35%, var(--line-soft)); background: color-mix(in srgb, var(--accent) 9%, transparent); color: var(--text); }
+.jobs-hold.is-info > svg { color: var(--accent); }
+.jobs-hold.is-info button { border-color: color-mix(in srgb, var(--accent) 35%, var(--line-soft)); }
+.jobs-hold.is-info button:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 /* A paired Runtime above the Jobs view (remote runtime design Phase 6): its selectors and its notes. Offline takes
    .jobs-stall's warning colour: something to know, never a failure (a network loss fails no Job). */
 .jobs-runtime { display: flex; flex-direction: column; gap: 6px; margin: 10px 10px 4px; color: var(--text-faint); }
@@ -3065,6 +3506,10 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 /* 회차 번호 칩. 한 템플릿의 회차는 목표가 같아 제목으로 구별되지 않으므로, 제목 앞에 번호가 먼저
    온다. .jobs-shared 와 같은 크기·모양이지만 경고가 아니라 이름표라 톤은 중립이다 */
 .jobs-ordinal { flex: none; font-size: 10px; padding: 1px 5px; border-radius: var(--radius-sm); background: var(--elevated); color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* How many of a Job's work agents wait to start. A plain chip when the Runtime runs as many as it is set to; the danger
+   tone and a mark when its disk or memory is short. */
+.jobs-held { display: inline-flex; align-items: center; gap: 3px; }
+.jobs-held.is-short { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, var(--elevated)); }
 /* 자동 수정 칩 — .jobs-ordinal 의 모양에 kind 별 색. 노드 배경(.detail-node--validating 등)과 같은 토큰이라 상세
    창과 사이드바가 같은 색으로 같은 상태를 부른다. Gate 줄에서는 아이콘과 같은 높이에 선다.
    셀렉터를 .jobs-conv.jobs-conv--<kind> 로 겹쳐 쓰는 이유: 이 규칙이 덮는 .jobs-ordinal 과 단일 클래스
@@ -3509,6 +3954,18 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
   background: var(--bg); border: 1px solid var(--line-soft); border-radius: var(--radius-sm); padding: 0 8px; }
 .bp-address:focus { outline: none; border-color: var(--accent); }
 .bp-viewport { flex: none; }
+/* A remote preview tab's Runtime, at the left of its address (remote preview design §7.5): the chip a remote file
+   tab has, never squeezed by the address beside it */
+.bp-remote-chip { flex: none; max-width: 40%; }
+/* The connection dropped while a page is showing (remote preview design §7.6): a band under the toolbar in the colours
+   the other "link is down" notes use, over the page dimmed, so what was on it can still be read */
+.bp-remote-band { position: absolute; top: 0; left: 0; right: 0; z-index: 4; padding: 5px 12px; font-size: 12.5px;
+  display: flex; align-items: center; gap: 10px;
+  color: var(--warn-ink); background: var(--warn-bg); border-bottom: 1px solid var(--warn-line); }
+/* Its Retry, kept as low as the sentence so the band is no taller than it was */
+.bp-remote-band button { flex: none; padding: 0 8px; line-height: 18px; }
+.bp-stage.remote-dropped .bp-view { opacity: .45; }
+.bp-remote-hint { font-size: 12px; }
 /* The stage holds the <webview> and, over it, the overlays. `overflow: hidden` clips a fixed-width
    viewport that is wider than the pane */
 /* user-select:none, because a fixed viewport width leaves bare stage either side of the page. A press
@@ -3750,6 +4207,21 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 .bottom-tab-close:hover { opacity: 1; }
 .bottom-tab-new { background: transparent; border: 0; color: var(--text-dim); padding: 2px 6px; font-size: 12px; cursor: pointer; }
 .bottom-tab-new:hover { color: var(--text); }
+/* A terminal on a paired server (server terminal design 1.3): a dot for its state, its server as a chip, and a word once
+   it ended. The + menu with a server project in view drops from the button, over the panel. */
+.server-shell-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+.server-shell-dot.is-down { background: var(--warn); }
+.server-shell-dot.is-ended { background: var(--text-faint); }
+.server-shell-chip { padding: 0 6px; border-radius: 999px; background: var(--elevated); color: var(--text-dim); font-size: 10.5px; }
+.server-shell-ended { color: var(--text-faint); }
+.server-shell-host { flex: 1; min-width: 0; min-height: 0; display: flex; position: relative; }
+.new-terminal-menu-anchor { display: inline-flex; }
+.new-terminal-menu { position: fixed; z-index: 210; display: flex; flex-direction: column; gap: 2px; min-width: 240px; padding: 3px; background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); font-size: 12px; }
+.new-terminal-menu[hidden] { display: none; }
+.new-terminal-menu button { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 5px 10px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.new-terminal-menu button:hover:not(:disabled), .new-terminal-menu button:focus-visible { background: var(--elevated); outline: none; }
+.new-terminal-menu button:disabled { color: var(--text-faint); cursor: default; }
+.new-terminal-menu-sub { color: var(--text-faint); font-size: 11px; }
 /* The bodies are stacked and only the active one is visible — the inactive ones stay mounted so xterm state is preserved */
 .bottom-bodies { flex: 1; min-height: 0; display: flex; }
 .bottom-body { flex: 1; min-width: 0; min-height: 0; }
@@ -3793,11 +4265,28 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 .run-tabstrip-cmd { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .run-tabstrip-time { color: var(--text-dim); font-variant-numeric: tabular-nums; }
 .run-consoles { flex: 1; min-width: 0; min-height: 0; display: flex; }
-.run-console { flex: 1; min-width: 0; min-height: 0; }
-.run-console > .run-panel-body { height: 100%; }
+.run-console { position: relative; flex: 1; min-width: 0; min-height: 0; flex-direction: column; }
+.run-console > .run-panel-body { flex: 1; height: auto; min-height: 0; }
+/* A finished remote run's outputs, under its console (remote render and outputs design §7.4): the console keeps what
+   is left, the strip takes at most a third and scrolls past that */
+.run-outputs { flex: none; max-height: max(33%, 88px); overflow-y: auto; border-top: 1px solid var(--line-soft); background: var(--bg); font-size: 12.5px; }
+.run-outputs-head { display: flex; align-items: center; gap: 8px; padding: 6px 12px; font-size: 12px; }
+.run-outputs-title { font-weight: 500; }
+.run-outputs-warn { color: var(--warn-ink); }
+.run-outputs-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 4px 12px; }
+.run-outputs-row:hover { background: var(--surface-hover); }
+.run-outputs-glyph { flex: none; display: inline-flex; color: var(--text-dim); }
+.run-outputs-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-outputs-folder { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); }
+.run-outputs-facts { flex: none; color: var(--text-dim); font-family: var(--mono); font-size: 11.5px; white-space: nowrap; }
+.run-outputs-actions { margin-left: auto; flex: none; display: flex; gap: 6px; }
+.run-outputs-btn { font-size: 12px; padding: 1px 10px; }
+.run-outputs-more { padding: 4px 12px 8px; color: var(--text-dim); font-size: 12px; }
 /* The console plus what floats over it (the find bar). The host is the xterm mount as before. */
 .run-panel-body { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; }
 .run-panel-body > .run-panel-host { flex: 1; min-width: 0; }
+/* A server run's console with nothing left to show (its Astera restarted): one centred line over the empty console */
+.run-panel-ended { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text-dim); font-size: 12px; pointer-events: none; }
 /* A shell tab's body: the host plus the find bar floating over it, filling the panel as .run-panel-body does. */
 .kube-shell { position: relative; flex: 1; min-width: 0; min-height: 0; height: 100%; display: flex; }
 .kube-shell > .run-panel-host { flex: 1; min-width: 0; }
@@ -3832,7 +4321,7 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 .toast.success { border-left-color: var(--ok); }
 .toast.info { border-left-color: var(--accent); }
 /* alert messages contain \n, so line breaks are preserved */
-.toast-msg { flex: 1; min-width: 0; font-size: 12.5px; line-height: 1.5; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.toast-msg { flex: 1; min-width: 0; font-size: 12.5px; line-height: 1.5; color: var(--text); white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
 .toast-close { width: 20px; height: 20px; flex: none; border-radius: var(--radius); }
 /* Shortcut editing — change and default buttons on the right of the row. Key labels are kept from wrapping. */
 /* The edit buttons hold a single icon each. With text buttons (Change, Default) in a narrow modal (600px)
@@ -3917,6 +4406,14 @@ kbd.shortcut-conflict { color: var(--fi-red); border-color: var(--fi-red); }
 .media-viewer-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; background: #111; }
 .media-viewer-media { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; }
 .media-viewer-empty { color: var(--text-dim); font-size: 13px; }
+/* A remote file's bar (remote render and outputs design §7.2): its Runtime's chip before the name, then, at the right,
+   what is known of the file and the one button. The folder keeps the room between, so the facts never push the name out */
+.media-viewer-chip { flex: none; max-width: 30%; }
+.media-viewer-facts { flex: none; color: var(--text-dim); font-family: var(--mono); font-size: 11.5px; white-space: nowrap; }
+/* The Runtime's link is down: a band in the colours the other "link is down" notes use, and the stage dimmed. What was
+   on the stage stays, and what was buffered plays on */
+.media-viewer-band { flex: none; padding: 5px 12px; font-size: 12.5px; color: var(--warn-ink); background: var(--warn-bg); border-bottom: 1px solid var(--warn-line); }
+.media-viewer-stage.dim > * { opacity: .45; }
 
 /* Kubernetes confirmation dialog (board 2): resource list, side-by-side diff, exact commands */
 .modal.kube-confirm { width: 980px; max-width: calc(100vw - 48px); max-height: calc(100vh - 48px); overflow: auto; }
@@ -4275,6 +4772,7 @@ button.primary.danger:disabled { background: var(--elevated); border-color: var(
 .plugin-inspector-facts dt { color: var(--text-dim); }
 .plugin-inspector-facts dd { margin: 0; overflow-wrap: anywhere; }
 .plugin-inspector-dim { color: var(--text-faint); }
+.plugin-inspector-remote { margin: 6px 0 0; font-size: 12px; color: var(--text-dim); }
 .plugin-inspector .is-refused { color: var(--danger); }
 .plugin-inspector .is-warn { color: var(--warn); }
 .plugin-inspector-audit { max-height: 200px; overflow-y: auto; }
@@ -4425,6 +4923,40 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
    the global button rule: rows and list entries read as text, a button only by their hover. */
 .git-body { display: flex; flex-direction: column; }
 .git-host { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+/* A server project as the workspace root: its Git view takes the local panel's place, which stays mounted, hidden
+   (remote workspace screens design §2.7) */
+.git-host.is-server > :not(.server-git) { display: none; }
+.server-git { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
+.server-git-head { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--border); }
+.server-git-repo { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.server-git-branch { display: flex; gap: 6px; align-items: baseline; margin-left: auto; font-size: 12px; color: var(--text-dim); }
+.server-git-sha { font-family: var(--mono); font-size: 11px; color: var(--text-faint); }
+.server-git-note { margin: 0; padding: 6px 10px; font-size: 11.5px; color: var(--text-faint); }
+.server-git-files { list-style: none; margin: 0; padding: 0 0 6px; }
+.server-git-file { display: flex; align-items: baseline; gap: 6px; padding: 3px 10px; cursor: pointer; font-size: 12.5px; }
+.server-git-file:hover { background: var(--surface-hover); }
+.server-git-name { white-space: nowrap; }
+.server-git-dir { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--text-faint); }
+.server-git-add { font-family: var(--mono); font-size: 11px; color: var(--git-new); }
+.server-git-del { font-family: var(--mono); font-size: 11px; color: var(--git-deleted); }
+/* The bottom panel is short: the list takes what is left and scrolls inside it, with at least a few rows, and the hint and
+   the commit box stay under it in sight. A panel too short for even that scrolls the whole view (real check, final review:
+   the local column's layout squeezed the rows to nothing; letting them grow pushed the commit box past hundreds of rows).
+   The list's basis is 0 with a floor, so the view's own minimum (its automatic minimum, read from that) is the floor plus
+   the hint and the commit box, never the whole list. */
+.server-git .git-details { flex: 1 1 0; min-height: auto; }
+.server-git .git-files { flex: 1 1 0; min-height: 96px; overflow-y: auto; }
+.server-git-band { flex: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--warn-line); background: var(--warn-bg); color: var(--warn-ink); font-size: 12px; }
+/* The server terminal link, in a sentence or under a failure: a plain-text button, as the app's other links on a screen.
+   In a warning box it takes the box's ink, underlined, so it reads as a link there too. */
+.server-git-link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; white-space: nowrap; }
+.server-git-link:hover { text-decoration: underline; }
+.server-git-band .server-git-link, .server-git-fail .server-git-link { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.server-git-fail-line { display: flex; align-items: flex-start; gap: 6px; }
+.server-git-fail-line .git-write-error-text { flex: 1; min-width: 0; }
+.server-git-fail-note { margin: 4px 0 0; color: var(--text-faint); font-size: 11px; }
+.server-diff { overflow: auto; }
+.server-diff-side { flex: none; padding: 6px 12px; border-bottom: 1px solid var(--line-soft); font-size: 12px; color: var(--text-dim); }
 .git-panel { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--panel); font-size: 12px; }
 .git-toolbar { flex: none; display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 10px; border-bottom: 1px solid var(--line-soft); }
 .git-main { flex: 1; min-height: 0; display: flex; }
@@ -4454,6 +4986,80 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
 .git-picker-item .git-picker-name { flex: none; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git-picker-meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-faint); font-size: 11px; }
 .git-picker-row.missing .git-picker-item { opacity: .55; cursor: default; }
+/* A paired Runtime's section in the explorer's folder picker (remote workspace screens design §2.3): its name with a dot
+   for its state, not a row to choose */
+.git-picker-row.server-head .git-picker-item { cursor: default; }
+.git-picker-row.server-head .git-picker-name { font-weight: 600; }
+.server-dot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto; background: var(--text-faint); }
+.server-dot.is-up { background: var(--ok); }
+.server-dot.is-down { background: var(--danger); }
+.server-dot.is-danger { background: var(--danger); }
+/* The status bar's Runtime name as a button, and its warning (remote status design §7.6, §7.12) */
+.statusbar .status-remote-now {
+  flex: none; display: inline-flex; align-items: center; gap: 6px; max-width: 40ch; padding: 2px 6px; font: inherit;
+  line-height: 1.4; color: inherit; background: none; border: 0; border-radius: var(--radius-sm); cursor: pointer;
+}
+.statusbar .status-remote-now:hover, .statusbar .status-remote-now[aria-expanded='true'] { background: rgba(255, 255, 255, 0.08); }
+.statusbar .status-remote-now:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
+/* A chip, not bare red ink: the bar is teal, where the danger colour alone cannot be read */
+.statusbar .status-remote-danger { flex: none; padding: 2px 8px; line-height: 1.4; border: 1px solid var(--danger-line); border-radius: 999px;
+  background: var(--danger-bg); color: var(--danger-hover); }
+/* The small window over it: fixed, since the status bar clips what it holds; its place comes from the button's box
+   (popoverPlace). The meters are one grid of label, bar and figure; a meter's level colours its bar and its figure. */
+.remote-now-pop-place { position: fixed; z-index: 210; width: 380px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px);
+  overflow-y: auto; border: 1px solid var(--line-soft); border-radius: var(--radius-lg); background: var(--panel);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5); font-family: var(--sans); }
+.remote-now-pop:focus { outline: none; }
+.remote-now-pop { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px 12px; font-size: 13px; color: var(--text); }
+.remote-now-pop-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.remote-now-pop-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.remote-now-pop-sub { margin-left: auto; flex: none; font-size: 12px; color: var(--text-dim); }
+.remote-now-pop-state { margin: 0; font-size: 12.5px; color: var(--text-dim); word-break: keep-all; overflow-wrap: anywhere; }
+.remote-now-pop-state.is-warning { color: var(--warn); }
+.remote-now-pop-meters { display: grid; grid-template-columns: max-content minmax(0, 1fr) auto; align-items: center; gap: 8px 10px; font-size: 12.5px; }
+.remote-now-pop-meter { display: contents; }
+.remote-now-pop-label { font-size: 12px; color: var(--text-dim); }
+.remote-now-pop-value { font-family: var(--mono); font-size: 12px; white-space: nowrap; }
+.remote-now-pop-dim { font-size: 12px; color: var(--text-dim); }
+.remote-now-pop-meter.is-warn .remote-now-pop-value { color: var(--warn); }
+.remote-now-pop-meter.is-warn .remote-now-bar > span { background: var(--warn); }
+.remote-now-pop-meter.is-danger .remote-now-pop-value { color: var(--danger); }
+.remote-now-pop-meter.is-danger .remote-now-bar > span { background: var(--danger); }
+.remote-now-pop-running { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--line-soft); }
+.remote-now-pop-kinds { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.remote-now-pop-kind b { font-weight: 600; }
+.remote-now-pop-kind.is-danger { color: var(--danger); }
+.remote-now-pop-kind .remote-now-mark { margin-left: 4px; }
+.remote-now-pop-busy { font-size: 12px; color: var(--text-dim); word-break: keep-all; overflow-wrap: anywhere; }
+.remote-now-pop-update { font-size: 12px; color: var(--accent); word-break: keep-all; overflow-wrap: anywhere; }
+.remote-now-pop-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.remote-now-pop-foot .remote-now-act { min-width: 0; }
+.remote-now-pop-link { margin-left: auto; padding: 2px 4px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--accent);
+  font: inherit; font-size: 12.5px; cursor: pointer; }
+.remote-now-pop-link:hover { text-decoration: underline; }
+.remote-now-pop-link:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
+/* A dropped link to the workspace's server, over the workspace (remote workspace screens design §2.8) */
+.server-link-banner {
+  display: flex; align-items: center; gap: 10px; flex: none;
+  padding: 6px 12px; font-size: 12.5px; color: var(--warn); background: var(--warn-bg); border-bottom: 1px solid var(--border);
+}
+.server-link-text { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
+.server-link-stale { font-size: 11.5px; color: var(--text-dim); }
+.status-item.server-status { display: inline-flex; align-items: center; gap: 5px; }
+/* The explorer on a server project names its Runtime beside the project (remote workspace screens design §2.4) */
+.server-chip {
+  flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 0 6px; border-radius: 8px; font-size: 10.5px; line-height: 16px;
+  color: var(--text-dim); background: var(--surface-hover);
+}
+.server-explorer .fx-tree { overflow: auto; }
+/* A folder the server did not list, or listed only in part: one muted line under it, never selected (review M10) */
+.server-explorer .fx-row-note { font-size: 12px; color: var(--text-faint); cursor: default; }
+.server-explorer .fx-row-note:hover { background: none; }
+/* A link out of the project: listed, and opening it opens nothing (review M9) */
+.server-explorer .fx-row-outside .fx-name { font-style: italic; color: var(--text-dim); }
+/* The header is a column: the chip hugs its name instead of stretching across it */
+.panel-header > .server-chip { align-self: flex-start; }
 .git-picker-forget { flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin-right: 4px; padding: 0; background: none; border: 0; color: var(--text-faint); }
 .git-picker-forget:hover { background: none; color: var(--text); }
 .git-picker-sep { height: 1px; margin: 4px 6px; background: var(--line-soft); }

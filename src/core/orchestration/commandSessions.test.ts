@@ -762,3 +762,41 @@ describe('sessions send — says whether a person sent it', () => {
     }
   })
 })
+
+// Where a session was asked from is kept for a Runtime's overview (remote status design \u00a77.3.1): the pairing that
+// asked, or this machine. It is a note beside the session, not a field of what the starter is handed.
+describe('sessions create \u2014 where it was asked from is noted', () => {
+  const noted = async (caller: Parameters<typeof handleCommand>[1]): Promise<Array<[string, string]>> => {
+    const notes: Array<[string, string]> = []
+    const deps = makeDeps({ createSession: vi.fn(async () => row({ id: 'sess_made' })), noteSessionStarter: (id, by) => void notes.push([id, by]) })
+    await deps.setState({ ...deps.getState(), projects: [{ id: 'prj_p', path: 'D:/p', name: 'p', addedAt: NOW }] })
+    const r = await handleCommand(deps, caller, 'sessions-create', { account: 'acc_c', cwd: 'D:/p' })
+    expect(r.status, JSON.stringify(caller)).toBe(200)
+    return notes
+  }
+  const principal = { clientId: 'cli_1', name: 'laptop', permission: 'full-control' as const, kind: 'person' as const, surface: 'desktop' as const }
+
+  it('a person\u2019s on a paired computer is noted with its pairing, and one on this machine as here', async () => {
+    expect(await noted({ sessionId: '', role: 'controller', principal })).toEqual([['sess_made', 'cli_1']])
+    expect(await noted({ sessionId: '', role: 'app' })).toEqual([['sess_made', 'here']])
+    expect(await noted({ sessionId: '', role: 'cli' })).toEqual([['sess_made', 'here']])
+  })
+
+  // Remote status design \u00a77.3.1: a session an agent started keeps nothing. The note says so in so many words, so that
+  // nothing else is read into its absence
+  it('an agent\u2019s is noted as nobody\u2019s, from a paired computer and from this machine alike', async () => {
+    expect(await noted({ sessionId: '', role: 'controller', principal: { ...principal, kind: 'agent' } })).toEqual([['sess_made', '']])
+    expect(await noted({ sessionId: '', role: 'controller', principal: { ...principal, kind: 'unsaid' } })).toEqual([['sess_made', '']])
+    expect(await noted({ sessionId: '', role: 'mcp' })).toEqual([['sess_made', '']])
+    expect(await noted({ sessionId: 'sess_agent', role: 'cli' })).toEqual([['sess_made', '']])
+    expect(await noted({ sessionId: '', role: 'cli', agentShell: true })).toEqual([['sess_made', '']])
+  })
+
+  it('nothing is noted for a session that was refused', async () => {
+    const notes: Array<[string, string]> = []
+    const deps = makeDeps({ createSession: vi.fn(async () => row()), noteSessionStarter: (id, by) => void notes.push([id, by]) })
+    const r = await handleCommand(deps, { sessionId: '', role: 'app' }, 'sessions-create', { account: 'nope', cwd: 'D:/p' })
+    expect(r.status).not.toBe(200)
+    expect(notes).toEqual([])
+  })
+})

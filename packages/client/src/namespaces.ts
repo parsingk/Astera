@@ -61,7 +61,7 @@ export interface WaitOptions {
 /** A Job's state as `jobs.list` filters it (the CLI's `jobs list --status`). */
 export type JobState = 'pending' | 'paused' | 'scheduled' | 'waiting' | 'running' | 'completed' | 'failed'
 
-/** Who coordinates a Job's Runs: one account, a provider's default account, or a registered Antigravity or OpenCode agent
+/** Who coordinates a Job's Runs: one account, a provider's default account, or a registered agent that opens in a terminal
  *  (its `ext_` id, from `agents.list`) with the Claude or Codex account its workers run on. An agent needs a Host that
  *  announces `agent-coordinator`. */
 export type Coordinator =
@@ -386,6 +386,7 @@ export function createNamespaces(call: Call, features: () => readonly string[], 
     runId?: string
     jobId?: string
     progress?: Progress
+    count?: number
     events?: RunEvent[]
     ending?: WaitEnding | null
   }
@@ -397,15 +398,18 @@ export function createNamespaces(call: Call, features: () => readonly string[], 
     const total = waitArgs(id, o).timeoutMs as number | undefined
     const deadline = Date.now() + (total ?? DEFAULT_WAIT_TIMEOUT_MS)
     const shown = new Set<string>()
+    // The count the Host last answered: it can pass how many were shown, by the lines a full log no longer keeps
+    let seen = 0
     for (;;) {
       const waitMs = Math.max(0, Math.min(FOLLOW_WINDOW_MS, deadline - Date.now()))
-      const page = await body<FollowPage>('runs-follow', { id, seen: shown.size, waitMs }, { ...waitOptions(o), timeoutMs: waitMs + TIMEOUT_HEADROOM_MS })
+      const page = await body<FollowPage>('runs-follow', { id, seen, waitMs }, { ...waitOptions(o), timeoutMs: waitMs + TIMEOUT_HEADROOM_MS })
       for (const e of page.events ?? []) {
         const key = eventKey(e)
         if (shown.has(key)) continue
         shown.add(key)
         yield { event: publicEvent(e) as RunEvent }
       }
+      seen = Math.max(shown.size, page.count ?? 0)
       if (page.ending) {
         yield { ending: page.ending }
         return

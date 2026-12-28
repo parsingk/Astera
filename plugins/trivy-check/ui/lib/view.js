@@ -42,6 +42,11 @@
   /** Why an ignore entry is or is not honoured. */
   const ignoreReason = (status, t) => t(IGNORE_KEYS[status] ?? 'igUnjustified')
 
+  /** Where the page is drawn (plugin results in tabs), from window.astera.context(): `side`, the sidebar's view, with the
+   *  cards, the counts and the verdict; `tab`, the results; or `both`, the panel's own tab and an Astera older than 1.5.12,
+   *  whose context says no view. */
+  const placeOf = (ctx) => (ctx?.view === 'sidebar' ? 'side' : ctx?.view === 'tab' && ctx.tab?.key === 'results' ? 'tab' : 'both')
+
   const PROBLEM_KEYS = { missing: 'pMissing', compromised: 'pCompromised', tooOld: 'pTooOld', unreadable: 'pUnreadable', busy: 'pBusy', stale: 'pStale', noDb: 'pNoDb', 'no-project': 'noProject', folder: 'pFolder' }
   /** A refusal code in the panel's words, anything else as it came. */
   function problemText(code, params, t) {
@@ -49,5 +54,5 @@
     return key ? t(key, { ...params, advisory: ADVISORY }) : t('problem', { detail: String(code) })
   }
 
-  ;(globalThis.trivy ??= {}).view = { dbAge, severityCounts, verdict, ignoreReason, problemText, atOrAbove }
+  ;(globalThis.trivy ??= {}).view = { placeOf, dbAge, severityCounts, verdict, ignoreReason, problemText, atOrAbove }
 })()

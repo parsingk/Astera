@@ -3,6 +3,7 @@ import type {
   RendererApi,
   CoreEventChannel,
   CoreEvents,
+  DownloadRow,
   HostStatus,
   HostRuntimeInstallState,
   UpdateCampaignInfo,
@@ -47,6 +48,9 @@ const EVENT_CHANNELS = [
   'plugins:attention',
   'plugins:status-text',
   'plugins:source-job',
+  'plugins:panel-open',
+  'plugins:panel-update',
+  'plugins:open-refused',
   'plugins:ask',
   'plugins:askGone',
   'keys:fromPage',
@@ -63,6 +67,8 @@ const EVENT_CHANNELS = [
   'run:focus',
   'run:launchFailed',
   'preview:popup',
+  'preview:otherPort',
+  'remote:preview',
   'preview:agentTab',
   'preview:agentTabClose',
   'preview:agentBusy',
@@ -296,6 +302,7 @@ const api = {
     agentStates: invoke('settings.agentStates'),
     saveAgentRegistrations: invoke('settings.saveAgentRegistrations'),
     confirmAgent: invoke('settings.confirmAgent'),
+    registerDeclaredAgent: invoke('settings.registerDeclaredAgent'),
     getMcpAccess: invoke('settings.getMcpAccess'),
     setMcpAccess: invoke('settings.setMcpAccess'),
     getMcpSessions: invoke('settings.getMcpSessions'),
@@ -486,7 +493,8 @@ const api = {
     candidates: invoke('agentAccounts.candidates'),
     signIn: invoke('agentAccounts.signIn'),
     remove: invoke('agentAccounts.remove'),
-    syncSettings: invoke('agentAccounts.syncSettings')
+    syncSettings: invoke('agentAccounts.syncSettings'),
+    signInTerminal: invoke('agentAccounts.signInTerminal')
   },
   system: {
     pickFolder: invoke('system.pickFolder'),
@@ -545,7 +553,8 @@ const api = {
     install: () => ipcRenderer.invoke('update:install'),
     /** The manual-install copy in the update cache this app runs from, or null (main: manualInstallCopyOf). */
     copyLocation: (): Promise<string | null> => ipcRenderer.invoke('update:copyLocation'),
-    installCopy: (): Promise<{ ok: true } | { ok: false; message: string }> => ipcRenderer.invoke('update:installCopy')
+    installCopy: (): Promise<{ ok: true } | { ok: false; message: string } | { ok: false; cancelled: true }> =>
+      ipcRenderer.invoke('update:installCopy')
   },
   rolling: {
     forceRoll: invoke('rolling.forceRoll'),
@@ -554,7 +563,11 @@ const api = {
   app: {
     // The 'quit app' of the forced-update gate. win.close cannot be used: on win32/macOS it only minimises to the tray
     quit: () => ipcRenderer.send('app.quit'),
-    quitEndingSessions: () => ipcRenderer.send('app.quitEndingSessions')
+    quitEndingSessions: () => ipcRenderer.send('app.quitEndingSessions'),
+    // How many open files are not saved, this computer's and a server's: main asks about them before it quits (quitGuard.ts)
+    setUnsaved: (n: number) => ipcRenderer.send('app.unsaved', n),
+    // Whether an editor still holds typed text back: counted as unsaved until its text reaches the buffers
+    setEditing: (busy: boolean) => ipcRenderer.send('app.editing', busy)
   },
   keys: {
     get: invoke('keys.get'),
@@ -683,11 +696,36 @@ const api = {
     show: invoke('sources.show'),
     create: invoke('sources.create')
   },
+  serverFiles: {
+    download: invoke('serverFiles.download'),
+    cancel: invoke('serverFiles.cancel'),
+    reveal: invoke('serverFiles.reveal'),
+    onProgress: (cb: (row: DownloadRow) => void) => {
+      const l = (_e: unknown, row: DownloadRow): void => cb(row)
+      ipcRenderer.on('serverFiles:progress', l)
+      return (): void => {
+        ipcRenderer.removeListener('serverFiles:progress', l)
+      }
+    }
+  },
   remote: {
     list: invoke('remote.list'),
     add: invoke('remote.add'),
     remove: invoke('remote.remove'),
     ping: invoke('remote.ping'),
+    startServer: invoke('remote.startServer'),
+    shutdownServer: invoke('remote.shutdownServer'),
+    logs: invoke('remote.logs'),
+    log: invoke('remote.log'),
+    saveDiagnostics: invoke('remote.saveDiagnostics'),
+    disconnect: invoke('remote.disconnect'),
+    reconnect: invoke('remote.reconnect'),
+    preview: {
+      open: invoke('remote.preview.open'),
+      release: invoke('remote.preview.release'),
+      join: invoke('remote.preview.join'),
+      retry: invoke('remote.preview.retry')
+    },
     projects: invoke('remote.projects'),
     detail: invoke('remote.detail'),
     readReports: invoke('remote.readReports'),

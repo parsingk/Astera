@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { placeGitBlameTab, placeGitDiffTab, placeKubeTab, placePluginTab, placeTab } from './place'
-import { gitBlameTab, gitDiffTab, kubeTab, pluginTab } from './tabId'
+import { placeGitBlameTab, placeGitDiffTab, placeKubeTab, placePluginTab, placeRemoteDiffTab, placeRemoteMediaTab, placeTab, remoteMediaTabsUnder } from './place'
+import { gitBlameTab, gitDiffTab, kubeTab, pluginTab, remoteDiffTab, remoteMediaTab } from './tabId'
 import {
   MAX_PANES,
   addTab,
@@ -323,6 +323,15 @@ describe('placePluginTab', () => {
     const res = placePluginTab(root, 'hello-panel', 'hello', { activePaneId: ids[1] })
     expect(leafOf(res.root, ids[1])!.tabIds).toEqual(['s2', pluginTab('hello-panel', 'hello')])
   })
+
+  it('gives each key its own tab, and brings the same key’s forward', () => {
+    const { root, ids } = threePane()
+    const a = placePluginTab(root, 'db', 'explorer', { activePaneId: ids[1] }, 'table:a')
+    const b = placePluginTab(a.root, 'db', 'explorer', { activePaneId: ids[1] }, 'table:b')
+    const again = placePluginTab(b.root, 'db', 'explorer', { activePaneId: ids[0] }, 'table:a')
+    expect(leafOf(again.root, ids[1])!.tabIds).toEqual(['s2', pluginTab('db', 'explorer', 'table:a'), pluginTab('db', 'explorer', 'table:b')])
+    expect(leafOf(again.root, ids[1])!.activeTabId).toBe(pluginTab('db', 'explorer', 'table:a'))
+  })
 })
 
 describe('placeGitDiffTab', () => {
@@ -339,6 +348,20 @@ describe('placeGitDiffTab', () => {
   })
 })
 
+describe('placeRemoteDiffTab', () => {
+  const target = { runtimeId: 'rt', projectId: 'p1', fileId: 'f1' }
+
+  it('a second open of the same server diff finds its tab', () => {
+    const g = createGroup('s1')
+    const once = placeRemoteDiffTab(g, target, { activePaneId: g.id })
+    const back = placeTab(once.root, 's2', { activePaneId: g.id })
+    const twice = placeRemoteDiffTab(back.root, target, { activePaneId: g.id })
+    const ids = leaves(twice.root).flatMap((l) => l.tabIds)
+    expect(ids.filter((id) => id === remoteDiffTab(target))).toHaveLength(1)
+    expect(leafOf(twice.root, g.id)!.activeTabId).toBe(remoteDiffTab(target))
+  })
+})
+
 describe('placeGitBlameTab', () => {
   const target = { root: '/repo', rev: 'working' as const, path: 'src/a.ts' }
 
@@ -350,5 +373,43 @@ describe('placeGitBlameTab', () => {
     const ids = leaves(twice.root).flatMap((l) => l.tabIds)
     expect(ids.filter((id) => id === gitBlameTab(target))).toHaveLength(1)
     expect(leafOf(twice.root, g.id)!.activeTabId).toBe(gitBlameTab(target))
+  })
+})
+
+// Remote render and outputs design §7.2: one tab per remote file, found again by a second open and under a path
+describe('placeRemoteMediaTab / remoteMediaTabsUnder', () => {
+  const ids = (root: PaneNode): string[] => leaves(root).flatMap((l) => l.tabIds)
+  it('a second open of a remote media file activates its tab and names it', () => {
+    const t = { runtimeId: 'rt', projectId: 'p1', path: 'out/a.mp4' }
+    const first = placeRemoteMediaTab(null, t)
+    expect(first.reopened).toBeNull()
+    expect(first.paneId).not.toBeNull()
+    const other = placeTab(first.root, 'file:/x.ts', { activePaneId: first.paneId })
+    const again = placeRemoteMediaTab(other.root, t, { activePaneId: other.paneId })
+    expect(again.reopened).toBe(remoteMediaTab(t))
+    expect(ids(again.root).filter((id) => id === remoteMediaTab(t))).toHaveLength(1)
+    expect(leaves(again.root)[0].activeTabId).toBe(remoteMediaTab(t))
+  })
+  it('the same path on another project or Runtime is another tab', () => {
+    const a = placeRemoteMediaTab(null, { runtimeId: 'rt', projectId: 'p1', path: 'a.mp4' })
+    const b = placeRemoteMediaTab(a.root, { runtimeId: 'rt', projectId: 'p2', path: 'a.mp4' }, { activePaneId: a.paneId })
+    const c = placeRemoteMediaTab(b.root, { runtimeId: 'rt2', projectId: 'p1', path: 'a.mp4' }, { activePaneId: b.paneId })
+    expect(ids(c.root)).toHaveLength(3)
+    expect(c.reopened).toBeNull()
+  })
+  it('finds the remote media tabs at and under a path of one project only', () => {
+    let root = placeRemoteMediaTab(null, { runtimeId: 'rt', projectId: 'p1', path: 'out/a.mp4' }).root
+    root = placeRemoteMediaTab(root, { runtimeId: 'rt', projectId: 'p1', path: 'outer/b.mp4' }).root
+    root = placeRemoteMediaTab(root, { runtimeId: 'rt', projectId: 'p2', path: 'out/a.mp4' }).root
+    root = placeTab(root, 'rfile:rt:p1:out/notes.txt').root
+    const at = { runtimeId: 'rt', projectId: 'p1' }
+    expect(remoteMediaTabsUnder(root, { ...at, rel: 'out' })).toEqual(['rmedia:rt:p1:out/a.mp4'])
+    expect(remoteMediaTabsUnder(root, { ...at, rel: 'out/a.mp4' })).toEqual(['rmedia:rt:p1:out/a.mp4'])
+    expect(remoteMediaTabsUnder(root, { ...at, rel: 'OUT' })).toEqual([])
+    expect(remoteMediaTabsUnder(root, { ...at, rel: 'ou' })).toEqual([])
+    expect(remoteMediaTabsUnder(null, { ...at, rel: 'out' })).toEqual([])
+    // the project's root holds every one of its tabs: what closing the project closes
+    expect(remoteMediaTabsUnder(root, { ...at, rel: '' })).toEqual(['rmedia:rt:p1:out/a.mp4', 'rmedia:rt:p1:outer/b.mp4'])
+    expect(remoteMediaTabsUnder(root, { runtimeId: 'rt', projectId: 'p2', rel: '' })).toEqual(['rmedia:rt:p2:out/a.mp4'])
   })
 })

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { pendingMerges } from './integrate'
-import { lifecycleToStart, slotsToFill, tasksMissingAccounts } from './schedule'
+import { lifecycleToStart, roomIn, slotsToFill, slotsWithin, tasksMissingAccounts } from './schedule'
 import { emptyState, type OrchState } from './state'
 import type { Task } from './types'
 import { stateFromLegacy } from './legacyState'
@@ -243,6 +243,30 @@ describe('slotsToFill', () => {
 // 그것들을 따로 내고 배선이 Gate 를 연다(ipc.ts 의 자동 디스패치 루프)
 // GitHub lifecycle G3a (design §3.3, Review Focus 3): the lifecycle Task has no account and no worker; Astera places it
 // in every Run, coordinator-driven ones included
+describe('slotsToFill: a Task that waits for its integration Task', () => {
+  const busy = { id: 'dsp_1', taskId: 't0', seq: 1, provider: 'claude' as const, accountId: 'acc_1', sessionId: 's', cwd: '/w', startedAt: 't', notified: false, interrupted: false, retained: false, specPath: '/s', workerState: 'ready' as const }
+
+  // It comes first in the list, being the older of the two, and used to take the one place its integration Task needed
+  it('leaves the last place to the one it waits for', () => {
+    const s = state({
+      runs: [run({ concurrency: 2 })],
+      tasks: [task('t0', { status: 'dispatched' }), task('t1'), task('t2', { parentId: 't1' })],
+      dispatches: [busy]
+    })
+    expect(slotsToFill(s).map((x) => x.taskId)).toEqual(['t2'])
+  })
+
+  it('comes after every other ready Task, and is still handed over when there is room', () => {
+    const s = state({ runs: [run({ concurrency: 3 })], tasks: [task('t1'), task('t2', { parentId: 't1' }), task('t3')] })
+    expect(slotsToFill(s).map((x) => x.taskId)).toEqual(['t2', 't3', 't1'])
+  })
+
+  it('keeps its place once that one is completed', () => {
+    const s = state({ runs: [run({ concurrency: 1 })], tasks: [task('t1'), task('t2', { parentId: 't1', status: 'completed' }), task('t3')] })
+    expect(slotsToFill(s).map((x) => x.taskId)).toEqual(['t1'])
+  })
+})
+
 describe('lifecycleToStart', () => {
   const lifecycle = (over: Partial<Task> = {}): Task => task('tsk_l', { kind: 'lifecycle', accountIds: undefined, deps: ['t1'], ...over })
   const done = task('t1', { status: 'completed' })
@@ -396,5 +420,127 @@ describe('slotsToFill and tasksMissingAccounts with an external agent', () => {
   it('does not ask for an account for it', () => {
     const s = state({ tasks: [task('t1', { accountIds: undefined, externalAgentId: 'ext_0a1b2c3d' })] })
     expect(tasksMissingAccounts(s)).toEqual([])
+  })
+})
+
+// several-remotes design §11: a Task whose computer does not answer waits, and takes no place another could start in
+describe('slotsToFill and slotsWithin with Tasks whose computer is silent', () => {
+  const placed = (id: string): Task => task(id, { accountIds: undefined, placement: { runtimeId: 'rt_box', accountIds: ['a'], by: 'agent' } })
+  const s = (): OrchState => state({ runs: [run({ concurrency: 1 })], tasks: [placed('t1'), task('t2')] })
+  const ids = (slots: { taskId: string }[]): string[] => slots.map((x) => x.taskId)
+
+  it('leaves them out before it counts the places', () => {
+    expect(ids(slotsToFill(s()))).toEqual(['t1'])
+    expect(ids(slotsToFill(s(), new Set(['t1'])))).toEqual(['t2'])
+  })
+
+  it('and so does the share of a Runtime’s room', () => {
+    expect(slotsWithin(s(), 1, undefined, new Set(['t1']))).toMatchObject({ slots: [{ taskId: 't2' }], held: {} })
+  })
+})
+
+// Remote short resources design §5.2: a computer used as a remote lets only so many work agents run at once, across
+// every Job. What does not fit stays `ready`; nothing here is stored.
+describe('slotsWithin: the room a Runtime gives', () => {
+  const open = (id: string, taskId: string): OrchState['dispatches'][number] => ({
+    id,
+    taskId,
+    provider: 'claude',
+    accountId: 'a',
+    sessionId: `s_${id}`,
+    cwd: '/p',
+    specPath: '/s',
+    startedAt: '2026-08-19T00:00:00.000Z',
+    workerState: 'ready',
+    retained: false
+  })
+  const three = (runId: string): Task[] => [1, 2, 3].map((n) => task(`${runId}_t${n}`, { runId }))
+  const threeRuns = (): OrchState =>
+    state({
+      runs: [run({ id: 'run_1' }), run({ id: 'run_2' }), run({ id: 'run_3' })],
+      tasks: [...three('run_1'), ...three('run_2'), ...three('run_3')]
+    })
+  const ids = (r: { slots: { taskId: string }[] }): string[] => r.slots.map((x) => x.taskId)
+
+  it('with room for all, it is slotsToFill and nothing is held', () => {
+    const s = threeRuns()
+    expect(slotsWithin(s, Infinity)).toEqual({ slots: slotsToFill(s), held: {} })
+    expect(slotsWithin(s, 9)).toEqual({ slots: slotsToFill(s), held: {} })
+  })
+
+  it('gives one at a time to the Run with the fewest open work agents, the earlier Run first on a tie', () => {
+    const r = slotsWithin(threeRuns(), 4)
+    expect(ids(r)).toEqual(['run_1_t1', 'run_1_t2', 'run_2_t1', 'run_3_t1'])
+    expect(r.held).toEqual({ run_1: 1, run_2: 2, run_3: 2 })
+  })
+
+  it('a Run that already has work running waits behind one that has none', () => {
+    const s = state({
+      runs: [run({ id: 'run_1' }), run({ id: 'run_2' })],
+      tasks: [task('busy', { runId: 'run_1', status: 'dispatched' }), task('a', { runId: 'run_1' }), task('b', { runId: 'run_2' })],
+      dispatches: [open('dsp_1', 'busy')]
+    })
+    const r = slotsWithin(s, 1)
+    expect(ids(r)).toEqual(['b'])
+    expect(r.held).toEqual({ run_1: 1 })
+  })
+
+  it('no room holds every slot, and room below zero is no room', () => {
+    for (const room of [0, -2]) {
+      const r = slotsWithin(threeRuns(), room)
+      expect(r.slots).toEqual([])
+      expect(r.held).toEqual({ run_1: 3, run_2: 3, run_3: 3 })
+    }
+  })
+
+  it('counts only what its Run would have started: a Task past its own Run’s limit is not held by the Runtime', () => {
+    const s = state({ runs: [run({ concurrency: 1 })], tasks: [task('t1'), task('t2')] })
+    expect(slotsWithin(s, 0).held).toEqual({ run_1: 1 })
+  })
+
+  it('a Task already tried this round is neither given a slot nor counted as held', () => {
+    const r = slotsWithin(threeRuns(), 1, new Set(['run_1_t1']))
+    expect(ids(r)).toEqual(['run_1_t2'])
+    expect(r.held).toEqual({ run_1: 1, run_2: 3, run_3: 3 })
+  })
+
+  it('a delegated Task in a Run a coordinator drives is held like any other', () => {
+    const s = state({ runs: [run({ autoDispatch: false })], tasks: [task('t1'), task('t2', { hostPlaced: true })] })
+    expect(slotsWithin(s, 0)).toEqual({ slots: [], held: { run_1: 1 } })
+    expect(ids(slotsWithin(s, 1))).toEqual(['t2'])
+  })
+
+  it('keeps slotsToFill’s order among what it gives', () => {
+    const s = threeRuns()
+    const order = slotsToFill(s).map((x) => x.taskId)
+    const given = ids(slotsWithin(s, 5))
+    expect(given).toEqual(order.filter((id) => given.includes(id)))
+  })
+})
+
+// Remote short resources design §5.3: a held restart is counted within its Run's own room
+describe('roomIn', () => {
+  const openOn = (taskId: string): OrchState['dispatches'][number] => ({
+    id: `d_${taskId}`,
+    taskId,
+    provider: 'claude',
+    accountId: 'a',
+    sessionId: `s_${taskId}`,
+    cwd: '/p',
+    specPath: '/s',
+    startedAt: '2026-08-19T00:00:00.000Z',
+    workerState: 'ready',
+    retained: false
+  })
+  it('is the Run’s concurrency less its open Dispatches, never below zero, and zero for a Run that is not there', () => {
+    const s = state({ runs: [run({ concurrency: 2 })], tasks: [task('t1'), task('t2'), task('t3')] })
+    expect(roomIn(s, 'run_1')).toBe(2)
+    expect(roomIn({ ...s, dispatches: [openOn('t1')] }, 'run_1')).toBe(1)
+    expect(roomIn({ ...s, dispatches: [openOn('t1'), openOn('t2'), openOn('t3')] }, 'run_1')).toBe(0)
+    expect(roomIn(s, 'run_none')).toBe(0)
+  })
+  it('an ended Dispatch takes no place', () => {
+    const s = state({ runs: [run({ concurrency: 1 })], tasks: [task('t1')] })
+    expect(roomIn({ ...s, dispatches: [{ ...openOn('t1'), endedAt: '2026-08-19T00:01:00.000Z' }] }, 'run_1')).toBe(1)
   })
 })

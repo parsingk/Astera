@@ -4,6 +4,7 @@
 // session that began waiting is reported for a notification. Polled, not pushed (ledger ruling): the Host's facts are
 // read on demand there.
 import { useEffect, useRef } from 'react'
+import { serverLinkOf } from '../lib/serverLinks'
 import { factsStatus, factsTransition, followRolls, pollEvery, pruneBaseline, readFacts, refOf, remoteCall, type RemoteFacts, type RemoteSessionRef, type RemoteSessionRow } from '../lib/remoteSessions'
 
 export const REMOTE_WATCH_MS = 3_000
@@ -38,8 +39,12 @@ export function useRemoteSessionWatch(o: {
     const tick = async (): Promise<void> => {
       const { refs } = latest.current
       pruneBaseline(last, refs.map((r) => r.key))
+      // A Runtime this computer disconnected from is asked nothing (remote status design §7.8). Its tabs stop showing
+      // their last status as current, and their baselines are kept: a wait that began meanwhile is heard at the reconnect
+      const asked = refs.filter((r) => !serverLinkOf(r.runtimeId).disconnected)
+      for (const ref of refs) if (serverLinkOf(ref.runtimeId).disconnected) latest.current.onStatus(ref.key, 'unknown')
       const byRuntime = new Map<string, RemoteSessionRef[]>()
-      for (const r of refs) byRuntime.set(r.runtimeId, [...(byRuntime.get(r.runtimeId) ?? []), r])
+      for (const r of asked) byRuntime.set(r.runtimeId, [...(byRuntime.get(r.runtimeId) ?? []), r])
       await Promise.all(
         [...byRuntime].map(async ([runtimeId, open]) => {
           const list = await remoteCall(runtimeId, 'sessions-list', {})
@@ -56,7 +61,7 @@ export function useRemoteSessionWatch(o: {
         })
       )
       await Promise.all(
-        refs.map(async (ref) => {
+        asked.map(async (ref) => {
           const r = await readFacts(ref.runtimeId, ref.sessionId).catch(() => ({ status: 0, body: null }))
           if (stopped) return
           // Not read: the tab stops showing its last status as current (review I1).

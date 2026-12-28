@@ -52,15 +52,16 @@ Releases, and installed apps then update themselves through `electron-updater`.
    > If the tag and `package.json` disagree the workflow fails immediately, before building; this is
    > what keeps the update feed from advertising the wrong version.
 
-5. **Check** the `Release / validate`, `Release / windows`, `Release / macos`, `Release / linux`
-   (which expands into `build` and `verify`) and `Release / publish` runs under **Actions**, then confirm the release page has all twelve assets
-   attached: three from Windows (`astera-<version>-setup.exe`, its `.blockmap`, `latest.yml`), five
-   from macOS (`astera-<version>-universal.dmg` and `Astera-<version>-universal-mac.zip`, a
-   `.blockmap` for each, and `latest-mac.yml`), three from Linux
-   (`astera-<version>-x86_64.AppImage`, `astera-<version>-amd64.deb`, `latest-linux.yml`; the
-   AppImage carries its block map inside the file, so there is no sidecar for it), plus `policy.json`.
-   Anything else on the page does not belong there. An older app picks the update up on its next
-   check.
+5. **Check** the `Release` run under **Actions**: `validate`, `windows`, `macos`, `linux` (which expands into the
+   jobs of [What a release waits for](#what-a-release-waits-for)), `sign-linux`, `check`, `attest` and `publish`. The run
+   itself compares the release page with what it checked, so a green run means all seventeen assets are there: three from
+   Windows (`astera-<version>-setup.exe`, its `.blockmap`, `latest.yml`), five from macOS
+   (`astera-<version>-universal.dmg` and `Astera-<version>-universal-mac.zip`, a `.blockmap` for each, and
+   `latest-mac.yml`), seven from Linux (`astera-<version>-x86_64.AppImage`, `astera-<version>-amd64.deb`,
+   `latest-linux.yml`, and the Host package's `astera-host-<version>-linux-x64.tar.gz`,
+   `astera-host_<version>_amd64.deb`, `astera-host-<version>-linux-x64.spdx.json` and `SHA256SUMS`), its signature
+   `SHA256SUMS.asc`, and `policy.json`. The AppImage carries its block map inside the file, so there is no sidecar for it.
+   An older app picks the update up on its next check.
 
 ### How the workflow publishes
 
@@ -510,19 +511,62 @@ open /Applications/Astera.app
 Note that `xattr -cr`, the workaround the README gives users, strips every extended attribute; it was
 measured not to disturb the ad-hoc code signature, and the app still launches and verifies afterwards.
 
+### What a release waits for
+
+Nothing is attached to a release page until every job here is green. A failure stops the whole release, the Windows and
+macOS files with it, and there is no switch past one: fix what it found, or take a wrong check out in a commit.
+
+The Linux packages ([linux-package.yml](../.github/workflows/linux-package.yml)), on every CI run as well as at a release.
+A CI run also plays the app itself on a remote, from Linux, Windows and macOS (`scripts/app-check/flow.mjs`); a release
+does not do that again, since it is built from what CI passed.
+
+| Job | What it holds the packages to |
+|---|---|
+| `build` | the packages, their feed and their sums against each other, and the Host package's SBOM against what it ships |
+| `verify` | both debs install in clean containers, the Host package's by the commands docs/remote-runtime.md gives, which refuse one with a byte changed; and every ELF file finds its libraries |
+| `service` | the Host package under a real systemd, on Ubuntu 22.04 and 24.04: turned on, logged out of, killed, rebooted, changed to a newer version with a Job at work, refused as an older one, gone back from, removed; and the last release's records opened by the next version, and this build's as they will be once it is the last release |
+| `windows-client` | a real Windows pairs over SSH with an Ubuntu in WSL2 and works on it: files, Git, a Job, a lost link, a reboot, a changed host key |
+| `not-x64` | a real ARM computer is told that the package is for x64 |
+
+The jobs of a release alone ([release.yml](../.github/workflows/release.yml)):
+
+| Job | What it does |
+|---|---|
+| `sign-linux` | signs the Host package's `SHA256SUMS` |
+| `check` | every file there and none beside, each feed against the bytes it names, the sums, and the signature by `docs/keys/astera-linux-signing.asc` alone ([release-assets.mjs](../scripts/release-assets.mjs)); the two jobs below take only the files it names by hash |
+| `attest` | a public statement, signed through GitHub, of which commit and workflow each file came from, and of what is in the Host package |
+| `publish` | makes the draft, compares GitHub's digest of each file with the one that was checked, and only then makes it public |
+
+To run the Linux ones on a branch before there is a tag:
+
+```bash
+gh workflow run linux-package.yml --ref <branch>
+gh workflow run linux-package.yml --ref <branch> -f app=true   # and the app on a remote
+```
+
+A failed scenario prints what it expected, what came, and the logs of the machine it ran on; the logs are also kept with
+the run as `check-logs-…`. A line that says `the network step … failed 3 times` is a download, not the product: run the
+failed jobs again within a day, and the whole run again later, since the built files are kept for one day. The Jobs in these checks are done by a small program that stands in for Claude
+(`scripts/release-check/agent.mjs`), so they sign in nowhere and cost nothing. The scenarios themselves are listed in
+`scripts/release-check/service.mjs` and `windows.mjs`; one that does not run counts as failed.
+
 ## Linux releases
 
 The `linux` job is a call into
 [`.github/workflows/linux-package.yml`](../.github/workflows/linux-package.yml), which builds the
-AppImage and the deb and attaches them together with `latest-linux.yml`. There is no signing step:
-no Linux counterpart to SignPath or to a Developer ID exists for this project, and that distribution
-channel does not expect one.
+AppImage and the deb and attaches them together with `latest-linux.yml`, and the Host package beside
+them. The AppImage and the app's deb are not signed: no Linux counterpart to SignPath or to a
+Developer ID exists for this project, and that distribution channel does not expect one. The Host
+package's `SHA256SUMS` is, by `release.yml`'s `sign-linux` job with the key in the repository secrets
+`LINUX_GPG_PRIVATE_KEY` and `LINUX_GPG_PASSPHRASE`; without them a release ships the sums alone. The
+key expires on 2028-12-23, and an expired key signs nothing: a release then stops at `sign-linux`. A
+new key goes into both secrets, `docs/keys/`, `SIGNING_KEY` in `scripts/release-assets.mjs` and the
+install page (`docs/remote-runtime.md`); `check` refuses a release signed by another than those name.
 
 It is a callable workflow of its own rather than a job inline in `release.yml` because **release.yml
 runs only on a tag**: a job written inline there cannot be tried until the release that depends on it
-is already being cut. Pushing `linux-package.yml` with a temporary `push:` trigger rehearses the same
-file the tagged run calls. If that trigger is present on a branch, remember to take it out before
-tagging.
+is already being cut. `gh workflow run linux-package.yml --ref <branch>` rehearses the same file the
+tagged run calls, and every CI run calls it too.
 
 Three things in it are load-bearing:
 

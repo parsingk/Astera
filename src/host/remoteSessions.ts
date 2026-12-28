@@ -60,9 +60,11 @@ import { reduceTranscript } from '../core/history/conversation'
 import { reduceCodexRollout } from '../core/history/codexConversation'
 import { extractStatusLineSession } from '../core/usage/statusline'
 import { findClaudeTranscript } from '../core/history/strategies/claude'
+import { chatAnswerFailureOf } from '../core/sessions/chatRead'
 
 import { SESSION_INPUT_MAX, ANSWER_MESSAGE_MAX } from '../core/remote/sessions'
 import { redactAgentText } from '../core/acp/shared'
+import { redactedOptions } from '../core/acpSessions/envelope'
 import { modelUsageRowsOf, observedModelOfOptions, type ModelUsageTotal } from '../core/modelProfiles/usage'
 export { SESSION_INPUT_MAX, ANSWER_MESSAGE_MAX }
 
@@ -99,9 +101,14 @@ export type RemoteAgentTerminals = Pick<AgentTerminalsPort, 'has' | 'record' | '
 /** What refuses an agent terminal's resume before it starts, each answered 409 with its code (S5b Task 6). */
 const AGENT_TERMINAL_RESUME_REFUSALS: ReadonlySet<string> = new Set(['NO_CONVERSATION', 'BUSY', 'NOT_FOUND', 'UNSUPPORTED_AGENT', 'CONVERSATION_OPEN', 'MODEL_PROFILE_CHANGED'])
 
+const REMOTE_DECISIONS: ReadonlySet<string> = new Set(['accept', 'acceptForSession', 'decline'])
+
 type Reply = { status: number; body: unknown }
 const bad = (error: string): Reply => ({ status: 400, body: { error } })
 const notFound = (id: unknown): Reply => ({ status: 404, body: { error: `no session ${String(id)} on this Runtime` } })
+/** A card that was answered already, or whose turn is over. `reason` is the app's word for it, which it has a sentence of
+ *  its own for (ChatAnswerResult). */
+const notOpen = (request: string, id: string): Reply => ({ status: 409, body: { error: `no open card ${request} on session ${id}`, reason: 'not-open' } })
 const ended = (id: string): Reply => ({ status: 409, body: { error: `session ${id} has ended` } })
 
 export interface RemoteSessionDeps {
@@ -125,6 +132,8 @@ export interface RemoteSessionDeps {
    *  (Task 6). Null or absent (a Host built without them), an `agt_` id is answered as any other id is, through
    *  `sessions`: its facts carry no usage or model, and its stop and resume are not an agent terminal's. */
   agentTerminals?: RemoteAgentTerminals | null
+  /** The Host's log: whose answer a card got, when a paired computer gave it (remote verification design F4). */
+  log?(line: string): void
 }
 
 export interface RemoteSessions {
@@ -203,26 +212,6 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
   /** An ACP session's facts and conversation (S5 Task 9), from its manager: the facts a chat's are, with `acp` beside
    *  them (lifecycle, uncertainty, what the agent offers, what the journal knows), and the conversation page as its
    *  journal holds it. */
-  /** The agent's own text in an option (names, descriptions, values, the current value) redacted and capped; `id`,
-   *  `category` and `type` are left as they are. */
-  const ACP_OPTION_TEXT_MAX = 200
-  const redactedOptions = (options: AcpConfigOption[]): AcpConfigOption[] =>
-    options.map((o) => ({
-      ...o,
-      name: redactAgentText(o.name, ACP_OPTION_TEXT_MAX),
-      ...(o.description !== undefined ? { description: redactAgentText(o.description, ACP_OPTION_TEXT_MAX) } : {}),
-      ...(typeof o.currentValue === 'string' ? { currentValue: redactAgentText(o.currentValue, ACP_OPTION_TEXT_MAX) } : {}),
-      ...(o.options !== undefined
-        ? {
-            options: o.options.map((v) => ({
-              ...v,
-              value: redactAgentText(v.value, ACP_OPTION_TEXT_MAX),
-              name: redactAgentText(v.name, ACP_OPTION_TEXT_MAX),
-              ...(v.description !== undefined ? { description: redactAgentText(v.description, ACP_OPTION_TEXT_MAX) } : {})
-            }))
-          }
-        : {})
-    }))
   const acpFactsOf = (acp: RemoteAcpSessions, id: string): ReturnType<RemoteAcpSessions['facts']> => {
     const f = acp.facts(id)
     return f === undefined ? undefined : { ...f, configOptions: redactedOptions(f.configOptions) }
@@ -314,7 +303,7 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
   const answerProblem = (answer: unknown): string | null => {
     const a = answer as { kind?: unknown; decision?: unknown; message?: unknown; answers?: unknown } | null
     if (a?.kind === 'approval') {
-      if (!['accept', 'acceptForSession', 'decline'].includes(String(a.decision))) return 'an approval needs a decision'
+      if (!REMOTE_DECISIONS.has(String(a.decision))) return 'an approval needs a decision'
       if (a.message !== undefined && (typeof a.message !== 'string' || a.message.length > ANSWER_MESSAGE_MAX))
         return `a message is text of at most ${ANSWER_MESSAGE_MAX} characters`
       return null
@@ -339,14 +328,15 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
   const answerChat = async (s: HostSession, request: string, answer: ChatAnswer, marked: () => void): Promise<Reply> => {
     if (d.chats?.has(s.id) && d.chats.isWriter(s.id)) {
       const card = d.chats.requests(s.id).find((r) => r.id === request)
-      if (!card) return { status: 409, body: { error: `no open card ${request} on session ${s.id}` } }
+      if (!card) return notOpen(request, s.id)
       if (card.kind !== answer.kind) return bad(`card ${request} is ${card.kind === 'approval' ? 'an approval' : 'a question'}`)
       if (card.kind === 'approval' && answer.kind === 'approval' && !card.decisions.includes(answer.decision))
         return bad(`card ${request} offers ${card.decisions.join(', ')}`)
       try {
         await d.chats.answerCard(s.id, request, answer)
       } catch (e) {
-        return { status: 409, body: { error: e instanceof Error ? e.message : String(e) } }
+        const failed = chatAnswerFailureOf(e)
+        return { status: 409, body: { error: e instanceof Error ? e.message : String(e), ...(failed.answered ? {} : { reason: failed.reason }) } }
       }
       marked()
       return { status: 200, body: { answered: true } }
@@ -357,7 +347,8 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
       answered?: unknown
       reason?: unknown
     } | null
-    if (r?.answered !== true) return { status: 409, body: { error: `Astera on that machine did not answer it (${String(r?.reason ?? 'unknown')})` } }
+    if (r?.answered !== true)
+      return { status: 409, body: { error: `Astera on that machine did not answer it (${String(r?.reason ?? 'unknown')})`, ...(r?.reason === 'not-open' ? { reason: 'not-open' } : {}) } }
     marked()
     return { status: 200, body: { answered: true } }
   }
@@ -438,7 +429,7 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
         const request = args.request as string
         const answer = args.answer as ChatAnswer
         const card = acp.gate.open(id).find((r) => r.id === request)
-        if (!card) return { status: 409, body: { error: `no open card ${request} on session ${id}` } }
+        if (!card) return notOpen(request, id)
         if (card.kind !== answer.kind) return bad(`card ${request} is ${card.kind === 'approval' ? 'an approval' : 'a question'}`)
         if (card.kind === 'approval' && answer.kind === 'approval' && !card.decisions.includes(answer.decision))
           return bad(`card ${request} offers ${card.decisions.join(', ')}`)
@@ -625,10 +616,25 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
     return { status: 200, body: { applied: true, latest: true } }
   }
 
+  /** Whose answer a card got, or did not take, when it came from a paired computer: several can show one card, and which of
+   *  them let the agent go on is seen nowhere else. A decision, never the words of an answer. */
+  const answerLine = (args: Record<string, unknown>, by: string, r: Reply): string => {
+    const name = (v: unknown): string => JSON.stringify(String(v).slice(0, 80))
+    const answer = args.answer as { kind?: unknown; decision?: unknown } | null | undefined
+    const what = answer?.kind === 'approval' ? `approval ${REMOTE_DECISIONS.has(String(answer.decision)) ? String(answer.decision) : 'of no known kind'}` : answer?.kind === 'question' ? 'question' : 'of no known kind'
+    const reason = (r.body as { reason?: unknown } | null)?.reason
+    return `answer to ${name(args.request)} of session ${name(args.id)} by ${by}: ${what}${r.status === 200 ? '' : `, refused: ${typeof reason === 'string' ? reason : r.status}`}`
+  }
+
   return {
     read: (cmd, args, caller) => (REMOTE_SESSION_READS.has(cmd) ? reads(cmd, args, caller) : null),
-    change: (cmd, args, marked, side, principal, caller) =>
-      REMOTE_SESSION_CHANGES.has(cmd) ? changes(cmd, args, marked, side, principal, caller) : null,
+    change: (cmd, args, marked, side, principal, caller) => {
+      if (!REMOTE_SESSION_CHANGES.has(cmd)) return null
+      const done = changes(cmd, args, marked, side, principal, caller)
+      if (cmd !== 'sessions-answer' || !principal || !d.log) return done
+      const log = d.log
+      return done.then((r) => (log(answerLine(args, principal.name, r)), r))
+    },
     dispose: () => facts.dispose()
   }
 }

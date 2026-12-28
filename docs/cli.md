@@ -42,6 +42,9 @@ astera version
 Sessions that Astera itself starts already have the command on their `PATH`. The install button is
 for shells the app did not start.
 
+On a Linux server with no desktop, where the app does not run, install the Host package instead: it puts `astera` on
+`PATH` with its own Node ([remote-runtime.md](remote-runtime.md#install-on-a-server-with-no-desktop)).
+
 ### Uninstall
 
 Once the command is installed, the same panel has an **Uninstall** button. It removes only the files
@@ -99,6 +102,10 @@ asks an older Host to leave first and then starts one. **The sessions that Host 
 which is why this is a flag you choose and not what happens on its own. Opening Astera does the
 same. A Host of a newer protocol is never replaced.
 
+`astera host start --after 4242` first waits, at most two minutes, for the process of that number to end. A Host that
+changes to a newly installed version with no `astera runtime serve` over it starts the next one this way ([Upgrading and
+going back](remote-runtime.md#upgrading-and-going-back)).
+
 `astera host stop` refuses while the Host still holds sessions or running **runs**, and says how many.
 That refusal is the Host protecting work in progress. Stop the work first, then stop the Host. The
 refusal is exit 6 (`CONFLICT`), and the counts are in `error.details.sessions` and
@@ -131,7 +138,8 @@ A Host with no client connected leaves by itself after a minute, but only when i
 and no running run, by that same count. A worker the Host started is one of its sessions, so the Host
 stays while that worker runs (see "Workers with Astera closed" below). A Host that `astera host start`
 started and that has started no worker holds nothing, and leaves a minute after its last client.
-That includes a run that is waiting on a question: an open question does not keep the Host up.
+That includes a run that is waiting on a question: an open question does not keep the Host up. A task that waits for
+another computer to answer does, since the run goes on by itself when it does.
 **So with Astera closed, run `astera host start` before `astera questions answer`**; without a Host,
 `questions answer` exits 3.
 
@@ -240,6 +248,14 @@ that fires on a schedule closes its open workers and merges before a folder remo
 after that refusal, nothing about the Job or its runs is deleted, but the workers are already closed and
 the merge has already happened.
 
+**`runs delete --id <jobId|runId>` is the person's delete**, from their shell or a paired controller with full control
+(`astera --runtime <id> runs delete`). A Job id deletes the Job with all its runs; a run id deletes that run. Its
+worktree folders go with it, as `run-delete --remove-worktrees` removes them: a folder with uncommitted changes, or one
+that could not be checked, stays and is listed in `worktreesKept`, and a branch whose commits were never merged stays
+and is listed in `branchesKept`. `--keep-folders` deletes the record only. `--merge` merges the work into the project
+first, and a failed merge deletes nothing (6). A run with a worker still open is refused (6): stop it first. An agent
+session is refused (5); it is not an MCP tool.
+
 **`run-delete --remove-worktrees` never deletes changes that were not committed**, with or without
 `--merge`. A merge moves commits only, so a change left uncommitted in a worker's worktree exists in that
 folder and nowhere else. Before a folder is removed, its status is read. A folder that holds uncommitted
@@ -255,8 +271,13 @@ reply gains these fields, each present only when it applies:
   listed in `worktreesFailed`.
 - `notMerged`: with `--merge`, the worktrees that were not merged because their folder could not be
   reached. Their work stays on their branch, and their folders are kept too.
+- `redone`: with `--merge`, the worktrees left out of the merge because the attempt in each was done again elsewhere: it
+  failed, or was retried, and a later attempt at the same task succeeded. What it committed stays on its branch.
 
-`run-merge` reports `notMerged` the same way.
+`run-merge` reports `notMerged` and `redone` the same way.
+
+A merge that fails is refused with the code `MERGE_FAILED`. When it stopped at a conflict, `files` names the conflicting
+files, and `computer` the other computer the commits came from, if they came from one.
 
 **`astera host status` says whether this Host can do this.** `spawn` in `data.features` means it can
 start and stop workers, and `worktrees` in `data.features` means it can make, merge and remove them
@@ -369,14 +390,14 @@ fire is skipped and logged as before. A run that is still working is skipped as 
 worker reports done, with Astera open or closed. A validation run the Host starts appears in Astera's
 run panel when Astera opens, and stopping it there stops it in the Host. A Host that is stopped or
 replaced while a check runs does not count that check as failed. The next Host starts it again in a
-`--convergence` Job, and otherwise opens a question about it.
+`--convergence` Job or for work another computer handed over, and otherwise opens a question about it.
 
 **A review can be done by an external reviewer.** When the person chose one in Settings (a third-party ACP agent such as
 Gemini CLI), every `--review` goes to it instead of the other provider's model, and the Host runs it too, with Astera closed.
 It never falls back to the other provider: a review it cannot finish opens a question. When the Host runs Jobs (the normal
 case), closing Astera does not touch a running external review. A review in flight is lost when the process that runs it
-goes away (the Host restarting or being replaced, or Astera quitting where Astera itself runs Jobs): a `--convergence` Job
-runs it again, and otherwise a question is opened. `worker-read` on such a review answers that it has no terminal output
+goes away (the Host restarting or being replaced, or Astera quitting where Astera itself runs Jobs): a `--convergence` Job,
+or a computer that was handed the work by another, runs it again, and otherwise a question is opened. `worker-read` on such a review answers that it has no terminal output
 and that its transcript is in the `review-logs` folder of the profile.
 
 **A plugin's completion check that could not be made opens a question.** A `plugin:<id>` check is asked
@@ -479,7 +500,9 @@ from **Settings → Info**.
 
 **Stopping a worker.** `worker-stop --dispatch <id>` ends the worker's session and marks its Dispatch
 stopped. `runs stop --id <runId>` does the same for every open worker of a run, stops its
-coordinator, and pauses the run.
+coordinator, and pauses the run. `runs resume --id <runId>` lets it go again. On a run Astera places
+itself, with no coordinator, the tasks the stop left go back to `ready`, so they are placed again; a
+coordinator retries its own stopped tasks.
 Both refuse with 6, and end nothing, while a worker is still starting: the message is `the worker is
 still starting; try again in a moment`, and the answer is to run the same command a few seconds later.
 That refusal lasts only two minutes from the start. A start older than that is taken as one that died,
@@ -551,6 +574,12 @@ astera runtime pair --full-control --name laptop   a one-time pairing string, va
 astera runtime clients                       who is paired
 astera runtime revoke --id <clientId>        unpair one and close its connections now
 astera runtime stop                          stop listening; the Host and its Jobs keep running
+astera runtime shutdown [--force]            turn this Runtime off until the next `runtime start`
+astera runtime limits [--job-workers 4]      show or change what it keeps free and how many Job agents run at once
+astera runtime update [--now]                change to the newer version installed here, when its work is done
+astera runtime restore                       the copies from before each new version; --copy puts one back
+astera runtime logs --human                  the last lines of the Host's log; --list names the others, --follow goes on
+astera runtime diagnose                      one zip with the checks and the logs, for whoever helps with a problem
 astera runtime serve                         for an OS service: keep a Host running while Remote is on
 ```
 
@@ -559,6 +588,57 @@ certificate kept owner-only under `remote/`), starts a Host if none runs, and wa
 Every later Host start, by the app, `astera host start` or an MCP client, starts the Gateway again while Remote is on,
 and the Host does not leave idle while it is on.
 
+`shutdown` turns the Runtime off where `stop` only closes the door. It marks the Runtime shut down in
+`remote-runtime.json` and asks the Host to leave, so its sessions, runs and terminals end with it. Remote stays on and
+the address and port are kept: `runtime start` clears the mark and brings the Runtime back as it was, and nothing else
+does. Until then no Gateway opens from any Host, a Host started on that computer (by the app, `astera host start` or an
+MCP client) is not held from leaving idle by Remote, and `runtime serve` starts no Host and looks at the settings every
+2 seconds. It is refused in an agent session (5), while the Astera app is open on that computer with or without
+`--force` (6), and without `--force` while anything is still running, saying how many (6). A Host that does not leave
+within 35 seconds is a timeout (7) with the mark already written. `runtime status` says `shutDown: true` and one line
+for it. When the `astera-runtime` service is active and no Host answers, `runtime start` waits up to 20 seconds for the
+service to start the Host, so that it runs inside the unit, and starts one itself only after that. The answer says
+`startedByService: true` when the service did.
+
+`update` changes this Runtime to the newer Host package installed on it. The Runtime waits for Jobs, for sessions making
+an answer and for runs, holds new Job work meanwhile and changes by itself; the command prints what it waits for and what
+ends. `--now` changes at once and waits up to two minutes for the new version to answer; `--cancel` calls a waiting change
+off. It is refused in an agent session (5), and with 6 when no newer version is installed, while the Astera app is open on
+that computer, and, without `--now`, when the running Host is from before this command. What is waited for and what ends:
+[Upgrading and going back](remote-runtime.md#upgrading-and-going-back).
+
+`restore` with no flag lists the copies of the Job records and settings that were made before each new version, with the
+version that wrote them. `--copy <name>` puts one back while no Host runs, keeping what was there as a copy too. An older
+version that refuses a newer one's records answers `CONFLICT` (6) with `details.code` `RECORDS_NEWER`, `details.installed`
+and `details.writtenBy`, from `host start`, `runtime start`, `runtime update` and `restore` alike.
+
+`logs` reads this computer's Astera logs from their files and asks no Host, so it answers when the Host is what died.
+With `--human` it prints the last 200 lines of the Host's own log, `--lines <n>` as many as you ask for, `--name <log>`
+another one, and `--list` the names there are. `--follow` prints the last lines and then each new one until Ctrl+C.
+Without `--human` the answer is `{ name, text, lines }`. `--page` gives one page of a log with the cursors `start` and
+`end`: `--before <start>` is the page ahead of it and `--after <end>` what came since, over a rotation too, which is how
+the app reads a log over SSH. Secrets are taken out before anything is printed. Refused (5) in an agent session.
+
+`diagnose` writes one zip with the checks, versions and logs into this folder, or where `--out` says; a file that is
+there is not replaced (6). The running Host makes it; with none, an older one, or one that does not answer in 40 seconds,
+this command makes it, and `why` in the answer and in the file says so. `leftOut` lists what is not in it, or not whole:
+what other programs wrote is left out unless `--all-logs`. `--stdout` writes no file and answers its bytes as base64 with
+their `sha256`. It tries the internet addresses this computer's agents need. What goes in, what is hidden and which
+addresses is in [remote-runtime.md](remote-runtime.md#logs-and-diagnosis). Refused (5) in an agent session.
+
+`limits` shows or changes what this Runtime keeps for itself: `--job-workers <n>` is how many of the Jobs' work agents
+run at once (1 to 32, 6 by default), `--free-disk <gb>` how much disk it keeps free (0 to 1000 GiB, 5 by default) and
+`--free-memory <percent>` how much memory it keeps available (0 to 50, 5 by default). Under any of them a Job's next
+work agent waits to start and starts by itself when there is room; `0` for the disk or the memory never waits. With no
+flag it prints the three values, `waiting now` with how many wait and why when a Host answers, and whether Remote is
+on, since the limits apply only then. With a flag it writes `remote-runtime.json`, a running Host takes the change at
+once, and the output says whether one did. A value out of its range is a usage error (2) naming the flag and the
+range, and a change is refused in an agent session (5). When the file was written and a running Host could not be told,
+the command fails and says the limits were saved: that Host goes on with its earlier limits until the command is run
+again or it restarts. A start this Runtime holds back answers `CONFLICT` with `details.code` `RUNTIME_HOLDS_WORK`. What
+waits, what never does and where the app shows it:
+[When a Runtime runs short](remote-runtime.md#when-a-runtime-runs-short).
+
 The pairing string carries a secret code and this machine's fingerprint. Give it to the other machine directly, not
 through a chat or a ticket. The other machine checks the fingerprint before it sends anything, so a different machine
 answering at that address is refused. Five wrong codes burn the code.
@@ -566,13 +646,35 @@ answering at that address is refused. Five wrong codes burn the code.
 Listen on a private network, a VPN or Tailscale. Do not forward the port to the internet. A pairing is read-only
 unless `--full-control` is given; a read-only controller can read Jobs, Runs and Tasks but not change them.
 
+On a computer you already reach with `ssh`, `astera runtimes add --ssh <destination>` pairs over SSH instead: it runs
+`astera` there to fetch the pairing itself, nothing listens on the network, and every later connection goes through
+`ssh -W` ([remote-runtime.md, Connect over SSH](remote-runtime.md#connect-over-ssh)). `--host-key SHA256:...` confirms a
+server key this computer does not know yet, `--remote-command <path>` names `astera` there when SSH's PATH does not have
+it, `--start` turns Remote on there on its own 127.0.0.1, and `--full-control` asks for full control. A failure carries
+`details.reason` (`ssh-host-key-unknown`, `ssh-auth`, `remote-off` and the rest, listed there).
+
 On the controller, the machine that paired with it:
 
 ```text
 astera runtimes ping   --id office                  does it answer now, and with which Astera and OS
 astera runtimes get    --id office                  its setup, read now and compared with this computer
 astera runtimes expect --id office --add skill-a    expect this computer's skill-a there too
+astera runtimes disconnect --id office              stop reaching it from this computer; nothing there stops
+astera runtimes reconnect  --id office              reach it again
 ```
+
+`disconnect` marks the pairing on this computer and dials nothing. From then the app, `astera --runtime office ...`,
+`runtimes ping` and the MCP server answer `RUNTIME_DISCONNECTED` (exit 6) for it without connecting, and the app ends
+its preview forwards and downloads; `runtimes get` shows the last report kept, with that code as the reason nothing newer
+was read, and exits 0. Jobs, sessions and terminals on the Runtime go on, and the pairing stays there: this is not
+`runtimes remove`, and it revokes nothing. `runtimes list` shows `disconnected: true` for it. The mark survives a
+restart of the app and of this computer. `reconnect` clears it and dials nothing itself: the next command, or the app,
+connects. Pairing again clears it too. Both are a person's commands, refused in an agent session (5), and Disconnect
+and Reconnect in the app do the same.
+
+Disconnecting, stopping everything on a Runtime and turning its Astera off end three different things:
+[remote-runtime.md](remote-runtime.md#disconnect-stop-everything-turn-off) sets them side by side, with how each is
+undone.
 
 `get` reads the Runtime's report: its extensions, agent profiles, permission setting, policy, sandbox, credential
 names, secret store and findings counts. These are names, states and counts; no secret value, path, command line or
@@ -589,6 +691,51 @@ report kept. `--json` gives the same as data (`RuntimeDetail`): `runtimeId`, `na
 `capabilities`, `readAt`), `here` (this Astera's version), `older`, `answering`, `snapshot` (`readAt` and `report`),
 `refusal` (`code` and `message`, when no fresh report came) and `comparison`, a row per extension here and per one only
 there.
+
+On a Runtime where the app does not run, its own shell sets it up (see [remote-runtime.md](remote-runtime.md)):
+
+```text
+astera accounts add    --provider claude --label work      register an account; the answer gives the line to sign it in
+astera accounts remove --id <accountId>                    forget one
+astera settings get                                        the permission mode, Job Continuity, and whether work is placed
+astera settings set    --permission-mode ask               ask or skip; --job-continuity on or off
+```
+
+`runtime start` writes the profile's settings the first time, when there is no settings file, and says
+`settingsCreated: true`: ask mode, Job Continuity on, and a Host already running reads Job Continuity again. A file the
+app wrote when it opened on the profile is left as it is, with the app's own defaults (skip, Job Continuity off): check
+with `settings get`. `settings` and `accounts add` and `remove` are this machine's profile only, so `--runtime` never
+reaches them. `settings set`, `accounts add` and `accounts remove` are refused in an agent session (5), on a profile the
+app is running on (6), since the app owns these files then, and when the profile's Host is running but does not answer
+(7, or 9 for a Host of another build). `settings set` tells a running Host to read Job Continuity again.
+`accounts add` without `--config-dir` uses the provider's own folder (`~/.claude`, `~/.codex`) and refuses a folder that
+another account already has. Setting `skip` adds a `note`: a Claude account that has never accepted Claude's consent for
+skipping permissions stops at it.
+
+`runtime status` also answers `install` and `checks`. `install` says what runs this CLI: `kind` (`host-package` for the
+Linux Host package, `app`, or `source`), `version`, `node` and `arch`. `checks` is what a new server still needs, in
+this order, each `{ id, status, message, fix?, code?, params? }` with `status` `ok`, `warn`, `fail` or `skipped`: `terminal` (node-pty
+loads), `settings` (the file, the permission mode and Job Continuity), `accounts` (at least one, each folder there and
+owner-only), `login` (each account signed in, one that signs in with a key or through another provider left out: `warn` with
+code `login.none` and their names in `ids`), `agents` (`git`, and `claude` or `codex` when an account uses it, on the PATH the Runtime uses: the
+installed `astera-runtime` unit's, else the running Host's, else the shell's), `service` (the unit installed, enabled,
+running, and lingering), `port` (another program holds the port other computers connect to: `warn` with code `port.inUse`;
+`skipped` with Remote off), `sandbox` (`bwrap`, `socat` and `rg` there and user namespaces not restricted, on Linux),
+`version` (the running Host is this install's), `disk` (free space on the tightest of the disks the projects and
+Astera's own folders are on: `warn` below 20 GiB, `fail` below 5 GiB), `memory` (how much is in use, as the running
+Host reads it), `worktrees` (the Job worktrees the Runtime gave up removing: `warn` with code `worktrees.leftover`,
+how many in `n` and up to five of their paths in `paths`), `media` (`ffprobe` on the Host's PATH, which a
+video's length and size are read with) and `desk`. On a computer other computers connect to, `disk` fails below the
+amount the Runtime keeps free instead of below 5 GiB, with code `disk.holding`, and `memory` fails with
+`memory.holding` below the share it keeps available. Either message ends "so new Job work waits": both are where a
+Job's new work agents wait to start (see `astera runtime limits`). With no Host running, `disk` reads the profile folder's disk
+alone and `media` the shell's PATH, each message says so, and `memory` is `skipped`. A `warn` or `fail` carries `fix`, the line that mends it, and
+`code`, a stable name for which case it is (`disk.low`, `service.noLinger`), with `params` when the case has values
+(`{ "free": 12 }`): a script reads those instead of the sentence.
+`--human` prints the Runtime's own lines (what Remote listens on, its identity, the Host and its Gateway with the reason
+it failed, the paired clients) and then a line per check. Status still exits 0 whatever the checks say: a script reads `checks`. Never a credential: `accounts` reads
+each folder's mode, and `login` whether the login file is there and the expiry written in Claude's, nothing more. It
+tries no address on the internet; `runtime diagnose` does.
 
 `ping` exits 0 whether the Runtime answers or not, and `answers` says which, with the code when it does not. When the
 Runtime no longer accepts this pairing, a different computer answers at that address, or the two Astera versions
@@ -628,7 +775,7 @@ astera plugins settings --id <pluginId>              its settings; a secret one 
 astera plugins configure --id <pluginId> --set baseUrl=https://jira.example.com
 printf %s "$TOKEN" | astera plugins configure --id <pluginId> --stdin token   a secret, off the command line
 astera plugins validate --path ./my-plugin           checks the folder as an install would; exit 1 naming each problem
-astera plugins init my-plugin --template ui          writes ./my-plugin: ui, host, check, source or tools
+astera plugins init my-plugin --template ui          writes ./my-plugin: ui, host, check, source, tools, agent or adapter
 astera plugins pack --path ./my-plugin               writes my-plugin-0.1.0.tgz beside it, with its sha256
 astera plugins dev --path ./my-plugin --yes          installs it, then again each time it changes; Ctrl+C stops
 astera plugins test --path ./my-plugin               runs it against a fake Host; exit 1 naming each failed check
@@ -640,7 +787,11 @@ notification plugin keeps running after one), starts again after its process is 
 running when the calls it was not granted are refused, and stops within 5 seconds of being asked. A completion check is
 also asked about two commits of a git repository the test makes (`stale`): an answer naming another commit than the one
 it was asked about fails, as Astera counts it as could not tell; without git that check is skipped. A restricted UI plugin's page is checked against what a panel allows, and a themes
-only plugin's themes are said to keep the theme rules. `--set
+only plugin's themes are said to keep the theme rules. Each agent a plugin adds is checked last: a program of its own is
+looked for on PATH (`<agent> program`; not found, nothing of it starts), its declared version read (`<agent> version`) and
+its terminal line said (`<agent> terminal`); its chat is asked, through Astera's own ACP client, initialize, a new
+session, one prompt, a cancel and the close, each a check of its own (`<agent> initialize` and so on), the first that fails
+ending that agent's checks with every process it started. `--set
 key=value` gives the settings it needs, and `--fixtures <file>` the Host's answers: a JSON file
 `{ "host": { "<command>": <body> or { "status": <n>, "body": <v> } }, "check": { "input": { ... } } }`, answered only for a
 call the plugin was granted, with `check.input` merged over the input a completion check is asked with. It runs the
@@ -669,8 +820,8 @@ Neither needs a Host. An agent session started by Astera finds it through the `a
 `plugins validate`, `plugins init` and `plugins pack` are for whoever writes a plugin: they start no Host and change
 nothing in Astera, so they work without the app and inside an agent session.
 
-`validate` names each problem by a code (`MANIFEST_INVALID`, `ENTRY_MISSING`, `UI_MISSING`, `COPY_REFUSED`,
-`LAYOUT_REFUSED`, `MANIFEST_UNREADABLE`), the manifest field it is about when there is one, and the sentence an install
+`validate` names each problem by a code (`MANIFEST_INVALID`, `ENTRY_MISSING`, `UI_MISSING`, `SCRIPT_MISSING`,
+`COPY_REFUSED`, `LAYOUT_REFUSED`, `MANIFEST_UNREADABLE`), the manifest field it is about when there is one, and the sentence an install
 would give. What an install still takes is a warning, not a problem: a plugin this Astera would not run
 (`INCOMPATIBLE`), no license named (`LICENSE_MISSING`), one Astera does not know (`LICENSE_UNKNOWN`), no LICENSE file at
 the top (`LICENSE_FILE_MISSING`), a name the official registry keeps for Astera's own plugins (`NAME_RESERVED`), and
@@ -679,7 +830,8 @@ are for an editor, so it belongs in `devDependencies`). `pack` passes the same w
 an `SDK_UNUSED` package for the maintainer.
 
 `init` writes a new folder from a template (`ui`, a panel; `host`, a plugin Astera runs; `check`, a completion check;
-`source`, a job source) and refuses a folder that already holds files. Its package.json names the license, Apache-2.0
+`source`, a job source; `tools`, tools for agents; `agent`, an agent on a program of yours; `adapter`, an agent whose
+program is a script in the plugin) and refuses a folder that already holds files. Its package.json names the license, Apache-2.0
 unless `--license MIT` says otherwise, with the LICENSE file beside it, and pins the plugin SDK this Astera ships beside
 as a devDependency, for an editor's types only. An MIT license names its copyright holder: `--author`, else git's
 `user.name` where the folder goes; with neither, nothing is written.
@@ -765,6 +917,12 @@ deletes everything. An install of the same id from another place deletes what wa
 install's answer says `used the settings and panel data kept from the earlier install` or that it deleted them. `plugins
 list` lists the kept data under `kept data of removed plugins:`, and `plugins remove --id <id>` for an id that is not
 installed deletes it.
+
+An update, a turn off or a removal of a plugin whose agents are in use waits for them: while a chat or terminal of one of
+its agents is open it is refused with exit 6, naming them (`error.details.sessions`), and `--end-sessions` ends them first
+and goes on (their conversation history stays). While one of its agents works on a Task it is refused even with
+`--end-sessions`, naming the Tasks (`error.details.busy`): work is never ended, so it waits until that work ends. Auto-update waits the same way, and `plugins list` says
+what uses them. Safe Mode and a revoked version end the sessions of its agents at once, and `plugins audit` records each.
 
 `plugins disable`, `plugins remove` and `plugins safe-mode` also work with no Host running, for when the Host is what does
 not start: they change the profile under a lock a starting Host waits for, answer with `(with no Host running; the Host
@@ -867,7 +1025,7 @@ Every command is a noun and a verb. A noun with no verb is rejected with the lis
 **A flag that a command does not take is refused with exit 2.** The message names the flag and lists
 the flags the command does take, and `nextSteps` is that command's `--help`. Nothing is mapped to a
 flag it resembles, so `--timeout 30m` is refused rather than read as `--timeout-ms`. The global flags
-(`--json`, `--human`, `--quiet`, `--no-keepalive`, `--verbose`, `--request-id`) are never refused as unknown,
+(`--json`, `--human`, `--quiet`, `--no-keepalive`, `--verbose`, `--request-id`, `--retry`) are never refused as unknown,
 though a command can still refuse one for its own reason, as the `host` and `skills` commands do
 with `--request-id` (below). The
 commands agents use inside sessions (see the end of this section) are not checked this way: the guide
@@ -881,26 +1039,37 @@ astera version                           CLI, app and protocol versions
 astera status                            is the orchestrator there, and what is running
 
 astera host    status | stop
-astera host    start  [--replace]
+astera host    start  [--replace] [--after <n>]
 
 astera runtime status | stop | clients | serve
 astera runtime start   [--listen <addr>] [--port <n>]
+astera runtime shutdown [--force]
+astera runtime limits  [--job-workers <n>] [--free-disk <gb>] [--free-memory <percent>]
+astera runtime update  [--now] [--cancel]
+astera runtime restore [--copy <name>]
+astera runtime logs    [--list | --name <log>] [--lines <n>] [--follow] [--page] [--before <cursor>] [--after <cursor>]
+astera runtime diagnose [--out <file>] [--all-logs] [--stdout]
 astera runtime pair    [--full-control | --read-only] [--name <n>]
 astera runtime revoke  --id <clientId>
 
+astera settings get
+astera settings set    [--permission-mode <ask|skip>] [--job-continuity <on|off>]
+
 astera runtimes list
-astera runtimes add    [--pair <string>] [--address <host>] [--port <n>] [--code <code>] [--fingerprint <fp>] [--name <n>] [--replace]
+astera runtimes add    [--ssh <destination>] [--host-key <SHA256:…>] [--remote-command <path>] [--start] [--full-control] [--pair <string>] [--address <host>] [--port <n>] [--code <code>] [--fingerprint <fp>] [--name <n>] [--replace]
 astera runtimes remove --id <runtimeId|name>
 astera runtimes get    --id <runtimeId|name>
 astera runtimes ping   --id <runtimeId|name>
 astera runtimes expect --id <runtimeId|name> [--add <ids>] [--remove <ids>]
+astera runtimes disconnect --id <runtimeId|name>
+astera runtimes reconnect  --id <runtimeId|name>
 
 astera plugins list
 astera plugins get     --id <pluginId>
-astera plugins install [--path <folder>] [--npm <package>] [--file <package.tgz>] [--yes] [--grant <list>] [--restore-data] [--keep-data]
+astera plugins install [--path <folder>] [--npm <package>] [--file <package.tgz>] [--yes] [--grant <list>] [--restore-data] [--keep-data] [--end-sessions]
 astera plugins enable  --id <pluginId>
-astera plugins disable [--id <pluginId>] [--all]
-astera plugins remove  --id <pluginId> [--delete-data]
+astera plugins disable [--id <pluginId>] [--all] [--end-sessions]
+astera plugins remove  --id <pluginId> [--delete-data] [--end-sessions]
 astera plugins logs    --id <pluginId> [--lines <n>]
 astera plugins audit   [--id <pluginId>] [--lines <n>]
 astera plugins doctor  --id <pluginId>
@@ -917,8 +1086,8 @@ astera plugins tools
 astera plugins call --plugin <pluginId> --tool <name> [--input <json>] [--project <project>] [--call-id <id>]
 astera plugins catalog [--refresh]
 astera plugins catalog-configure [--url <index>] [--key <id=publicKey>] [--clear] [--auto-check <on|off>]
-astera plugins catalog-install --id <pluginId> [--version <version>] [--yes] [--grant <list>] [--restore-data] [--keep-data]
-astera plugins rollback --id <pluginId> [--version <version>] [--yes] [--grant <list>] [--restore-data] [--keep-data]
+astera plugins catalog-install --id <pluginId> [--version <version>] [--yes] [--grant <list>] [--restore-data] [--keep-data] [--end-sessions]
+astera plugins rollback --id <pluginId> [--version <version>] [--yes] [--grant <list>] [--restore-data] [--keep-data] [--end-sessions]
 astera plugins auto-update --id <pluginId> [--on] [--off]
 astera plugins progress
 astera plugins cancel --id <pluginId>
@@ -940,12 +1109,44 @@ astera projects get   --id <projectId>
 astera projects find  --path <path>
 astera projects add   --path <path>
 
+astera files   list    --root <projectId|name> [--path <dir>]
+astera files   read    --root <projectId|name> --path <path>
+astera files   write   --root <projectId|name> --path <path> --text <text|-> [--expect <revision>] [--create]
+astera files   search  --root <projectId|name> --query <text> [--path <dir>]
+astera files   find    --root <projectId|name> --query <text> [--refresh]
+astera files   changes --root <projectId|name>
+astera files   diff    --root <projectId|name> --file <fileId>
+astera files   image   --root <projectId|name> --path <path>
+astera files   mkdir   --root <projectId|name> --path <path>
+astera files   rename  --root <projectId|name> --path <path> --to <path>
+astera files   rm      --root <projectId|name> --path <path>
+astera files   history --root <projectId|name>
+astera files   restore --root <projectId|name> --id <id>
+astera files   watch   --root <projectId|name> --watch <id> [--dirs <json>] [--files <json>] [--wait <ms>]
+astera files   chunk   --root <projectId|name> --path <path> --offset <bytes> --length <bytes>
+astera git     status     --root <projectId|name>
+astera git     diff       --root <projectId|name> --path <path> --side <staged|working>
+astera git     amend-info --root <projectId|name>
+astera git     stage      --root <projectId|name> --paths <json|all>
+astera git     unstage    --root <projectId|name> --paths <json|all>
+astera git     discard    --root <projectId|name> --paths <json>
+astera git     commit     --root <projectId|name> --message <text> [--amend]
+astera git     fetch      --root <projectId|name>
+astera git     pull       --root <projectId|name>
+astera git     push       --root <projectId|name>
+astera terminals open   --root <projectId|name> --cols <n> --rows <n>
+astera terminals list
+astera terminals input  --id <shellId> --data <text>
+astera terminals resize --id <shellId> --cols <n> --rows <n>
+astera terminals close  --id <shellId>
+
 astera jobs    list   [--status <pending|paused|scheduled|waiting|running|completed|failed>] [--project <path>]
 astera jobs    get    --id <jobId | runId>
 astera jobs    run    --id <jobId>
 astera jobs    wait   --id <jobId>  [--timeout-ms <n>]
-astera jobs    create --objective <text> [--cwd <path>] [--concurrency <n>] [--coordinator-account <accountId>] [--coordinator-provider <claude|codex>] [--coordinator-agent <agentId> [--coordinator-kind <chat|terminal>] [--worker-account <accountId>]] [--convergence [--max-fix-attempts <n>] [--max-review-rounds <n>] [--blocking-severity <high|medium>] [--max-total-minutes <n>]] [--github-lifecycle [--github-checks <name,...>]] [--agent-profile <id|name>] [--model-profile <id|name>]
-astera jobs    create-from-source --source <sourceId> --item <itemId> --project <projectId> [--concurrency <n>] [--coordinator-account <accountId>] [--coordinator-provider <claude|codex>] [--coordinator-agent <agentId> [--coordinator-kind <chat|terminal>] [--worker-account <accountId>]] [--convergence [--max-fix-attempts <n>] [--max-review-rounds <n>] [--blocking-severity <high|medium>] [--max-total-minutes <n>]] [--github-lifecycle [--github-checks <name,...>]]
+astera jobs    create --objective <text> [--cwd <path>] [--concurrency <n>] [--coordinator-account <accountId>] [--coordinator-provider <claude|codex>] [--coordinator-agent <agentId> [--coordinator-kind <chat|terminal>] [--worker-account <accountId>]] [--convergence [--max-fix-attempts <n>] [--max-review-rounds <n>] [--blocking-severity <high|medium>] [--max-total-minutes <n>]] [--github-lifecycle [--github-checks <name,...>]] [--computers <here,name,…>] [--agent-profile <id|name>] [--model-profile <id|name>]
+astera jobs    create-from-source --source <sourceId> --item <itemId> --project <projectId> [--concurrency <n>] [--coordinator-account <accountId>] [--coordinator-provider <claude|codex>] [--coordinator-agent <agentId> [--coordinator-kind <chat|terminal>] [--worker-account <accountId>]] [--convergence [--max-fix-attempts <n>] [--max-review-rounds <n>] [--blocking-severity <high|medium>] [--max-total-minutes <n>]] [--github-lifecycle [--github-checks <name,...>]] [--computers <here,name,…>]
+astera jobs    computers --job <jobId> [--set <here,name,…>]
 
 astera runs    list   [--job <jobId>] [--project <path>]
 astera runs    get    --id <runId>
@@ -955,12 +1156,14 @@ astera runs    stop   --id <runId>
 astera runs    resume --id <runId>
 astera runs    checks --id <runId>
 astera runs    reconverge --id <runId>
+astera runs    delete --id <jobId|runId> [--merge] [--keep-folders]
 
 astera tasks   list   [--run <runId>] [--status <s>] [--ready] [--brief]
-astera tasks   add    [--job <jobId> | --run <runId>] --spec <text|-> [--account <id,…>] [--agent-profile <id|name>] [--external-agent <ext_id>] [--title <text>] [--deps <json array>] [--parent <taskId>] [--validate <configId,…>] [--review] [--reviewer <accountId|ext_id>] [--model-profile <id|name>] [--reviewer-model-profile <id|name>] [--require-different-model]
+astera tasks   add    [--job <jobId> | --run <runId>] --spec <text|-> [--account <id,…>] [--agent-profile <id|name>] [--external-agent <ext_id>] [--on <computer|here>] [--title <text>] [--deps <json array>] [--parent <taskId>] [--validate <configId,…>] [--review] [--reviewer <accountId|ext_id>] [--model-profile <id|name>] [--reviewer-model-profile <id|name>] [--require-different-model]
 astera tasks   delegate --run <runId> --objective <text|-> --agent <accountId,…|ext_id> [--acceptance <text>] [--validate <configId,…>] [--title <text>] [--deps <json array>] [--review] [--reviewer <accountId,…|ext_id>] [--model-profile <id|name>] [--reviewer-model-profile <id|name>] [--require-different-model] [--key <text>]
 astera tasks   result --task <taskId> [--revision <n>]
 astera tasks   revise --task <taskId> --instruction <text|-> [--key <text>]
+astera tasks   move   --task <taskId> --on <computer|here> --account <accountId,…> [--validate <configId,…|none>]
 astera tasks   review --task <taskId> --reviewer <accountId|ext_id> [--revision <n>] [--require-independent]
 astera tasks   cancel --task <taskId> [--reason <text>]
 astera tasks   dispatch --id <taskId>
@@ -969,7 +1172,11 @@ astera tasks   findings --task <taskId>
 astera tasks   dismiss --task <taskId> --finding <ref> --note <text>
 astera tasks   undismiss --task <taskId> --finding <ref>
 
+astera computers list [--cwd <path>] [--job <jobId>] [--computer <name|id>]
+
 astera accounts list  [--agent <claude|codex>]
+astera accounts add    --provider <claude|codex> --label <name> [--config-dir <dir>]
+astera accounts remove --id <accountId>
 
 astera run-configs list --job <jobId>
 
@@ -1128,6 +1335,17 @@ permission prompt: the number of those Tasks, read from the same hook events as 
 `waiting`. With none it is left out. A person answers the prompt in Astera, in the worker's terminal
 ([mcp.md](mcp.md) says more).
 
+**`runs get` and `runs list` carry `blocked`** while a session of the run waits on its own screen for a person: one
+entry per session, with `who` (`worker`, with its `taskId`, or `coordinator`), the `sessionId` to answer it on, `reason`
+and `since`. The reasons are
+`consent` (Claude's consent for skipping permissions), `folder-trust`, `sign-in`, `permission-question` (Claude's) and
+`approval` (Codex's). The Host reads it from the session's own screen, about a second after its output, and drops it
+once the screen moves on or the session ends; a run that has finished shows none. Astera never answers these screens.
+`runs list` prints such a run as `BLOCKED` with `blocked: <reason>` where its progress goes, and `runs get` lists every
+waiting session with a sentence on what to do; `runs wait`, `jobs wait` and `runs follow` end on a mark that has held for
+a few seconds (exit 8, below), so a screen Astera's own account switch answers at once does not end them. With none it is
+left out.
+
 **`runs get` carries `externalUsage`** when an external agent reported its own usage (`usage_update` or token counts over ACP): one entry per agent and model (`modelProviderId`, `modelId`, `modelProfileId`, `runtimeId` and `billingKind`: the model profile its attempts ran on, or `unknown` with no model for attempts on none) with how many attempts reported, the tokens and costs it sent in its own units, apart from `tokens`, and `worker-show` shows the same on the attempt; nothing is priced or added to an account's tokens, and an agent that reported none leaves it out. `externalUsage` leaves out a cost of 0, as an OpenCode session's `modelUsage` does: OpenCode reports 0 for a model it has no price for, which does not say the work was free (`worker-show` shows the attempt's report as the agent sent it). Usage kept before model profiles reads as the `unknown` entry.
 
 **`runs get` carries `tokens` and `coordinatorTokens`**: the tokens the run's Tasks' sessions spent (every attempt,
@@ -1182,7 +1400,8 @@ take one, as any flag a command does not take is.
 and sends the command to a paired Runtime instead of this machine's Host ([remote-runtime.md](remote-runtime.md)).
 Only the commands a Runtime offers take it; any other refuses with `RUNTIME_CAPABILITY_MISSING` before it
 reads anything on this machine. After the command, `--runtime` is refused with 2. From inside a sandboxed
-session, a command that changes work on the Runtime is refused with 5 before anything is sent; reads go. A shell
+session, a command that changes work on the Runtime is refused with 5 before anything is sent, as is every `files`
+command; other reads go. A shell
 whose `ASTERA_SESSION` names no session this machine's Astera holds counts as sandboxed: unset it.
 
 **`projects find --path <path>` names the project a folder belongs to**: the registered project whose
@@ -1190,6 +1409,78 @@ folder is that path or holds it. When registered projects nest, as a package reg
 registered monorepo, the one with the longest folder wins. A folder that only shares a prefix with a
 project (`proj2` beside `proj`) is not inside it. win32 and macOS ignore case. A folder no project
 holds is a 4 with `astera projects list` as its step.
+
+**The `files` commands read and write inside a registered project**, where the project lives: on this
+machine, or on a Runtime with `--runtime`. `--root` names the project by its id, or by a name only one
+project has; a name more than one has is a 2 whose `details.ids` lists them. Paths are relative to the
+project and written with `/` on every machine. A path that is absolute, steps through `.` or `..`, holds
+a backslash or a control character is a 2; one inside `.git`, in any case, or one that leads out of the
+project through a link, is a 5. Every call checks the file's real path, so a link inside the project that
+leads out of it is refused, and list, read and write never name its target. A name is taken only as its
+folder lists it, the case included: `readme.md` for `README.md`, or a Windows short name such as `GIT~1`,
+is a 4 even where the disk would open it. A file or folder this computer's user may not open is a 5 with
+`details.code: FILE_ACCESS_DENIED`; one another program holds is a 6 with `FILE_BUSY`; a write the disk has
+no room for (or a used-up quota) is a 6 with `DISK_FULL`, and the file is left as it was.
+
+- `files list` and `files read` answer at most 5000 entries and 1 MiB of text. `files read` gives the
+  file's `revision`, the SHA-256 of its bytes. A file with a NUL byte is `binary`, and one that is not
+  UTF-8 says `utf8: false`; neither sends `content`.
+- `files write` needs exactly one of `--expect <revision>` (the revision you read: the file is written
+  only if it is unchanged, otherwise a 6 with `details.current`) and `--create` (a new file, a 6 if one
+  is there). It writes at most 1 MiB, makes no folder, refuses a link, and keeps the file's mode.
+  `--text -` reads the content from stdin byte for byte, a final newline included, and refuses bytes
+  that are not UTF-8. A write leaves one line in the log naming who wrote which file at which revision,
+  never the content. The revision is checked again just before the file is replaced, but a program that
+  writes the file between that check and the replace is not seen: its change is lost.
+- `files search` is the editor's text search, with paths relative to the project.
+- `files find` is the editor's quick open: the files whose names match, best first, at most 50, with
+  paths relative to the project. The first ask walks the project and answers what it has found so far
+  with `indexing: true` until the walk is done, so ask again while it says so. `--refresh` walks the
+  project again, the list held so far answering meanwhile with `refreshing: true`. `unavailable: true`
+  says the project could not be walked.
+- `files image` is the markdown preview's picture: `mime`, `size` and the bytes as `base64`, for picture
+  types only (a 2 otherwise) and at most 5 MB (a 6 over that), by the same rules as `files read`.
+- `files mkdir` makes one folder in a folder that is there (a 4 otherwise); a name already there is a 6.
+- `files rename --to <path>` renames or moves a file or folder inside the project. A link is renamed as
+  the link. A destination already there is a 6, except the same entry spelled with other capitals.
+- `files rm` keeps a copy before it deletes: `history` is its `id`, or `skipped` (`too-large` past 5000
+  entries, or `failed`) when the delete went on without one. A link is deleted as the link, never what it
+  points to. `files history` lists what was deleted in the project, newest first, and `files restore --id`
+  puts one back where it was, its folders made again, or beside it under a new name when that place is
+  taken. On this machine the copies are the editor's Local History; a Runtime keeps its own.
+- `files watch` and `files chunk` are for the app: a call that waits until the folders and files it names
+  change (`--dirs`, `--files` as JSON, at most 25 s), and a piece of a file (at most 4 MiB) for a download,
+  a 6 when the file was replaced or became smaller since the first piece.
+- `git` is for the app's Git view of a project on a paired server, sent with `--runtime`. `status`, `diff` and
+  `amend-info` read; `stage`, `unstage`, `discard`, `commit`, `fetch`, `pull` and `push` write, for a person at this
+  computer with full control (anyone else is a 5). Paths are relative to the project, and a project below its
+  repository's top writes inside its own folder only: `--paths all` is its changes, a commit while files outside it are
+  staged is a 6, and so is a pull there. A discard keeps a copy in the project's deleted items first (`files history`,
+  `files restore`) and discards nothing when a copy cannot be kept. The server's own Git credentials are used; this
+  computer's are never sent.
+- `terminals` are for the app, sent with `--runtime` to a paired server: a shell there in one of its projects, for
+  a person at this computer with full control, and anyone else is a 5. A computer reaches only the shells it opened
+  (another's is a 4), at most 8 running at once (a 7 past that). On a server's own Host, with no `--runtime`, they
+  are a 5 too: a terminal on this machine is the app's.
+- `files changes` lists the project's changes since its last commit, untracked files included, with an
+  id per file; `files diff --file <id>` gives one file's diff. A project below its repository's top
+  sees only its own files. Outside a repository `files changes` answers `git: null` and `files diff` a 6.
+  The diff of an untracked link shows the link's text, as git does, which can name a place outside the
+  project.
+
+An agent's session, an MCP client and a remote controller that does not say it is a person get no
+credential file (the files the editor's search skips, such as `.env` or a private key): it is refused
+with 5 and left out of lists, search, find, changes and history. It deletes, renames and restores no folder
+(a 5 with `details.code: FOLDER_REFUSED`). A sandboxed session gets no `files` command at all: its
+sandbox decides what it reaches. A remote controller paired read-only can list, read, search, find, read
+changes and history, watch and read pieces, and needs full control to write, make, rename, delete or restore.
+
+With `--runtime`, the paths are the Runtime's project's and every check is made there. A sandboxed session's
+`files` commands are refused with 5 on this machine before anything is sent, reads included. A call larger than
+one frame, such as a large `files write`, is a 2 with `details.code: REMOTE_CALL_TOO_LARGE`, refused before it
+is sent, so the connection stays. A frame holds 1,048,576 characters of the call as JSON, so a file `files read`
+returned whole may not fit once its line breaks, quotes and tabs are escaped. A Runtime's file write keeps the request id, so a resend after a lost
+answer replays the first write instead of writing again.
 
 **`jobs run` refuses a Job that is already running** and names the run that is going. It returns the
 run it started, which is the id to pass to `runs wait`.
@@ -1220,7 +1511,7 @@ and `--validate` with the Job's run configurations when it has any), then runs t
 earliest registered one that is logged in, the one `accounts list` marks `default: true`. With no
 account of that provider logged in it is a 2 that names the provider. When both flags are given,
 `--coordinator-account` wins.
-`--coordinator-agent <agentId>` has a registered Antigravity or OpenCode agent (its `ext_` id from
+`--coordinator-agent <agentId>` has a registered agent that opens in a terminal (its `ext_` id from
 `agents list`) coordinate instead, in a terminal session the Astera Host starts when the Job runs. It
 goes with neither of those two flags nor `--agent-profile`, and a sandboxed session is refused.
 `--coordinator-kind chat` has the agent coordinate from a chat session the Host opens instead (terminal, the
@@ -1247,6 +1538,36 @@ which asks the Host about the folder before the Job is made and holds **Create**
 window) until it can carry it. The rerun and
 CI-wait policy a Job takes comes from **Settings › GitHub** (reruns of a CI failure outside the code, 1 to 10; the wait
 for CI, 10 to 1440 minutes), read by the Host when the Job is made and kept by the Job.
+
+**A Job's tasks can run on more than one computer.** `--computers here,build-box` names the ones a Job may use: `here`
+for this one, the others paired in Settings, Remote Runtime, by name or Runtime id. Without it a Job runs here alone.
+Leave `here` out and every task needs another computer, though its coordinator still runs on this one. Each computer must
+have the same repository, cloned and added as a project: one without it is a 6 that says so, and so is one that does not
+answer, one paired read-only, and one whose Astera is older. Nothing uncommitted is sent, only commits, and not what git
+keeps outside them (LFS files, the contents of submodules).
+
+`computers list` asks each paired computer what it offers a Job of this folder, and `jobs computers --job <jobId>` asks the
+ones a Job has:
+
+```json
+{"ok":true,"data":{"here":true,"remotes":[{"runtimeId":"rt_4c1d","name":"build-box","os":"linux","state":"ready","version":"1.5.12","project":{"id":"prj_2","name":"app","path":"~/work/app"},"accounts":[{"id":"acc_9","label":"Work","provider":"claude","signedIn":true}],"checks":[{"id":"chk_1","name":"test","type":"npm"}]}]}}
+```
+
+`state` is `ready`, or why the computer can be given no task: `offline`, `read-only`, `old` or `no-repo`. `jobs computers
+--set` puts others in their place. A computer that still has tasks of the job to run stays (6, with their ids in
+`tasks`). Choosing the computers is a person's: `--computers` and `--set` from inside an agent session are a 5, while the
+coordinator of a run places its tasks within them. While an Astera app older than this is open and places the tasks
+itself, a Job with other computers is not made or started (6).
+
+**`tasks add --on <computer>` runs the task there.** `--account` and `--validate` are then ids of that computer, as
+`jobs computers` lists them, and one it does not have is refused with what it has; `--review` has it reviewed there, as
+that computer's settings say. An agent profile, a model profile, an external agent and a reviewer are this computer's and
+go with no such task (2). Astera starts it itself once it is ready, whoever drives the run: it sends the commits the task
+builds on, follows the work, asks here what the worker or its checks ask there, and brings the result back as commits on a
+branch of this repository. A computer that stops answering keeps working, and its result is taken once it is back;
+`tasks move` starts the task over elsewhere. The worker is told not to push, and what it did outside the repository is not
+undone. A sandboxed Job places nothing on another computer. `tasks list`, `tasks get` and `tasks result` name such a
+task's `computer`; a task of this one has none.
 
 **`tasks add` takes exactly one of `--job` or `--run`**, and there is no default. `--job` adds a task
 to the plan, and `jobs run` copies it, with its `--deps` pointing at the copies, into every run it
@@ -1287,7 +1608,9 @@ manual Start. On a run made with `run-create` that has no worktree of its
 own, the task works in the run's folder, where that coordinator's own `worker-start` puts a worker by default, and
 Astera neither makes a worktree for the run nor merges the coordinator's worktrees there. A delegated task waits there
 silently while another worker works in that folder. A delegated task's worker commits its change in the folder it works
-in, the run's folder included, so each revision has a commit that `tasks result` and `tasks review` read. A GitHub lifecycle task still needs a run
+in, the run's folder included, so each revision has a commit that `tasks result` and `tasks review` read. An external
+agent that ends its turn without that commit is asked once to make it, or to say that the task needed no change; Astera
+never commits for it. A GitHub lifecycle task still needs a run
 worktree. The answer is the task and who places it:
 
 ```json
@@ -1314,14 +1637,18 @@ never comes from the report; `unknown` is not a success. `modelProviderId`, `mod
 `modelProfileName` name the model profile the attempt ran on, as Astera recorded it when the attempt started (for
 example `ollama` and `gpt-oss:20b`); an attempt on no model profile has `modelProviderId` `unknown` and none of the other
 three. `limitations` lists what is not recorded here, for example
-`no checks ran for this Task` or `superseded by revision 2`, and `refs` names the commands that read the diff and the
+`no checks ran for this Task` or `superseded by revision 2`, and says when an attempt asked to commit its work made no
+commit (its `resultCommit` is its `baseCommit`), and `refs` names the commands that read the diff and the
 check output; no file contents are returned. `refs.transcript` (`tasks-output`) answers for an external agent's attempt from the
 turn log Astera wrote for it, paged like a terminal tail, with the app closed; an account worker's tail still needs the app. For an earlier revision it reads `tasks-output --revision <n>`, that revision's latest attempt.
 A task cancelled before the revision's first attempt is answered from
 its cancel: `status` is `cancelled` (`unknown` until the cancel is confirmed), and what only an attempt has (`attempt`,
 `agentId`, `instance`, the model fields, `sessionId`, `report`, `baseCommit`, `resultCommit`, `review`,
 `refs.diff` and `refs.transcript`) is left out. A `--revision` above the task's is a 2; any other revision with no attempt, and an id nothing
-has, are a 4. A worker session may read only a task of a run it works on (5). Answered by the Host.
+has, are a 4. A worker session may read only a task of a run it works on (5). Answered by the Host. A paired controller
+reads it too (`astera --runtime <id> tasks result`), with an external agent's `instance` named by `kind`, `id`, `name`
+and `preset` only: its `command` and `args` come empty, and its command line, arguments and environment names stay on
+the Runtime.
 
 **A delegated task tells its run's coordinator what it came to.** When a task handed out with `tasks delegate` reaches
 an outcome, its run's inbox gets one `status` message that names the task and no dispatch. The coordinator reads it with
@@ -1429,6 +1756,21 @@ or carried through GitHub. A reviewer that may not take the role is a 2 with its
 A person may ask for any task; from inside an agent session only for a task of a run that session coordinates (5
 otherwise), and a worker session is refused with 5. Answered by the Host.
 
+**`tasks move --task <taskId> --on <computer|here> --account <accountId,…>` starts a task over on another computer of
+its job**, `here` being this one. It is for a task whose computer cannot be reached, or one that is stopped, failed or
+not started: a task that is completed, being checked or reviewed, or in a run that is over is a 6, and so is one whose
+computer still answers, until its attempt is stopped with `worker-stop`. The task is ready again at once, with its
+failures cleared, and Astera starts it. What its earlier attempts did stays on their branches, but the new attempt does
+not start from it and the run does not merge it. The computer it left is told to stop as soon as it answers, and a
+result it finished meanwhile is never taken; what its worker had already sent elsewhere, to a server or a repository,
+cannot be taken back from here.
+
+`--account` names accounts of the computer the task goes to, in failover order. Its run configurations go with it, each
+found there by its id or its name, and one that is not there is a 6 with its name in `missing`; `--validate` gives other
+ones, and `--validate none` leaves the task unchecked. A name two paired computers share is a 2 that lists both Runtime
+ids, and a computer that is not one of the job's is a 6. The answer is the task and the `computer` it goes to. A
+person's command: from inside an agent session it is a 5. Answered by the Host.
+
 **`tasks cancel --task <taskId>` stops a task's work, and says whether the stop was seen.** Every open attempt of the
 task, its work or its review, is closed as `worker-stop` closes one, and the process behind it is stopped: an account
 worker's session is ended as `worker-stop` ends it, and an external agent is asked to cancel its turn, then ended. The
@@ -1495,7 +1837,9 @@ with `astera sessions send --id <its session> --text …`, or stop the run first
 What would open a question in the app, such as no usable account or a worktree that cannot be made, is
 a 6 carrying the reason instead, and no question is opened: you asked, so you get the answer. When the
 task first needs the worktrees it depends on merged, the Host makes the merge task and says so with a 6;
-the merge task runs first and the task after it. A start that fails is handed back as `worker-start`
+the merge task runs first and the task after it. A task whose folder takes no merge now is a 6 too, with the code
+`worker-start` gave: `START_FOLDER` (uncommitted changes in the run's worktree, for example) or `START_UNREADABLE` (git
+could not read the work it depends on). A start that fails is handed back as `worker-start`
 answered it. A worker session is refused with 5, as it is for `worker-start`, and so is any other agent session
 for a task that names a bypass agent profile while **Run agents without permission checks** is off. The Host places the
 task only when its loop is not in the middle of a pass, and judges the run again once it may, so a run
@@ -1691,7 +2035,7 @@ the items in `error.details`. Running it twice changes nothing the second time. 
 
 **`agents list` names every agent Astera knows and the roles each may take.** The built-in ones come first in a fixed
 order: `claude` and `codex` (native, on your accounts), then `google-antigravity`, `deepseek-harness`, `opencode`,
-`gemini-cli` and `github-copilot-cli` (over ACP, on the agents registered in Settings › Agents). After them comes each
+`gemini-cli`, `github-copilot-cli`, `grok-build`, `kimi-code`, `qwen-code` and `pi` (over ACP, on the agents registered in Settings › Agents). After them comes each
 registered agent that matches no preset, as `custom.<ext id>`. Each row carries `kind`, `stage` (`stable`, `preview`
 or `legacy`), `notice` when there is one (Gemini CLI's says that Antigravity CLI is its successor), `instances` and
 `roles`. A native agent's instance holds every account of its provider; an ACP agent has one instance per
@@ -1773,7 +2117,7 @@ when it may not start, ending in its code (`NOT_INSTALLED` or `UNSUPPORTED_VERSI
 `AGENT_SECRET_MISSING`, `AGENT_TRUST_UNAVAILABLE`). A registration nobody confirmed is reported with `untrusted: true`
 and its program is not run, `--version` included. An agent with no registration is
 checked by the catalog's own launch command, such as `opencode acp`. An agent whose preset knows no way to ask (Gemini
-CLI, GitHub Copilot CLI, a custom one) has `version` null. Claude Code and Codex are checked in Settings › Accounts,
+CLI, a custom one) has `version` null. Claude Code and Codex are checked in Settings › Accounts,
 and naming one is a 2. **`--probe` also starts each registration and opens an ACP session with it**, in an empty
 folder of its own that is removed afterwards, as **Test** does in Settings › Agents, and adds what it said as
 `probe`. It also keeps that result as the registration's `lastCheck`, as the app's **Test** does, so `agents list`
@@ -2587,8 +2931,14 @@ astera sessions resume --id acp_0123456789ab --checkpoint
 
 **`sessions create --agent <ext_id> --kind terminal` opens the agent's own terminal program instead**, a
 terminal agent session: the Host runs it in a pty, Astera open or closed, and answers its row once the
-program runs. Only Google Antigravity and OpenCode open in a terminal; any other registration is a 2
-naming them, with `code` `UNSUPPORTED_AGENT`.
+program runs. Google Antigravity, GitHub Copilot, Grok Build, Kimi Code, Qwen Code, Pi, DeepSeek Harness,
+Hermes Agent and OpenCode open in a terminal; any other registration is a 2 naming them, with `code`
+`UNSUPPORTED_AGENT`. Hermes Agent opens in its own TUI, which asks before dangerous commands only (a chat with
+it asks before an edit too). Its shell is handed none of Astera's session, so a Hermes terminal is no Run's
+coordinator (`agents eligible --role coordinator` says why); a Hermes chat can be one.
+DeepSeek Harness opens in dsh-tui, and only where a person installed it beside the `dsh` they confirmed, else 1
+with `code` `DSH_TUI_MISSING`. On Windows dsh-tui runs commands without asking, so it opens there only when
+Astera's "Run agents without permission checks" is on, else 1 with `code` `DSH_TUI_ASKS_NEVER`.
 
 ```sh
 astera sessions create --agent ext_0a1b2c3d --kind terminal --cwd . --title "build"
@@ -2599,7 +2949,8 @@ astera sessions resume --id agt_0123456789ab
 ```
 
 - The row is a `terminal` with no `accountId`, its id `agt_` and 12 hex. Its `state` is the one its agent
-  reports itself: Antigravity by OSC 7501 records and its statusLine file, OpenCode by Astera's status plugin.
+  reports itself: Antigravity by OSC 7501 records and its statusLine file, OpenCode by Astera's status plugin, and
+  every other one by OSC 7501 records.
   `sources` says where each comes from, and `none` when its start could not wire them (OpenCode run with
   a person's own config folder): such a session's state is `unknown`, and `sessions send --wait` to it is a
   6 before anything is typed.
@@ -2616,7 +2967,7 @@ astera sessions resume --id agt_0123456789ab
   and the conversation it last reported; one that is not running is a 6.
   An Antigravity terminal that ended while waiting out its usage limit answers stopped (`via` is
   `wait-ended`) instead, and the wait ends. **`sessions resume`** starts it
-  again in place on that conversation (Antigravity's `--conversation`, OpenCode's `--session`), with the
+  again in place on that conversation (with the agent's own flag for it), with the
   same id, folder and title. One that never reported a conversation is a 6 (start a new session), and so
   are one that runs and one whose registration is gone or no longer opens in a terminal. `--checkpoint`
   is a 2. From inside an agent session, only the session that started it stops or resumes it.
@@ -2752,8 +3103,9 @@ reviewers and repair workers starting, their reports and status messages, questi
 answered, usage limits hit and resumed, and, with Job Continuity on, the rows of the run's journal: a
 worker lost when the Host restarted, and each recovery decision. For a `--github-lifecycle` run they include its
 GitHub steps: the pull request bound or opened, each push, CI starting, failing, rerun and passing, merge-ready, not
-merge-ready (with the reason), and its issue changing. It prints every event so far first, then each new one as
-it lands, each exactly once.
+merge-ready (with the reason), and its issue changing. A task on another computer adds that computer's name to its
+worker's line, and lines of its own: the connection to it lost and back, its commits fetched, and the task started over
+elsewhere. It prints every event so far first, then each new one as it lands, each exactly once.
 
 With `--human` each event is one line, the local time first:
 
@@ -2768,7 +3120,8 @@ run run_9f8e completed, 1/1 tasks done
 
 **In JSON the output is NDJSON: one envelope per line, never one document.** Each event is a line
 `{"ok":true,"data":{"event":{…}}}` with the event's `at`, `kind`, `sourceId`, `taskId`, `taskTitle`,
-`summary`, and for some kinds `messageType`, `outcome`, `provider`, `retry`, `review` or `repair`.
+`summary`, and for some kinds `messageType`, `outcome`, `provider`, `retry`, `review`, `repair`, `computer`, `commits`
+or `moved`.
 A message's body is not included; `tasks list` carries a task's result. The last line is the ending:
 exactly the envelope `runs wait` prints, `{"ok":true,"data":{"state":"completed",…}}` for a run that
 finished well, and otherwise its error envelope. Read the stream line by line, and tell the last line
@@ -2776,7 +3129,8 @@ by `data.state` or `ok: false` rather than by `data.event`. `--quiet` prints no 
 code is the answer.
 
 **The exit code is `runs wait`'s**: 0 when the run finished well, 8 when a question is open, the run is
-paused or every worker waits for a usage limit to reset, 10 when it failed, 7 when `--timeout-ms`
+paused, every worker waits for a usage limit to reset or a session waits on its own screen for a person, 10 when it
+failed, 7 when `--timeout-ms`
 (default one hour) passes first, and 4 for an unknown run. A follow stops at an open question for
 the same reason a wait does: nothing moves until someone answers it. Answer it and follow again.
 
@@ -2837,9 +3191,10 @@ person skipped.
   "failureSummary":"build failed (exit 2): error TS2322: Type 'string' is not assignable to type 'number'."}]}}
 ```
 
-**`wait` has five endings**, and two of them are a person: the work finished well, the work failed,
-a question is open, the run is paused, or every worker is waiting for a usage limit to reset. The
-exit code says which, and for the three that share 8, `error.details` does (see Exit codes). The
+**`wait` has six endings**, and three of them are a person: the work finished well, the work failed,
+a question is open, the run is paused, every worker is waiting for a usage limit to reset, or a session waits on its
+own screen for a person. The exit code says which, and for the four that share 8, `error.details` does (see Exit
+codes). The
 default deadline is one hour; `--timeout-ms` changes it, and reaching it is exit 7 with the progress so far, not a failure
 of the Job.
 
@@ -2854,7 +3209,7 @@ and those two failures hand it back in `error.details` with the two commands to 
 {"ok":false,"error":{"code":"TIMEOUT","message":"the Host did not answer ask within 31000ms; …",
   "details":{"requestId":"d3e3fe89-…",
              "queryCommand":"astera requests show --id d3e3fe89-…",
-             "retryCommand":"astera ask --task-id tsk_1 --question 'shall I go on?' --request-id d3e3fe89-…"},
+             "retryCommand":"astera ask --task-id tsk_1 --question 'shall I go on?' --request-id d3e3fe89-… --retry"},
   "nextSteps":["astera requests show --id d3e3fe89-…","astera host status"]}}
 ```
 
@@ -2891,6 +3246,14 @@ command runs again, and the body is what is true now. Read it as a first answer,
 is refused with exit 2, naming the command the id was first used for, rather than being answered with
 somebody else's result. Changing only `--timeout-ms` is the same call: more patience is not a
 different question.
+
+**`--retry` says the call resends one whose answer was lost**, and a change's `retryCommand` and `retryNote` carry it (a
+read's do not: it changed nothing and left no receipt, so it is simply asked again). Receipts
+live in the Host's memory, so after a Host restart the first attempt's receipt is gone: a retry then answers
+`RUNTIME_OUTCOME_UNKNOWN` (exit 6) and runs nothing, rather than doing the command a second time. List what it changed
+(`astera jobs list`, `astera runs get`); if it did not happen, send the command again without `--request-id`. `--retry`
+needs `--request-id` beside it (exit 2 without), and a Host too old to tell a retry from a first attempt refuses it with
+exit 9. The `RUNTIME_OUTCOME_UNKNOWN` answer keeps `requestId`, and `queryCommand` asks the Host about it.
 
 **Against a Host too old to keep receipts, a `--request-id` you typed is refused with exit 9** rather
 than run unprotected. The id minted for a command you did not key is dropped instead, and that
@@ -3089,23 +3452,25 @@ astera: verbose: call jobs-list took 11ms: status 200
 | Code | Meaning |
 |---|---|
 | 0 | Success |
-| 1 | A failure none of the codes below describes |
+| 1 | A failure none of the codes below describes, an error astera did not expect included: `FAILED` in the mode asked for, and `--verbose` puts where on stderr |
 | 2 | Invalid arguments: the parser refused, or the command rejected them |
 | 3 | The Host could not be reached, and the state file could not answer this command |
 | 4 | No such id |
 | 5 | Refused for this caller |
 | 6 | Refused because of current state, such as a Job that is already running |
 | 7 | A deadline elapsed, or the Host is running and not answering |
-| 8 | A `wait` stopped before the work ended: a question is open, the run is paused, or every worker is waiting for a usage limit to reset; or `sessions send --wait` stopped at a permission prompt or a question |
+| 8 | A `wait` stopped before the work ended: a question is open, the run is paused, every worker is waiting for a usage limit to reset, or a session waits on its own screen for a person (`blocked`); or `sessions send --wait` stopped at a permission prompt or a question |
 | 9 | The command exists here but not in the running build |
 | 10 | A `wait` ended with the Job or run in failure |
 
 A command sent to a paired Runtime (`--runtime`) can also end with one of the remote codes in `error.code`, each
-with the exit of its nearest code above: `RUNTIME_NOT_FOUND` 4, `RUNTIME_OFFLINE` 3, `RUNTIME_AUTH_FAILED` 5,
-`RUNTIME_IDENTITY_CHANGED` 5, `RUNTIME_PROTOCOL_MISMATCH` 9, `RUNTIME_PROJECT_NOT_FOUND` 4,
-`RUNTIME_ACCOUNT_NOT_FOUND` 4, `RUNTIME_CAPABILITY_MISSING` 9, `RUNTIME_BUSY` 6, `RUNTIME_PERMISSION_DENIED` 5,
-`RUNTIME_OUTCOME_UNKNOWN` 6, `REMOTE_TIMEOUT` 7, `REMOTE_OPERATION_CONFLICT` 6 and `REMOTE_REPLY_TOO_LARGE` 1
-([remote-runtime.md](remote-runtime.md#error-codes) says what each means).
+with the exit of its nearest code above: `RUNTIME_NOT_FOUND` 4, `RUNTIME_OFFLINE` 3, `RUNTIME_DISCONNECTED` 6,
+`RUNTIME_AUTH_FAILED` 5, `RUNTIME_IDENTITY_CHANGED` 5, `RUNTIME_PROTOCOL_MISMATCH` 9,
+`RUNTIME_PROJECT_NOT_FOUND` 4, `RUNTIME_ACCOUNT_NOT_FOUND` 4, `RUNTIME_CAPABILITY_MISSING` 9, `RUNTIME_BUSY` 6,
+`RUNTIME_PERMISSION_DENIED` 5, `RUNTIME_OUTCOME_UNKNOWN` 6, `REMOTE_TIMEOUT` 7, `REMOTE_OPERATION_CONFLICT` 6 and
+`REMOTE_REPLY_TOO_LARGE` 1 ([remote-runtime.md](remote-runtime.md#error-codes) says what each means). A Runtime
+this computer disconnected from on purpose is not an offline one: it answers 6, so a script that waits out a 3 does
+not wait on it.
 
 `tasks add`, `jobs run` and `run-start` refuse a check list naming `plugin:<id>` whose plugin is not installed, does
 not offer completion checks, or is disabled, with `PLUGIN_CAPABILITY_MISSING` in `error.code`, exit 6, the message
@@ -3126,8 +3491,12 @@ waiting for a person", and both are legitimate non-zero endings of a wait.
 prompt someone must answer (`error.details.promptId` is set for a chat prompt), 7 a deadline that
 passed with the turn still going, and 1 a session that ended mid-turn.
 
-**An 8 has three causes, and `error.details` says which.** A question is open when
-`error.details.questionId` is set. The run is paused when `error.details.state` is `paused`. The third
+**An 8 has four causes, and `error.details` says which.** A question is open when
+`error.details.questionId` is set. The run is paused when `error.details.state` is `paused`. A session of the run waits
+on its own screen for a person when `error.details.state` is `blocked`, once the screen has stayed a few seconds:
+`error.details.blocked` lists them as `runs get` does, each with the `sessionId` to answer it on, the message is the
+sentence for the first one's reason, and its `nextSteps` are `astera runs get --id <runId>` and
+`astera runs wait --id <runId>`. An open question and a pause come before it. The fourth
 needs nobody: `error.details.state` is `limited` when every open worker Dispatch of the run is waiting
 for a usage limit to reset, and, if the run has a coordinator, its own stop counts too, as long as its
 reset is known and not more than ten minutes stale. `error.details.resetsAt` names the earliest of

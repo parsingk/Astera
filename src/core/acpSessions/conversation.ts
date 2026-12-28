@@ -62,7 +62,7 @@ function capped(parts: ConvPart[]): ConvPart[] {
 
 function finished(p: TextB | ToolB | FailureB): ConvPart {
   if (p.kind === 'failure') return p
-  // Merged, the text is checked again as a whole: a secret split across two deltas passed the normalizer chunk by chunk
+  // Merged, the text is checked again as a whole: a journal that versions up to 1.5.11 wrote may hold one in two halves
   if (p.kind === 'text') return { kind: 'text', text: redactAgentText(p.chunks.join(''), Number.MAX_SAFE_INTEGER) }
   const part: EditToolPart = { kind: 'tool', id: p.id, name: p.acpKind ?? 'tool', target: p.title ?? p.paths?.[0] ?? '', outcome: p.outcome }
   if (p.acpKind !== undefined && EDIT_KINDS.has(p.acpKind) && p.paths !== undefined) part.paths = p.paths.slice(0, EDIT_PATHS_MAX)

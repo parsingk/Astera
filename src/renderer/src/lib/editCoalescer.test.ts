@@ -2,7 +2,7 @@
 // state, drawing App and every pane under it again. The text goes on a short coalesce instead, and anything that
 // reads the buffer (save, close, an outside change) flushes what is pending first.
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { createEchoLedger, createEditCoalescer, flushPendingEdits, EDIT_COALESCE_MS, EDIT_MAX_WAIT_MS } from './editCoalescer'
+import { createEchoLedger, createEditCoalescer, flushPendingEdits, watchPendingEdits, EDIT_COALESCE_MS, EDIT_MAX_WAIT_MS } from './editCoalescer'
 
 afterEach(() => vi.useRealTimers())
 
@@ -98,5 +98,36 @@ describe('createEchoLedger', () => {
     l.sent('ab')
     expect(l.isEcho('ab')).toBe(true)
     expect(l.isEcho('a')).toBe(false)
+  })
+})
+
+// Final review m3: typed text reaches App's buffers up to a second late, so a quit right after typing saw no unsaved file.
+// While any editor holds text back, the app says so at once (main/quitGuard.ts counts it as unsaved).
+describe('watchPendingEdits', () => {
+  it('says busy at the first held-back text and idle once none is held, once each', () => {
+    vi.useFakeTimers()
+    try {
+      const seen: boolean[] = []
+      const stop = watchPendingEdits((busy) => seen.push(busy))
+      const a = createEditCoalescer({ read: () => 'a', send: () => {} })
+      const b = createEditCoalescer({ read: () => 'b', send: () => {} })
+      a.changed()
+      a.changed()
+      b.changed()
+      expect(seen).toEqual([true])
+      a.flush()
+      expect(seen).toEqual([true])
+      vi.advanceTimersByTime(EDIT_COALESCE_MS)
+      expect(seen).toEqual([true, false])
+      a.changed()
+      a.dispose()
+      expect(seen).toEqual([true, false, true, false])
+      stop()
+      b.changed()
+      b.flush()
+      expect(seen).toHaveLength(4)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

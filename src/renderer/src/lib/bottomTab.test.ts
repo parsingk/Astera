@@ -29,6 +29,23 @@ describe('shownBottomTab', () => {
   })
 
   // Final review I1: Layout: Agent Review, or a saved preset, asks for the Problems tab while it is turned off
+  // Server language servers design §5.5: the Problems tab follows the server project in view, as the Git tab does
+  it('keeps the Problems tab for a server project in view with no project here', () => {
+    const bare = { ...home, kubeAvailable: false }
+    expect(shownBottomTab({ ...bare, wanted: 'problems', serverProject: true })).toBe('problems')
+    expect(shownBottomTab({ ...bare, wanted: 'problems' })).toBe('run')
+    expect(shownBottomTab({ ...bare, wanted: 'problems', serverProject: true, problemsAvailable: false })).toBe('run')
+  })
+
+  // Server runs design §5.8: the Run tab stands for a server project whose Host runs configurations (App's runAvailable),
+  // and an older Host's project falls back as it did
+  it('keeps the Run tab for a server project whose Host runs configurations, and not for an older one', () => {
+    const bare = { ...home, kubeAvailable: false, runAvailable: false }
+    expect(shownBottomTab({ ...bare, runAvailable: true, wanted: 'run', serverProject: true, terminalIds: ['t1'] })).toBe('run')
+    expect(shownBottomTab({ ...bare, wanted: 'run', serverProject: true, terminalIds: ['t1'] })).toBe('t1')
+    expect(shownBottomTab({ ...bare, wanted: 'run', terminalIds: ['t1'] })).toBe('t1')
+  })
+
   it('falls back to Run when the Problems tab is turned off, and shows it while it is on', () => {
     expect(shownBottomTab({ ...project, problemsAvailable: false, wanted: 'problems' })).toBe('run')
     // Phase 3 Part 2: the Tests tab turned off falls back the same way
@@ -45,6 +62,8 @@ describe('shownBottomTab', () => {
 
   it('keeps a shell tab shown without a project', () => {
     expect(shownBottomTab({ ...home, wanted: 'kubeshell:1', terminalIds: ['t1'] })).toBe('kubeshell:1')
+    // A server terminal tab belongs to no local project either (server terminal design 1.3)
+    expect(shownBottomTab({ ...home, wanted: 'servershell:r1:sh_1', terminalIds: ['t1'] })).toBe('servershell:r1:sh_1')
   })
 
   it('at home, shows the terminal asked for, and for Run the first terminal', () => {
@@ -65,7 +84,7 @@ describe('shownBottomTab', () => {
 // terminal.
 describe('tabAfterProjectChange', () => {
   it('keeps the tabs that belong to no project', () => {
-    for (const id of ['run', 'kube', 'git', 'problems', 'tests', 'kubelog:1', 'kubeshell:1']) expect(tabAfterProjectChange(id, [])).toBe(id)
+    for (const id of ['run', 'kube', 'git', 'problems', 'tests', 'kubelog:1', 'kubeshell:1', 'servershell:r1:sh_1']) expect(tabAfterProjectChange(id, [])).toBe(id)
   })
 
   it('keeps a terminal of the new project and drops one of the old', () => {

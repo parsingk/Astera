@@ -11,19 +11,27 @@ import {
   COORDINATOR_STOP_RETRY_MS,
   FINISHED_RUN_BUSY_CAP_MS,
   FINISHED_RUN_GRACE_MS,
+  REAP_GONE_CHECK_MS,
   createDispatchLoop, type DispatchLoop, type DispatchLoopContext,
-  idleWorkersOf
+  idleWorkersOf,
+  saidBy
 } from './dispatchLoop'
+import type { End } from '../integrate'
 import { coordinatorReleaseOf } from './releaseDefer'
 import { handleCommand, type OrchServerDeps } from '../command'
 import { APP_CALLER } from '../../host/driver'
 import { COORDINATOR_START_WINDOW_MS, emptyState, type OrchState } from '../state'
 import { stampResultMessages } from '../inbox'
 import type { Dispatch, Job, Message, Task } from '../types'
+import { refusedBeforeActing } from '../../host/orchProtocol'
+import { StartRefused } from './startCommit'
 import type { Account } from '../../types'
 import type { AgentProfile } from '../../agentProfiles/types'
 import { RepairNeeded } from '../../settings/repairNeeded'
 import { ENTER_QUIET_MS } from '../../sessions/sessionDriver'
+import { HOLDS_WORK, type Admission, type Hold } from '../../remote/limits'
+import { askedFor, LEASE_MS } from '../remotePlacement'
+import { holdRefusal } from '../../remote/holdText'
 
 const NOW = '2026-09-24T00:00:00.000Z'
 const NOW_MS = Date.parse(NOW)
@@ -217,6 +225,7 @@ function rig(o: RigOpts = {}) {
     stopCoordinator,
     releaseWorker,
     startExternalWork: () => {},
+    startRemoteWork: () => {},
     listAccounts: async () => [{ id: 'accA', label: 'accA', provider: 'claude' as const }],
     log: () => {},
     runningSessions: () => 0,
@@ -389,6 +398,14 @@ describe('createDispatchLoop', () => {
     await h.settle()
     expect(h.state().tasks.filter((t) => t.status === 'blocked')).toHaveLength(1)
     expect(h.startWorker).toHaveBeenCalledTimes(2)
+    // The question is a sentence, not the reply it came in (remote verification design, RW-25)
+    expect(h.state().gates.map((g) => g.question)).toEqual(['이 Task 를 시작하지 못했습니다: failed to start worker: spawn 0 failed'])
+  })
+
+  it('saidBy gives a refusal’s sentence, and the whole reply when it has none', () => {
+    expect(saidBy({ error: 'no', code: 'X' })).toBe('no')
+    expect(saidBy({ code: 'X' })).toBe('{"code":"X"}')
+    expect(saidBy({ error: '' })).toBe('{"error":""}')
   })
 
   // B4: concurrency 1, both Tasks fail and their Gates are refused. The rollbacks commit, the commit
@@ -592,6 +609,15 @@ describe('createDispatchLoop', () => {
     expect(h.handled().slice(0, 2)).toEqual(['run-worktree-set', 'worker-start'])
   })
 
+  it('forks the Run worktree of work another computer handed over from the commit it named', async () => {
+    const h = rig({ runWithoutWorktree: true })
+    const base = 'b'.repeat(40)
+    h.setState({ ...h.state(), jobs: h.state().jobs.map((j) => ({ ...j, placed: { key: 'plc_1', from: 'laptop', base } })) })
+    await h.loop.run()
+    await h.settle()
+    expect(h.forked).toEqual([expect.objectContaining({ base })])
+  })
+
   // Review m3: the re-read after run-worktree-set is what puts the first worker in the new Run worktree.
   // A stale `run` has no worktree, so runRootOf answers the project folder (/p).
   it('starts the first worker of a lazily forked Run in the Run worktree, not the project folder', async () => {
@@ -685,6 +711,120 @@ describe('createDispatchLoop', () => {
     await pass()
     expect(h.reaped).toHaveLength(tried + 1)
     expect(h.logs.filter((l) => l.includes('gave up removing'))).toHaveLength(1)
+  })
+
+  // Remote short resources design §5.8: on a computer used as a remote nobody is there to close the window that keeps
+  // a folder, and an hourly kill, poll and failed git remove would go on for as long as the Host lives. It is given up
+  // for good, listed for the checks, and tried again only when the folder is gone from disk or a person asks
+  describe('a worktree that will not be removed, on a Runtime', () => {
+    const givenUp = async (): Promise<{ h: ReturnType<typeof rig>; pass: () => Promise<void>; tried: number }> => {
+      const h = rig({ reapableChild: true, reapFails: true })
+      h.ctx.reapGivesUp = () => true
+      const pass = async (): Promise<void> => {
+        await h.loop.run()
+        await h.settle()
+      }
+      await pass()
+      for (let i = 0; i < 40; i++) {
+        h.clock += COORDINATOR_STOP_RETRY_MAX_MS
+        await pass()
+      }
+      expect(h.logs.filter((l) => l.includes('gave up removing'))).toHaveLength(1)
+      return { h, pass, tried: h.reaped.length }
+    }
+
+    it('is given up for good: no further try across five hours, and it is listed', async () => {
+      const { h, pass, tried } = await givenUp()
+      expect(h.logs.find((l) => l.includes('gave up removing'))).not.toMatch(/hourly/)
+      for (let i = 0; i < 5 * 6; i++) {
+        h.clock += 10 * 60_000
+        await pass()
+      }
+      expect(h.reaped).toHaveLength(tried)
+      expect(h.loop.leftover()).toEqual(['/wt-child'])
+      expect(h.logs.filter((l) => l.includes('gave up removing'))).toHaveLength(1)
+    })
+
+    it('lists nothing before it gives up, and nothing where it tries again hourly', async () => {
+      const h = rig({ reapableChild: true, reapFails: true })
+      h.ctx.reapGivesUp = () => true
+      await h.loop.run()
+      await h.settle()
+      expect(h.loop.leftover()).toEqual([])
+      const given = await givenUp()
+      given.h.ctx.reapGivesUp = () => false
+      expect(given.h.loop.leftover()).toEqual([])
+    })
+
+    it('a folder gone from disk is reaped once and forgotten, looked for at most once a minute', async () => {
+      const { h, pass, tried } = await givenUp()
+      let there = true
+      const looks: string[] = []
+      h.ctx.gone = async (p) => (looks.push(p), !there)
+      h.clock += REAP_GONE_CHECK_MS
+      await pass()
+      await pass()
+      await pass()
+      expect(looks).toEqual(['/wt-child'])
+      expect(h.reaped).toHaveLength(tried)
+      // Removed by hand: the next look finds it gone, and one reap clears what Git still holds of it
+      there = false
+      h.ctx.reap = async (p) => (h.reaped.push(p), true)
+      await pass()
+      expect(h.reaped).toHaveLength(tried)
+      h.clock += REAP_GONE_CHECK_MS
+      await pass()
+      expect(looks).toEqual(['/wt-child', '/wt-child'])
+      expect(h.reaped).toHaveLength(tried + 1)
+      expect(h.loop.leftover()).toEqual([])
+    })
+
+    it('a look that fails, or no way to look, leaves it given up', async () => {
+      const { h, pass, tried } = await givenUp()
+      h.clock += REAP_GONE_CHECK_MS
+      await pass()
+      h.ctx.gone = async () => Promise.reject(new Error('EIO'))
+      h.clock += REAP_GONE_CHECK_MS
+      await pass()
+      expect(h.reaped).toHaveLength(tried)
+      expect(h.loop.leftover()).toEqual(['/wt-child'])
+    })
+
+    it('when a person asks, each is tried once more: kept when it fails, forgotten when it goes', async () => {
+      const { h, tried } = await givenUp()
+      await h.loop.retryLeftover()
+      expect(h.reaped).toHaveLength(tried + 1)
+      expect(h.loop.leftover()).toEqual(['/wt-child'])
+      h.ctx.reap = async (p) => (h.reaped.push(p), true)
+      await h.loop.retryLeftover()
+      expect(h.reaped).toHaveLength(tried + 2)
+      expect(h.loop.leftover()).toEqual([])
+      await h.loop.retryLeftover()
+      expect(h.reaped).toHaveLength(tried + 2)
+    })
+
+    it('asking tries nothing in a process that does not drive, and never beside a pass', async () => {
+      const { h, tried } = await givenUp()
+      h.ctx.mayStart = () => false
+      await h.loop.retryLeftover()
+      expect(h.reaped).toHaveLength(tried)
+      h.ctx.mayStart = () => true
+      // A pass in flight holds the reap: the retry waits for it to end
+      let release!: () => void
+      const held = new Promise<void>((resolve) => (release = resolve))
+      const order: string[] = []
+      h.clock += REAP_GONE_CHECK_MS
+      h.ctx.gone = async () => (order.push('pass'), await held, false)
+      const running = h.loop.run()
+      await vi.waitFor(() => expect(order).toEqual(['pass']))
+      h.ctx.reap = async (p) => (order.push('retry'), h.reaped.push(p), false)
+      const asked = h.loop.retryLeftover()
+      await Promise.resolve()
+      expect(order).toEqual(['pass'])
+      release()
+      await Promise.all([running, asked])
+      expect(order).toEqual(['pass', 'retry'])
+    })
   })
 
   // Final review I1: each candidate was checked again on the current state before the cheap "is its session alive",
@@ -1800,6 +1940,28 @@ describe('dispatchOne — one ready Task placed on request (tasks dispatch)', ()
     expect(h.handled()).toEqual([])
   })
 
+  // exec/startCommit.ts: the folder the Task works in needs work merged into it, and a worker is in that folder
+  it('a start that has to wait for the folder is a wait: no Gate, and the Task stays ready', async () => {
+    const h = rig()
+    h.startWorker.mockRejectedValue(refusedBeforeActing(new StartRefused('START_BUSY', 'a worker is still working there')))
+    await h.loop.run()
+    await h.settle()
+    expect(h.startWorker).toHaveBeenCalled()
+    expect(h.handled().filter((x) => x !== 'worker-start')).toEqual([])
+    expect(h.state().gates).toEqual([])
+    const r = await h.loop.dispatchOne('tsk_2')
+    expect(r.status).toBe(409)
+    expect((r.body as { error: string }).error).toContain('a worker is still working there')
+  })
+
+  it('a start whose folder takes no merge opens a Gate with the reason', async () => {
+    const h = rig()
+    h.startWorker.mockRejectedValue(new StartRefused('START_FOLDER', 'the folder has uncommitted changes'))
+    await h.loop.run()
+    await h.settle()
+    expect(h.state().gates[0]?.question).toContain('the folder has uncommitted changes')
+  })
+
   it('a worker-start refusal is handed back as it came', async () => {
     const h = unplaced({ startFailsFor: 'all' })
     const r = await h.loop.dispatchOne('tsk_1')
@@ -1935,7 +2097,7 @@ describe('the lifecycle Task is started by the loop', () => {
   it('folds a Task worktree into the Run root first', async () => {
     const h = rig()
     h.setState(lifecycleState({ dispatchCwd: '/wt-a' }))
-    const integrated: [string, string[]][] = []
+    const integrated: [string, End[]][] = []
     h.ctx.integrate = async (root, merges) => (integrated.push([root, merges]), { kind: 'merged', uncommitted: [] } as never)
     await h.loop.run()
     await h.settle()
@@ -2011,6 +2173,20 @@ describe('a Task an external agent works', () => {
     expect(h.state().dispatches.find((x) => x.taskId === 'tsk_1')).toMatchObject({ cwd: '/wt-forked', accountId: '', externalAgent: { id: 'ext_0a1b2c3d' } })
     expect(h.state().gates).toEqual([])
     expect(h.startWorker).not.toHaveBeenCalled()
+  })
+
+  it('is not started in a Run that was stopped while the round was under way', async () => {
+    const h = rig()
+    external(h, 'tsk_1')
+    const accounts = h.ctx.accounts
+    h.ctx.accounts = async () => {
+      h.setState({ ...h.state(), runs: h.state().runs.map((r) => ({ ...r, paused: true })) })
+      return accounts()
+    }
+    await h.loop.run()
+    await h.settle()
+    expect(h.handled()).toEqual([])
+    expect(h.state().gates).toEqual([])
   })
 
   // Final review I4: `tasks dispatch` places it the way the loop does
@@ -2235,5 +2411,278 @@ describe('news to a chat coordinator', () => {
     await h.loop.nudge()
     expect(sends).toEqual([])
     expect(h.typed[0]).toMatch(/unread message/)
+  })
+})
+
+// Remote short resources design §5.2: on a computer used as a remote the loop fills only the room the Runtime's gate
+// gives. What does not fit stays `ready`: no worktree, no Gate, no failure counted, and it starts by itself later.
+describe('the Runtime’s gate', () => {
+  const DISK: Hold = { why: 'disk', free: 3 * 1024 ** 3, keep: 5 * 1024 ** 3 }
+  const held = async (): Promise<Admission> => ({ ok: false, hold: DISK })
+  const room = (n: number) => async (): Promise<Admission> => ({ ok: true, room: n })
+  const ready = (h: ReturnType<typeof rig>): string[] => h.state().tasks.filter((t) => t.status === 'ready').map((t) => t.id)
+
+  it('starts nothing while the Runtime holds work back: no worker, no worktree, no Gate, no failure', async () => {
+    const h = rig({ concurrency: 2, runWithoutWorktree: true })
+    h.ctx.admission = held
+    await h.loop.run()
+    await h.settle()
+    expect(h.handled()).toEqual([])
+    expect(h.startWorker).not.toHaveBeenCalled()
+    expect(h.forked).toEqual([])
+    expect(h.state().gates).toEqual([])
+    expect(h.state().tasks.map((t) => [t.status, t.consecutiveFailures])).toEqual([['ready', 0], ['ready', 0]])
+  })
+
+  it('fills only the room it is given, and the rest waits at the limit', async () => {
+    const h = rig({ concurrency: 2 })
+    // As the Host's gate answers: one work agent at once, counted over the state as it is
+    h.ctx.admission = async () => {
+      const open = h.state().dispatches.filter((d) => !d.outcome && !d.endedAt).length
+      return open >= 1 ? { ok: false, hold: { why: 'limit', limit: 1, open } } : { ok: true, room: 1 - open }
+    }
+    await h.loop.run()
+    await h.settle()
+    expect(h.startWorker).toHaveBeenCalledTimes(1)
+    expect(ready(h)).toEqual(['tsk_2'])
+    expect(h.state().gates).toEqual([])
+    expect(h.logs.filter((m) => m.includes('waits for the Runtime'))).toHaveLength(1)
+  })
+
+  it('starts nothing of what another computer handed over and does not ask for any more, until it asks', async () => {
+    const h = rig({ concurrency: 2 })
+    const s = h.state()
+    const placements = [{ key: 'plc_1', jobId: s.jobs[0].id, at: new Date(h.ctx.nowMs() - LEASE_MS - 1).toISOString() }]
+    h.setState({ ...s, jobs: s.jobs.map((j) => ({ ...j, placed: { key: 'plc_1', from: 'laptop', base: 'c'.repeat(40) } })), placements })
+    for (const admission of [undefined, room(6)]) {
+      h.ctx.admission = admission
+      await h.loop.run()
+      await h.settle()
+      expect(h.startWorker).not.toHaveBeenCalled()
+    }
+    h.setState(askedFor(h.state(), ['plc_1'], new Date(h.ctx.nowMs()).toISOString()))
+    await h.loop.run()
+    await h.settle()
+    expect(h.startWorker).toHaveBeenCalledTimes(2)
+  })
+
+  it('what waited starts by itself once there is room', async () => {
+    const h = rig({ concurrency: 2 })
+    h.ctx.admission = held
+    await h.loop.run()
+    await h.settle()
+    expect(h.startWorker).not.toHaveBeenCalled()
+    h.ctx.admission = room(6)
+    await h.loop.run()
+    await h.settle()
+    expect(h.startWorker).toHaveBeenCalledTimes(2)
+    expect(ready(h)).toEqual([])
+  })
+
+  it('does not ask the gate on a round with nothing to start', async () => {
+    const h = rig()
+    const s = h.state()
+    h.setState({ ...s, tasks: s.tasks.map((t) => ({ ...t, status: 'completed' as const })) })
+    const admission = vi.fn(held)
+    h.ctx.admission = admission
+    await h.loop.run()
+    await h.settle()
+    expect(admission).not.toHaveBeenCalled()
+  })
+
+  // The command layer's own gate is the one that counts: a start it holds back after the loop's look is a wait
+  it('a worker-start the Runtime holds back opens no Gate, and the round goes on to the next slot', async () => {
+    const h = rig({ concurrency: 2 })
+    let first = true
+    h.ctx.handle = (cmd, args) => {
+      if (cmd === 'worker-start' && first) {
+        first = false
+        return Promise.resolve(holdRefusal(DISK))
+      }
+      return h.real(cmd, args)
+    }
+    await h.loop.run()
+    await h.settle()
+    expect(h.handled().filter((c) => c === 'gate-create')).toEqual([])
+    expect(h.state().gates).toEqual([])
+    expect(h.startWorker).toHaveBeenCalledTimes(1)
+    expect(ready(h)).toEqual(['tsk_1'])
+    expect(h.state().tasks.find((t) => t.id === 'tsk_1')?.consecutiveFailures).toBe(0)
+  })
+
+  it('says once that work waits, however many rounds it waits through, and once when it goes on', async () => {
+    const h = rig({ concurrency: 2 })
+    h.ctx.admission = held
+    for (let i = 0; i < 3; i++) {
+      await h.loop.run()
+      await h.settle()
+    }
+    expect(h.logs.filter((m) => m.includes('waits for the Runtime'))).toHaveLength(1)
+    expect(h.logs.find((m) => m.includes('waits for the Runtime'))).toContain('3 GB free')
+    h.ctx.admission = room(6)
+    await h.loop.run()
+    await h.settle()
+    expect(h.logs.filter((m) => m.includes('the Runtime has room again'))).toHaveLength(1)
+  })
+
+  it('a Task asked for by name is told why it waits, with the code a caller reads', async () => {
+    const h = rig()
+    h.ctx.admission = held
+    const r = await h.loop.dispatchOne('tsk_1')
+    expect(r).toEqual(holdRefusal(DISK))
+    expect((r.body as { code: string }).code).toBe(HOLDS_WORK)
+    expect(h.startWorker).not.toHaveBeenCalled()
+    await h.settle()
+  })
+
+  it('a Task asked for by name that the command layer holds back answers that hold, not "not placed"', async () => {
+    const h = rig()
+    h.ctx.handle = (cmd, args) => (cmd === 'worker-start' ? Promise.resolve(holdRefusal(DISK)) : h.real(cmd, args))
+    const r = await h.loop.dispatchOne('tsk_1')
+    expect(r).toEqual(holdRefusal(DISK))
+    await h.settle()
+  })
+})
+
+// several-remotes design §11: a Task another computer works goes there through the same loop, by a door of its own
+describe('a Task another computer works', () => {
+  const COMMIT = 'c'.repeat(40)
+  const REMOTE = { runtimeId: 'rt_box', accountIds: ['acc_box'], by: 'agent' as const }
+  const placedRig = (o: RigOpts & { driven?: true } = {}) => {
+    const h = rig(o)
+    const s = h.state()
+    h.setState({
+      ...s,
+      jobs: s.jobs.map((j) => ({ ...j, computers: { here: true, remotes: [{ runtimeId: 'rt_box', projectId: 'prj' }] }, ...(o.driven ? { autoDispatch: undefined } : {}) })),
+      runs: s.runs.map((r) => ({ ...r, ...(o.driven ? { coordinatorSessionId: 'coord-1' } : {}) })),
+      tasks: s.tasks.map((t) => (t.id === 'tsk_1' ? { ...t, accountIds: undefined, placement: REMOTE } : t))
+    })
+    const asked: { root: string; ends: unknown[] }[] = []
+    const remote = { up: true, asked: [] as string[], started: asked, refuse: null as StartRefused | null }
+    h.ctx.remotes = {
+      answers: (id) => (remote.asked.push(id), remote.up),
+      nameOf: async () => 'build-box',
+      startCommit: async (root, ends) => {
+        asked.push({ root, ends })
+        if (remote.refuse) throw remote.refuse
+        return COMMIT
+      }
+    }
+    return { h, remote, run: async () => (await h.loop.run(), await h.settle()) }
+  }
+
+  it('is started through remote-work-start at the commit its Run stands on, the Run worktree made first', async () => {
+    const { h, remote, run } = placedRig({ runWithoutWorktree: true })
+    await run()
+    expect(h.handled().slice(0, 2)).toEqual(['run-worktree-set', 'remote-work-start'])
+    expect(remote.started).toEqual([{ root: '/wt-forked', ends: [] }])
+    expect(h.state().dispatches.find((x) => x.taskId === 'tsk_1')).toMatchObject({
+      cwd: '/wt-forked', accountId: '', remote: { runtimeId: 'rt_box', computer: 'build-box', base: COMMIT, phase: 'sending', key: expect.stringMatching(/^plc_[0-9a-f]{32}$/) }
+    })
+    expect(h.state().gates).toEqual([])
+  })
+
+  it('waits, and gives its place to another, while its computer does not answer', async () => {
+    const { h, remote, run } = placedRig()
+    remote.up = false
+    await run()
+    expect(h.handled()).toEqual(['worker-start'])
+    expect(h.state().tasks.map((t) => [t.id, t.status])).toEqual([['tsk_1', 'ready'], ['tsk_2', 'dispatched']])
+    expect(remote.asked).toContain('rt_box')
+    expect(h.state().gates).toEqual([])
+  })
+
+  it('asks no computer for a Run that places nothing now, and waits where no remote is carried', async () => {
+    const { h, remote, run } = placedRig()
+    h.setState({ ...h.state(), runs: h.state().runs.map((r) => ({ ...r, paused: true })) })
+    await run()
+    expect(remote.asked).toEqual([])
+    h.setState({ ...h.state(), runs: h.state().runs.map((r) => ({ ...r, paused: undefined })) })
+    h.ctx.remotes = undefined
+    await run()
+    expect(h.handled()).toEqual(['worker-start'])
+  })
+
+  // A round takes a while: a commit is made, folders are, accounts are read. A person may press stop meanwhile
+  it('starts nothing in a Run that was stopped while the round was under way, and asks a person nothing', async () => {
+    const pause = (h: ReturnType<typeof placedRig>['h']): void => h.setState({ ...h.state(), runs: h.state().runs.map((r) => ({ ...r, paused: true })) })
+    const there = placedRig({ concurrency: 2 })
+    there.h.ctx.remotes!.startCommit = async () => (pause(there.h), COMMIT)
+    await there.run()
+    // The Task of this computer, whose turn came after it, no more than the one that was being prepared
+    expect(there.h.handled()).toEqual([])
+    expect(there.h.state().gates).toEqual([])
+    expect(there.h.state().tasks.map((t) => t.status)).toEqual(['ready', 'ready'])
+    const asked = placedRig()
+    asked.h.ctx.remotes!.startCommit = async () => (pause(asked.h), COMMIT)
+    expect(await asked.h.loop.dispatchOne('tsk_1')).toMatchObject({ status: 409, body: { error: expect.stringContaining('was stopped') } })
+  })
+
+  it('needs no room at this computer’s own gate', async () => {
+    const { h, run } = placedRig({ concurrency: 2 })
+    h.ctx.admission = async () => ({ ok: false, hold: { why: 'disk', freeGb: 1, needGb: 10 } as never })
+    await run()
+    expect(h.handled()).toEqual(['remote-work-start'])
+  })
+
+  it('is placed on request too, and not while its computer does not answer', async () => {
+    const { h, remote } = placedRig()
+    remote.up = false
+    expect(await h.loop.dispatchOne('tsk_1')).toMatchObject({ status: 409, body: { error: expect.stringContaining('build-box does not answer') } })
+    remote.up = true
+    expect((await h.loop.dispatchOne('tsk_1')).status).toBe(200)
+    expect(h.handled()).toContain('remote-work-start')
+  })
+
+  const clash = new StartRefused('START_CONFLICT', 'a.ts conflicts', [{ branch: 'a', commit: COMMIT }])
+  it('has an agent here merge first what it builds on, on the accounts of the latest Task that ran here', async () => {
+    const { h, remote, run } = placedRig()
+    const s = h.state()
+    h.setState({ ...s, tasks: s.tasks.map((t) => (t.id === 'tsk_2' ? { ...t, status: 'completed' as const } : t)) })
+    remote.refuse = clash
+    await run()
+    const merge = h.state().tasks.find((t) => t.parentId === 'tsk_1')
+    expect(merge).toMatchObject({ accountIds: ['accA'], spec: expect.stringContaining('a.ts conflicts') })
+    expect(h.handled()).not.toContain('remote-work-start')
+    // And waits for it, asking git nothing more
+    remote.started.length = 0
+    await run()
+    expect(remote.started).toEqual([])
+  })
+
+  it('puts the conflict to a person when nothing ran on an account here, and a start that cannot be read', async () => {
+    const { h, remote, run } = placedRig()
+    h.setState({ ...h.state(), tasks: h.state().tasks.filter((t) => t.id === 'tsk_1') })
+    remote.refuse = clash
+    await run()
+    expect(h.state().gates.map((g) => g.taskId)).toEqual(['tsk_1'])
+    const other = placedRig()
+    other.remote.refuse = new StartRefused('START_UNREADABLE', 'git did not say')
+    await other.run()
+    expect(other.h.state().gates.find((g) => g.taskId === 'tsk_1')?.question).toContain('git did not say')
+  })
+
+  it('waits while the folder it starts from is being merged into', async () => {
+    const { h, remote, run } = placedRig()
+    remote.refuse = new StartRefused('START_BUSY', 'a worker works there')
+    await run()
+    expect(h.handled()).not.toContain('remote-work-start')
+    expect(h.state().gates).toEqual([])
+  })
+
+  it('in a Run its coordinator drives, tells the coordinator of a conflict once and stays ready', async () => {
+    const { h, remote, run } = placedRig({ driven: true })
+    remote.refuse = clash
+    await run()
+    await run()
+    const said = h.state().messages.filter((m) => m.taskId === 'tsk_1')
+    expect(said).toMatchObject([{ type: 'escalation', body: expect.stringContaining('task-create --parent tsk_1') }])
+    expect(said[0].body).toContain('a.ts conflicts')
+    expect(h.state().tasks.find((t) => t.id === 'tsk_1')?.status).toBe('ready')
+    expect(h.state().tasks.some((t) => t.parentId === 'tsk_1')).toBe(false)
+    expect(h.state().gates).toEqual([])
+    remote.refuse = null
+    await run()
+    expect(h.handled()).toContain('remote-work-start')
   })
 })

@@ -2,6 +2,7 @@
 // `tasks-get`. The Task's own fields go through the CLI's public allowlist; the attempts carry no
 // session id and no worker output.
 import { TASK_PUBLIC_FIELDS } from './cliPublic'
+import { placedOn } from './computerView'
 import type { OrchState } from './state'
 import type { Provider } from '../providers/meta'
 import type { Outcome, RepairReason } from './types'
@@ -14,6 +15,8 @@ export interface TaskAttempt {
   review?: true
   /** The external reviewer that made this review attempt; `provider` and `accountId` above are then placeholders */
   externalReviewer?: { id: string; name: string }
+  /** The other computer this attempt ran on, by name. `accountId` is then empty: its accounts are not this one's */
+  computer?: string
   /** The external agent that worked this attempt (Phase 5 A1); `provider` and `accountId` are then placeholders */
   externalAgent?: { id: string; name: string }
   outcome?: Outcome
@@ -44,6 +47,7 @@ export function taskDetailOf(s: OrchState, taskId: string, waiting: ReadonlySet<
         accountId: d.accountId,
         ...(d.repair !== undefined ? { repair: d.repair } : {}),
         ...(d.review === true ? { review: true as const } : {}),
+        ...(d.remote !== undefined ? { computer: d.remote.computer } : {}),
         ...(d.externalReviewer !== undefined ? { externalReviewer: d.externalReviewer } : {}),
         ...(d.externalAgent !== undefined ? { externalAgent: d.externalAgent } : {}),
         ...(d.outcome !== undefined ? { outcome: d.outcome } : {}),
@@ -54,5 +58,6 @@ export function taskDetailOf(s: OrchState, taskId: string, waiting: ReadonlySet<
       })
     )
   const open = s.gates.find((g) => g.taskId === taskId && g.status === 'open')
-  return { ...out, attempts, ...(open ? { openQuestionId: open.id } : {}) }
+  const computer = placedOn(s, task)
+  return { ...out, ...(computer !== undefined ? { computer } : {}), attempts, ...(open ? { openQuestionId: open.id } : {}) }
 }

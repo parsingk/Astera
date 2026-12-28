@@ -81,8 +81,7 @@ Job's Run), and releases the Run's idle workers the same way (a retained one is 
 closing summary when the last Task lands.
 
 So "the most recently created Run" (which `task-create` with no `--run` attaches to) can already be
-one of these — whether the app made it that way or a coordinator did — and that is exactly the case
-4.2's note on `parentId` warns about.
+one of these — whether the app made it that way or a coordinator did — so always pass `--run` (4.2).
 
 ## 2. Eight Task states and their transitions
 
@@ -291,7 +290,7 @@ and several commands you would otherwise reach for are refused while that is hap
 ### 4.2 Task and Gate
 
 ```
-task-create --title <s> --spec <s|-> --account <id,…> [--run <run>] [--deps <json_array>] [--validate <configId,…>] [--review] [--json]
+task-create --title <s> --spec <s|-> --account <id,…> [--run <run>] [--deps <json_array>] [--parent <tsk>] [--validate <configId,…>] [--review] [--json]
 tasks list [--run <run>] [--status <s>] [--ready] [--brief] [--json]
 task-update --id <tsk> --status <s> [--result <s|->] [--json]   # bypasses the transition table — see section 8
 task-update --id <tsk> --convergence off [--json]                # stops the app's own repairs on this Task — section 11
@@ -309,18 +308,14 @@ questions list [--task <tsk>] [--status <s>] [--json]
 - The target flag for `task-update` is **`--id`**, not `--task` — passing `--task` yields
   `400 --id is required`.
 - Omitting `--title` fills it from the first line of the spec (cut at 80 characters).
-- **A Task's `parentId` is reserved for the app, which is why `--parent` is no longer listed above.**
-  `task-create` still accepts it, so nothing you already have breaks, but the app now reads that field
-  as one specific marker: the integration Task it creates for itself when finished worktrees have to be
-  merged back into the project folder before the next Task can start. Setting it makes the app misread
-  your Task as that marker, and three things go wrong at once — it skips the merge step before starting
-  that Task, it starts it in the project folder instead of its own worktree (the one combination the
-  placement rule forbids, because parallel workers then overwrite each other), and it counts as the
-  integration Task that already exists, so the real one is never created and the Task waiting on the
-  merge waits forever. **This only reaches Runs the app drives itself** — the scheduler ignores every
-  other Run — but `task-create` with no explicit run attaches to the most recently created Run, which
-  can be one of those — pass `--run <run>` so it cannot. Use `--deps` to say what a Task follows;
-  that is what the graph is built from (`--deps` orders Tasks, it does not choose their Run).
+- **`--parent <tsk>` marks one kind of Task: the one that merges the work `<tsk>` is built on.** Use it only when
+  `worker-start` answered `409 START_CONFLICT` for `<tsk>` (4.3). A Task it marks starts without that work, since
+  merging it is its job, and `<tsk>` starts from its result once it is completed. On anything else it goes wrong: the
+  Task starts without the work it depends on, in the Run's own folder even where the app drives a parallel Run, and
+  the Task it names waits for it. In a Run the app drives, the app makes this Task itself. Use `--deps` to say what a
+  Task follows; that is what the graph is built from.
+- **Pass `--run <run>`.** `task-create` with no explicit run attaches to the most recently created Run, which can be one
+  the app drives. `--deps` orders Tasks, it does not choose their Run.
 - **`--account <id>` or `--account <id>,<id>,…` sets the accounts this Task's worker runs on, in
   order, and it is required** — the ids come from `accounts` (4.3). **This list is the only thing that
   says which agent runs the Task.** A Run no longer carries a provider, so a Task with no accounts
@@ -409,13 +404,41 @@ accounts [--agent <claude|codex>] [--json]
   folder — they overwrite each other, and neither the commit obligation nor the merge step notices.
   Nothing rejects the wrong combination at the moment (resolving the intended folder happens after
   this command), so this one is on you.
+- **A Job whose person chose other computers** says so in your brief, and `astera jobs computers --job <job> --json` lists
+  them with their accounts and run configurations. `task-create --on <name> --account <its account>` puts a Task on one;
+  its `--validate` ids are that computer's too. Place by what a Task needs, a system, a tool or a free machine, and leave
+  it here when nothing speaks for another one. Astera starts such a Task itself once it is ready and merges what comes back:
+  `worker-start` refuses it, and its report and its questions reach your inbox like any other. When its computer stops
+  answering, the work there goes on and its result is taken once it is back. Moving it is the person's decision: never
+  make the same Task again elsewhere.
+- **A worker starts with the work its Task depends on.** `--worktree new` forks the new worktree from the Run's folder
+  with the commits of every Task in its `--deps`, and of the ones those depend on, merged in. In the Run's own worktree
+  they are merged in before the worker starts. When that cannot be done, the answer is a 409, no worker is started and
+  the Task stays as it was:
+  - `START_CONFLICT`: two of them changed the same lines. The message names the files and the command to give: one Task
+    with `--parent <the waiting Task>` whose spec is to merge those branches. Start it without `--worktree`, or with
+    `--worktree new` when the Run has no worktree of its own, and start the waiting Task again once it is completed.
+  - `START_BUSY`: a worker is still working in the Run's worktree, so nothing can be merged there. Start it again after
+    that worker's report.
+  - `START_FOLDER`: the Run's worktree takes no merge as it is, for example with uncommitted changes in it. The message
+    says what stands in the way.
+  - `START_UNREADABLE`: git could not read the work. The message carries what git said.
+
+  An attempt that failed, or that a `--retry-of` named, is left out once a later attempt at the same Task succeeded: only
+  that one's commits are handed on and merged with the Run. The others stay on their branch, and `run-merge` lists their
+  worktrees in `redone`.
+
+  A folder that is not Astera's to merge into is used as it is: `--worktree current`, a path, `--terminal`, and the
+  default of a Run with no worktree of its own. When work the Task depends on is not in it, the answer lists the
+  branches in `lacking`, and the worker's brief names them.
 - **Respect the Run's concurrency.** Never let more than that many dispatches be open in one Run at
   once. `worker-start` **rejects** the call that would exceed it with
   `409 run <id> is at its concurrency limit: <n> of <n> dispatches are open`, and a rejection costs
   you a turn — count the open ones first. The app's review dispatches are outside this count: a review
   is a step of a Task that has already run, not a new work item.
 - **`--retry-of <dsp>` does not inherit placement.** Pass `--worktree`, `--agent`, and `--account`
-  again — omitting them can retry with a different combination than the original attempt.
+  again — omitting them can retry with a different combination than the original attempt. In a new worktree the retry
+  starts without the earlier attempt's commits and does the whole Task; to go on from them, pass that attempt's path.
 - **Convergence Runs (`run-create --convergence`, section 11).** In such a Run, a Task that carries
   `--validate` or `--review` is repaired by the app, not by you: its failures go back to the same
   worker as a spec section, its checks re-run, and `worker-start` on it is refused
@@ -694,7 +717,7 @@ happens, the error hands you that id and the two commands to run:
   "message":"the Host closed the connection before answering worker-start",
   "details":{"requestId":"d9cea50f-d589-4cd8-8132-d1ab5e3fbfbf",
              "queryCommand":"astera requests show --id d9cea50f-d589-4cd8-8132-d1ab5e3fbfbf",
-             "retryCommand":"astera worker-start --task tsk_9f2b --agent codex --account acc1 --worktree current --request-id d9cea50f-d589-4cd8-8132-d1ab5e3fbfbf"},
+             "retryCommand":"astera worker-start --task tsk_9f2b --agent codex --account acc1 --worktree current --request-id d9cea50f-d589-4cd8-8132-d1ab5e3fbfbf --retry"},
   "nextSteps":["astera host start","astera requests show --id d9cea50f-d589-4cd8-8132-d1ab5e3fbfbf"]}}
 ```
 
@@ -702,7 +725,11 @@ happens, the error hands you that id and the two commands to run:
 the Host is there and can answer it. For a `3` it comes second, behind `astera host start`, and that
 order is deliberate: with no Host reachable, `requests show` is a second `3` and tells you nothing.
 
-`retryCommand` is the line you ran with that id on it, for after you know. It is POSIX shell syntax —
+`retryCommand` is the line you ran with that id and, for a command that changes something, `--retry` on it, for after
+you know (a read's line has no `--retry`: it left no receipt and is simply asked again). `--retry` says it resends
+a call whose answer was lost: if the Host restarted in between, it no longer holds the receipt and answers
+`RUNTIME_OUTCOME_UNKNOWN` (exit `6`) and runs nothing, rather than doing it twice. Then list what it changed
+(`astera jobs list`, `astera runs get`), and if it did not happen, send it again without `--request-id`. It is POSIX shell syntax —
 bash, zsh and Git Bash; PowerShell reads the same quotes apart from a value containing a single quote
 of its own, and `cmd.exe` does not read single quotes at all, so requote there. Nothing in it is left
 where a shell would expand it, so pasting it cannot run anything but `astera`.
@@ -710,8 +737,8 @@ where a shell would expand it, so pasting it cannot run anything but `astera`.
 **A command that read part of itself from standard input gets `retryNote` instead of
 `retryCommand`**, because there is no line to print: the payload was never on the command line, so a
 printed line would carry a bare `-` and send an empty body. The note names the flags that read stdin
-and the id to pass. Run what you ran, with `--request-id <that id>`, feeding the same text in the same
-way. `queryCommand` is there either way.
+and the id to pass. Run what you ran, with `--request-id <that id>` (and `--retry` when the note says it), feeding the
+same text in the same way. `queryCommand` is there either way.
 
 **`astera requests show --id <id>` has three answers and all three exit `0`**, because not finding a
 receipt is an answer rather than a failure. `data.interpretation` is the runtime's own sentence for

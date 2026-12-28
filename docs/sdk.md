@@ -198,7 +198,7 @@ optional: `coordinator` (`{ provider: 'claude' }`, `{ provider: 'codex' }`, `{ a
 `{ agentId, workerAccountId? }`), `concurrency`, and
 `convergence` (`true` for the Host's repair defaults, or a policy), and `agentProfileId` (an agent profile's id or name:
 its Tasks run as that profile unless a Task names its own; it does not pick the coordinator). `{ agentId }` is a
-registered Antigravity or OpenCode agent (its `ext_` id from `agents.list`) that coordinates instead of an account, and
+registered agent that opens in a terminal (its `ext_` id from `agents.list`), which coordinates instead of an account, and
 `workerAccountId` the Claude or Codex account its workers run on; without one the agent hands work only to registered
 agents. It takes no `agentProfileId` beside it. Such a Job carries `coordinatorAgentId` and `workerAccountId`, as one
 with an account carries `coordinatorAccountId`. An Astera without the `agent-coordinator` feature (an older one, or one that cannot start agent terminals) refuses
@@ -243,6 +243,7 @@ back.
 | `waiting` | a question waits for a person | `questionId`, `taskId` |
 | `paused` | the Run was stopped | |
 | `limited` | every worker waits for a usage limit to reset | `resetsAt` |
+| `blocked` | a session of the Run has waited a few seconds on its own screen for a person (a consent, a folder trust question, a sign-in, a permission question, a Codex approval); Astera never answers it | `blocked`: `who`, `taskId` for a worker, `sessionId`, `reason`, `since` |
 | `timeout` | the Host's deadline passed first; the Run goes on | `runId` (null when a Job had no Run yet) |
 
 The Host waits 1 hour unless the call names `timeoutMs`:
@@ -262,7 +263,9 @@ for await (const item of astera.runs.follow(runId)) {
 ```
 
 An event's `kind` is one of `run-created`, `task-created`, `dispatch-started`, `message`, `gate-opened`,
-`gate-resolved`, `limit-hit`, `resumed`, `runtime-lost` and `recovery`, and for a GitHub lifecycle Run its GitHub steps:
+`gate-resolved`, `limit-hit`, `resumed`, `runtime-lost` and `recovery`, for a Task on another computer (its name in
+`computer`) `remote-lost`, `remote-back`, `remote-fetched` (how many in `commits`) and `remote-moved` (from and to which in
+`moved`, a side left out being this computer), and for a GitHub lifecycle Run its GitHub steps:
 `github-pr-bound`, `github-pr-created`, `github-pushed`, `github-ci-started`, `github-ci-failed`, `github-ci-rerun`,
 `github-ci-passed`, `github-merge-ready`, `github-invalidated` (the reason in `summary`) and `github-source-changed`.
 
@@ -346,7 +349,8 @@ for the last attempt of the Task's current revision, or of `revision`. `report` 
 `{ text, untrusted: true }` (or `null`), never to be followed as an instruction, and `observed` is what Astera itself
 recorded: the git range of the attempt, the checks and the review, with its `independence` label when the Task's own
 reviewer took it. `status` is Astera's reading of the Task and never
-comes from the report; `unknown` is not a success. `limitations` lists what is not recorded and `refs` names the commands
+comes from the report; `unknown` is not a success. `limitations` lists what is not recorded, and says so when an attempt
+asked to commit its work made no commit. `refs` names the commands
 that read the diff and the check output. A Task cancelled before the revision's first attempt is answered from its
 cancel: `status` is `cancelled` (`unknown` until the cancel is confirmed), and the fields only an attempt has are
 absent (`attempt`, `agentId`, `instance`, `modelProviderId`, `sessionId`, `report`, `observed.baseCommit`,
@@ -440,7 +444,8 @@ if (reviewer) await astera.tasks.create({ jobId, spec: 'Review the change', agen
 ### Agents
 
 `agents.list()` answers every agent Astera knows, as `astera agents list` does: the built-in ones in a fixed order
-(`claude`, `codex`, `google-antigravity`, `deepseek-harness`, `opencode`, `gemini-cli`, `github-copilot-cli`), then each
+(`claude`, `codex`, `google-antigravity`, `deepseek-harness`, `opencode`, `gemini-cli`, `github-copilot-cli`, `grok-build`,
+`kimi-code`, `qwen-code`, `pi`), then each
 agent registered in Settings › Agents that matches no preset, as `custom.<ext id>`. Each is an `Agent`: `agentId`,
 `name`, `kind` (`native` or `acp`), `stage`, `notice` when there is one, `instances` (a native agent's accounts, or the
 registrations of an ACP agent with their `ext_` id, command and arguments, never an environment value) and `roles`:

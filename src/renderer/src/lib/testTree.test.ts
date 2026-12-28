@@ -54,6 +54,7 @@ describe('caseLocation', () => {
   it('places a failure under the run’s folder with its separators, and nothing without a file', () => {
     expect(caseLocation(result([]), c({ failure: { message: 'm', file: 'src/a.test.ts', line: 9 } }))).toEqual({ path: 'D:\\repo\\web\\src\\a.test.ts', line: 9 })
     expect(caseLocation(result([], '/home/u/repo'), c({ file: 'src/a.test.ts' }))).toEqual({ path: '/home/u/repo/src/a.test.ts' })
+    expect(caseLocation(result([], '/home/u/a\\b'), c({ file: 'src/a.test.ts' }))).toEqual({ path: '/home/u/a\\b/src/a.test.ts' })
     expect(caseLocation(result([]), c({}))).toBeNull()
   })
 })

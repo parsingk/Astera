@@ -70,6 +70,20 @@ describe('createHostSessionStarter — sessions create, by the spawn paths the H
     expect(r).toMatchObject({ id: 'chat_1', kind: 'chat' })
   })
 
+  // RW-25 (docs/remote-checks.md): an account is on the remote and its agent is not. Measured 2026-12-27: the session was
+  // answered as started, and had ended before anyone could look at it
+  it('a chat session whose agent is not on this computer is refused before anything starts', async () => {
+    const h = rig({
+      requireCli: (name) => {
+        throw new Error(`CLI_MISSING: ${name} is not here`)
+      }
+    })
+    const e = await h.start({ kind: 'chat', accountId: 'acc_c', cwd: '/repo', rollAccountIds: [] }).catch((x: unknown) => x)
+    expect(String(e)).toContain('CLI_MISSING: claude is not here')
+    expect(wasRefusedBeforeActing(e)).toBe(true)
+    expect(h.chats.spawn).not.toHaveBeenCalled()
+  })
+
   // Agent Control Plane release 1: a chat spawn is synchronous, so the account's shared servers are resolved first
   it('resolves the account’s shared extensions before the chat spawn', async () => {
     const order: string[] = []

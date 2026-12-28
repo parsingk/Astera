@@ -32,7 +32,8 @@ export function RunToolbar({
   onStopRun,
   menuOpen,
   onMenuOpenChange,
-  shortcut
+  shortcut,
+  actionsOff
 }: {
   configs: RunConfig[]
   selectedId: string | null
@@ -58,6 +59,9 @@ export function RunToolbar({
   /** run.selectConfig's binding, already formatted — shown in the pill's title, since that shortcut
    *  opens the pill. Undefined when the user cleared every binding for it. */
   shortcut?: string
+  /** A server project's line saying why ▶ and ⏹ are off (a read-only pairing, the server out of reach, server runs
+   *  design §5.8); the list and the manager stay. Null or absent, on. */
+  actionsOff?: string | null
 }): React.JSX.Element {
   const { t } = useI18n()
   const [showRuns, setShowRuns] = useState(false)
@@ -89,6 +93,7 @@ export function RunToolbar({
         onOpenChange={onMenuOpenChange}
         onSelect={onSelect}
         onRun={onRunConfig}
+        runOff={actionsOff}
         onEdit={onEditConfig}
         onManage={onOpenManager}
         shortcut={shortcut}
@@ -102,8 +107,8 @@ export function RunToolbar({
       )}
       <button
         className="run-btn play"
-        title={t(restarts ? 'run.action.restart' : 'run.action.run')}
-        disabled={!state.canRun}
+        title={actionsOff ?? t(restarts ? 'run.action.restart' : 'run.action.run')}
+        disabled={!state.canRun || !!actionsOff}
         onClick={onRun}
       >
         <Play size={14} fill="currentColor" strokeWidth={0} />
@@ -111,7 +116,8 @@ export function RunToolbar({
       {state.stopTargets.length > 0 && (
         <button
           className="run-btn stop"
-          title={t('run.action.stop')}
+          title={actionsOff ?? t('run.action.stop')}
+          disabled={!!actionsOff}
           onClick={() => state.stopTargets.forEach((id) => onStop(id))}
         >
           <Square size={14} fill="currentColor" strokeWidth={0} />

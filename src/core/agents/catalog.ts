@@ -1,9 +1,12 @@
 // The built-in agents and what each can do, mirroring docs/universal-agents/provider-capability-baseline.json. Every
 // status goes through statusFrom, so nothing is supported without a real-account record.
+import { signsInInSession } from './agentAccount'
+import { isTerminalPreset, type TerminalPresetKey } from './detect'
 import { EVIDENCE, recordsOf, statusFrom } from './evidence'
 import type { AgentCapabilities, Capability, CatalogEntry, InstallGuide, Role } from './types'
 import { ROLES } from './types'
 import { presetOf, type ExternalReviewer } from '../settings/externalReviewers'
+import { declaredAgents, type DeclaredAgent } from './declared'
 
 type Key = keyof AgentCapabilities | `role:${Role}`
 
@@ -20,10 +23,27 @@ function cap<T = boolean>(agentId: string, key: Key, implemented: boolean, value
 /** Why an ACP agent's coordinator role (a terminal session) is unsupported: it coordinates from a chat session instead (`chatCoordinator`). */
 const NO_TERMINAL_COORDINATOR = 'no terminal session: this agent coordinates from a chat session'
 
-/** What a terminal agent's coordinator status is short of: it coordinates from a terminal session only, on contract tests. OpenCode has since earned real-account records, so only Antigravity's coordinator still carries it. */
+/** What a terminal agent's coordinator status is short of: it coordinates from a terminal session only, on contract tests. OpenCode has since earned real-account records, so every other terminal agent's coordinator still carries it. */
 const TERMINAL_COORDINATOR = 'terminal sessions only; contract tests only'
 
-const TERMINAL_AGENTS: readonly string[] = ['google-antigravity', 'opencode']
+const TERMINAL_AGENTS: readonly string[] = ['google-antigravity', 'github-copilot-cli', 'grok-build', 'kimi-code', 'qwen-code', 'pi', 'deepseek-harness', 'hermes-agent', 'opencode']
+
+/** The terminal agents whose shell Astera hands no session of its own (Hermes, spec 2026-12-19 decision 4): its terminal
+ *  cannot run `astera run create`, so it does not take the coordinator role; its chat still coordinates (`chatCoordinator`). */
+const NO_SHELL_IDENTITY_AGENTS: readonly string[] = ['hermes-agent']
+const NO_SHELL_IDENTITY_REASON = "Astera hands Hermes's shell no session, so its terminal cannot coordinate; its chat can"
+
+/** The agents never offered as a reviewer: Hermes asks before no ordinary shell command, so a review cannot be held to
+ *  reading (spec 2026-12-19 decision 5). */
+const NO_REVIEWER_AGENTS: readonly string[] = ['hermes-agent']
+const NO_REVIEWER_REASON = 'Hermes asks before no ordinary shell command, so a review cannot be held to reading'
+
+/** The ACP agents that say what a turn used (evidence.ts). */
+const USAGE_AGENTS: readonly string[] = ['opencode', 'github-copilot-cli', 'grok-build', 'qwen-code', 'pi', 'hermes-agent']
+
+/** The agents whose chat takes no MCP server, so none of Astera's tools: pi-acp reads the list it is handed and passes Pi none of it. */
+const NO_MCP_AGENTS: readonly string[] = ['pi']
+const NO_MCP_REASON = 'the adapter Pi speaks ACP through hands it no MCP server'
 
 /** The ACP agents measured to offer no `thought_level` config option. The chat draws a thought level row from the handshake for any agent that offers one, so every other ACP agent (and a custom one) is implemented and, with no real-account record, unverified. */
 const NO_REASONING_AGENTS: readonly string[] = ['opencode']
@@ -67,12 +87,14 @@ function acpCaps(id: string): AgentCapabilities {
       interactive: cap(id, 'role:interactive', true),
       // A terminal agent runs `astera run create` and `astera check --run` from its own shell and so coordinates; a chat
       // agent does not take this role: it coordinates through the Astera tools handed to its chat (`chatCoordinator`).
-      coordinator: cap<boolean>(id, 'role:coordinator', TERMINAL_AGENTS.includes(id), undefined, TERMINAL_AGENTS.includes(id) ? TERMINAL_COORDINATOR : NO_TERMINAL_COORDINATOR),
+      coordinator: NO_SHELL_IDENTITY_AGENTS.includes(id)
+        ? cap<boolean>(id, 'role:coordinator', false, undefined, NO_SHELL_IDENTITY_REASON)
+        : cap<boolean>(id, 'role:coordinator', TERMINAL_AGENTS.includes(id), undefined, TERMINAL_AGENTS.includes(id) ? TERMINAL_COORDINATOR : NO_TERMINAL_COORDINATOR),
       worker: cap(id, 'role:worker', true),
-      reviewer: cap(id, 'role:reviewer', true),
+      reviewer: cap<boolean>(id, 'role:reviewer', !NO_REVIEWER_AGENTS.includes(id), undefined, NO_REVIEWER_AGENTS.includes(id) ? NO_REVIEWER_REASON : undefined),
     },
     structuredChat: cap(id, 'structuredChat', true),
-    // Only Antigravity and OpenCode report their status over an official terminal channel; the other ACP agents stay chat only.
+    // Only these report their status over an official terminal channel; the other ACP agents stay chat only.
     terminalSession: cap(id, 'terminalSession', TERMINAL_AGENTS.includes(id)),
     streaming: cap(id, 'streaming', true),
     toolCalls: cap(id, 'toolCalls', true),
@@ -85,16 +107,16 @@ function acpCaps(id: string): AgentCapabilities {
     modelProfiles: cap(id, 'modelProfiles', id === 'opencode'),
     reasoningSelection: cap<boolean>(id, 'reasoningSelection', !NO_REASONING_AGENTS.includes(id), undefined, NO_REASONING_AGENTS.includes(id) ? NO_REASONING_REASON : undefined),
     configOptions: cap(id, 'configOptions', true),
-    // OpenCode's own reports (ACP prompt results, and its store for terminals) give usage; the other ACP agents report none.
-    usage: id === 'opencode' ? cap(id, 'usage', true, 'reported' as const) : cap(id, 'usage', false, 'unavailable' as const),
-    // Only Antigravity has accounts of its own in Astera (agyAccount.ts); OpenCode needs none, and the others run on their own sign-in.
-    accountSelection: cap(id, 'accountSelection', id === 'google-antigravity'),
+    // OpenCode's own reports (ACP prompt results, and its store for terminals) give usage, and what these say over ACP does; the other ACP agents report none.
+    usage: USAGE_AGENTS.includes(id) ? cap(id, 'usage', true, 'reported' as const) : cap(id, 'usage', false, 'unavailable' as const),
+    // The terminal agents have accounts of their own in Astera (agentAccount.ts) but for OpenCode, which needs none; the others run on their own sign-in.
+    accountSelection: cap(id, 'accountSelection', signsInInSession(id)),
     accountRolling: cap(id, 'accountRolling', false),
     // Only Antigravity's terminal sessions are built to wait out a limit; with no real record it reads unverified, and the other ACP agents report no quota.
     limitResume: cap<boolean>(id, 'limitResume', id === 'google-antigravity', undefined, id === 'google-antigravity' ? LIMIT_RESUME_PREVIEW : 'the agent reports no quota'),
     // The chat's session is handed the Astera MCP server (stdio), which is what a chat coordinator works through.
-    mcp: cap(id, 'mcp', true),
-    chatCoordinator: cap(id, 'chatCoordinator', true),
+    mcp: cap<boolean>(id, 'mcp', !NO_MCP_AGENTS.includes(id), undefined, NO_MCP_AGENTS.includes(id) ? NO_MCP_REASON : undefined),
+    chatCoordinator: cap<boolean>(id, 'chatCoordinator', !NO_MCP_AGENTS.includes(id), undefined, NO_MCP_AGENTS.includes(id) ? NO_MCP_REASON : undefined),
     // Files go as resource_link and a pasted image as an image block only when the agent's prompt capabilities say image.
     attachments: cap(id, 'attachments', true),
     cancel: cap(id, 'cancel', true),
@@ -144,11 +166,22 @@ export const BUILTIN_CATALOG: readonly CatalogEntry[] = [
   }),
   acp({
     id: 'deepseek-harness', name: 'DeepSeek Harness', publisher: 'DeepSeek', stage: 'preview', presetKey: 'deepseek-harness',
-    notice: 'Developer preview (npm @deepseek-ai/dsh 0.2.2-rc.5).',
+    notice: 'Developer preview (npm @deepseek-ai/dsh 0.3.0).',
     launch: { command: 'dsh', args: ['--profile', 'acp'], transport: 'stdio' },
     install: npmInstall('https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/acp/acp/README.md', '@deepseek-ai/dsh'),
     upstream: { docs: 'https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/acp/acp/README.md' },
     modelProviderHints: ['deepseek'],
+  }),
+  acp({
+    id: 'hermes-agent', name: 'Hermes Agent', publisher: 'Nous Research', stage: 'stable', presetKey: 'hermes',
+    launch: { command: 'hermes', args: ['acp'], transport: 'stdio' },
+    // As Hermes's own README gives them (1.0.7)
+    install: { docs: 'https://hermes-agent.nousresearch.com/docs/getting-started/installation', commands: {
+      win32: 'iex (irm https://hermes-agent.nousresearch.com/install.ps1)',
+      darwin: 'curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash',
+      linux: 'curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash' } },
+    upstream: { docs: 'https://hermes-agent.nousresearch.com/docs/' },
+    modelProviderHints: ['nousresearch'],
   }),
   acp({
     id: 'opencode', name: 'OpenCode', publisher: 'SST', stage: 'stable', presetKey: 'opencode',
@@ -175,6 +208,42 @@ export const BUILTIN_CATALOG: readonly CatalogEntry[] = [
     install: npmInstall('https://docs.github.com/en/copilot/how-tos/copilot-cli/install-copilot-cli', '@github/copilot'),
     upstream: { docs: 'https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server', registryId: 'github-copilot-cli' },
   }),
+  acp({
+    id: 'grok-build', name: 'Grok Build', publisher: 'xAI', stage: 'stable', presetKey: 'grok',
+    launch: { command: 'grok', args: ['--permission-mode', 'default', 'agent', 'stdio'], transport: 'stdio' },
+    install: { docs: 'https://x.ai/cli', commands: {
+      win32: 'irm https://x.ai/cli/install.ps1 | iex',
+      darwin: 'curl -fsSL https://x.ai/cli/install.sh | bash',
+      linux: 'curl -fsSL https://x.ai/cli/install.sh | bash' } },
+    upstream: { docs: 'https://docs.grok.com/overview', registryId: 'grok-build' },
+    modelProviderHints: ['xai'],
+  }),
+  acp({
+    id: 'kimi-code', name: 'Kimi Code', publisher: 'Moonshot AI', stage: 'stable', presetKey: 'kimi',
+    launch: { command: 'kimi', args: ['acp'], transport: 'stdio' },
+    install: { docs: 'https://moonshotai.github.io/kimi-code/', commands: {
+      win32: 'irm https://code.kimi.ai/kimi-code/install.ps1 | iex',
+      darwin: 'curl -fsSL https://code.kimi.ai/kimi-code/install.sh | bash',
+      linux: 'curl -fsSL https://code.kimi.ai/kimi-code/install.sh | bash' } },
+    upstream: { docs: 'https://moonshotai.github.io/kimi-code/', registryId: 'kimi-code' },
+    modelProviderHints: ['moonshotai'],
+  }),
+  acp({
+    id: 'qwen-code', name: 'Qwen Code', publisher: 'Alibaba', stage: 'stable', presetKey: 'qwen',
+    launch: { command: 'qwen', args: ['--acp'], transport: 'stdio' },
+    install: npmInstall('https://qwenlm.github.io/qwen-code-docs/en/users/overview', '@qwen-code/qwen-code@latest'),
+    upstream: { docs: 'https://qwenlm.github.io/qwen-code-docs/en/users/overview', registryId: 'qwen-code' },
+    modelProviderHints: ['alibaba'],
+  }),
+  acp({
+    id: 'pi', name: 'Pi', publisher: 'Earendil Works', stage: 'stable', presetKey: 'pi',
+    launch: { command: 'pi', args: ['acp'], transport: 'stdio' },
+    install: { docs: 'https://pi.dev', commands: {
+      win32: 'irm https://pi.dev/install.ps1 | iex',
+      darwin: 'curl -fsSL https://pi.dev/install.sh | sh',
+      linux: 'curl -fsSL https://pi.dev/install.sh | sh' } },
+    upstream: { docs: 'https://github.com/svkozak/pi-acp', registryId: 'pi-acp' },
+  }),
 ]
 
 /** The catalog-shaped entry of a registered agent that matches no preset (`custom.<ext id>`); takes the ext id or the catalogIdOf result. */
@@ -190,6 +259,88 @@ export function catalogEntry(id: string): CatalogEntry | undefined {
   return BUILTIN_CATALOG.find(e => e.id === id)
 }
 
+/** Why a declared agent's usage, rolling, History store and model profiles are not offered (provider plugin SDK §7). */
+const DECLARED = 'declared by a plugin'
+/** Why a registration's row takes no role when the plugin that declared its agent is gone. */
+export const ORPHAN_NOTICE = 'the plugin that adds it is not installed'
+
+/** A declared agent's (or an orphan's, with neither side) capabilities: what a side gives, each unverified with no record,
+ *  the roles the plugin claims narrowed by its sides (spec §7 table). `asleep`: every role refused with that reason. */
+function declaredCaps(id: string, d: Pick<DeclaredAgent, 'roles' | 'acp' | 'terminal' | 'account'> | null, asleep?: string): AgentCapabilities {
+  const chat = d?.acp !== undefined
+  const term = d?.terminal !== undefined
+  const claims = (r: Role): boolean => d?.roles.includes(r) === true
+  const role = (r: Role, side: boolean, short: string): Capability =>
+    asleep !== undefined ? cap<boolean>(id, `role:${r}`, false, undefined, asleep) : cap<boolean>(id, `role:${r}`, claims(r) && side, undefined, !claims(r) ? 'the plugin does not claim this role' : short)
+  const off = (k: Key): Capability => cap<boolean>(id, k, false, undefined, DECLARED)
+  return {
+    roles: {
+      interactive: role('interactive', chat || term, 'it declares no side'),
+      worker: role('worker', chat, 'only a chat side works a Task'),
+      reviewer: role('reviewer', chat, 'only a chat side is held to reading'),
+      // From a terminal only when Astera sees it working and waiting; a chat coordinates through `chatCoordinator`
+      coordinator: role('coordinator', term && d?.terminal?.status === 'osc7501', term ? 'its terminal reports no status (OSC 7501)' : NO_TERMINAL_COORDINATOR),
+    },
+    structuredChat: cap(id, 'structuredChat', chat),
+    terminalSession: cap(id, 'terminalSession', term),
+    streaming: cap(id, 'streaming', chat),
+    toolCalls: cap(id, 'toolCalls', chat),
+    permission: cap(id, 'permission', chat, 'host-mediated' as const),
+    resume: cap(id, 'resume', chat || d?.terminal?.resume !== undefined, 'native' as const),
+    fork: cap(id, 'fork', false),
+    modelSelection: cap(id, 'modelSelection', chat),
+    modelProfiles: off('modelProfiles'),
+    reasoningSelection: cap(id, 'reasoningSelection', chat),
+    configOptions: cap(id, 'configOptions', chat),
+    usage: cap(id, 'usage', false, 'unavailable' as const, DECLARED),
+    accountSelection: cap(id, 'accountSelection', d?.account !== undefined),
+    accountRolling: off('accountRolling'),
+    limitResume: off('limitResume'),
+    mcp: cap(id, 'mcp', chat),
+    chatCoordinator: asleep !== undefined ? cap<boolean>(id, 'chatCoordinator', false, undefined, asleep) : cap(id, 'chatCoordinator', chat && claims('coordinator')),
+    attachments: cap(id, 'attachments', chat),
+    cancel: cap(id, 'cancel', chat),
+    remote: cap(id, 'remote', false),
+    filesystemIsolation: cap(id, 'filesystemIsolation', true, 'none' as const),
+  }
+}
+
+/** The row of an agent a plugin declares: keyed by `<plugin>:<id>`, every capability it has unverified; one asleep takes no
+ *  role and says why (its notice). */
+export function declaredEntry(a: DeclaredAgent): CatalogEntry {
+  const asleep = a.dormant?.reason
+  const i = a.install
+  const install: InstallGuide | undefined = i !== undefined && (i.docs !== undefined || i.command !== undefined) ? { docs: i.docs ?? '', commands: { ...i.command } } : undefined
+  return {
+    schemaVersion: 1, id: a.key, name: a.name, kind: 'plugin', adapterVersion: '1', publisher: a.publisher, source: 'plugin', stage: 'preview',
+    ...(asleep !== undefined ? { notice: asleep } : {}),
+    ...(install !== undefined ? { install } : {}),
+    installPolicy: 'user-managed', capabilities: declaredCaps(a.key, a, asleep), modelProviderHints: [],
+  }
+}
+
+/** The row of a registration whose declared agent the list does not hold: no role, and `notice` says why. */
+export function orphanEntry(key: string, name: string, notice: string = ORPHAN_NOTICE): CatalogEntry {
+  return {
+    schemaVersion: 1, id: key, name, kind: 'plugin', adapterVersion: '1', publisher: 'plugin', source: 'plugin', stage: 'preview', notice,
+    installPolicy: 'user-managed', capabilities: declaredCaps(key, null, notice), modelProviderHints: [],
+  }
+}
+
+/** The entry an id names: a built-in agent's, else a declared agent's in this process's list (core/agents/declared.ts). */
+export function agentEntry(id: string): CatalogEntry | undefined {
+  const builtIn = catalogEntry(id)
+  if (builtIn !== undefined) return builtIn
+  const d = declaredAgents().agents.find((a) => a.key === id)
+  return d !== undefined ? declaredEntry(d) : undefined
+}
+
+/** The preset of a catalog id whose agent opens as a terminal session; null for any other agent. */
+export function terminalPresetOf(catalogId: string): TerminalPresetKey | null {
+  const key = catalogEntry(catalogId)?.presetKey
+  return isTerminalPreset(key) ? key : null
+}
+
 /** The install page of an entry and the command for this platform; the page alone where the platform has no command, nothing for an entry without a guide. */
 export function installGuideFor(entry: CatalogEntry, platform: string): { docs: string; command?: string } | undefined {
   const g = entry.install
@@ -203,7 +354,9 @@ const CATALOG_ID_OF_PRESET: Readonly<Record<string, string>> = Object.fromEntrie
 )
 
 /** The catalog id of a registered agent: its preset's entry, else `custom.<ext id>`. */
-export function catalogIdOf(r: Pick<ExternalReviewer, 'id' | 'command' | 'args' | 'preset'>): string {
+export function catalogIdOf(r: Pick<ExternalReviewer, 'id' | 'command' | 'args' | 'preset' | 'plugin'>): string {
+  // A declared agent's row is its key (core/agents/declared.ts)
+  if (r.plugin !== undefined) return r.plugin
   const key = presetOf(r)
   return (key !== null ? CATALOG_ID_OF_PRESET[key] : undefined) ?? `custom.${r.id}`
 }

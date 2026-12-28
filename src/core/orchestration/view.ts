@@ -12,9 +12,9 @@
 import { isSamePath } from '../files/tree'
 import { findProjectByPath } from './projects'
 import { runsWorkingIn, runWorktreesFrom } from './integrate'
-import type { JobRow, JobTask, OrchSnapshot, WorktreeInfo } from '../types'
+import type { JobRow, JobTask, NeedsPersonKind, OrchSnapshot, WorktreeInfo } from '../types'
 import { repoPathOf } from '../worktrees/repo'
-import { coordinatorStarting, type OrchState } from './state'
+import { coordinatorStarting, type OrchState, type SilentRemote } from './state'
 import { eventCountsOf } from './timeline'
 import { isTerminal, outcomeOf, outcomeOfTasks, tasksOwnedBy, withoutSupersededLifecycle } from './running'
 import { checkConfigIdsOf, ofCurrentRevision, policyOfJob, repairCountIn, reviewRoundIn } from './convergence'
@@ -22,6 +22,7 @@ import { githubLifecycleOf } from '../github/view'
 import { isLifecycleTask, lifecycleFactsIn } from './lifecycleTask'
 import type { Dispatch, Gate, Job, JobRun, Message, Task } from './types'
 import { appCoordinatorOf } from './appCoordinator'
+import { computerOf } from './computerView'
 
 /** 한 프로젝트에 속한 Run 들, 최신순.
  *
@@ -133,10 +134,21 @@ const previewOf = (text: string): string => {
  *  the sidebar needs: the badge and the clock must disappear the moment the work stops, well before
  *  the tab they sat next to stops being worth opening. Keeping the lookups apart is how each one
  *  says what it means rather than what it happens to equal. */
+const needsPersonFor = (
+  running: Dispatch | undefined,
+  isKnownSession: (sessionId: string) => boolean,
+  needsPersonOf: (sessionId: string) => NeedsPersonKind | null
+): Pick<JobTask, 'needsPerson'> => {
+  if (!running || !isKnownSession(running.sessionId)) return {}
+  const kind = needsPersonOf(running.sessionId)
+  return kind === null ? {} : { needsPerson: { kind } }
+}
+
 function jobTaskOf(
   ix: FoldIndex,
   task: Task,
-  isKnownSession: (sessionId: string) => boolean
+  isKnownSession: (sessionId: string) => boolean,
+  needsPersonOf: (sessionId: string) => NeedsPersonKind | null
 ): JobTask {
   const own = ix.dispatchesByTask.get(task.id) ?? []
   const dispatches = [...own].sort((a, b) => a.startedAt.localeCompare(b.startedAt))
@@ -164,7 +176,10 @@ function jobTaskOf(
   const done = entries.filter((e) => e.resumedAt !== undefined).length
   // 수렴 판정은 policyOf 다 — `convergence !== undefined` 가 아니다(Plan 1 설계 §18): 손으로 null 을 적어 둔 Run 이
   // "켜진 것" 으로 읽히면 안 된다. 기본값이 채워진 정책이라 화면이 3/2 를 지어내지 않는다.
-  const policy = policyOfJob(task.runId === undefined ? undefined : ix.jobOfRun(task.runId))
+  const job = task.runId === undefined ? ix.jobById.get(task.jobId ?? '') : ix.jobOfRun(task.runId)
+  const policy = policyOfJob(task.runId === undefined ? undefined : job)
+  const silent = task.runId !== undefined && !ix.pausedRuns.has(task.runId) ? ix.silent.get(task.placement?.runtimeId ?? '') : undefined
+  const computer = computerOf(job, task, latestAttempt, silent)
   return {
     // The lifecycle Task, and what its round waits on (G7b)
     ...(isLifecycleTask(task)
@@ -186,6 +201,14 @@ function jobTaskOf(
     ...(task.accountIds !== undefined ? { accountIds: task.accountIds } : {}),
     ...(task.agentProfileId !== undefined ? { agentProfileId: task.agentProfileId } : {}),
     sessionId: latest && isKnownSession(latest.sessionId) ? latest.sessionId : undefined,
+    // Only the open attempt can wait on a person: an ended one has nobody at its prompt (R3 gap 1). One stopped by its
+    // usage limit waits on the reset, which `waiting` below says (final review)
+    // The screen of a worker on another computer waits there; its computer says that it does, not for what
+    ...(running?.remote?.state?.at === 'working' && running.remote.state.blocked && !computer?.lost
+      ? { needsPerson: { kind: 'input' as const } }
+      : openEntry
+        ? {}
+        : needsPersonFor(running, isKnownSession, needsPersonOf)),
     // The oldest open Gate is the one the orchestrator has to answer first, so that is the one the
     // row shows and the one the answer form resolves. openGates carries the rest as a count rather
     // than a second question. id 가 함께 가는 이유는 gate-resolve 가 그것을 요구하기 때문이고,
@@ -267,7 +290,8 @@ function jobTaskOf(
             stopped: task.convergenceOff === true
           }
         }
-      : {})
+      : {}),
+    ...(computer ? { computer } : {})
   }
 }
 
@@ -290,6 +314,9 @@ interface FoldIndex {
   jobById: Map<string, Job>
   /** jobOfRunId: the first Run under that id, then its Job */
   jobOfRun: (runId: string) => Job | undefined
+  pausedRuns: Set<string>
+  /** The remotes that do not answer and that a Task waits for, by id */
+  silent: Map<string, SilentRemote>
   eventCounts: Map<string, number>
 }
 
@@ -351,6 +378,8 @@ function foldIndex(state: OrchState): FoldIndex {
       const run = runById.get(runId)
       return run ? jobById.get(run.jobId) : undefined
     },
+    pausedRuns: new Set(state.runs.filter((r) => r.paused || jobById.get(r.jobId)?.paused).map((r) => r.id)),
+    silent: new Map((state.silentRemotes ?? []).map((x) => [x.runtimeId, x])),
     eventCounts: eventCountsOf(state)
   }
 }
@@ -395,7 +424,10 @@ export function snapshotFor(
   nowMs: number = Date.now(),
   /** The names of the archived agent profiles a scheduled Job uses (lifecycle design §5), for its row's "waiting" line.
    *  Injected like nextFireOf: the profiles are not in the state. A hint only, so a caller with no store gives none. */
-  archivedOf: (jobId: string) => string[] = () => []
+  archivedOf: (jobId: string) => string[] = () => [],
+  /** Whether an open attempt's worker waits on a person (R3 gap 1). Injected like isKnownSession: the Host reads it from
+   *  `sessionTurn`, main from the attention verdict; nothing stores it. */
+  needsPersonOf: (sessionId: string) => NeedsPersonKind | null = () => null
 ): OrchSnapshot {
   // 폴더 사실을 **한 번만** 센다 — Run 마다 다시 세면 같은 순회가 Run 수만큼 돌고, 그보다 나쁜
   // 것은 두 값(폴더 수준과 Run 수준)이 다른 순간의 상태를 볼 수 있다는 것이다.
@@ -464,6 +496,7 @@ export function snapshotFor(
       ...(worktreesOf.length > 0 ? { worktrees: worktreesOf } : {}),
       // A Job row folded onto its one Run: name the Run, for run-merge (JobRow.foldedRunId)
       ...(asJob && run !== undefined ? { foldedRunId: run.id } : {}),
+      ...(!asJob ? { jobId: job.id } : {}),
       // 예약은 계획의 것이라 Job 줄에만 싣는다 — 회차 줄에 실으면 화면이 그 회차를 또 하나의
       // 예약으로 읽는다
       ...(run === undefined && job.schedule ? { schedule: job.schedule } : {}),
@@ -492,11 +525,13 @@ export function snapshotFor(
         ? { nextFireAt: nextFireOf(job.id) as number }
         : {}),
       ...(archived.length > 0 ? { archivedProfiles: archived } : {}),
+      ...(job.computers ? { computers: job.computers.remotes.length + (job.computers.here ? 1 : 0) } : {}),
+      ...(job.placed ? { placed: true as const } : {}),
       // createdAt ascending — the order the orchestrator declared the Tasks in, which is the order
       // the dependency chain reads in. Task.deps is not a total order, so it cannot sort this.
       tasks: [...((run ? ix.tasksByRun.get(run.id) : ix.tasksByJob.get(job.id)) ?? [])]
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-        .map((t) => jobTaskOf(ix, t, isKnownSession))
+        .map((t) => jobTaskOf(ix, t, isKnownSession, needsPersonOf))
     }
   }
 

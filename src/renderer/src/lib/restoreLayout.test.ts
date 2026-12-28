@@ -81,6 +81,18 @@ describe('what a saved layout can bring back', () => {
   })
 })
 
+// Remote workspace screens design §2.5: a server file tab comes back with no check here, its Runtime may be down at start
+describe('server file tabs in a saved layout', () => {
+  it('keeps a server file tab whose record was saved, and drops one without', () => {
+    const saved = layout([])
+    saved.tabs.remoteFiles = { 'rfile:rt:p1:a.ts': { runtimeName: 'box', projectName: 'repo', serverPath: '/srv/repo/a.ts' } }
+    const keep = keepSavedTab(saved, new Set(), new Set())
+    expect(keep('rfile:rt:p1:a.ts')).toBe(true)
+    expect(keep('rfile:rt:p1:b.ts')).toBe(false)
+    expect(keep('rdiff:rt:p1:f1')).toBe(false)
+  })
+})
+
 // Phase 2 step 3: a plugin's panel tab comes back while its plugin is installed and still contributes that panel, held
 // until loaded; turned off, it still comes back and says so when loaded. The Host is asked once for all of them.
 describe('plugin panel tabs in a saved layout', () => {
@@ -246,9 +258,19 @@ describe('agent terminal tabs in a saved layout', () => {
     })
   })
 
+  it('brings back a declared agent\u2019s terminal tab with its plugin key, and records it', () => {
+    const s = withAgents([])
+    const declared = { ...s, tabs: { ...s.tabs, agentTerminals: { [`session:${A}`]: info('D:/p', { name: 'Mock', preset: 'plugin', plugin: '@acme/mock-agents:mock' }) } } }
+    const tabs = restoredAgentTerminalTabs(declared, [`session:${A}`])
+    expect(tabs).toMatchObject([{ preset: 'plugin', plugin: '@acme/mock-agents:mock', name: 'Mock' }])
+    expect(savedAgentTerminalTabs(tabs)).toEqual({ [`session:${A}`]: info('D:/p', { name: 'Mock', preset: 'plugin', plugin: '@acme/mock-agents:mock' }) })
+    const keyless = { ...s, tabs: { ...s.tabs, agentTerminals: { [`session:${A}`]: info('D:/p', { preset: 'plugin' }) } } }
+    expect(restoredAgentTerminalTabs(keyless, [`session:${A}`])).toEqual([])
+  })
+
   it('does not bring back a record whose preset is not one that opens a terminal', () => {
     const s = withAgents([])
-    const bad = { ...s, tabs: { ...s.tabs, agentTerminals: { [`session:${A}`]: info('D:/p', { preset: 'copilot' }) } } }
+    const bad = { ...s, tabs: { ...s.tabs, agentTerminals: { [`session:${A}`]: info('D:/p', { preset: 'gemini' }) } } }
     expect(restoredAgentTerminalTabs(bad, [`session:${A}`])).toEqual([])
   })
 
@@ -284,5 +306,20 @@ describe('git diff tabs after a restart', () => {
     const tab = gitDiffTab({ root: '/repo', side: { commit: 'abc1234' }, path: 'a.ts' })
     const keep = keepSavedTab(layout([tab]), new Set([tab]), new Set())
     expect(keep(tab)).toBe(false)
+  })
+})
+
+// Remote render and outputs design §7.2: a remote media tab's id is its whole record, so the paired list decides
+describe('keepSavedTab, remote media', () => {
+  it('keeps a remote media tab of a paired Runtime and drops one of a Runtime no longer paired', () => {
+    const keep = keepSavedTab(null, new Set(), new Set(), new Set(['rt']))
+    expect(keep('rmedia:rt:p1:out/a.mp4')).toBe(true)
+    expect(keep('rmedia:gone:p1:out/a.mp4')).toBe(false)
+    expect(keep('rmedia:rt:p1:')).toBe(false)
+    expect(keepSavedTab(null, new Set(), new Set())('rmedia:rt:p1:out/a.mp4')).toBe(false)
+  })
+  it('is not asked of main: its Runtime may be down at start', async () => {
+    // no window.api at all: a call would throw
+    expect([...(await checkSavedTabs(layout(['rmedia:rt:p1:out/a.mp4'])))]).toEqual([])
   })
 })

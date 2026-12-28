@@ -3,6 +3,9 @@
 import type { AgentEnvVar, ExternalReviewer } from '../settings/externalReviewers'
 import { HOST_ONLY_ENV } from '../host/hostOnlyEnv'
 import { INHERITED_AGENT_ENV_KEYS, MANAGED_ENV_KEYS } from '../sessions/cliEnvKeys'
+import { COPILOT_APPROVES } from './copilotAccount'
+import { DSH_PERMISSION, GROK_APPROVES, HOME_AGENTS } from './homeAgents'
+import { declaredAgents } from './declared'
 
 export const ENV_NAME: RegExp = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/
 export const MAX_ENV_VARS = 20
@@ -13,7 +16,7 @@ export type EnvProblem = 'name' | 'reserved' | 'duplicate' | 'too-many' | 'value
 
 /** Names Astera sets or clears itself, compared in lower case: a registration may not set any of them. */
 const RESERVED: ReadonlySet<string> = new Set(
-  [...MANAGED_ENV_KEYS, ...INHERITED_AGENT_ENV_KEYS, 'NO_BROWSER', 'NoDefaultCurrentDirectoryInExePath', 'OPENCODE_CONFIG_CONTENT'].map((n) => n.toLowerCase())
+  [...MANAGED_ENV_KEYS, ...INHERITED_AGENT_ENV_KEYS, ...COPILOT_APPROVES, GROK_APPROVES, DSH_PERMISSION, 'NO_BROWSER', 'NoDefaultCurrentDirectoryInExePath', 'OPENCODE_CONFIG_CONTENT'].map((n) => n.toLowerCase())
 )
 
 const LINE_BREAK = /[\r\n]/
@@ -81,17 +84,24 @@ export function secretNamesOf(r: Pick<ExternalReviewer, 'env'>): string[] {
 }
 
 /** Sets the registration's values on `env` (mutating and returning it). A Windows environment block ignores case, so there a
- *  same name of any case is removed first and the registration's value is the one the child sees. */
+ *  same name of any case is removed first and the registration's value is the one the child sees. An account of its own
+ *  starts without what the PC's environment has its agent run on instead (homeAgents.ts `before`). */
 export function applyRegistrationEnv(
   env: Record<string, string | undefined>,
   add: Readonly<Record<string, string>>,
   platform: NodeJS.Platform
 ): Record<string, string | undefined> {
+  const drop = (name: string): void => {
+    if (platform === 'win32') for (const k of Object.keys(env)) if (k.toLowerCase() === name.toLowerCase()) delete env[k]
+    delete env[name]
+  }
+  for (const agent of Object.values(HOME_AGENTS))
+    if (agent.before !== undefined && Object.keys(add).some((k) => k.toUpperCase() === agent.env)) Object.keys(env).filter(agent.before).forEach(drop)
+  // A declared agent's account the same, by what its plugin declares (provider plugin SDK §4 `clearEnv`)
+  for (const { account } of declaredAgents().agents)
+    if (account !== undefined && Object.keys(add).some((k) => k.toUpperCase() === account.homeEnv)) account.clearEnv.forEach(drop)
   for (const [name, value] of Object.entries(add)) {
-    if (platform === 'win32') {
-      const lower = name.toLowerCase()
-      for (const k of Object.keys(env)) if (k.toLowerCase() === lower) delete env[k]
-    }
+    drop(name)
     env[name] = value
   }
   return env

@@ -29,6 +29,9 @@ export interface ProcLike {
    *  (host/hostProcs.ts): it is false while an app socket holds the proc (chat takeover, the one-writer
    *  rule), and a write then throws. Absent means always. */
   mayWrite?(): boolean
+  /** Closes the process's stdin, its way to end by itself for an agent whose tree holds what outlives it (acp/connection.ts
+   *  closeGraceMs). Only nodeProcFactory implements it; without it a close kills the tree, as before. */
+  endInput?(): void
   /** Whether the process keeps running after the app quits — stamped by createProcRouter, exactly as
    *  createPtyRouter stamps PtyLike. */
   outlivesApp?: boolean

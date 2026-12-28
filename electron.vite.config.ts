@@ -5,6 +5,7 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { isNoise } from './electron.vite.warnings'
 import { enforceHookPlugin } from './electron.vite.enforceHook'
+import { bundledPackagesPlugin } from './electron.vite.bundled'
 import { xtermPatchPlugin } from './electron.vite.xtermPatch'
 import { cspPlugin } from './electron.vite.csp'
 
@@ -19,8 +20,9 @@ const pluginSdkVersion = (createRequire(import.meta.url)('./packages/plugin-sdk/
 export default defineConfig({
   main: {
     define: { __ASTERA_VERSION__: JSON.stringify(version), __PLUGIN_SDK_VERSION__: JSON.stringify(pluginSdkVersion) },
-    // Enforce's hook, bundled into one file the sessions' settings point at (electron.vite.enforceHook.ts)
-    plugins: [externalizeDepsPlugin(), enforceHookPlugin()],
+    // Enforce's hook, bundled into one file the sessions' settings point at (electron.vite.enforceHook.ts), and the list
+    // of what is compiled into each file, for the Host package's SBOM (electron.vite.bundled.ts)
+    plugins: [externalizeDepsPlugin(), enforceHookPlugin(), bundledPackagesPlugin()],
     build: {
       rollupOptions: {
         // zod's prose about @__PURE__ reads to Rollup as a misplaced annotation on every build: see electron.vite.warnings.ts
@@ -35,7 +37,9 @@ export default defineConfig({
           // Astera's check runner (Task K), run by the app's or the Host's own executable as node: a sandboxed Claude Task's
           // check under srt on macOS and Linux (core/sandbox/srtCheck.ts), and a sandboxed Codex Task's check on Windows
           // (core/sandbox/checkRunner.ts), which the Windows Host runs from its runtime's copy (scripts/host-runtime.mjs)
-          'sandbox-check': 'src/sandboxCheck/index.ts'
+          'sandbox-check': 'src/sandboxCheck/index.ts',
+          // What a chat with Pi runs (core/acp/piAdapter.ts), run the same way: pi-acp, in one file with all it needs
+          'pi-acp': 'src/piAcp/index.ts'
         }
       }
     }

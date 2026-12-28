@@ -22,12 +22,17 @@ import { promises as fs, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { composeHostDriving, type HostDrivingWiring } from './drivingWiring'
+import { createHostAdmission } from './admission'
+import { LIMIT_DEFAULTS } from '../core/remote/limits'
+import { GIB } from '../core/remote/overview'
 import { createHostOrch, type HostOrch } from './orch'
 import { PtyRegistry, type RegistryPty } from './registry'
 import { ProcRegistry } from './procRegistry'
 import { createHostWorktrees } from './worktrees'
 import type { HostLocal, HostSpawner } from './spawner'
 import { makeRepo, gitSync, tempDir } from '../core/worktrees/testRepo'
+import { bringWork } from '../core/orchestration/exec/startCommit'
+import { createRunGitRecorder } from './runGitRecorder'
 import { readDispatchGate } from '../core/host/driver'
 import { HOST_YIELD_DISPATCH, type HostMessage } from '../core/host/protocol'
 import { HostRetiring } from '../core/host/hostRetiring'
@@ -35,6 +40,7 @@ import { refusedBeforeActing, type OrchCaller } from '../core/host/orchProtocol'
 import { openDispatch, openReviewDispatch, type OrchState } from '../core/orchestration/state'
 import { outcomeOf } from '../core/orchestration/view'
 import type { Provider } from '../core/types'
+import { workingNow } from './update/working'
 
 const NOW = '2026-09-25T00:00:00.000Z'
 /** Every wait is bounded: long enough for real git on a loaded Windows runner, short enough to fail. */
@@ -50,7 +56,11 @@ interface RigOpts {
   tasks: number
   /** Each Task after the first depends on the one before it. */
   chained?: boolean
+  /** What each Task depends on, by its place in the plan: `[[], [], [0, 1]]` is a third built on the first two. */
+  dependsOn?: number[][]
   concurrency?: number
+  /** The Job names a coordinator, `ses_coord`, whose session is open in the registry once it is started. */
+  coordinator?: boolean
   /** The run configurations every Task validates with. */
   validate?: string[]
   /** package.json's `test` script, committed in the repo (never run: the pty spawn is fake). */
@@ -66,6 +76,10 @@ interface RigOpts {
   retireOnFirstFork?: boolean
   /** app-settings.json registers the fake ACP agent (its mode and flags after the fixture's path) as the reviewer chosen. */
   externalReviewer?: { args: string[] }
+  /** The Host's git range recorder is wired, as index.ts wires it: each attempt's base and head are recorded. */
+  recordGit?: boolean
+  /** A computer used as a remote, whose disk is short while `short` (remote short resources design §5.2). */
+  gate?: { short: boolean; memoryShort?: boolean; jobWorkers?: number }
 }
 
 const fakeAgentPath = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'core', 'acp', '__fixtures__', 'fakeAgent.mjs')
@@ -223,6 +237,7 @@ async function rig(o: RigOpts) {
   await worktrees.load()
   worktrees.fork = track(worktrees.fork)
   worktrees.integrate = track(worktrees.integrate)
+  worktrees.mergeInto = track(worktrees.mergeInto)
   worktrees.reap = track(worktrees.reap)
 
   // The spawner: records each start and opens its session pty in the real registry. Refuses once it has
@@ -238,10 +253,12 @@ async function rig(o: RigOpts) {
         a.terminal !== undefined
           ? (a.terminalCwd ?? a.runCwd)
           : a.worktree === 'new'
-            ? await worktrees.fork({ repoPath: a.runCwd, name: a.name ?? a.taskId })
+            ? await worktrees.fork({ repoPath: a.runCwd, name: a.name ?? a.taskId, start: a.start })
             : a.worktree === 'current'
               ? a.runCwd
               : a.worktree
+      // As OrchCoordinator.startWorker does with a folder that was there before
+      const lacking = a.start && a.worktree !== 'new' ? await bringWork({ cwd, start: a.start }, { log, merge: worktrees.mergeInto }) : []
       const sessionId = a.terminal ?? `ses_${spawns.length + 1}`
       if (a.terminal === undefined) {
         const opened = registry.open({
@@ -259,9 +276,19 @@ async function rig(o: RigOpts) {
       await fs.mkdir(path.dirname(specPath), { recursive: true })
       await fs.writeFile(specPath, `the rig's spec for ${a.taskId}`)
       spawns.push({ dispatchId: a.dispatchId, taskId: a.taskId, sessionId, provider: a.provider, accountId: a.accountId, worktree: a.worktree, terminal: a.terminal, cwd, specPath })
-      return { sessionId, cwd, specPath }
+      return { sessionId, cwd, specPath, ...(lacking.length > 0 ? { lacking } : {}) }
     }),
-    startCoordinator: async () => ({ sessionId: 'ses_coord' }),
+    startCoordinator: async (a) => {
+      const opened = registry.open({
+        id: 'pty_ses_coord',
+        file: 'agent',
+        args: [],
+        opts: { cwd: a.cwd, cols: 80, rows: 24, env: {} },
+        meta: { kind: 'session', id: 'ses_coord', restore: {} }
+      })
+      if (!opened.ok) throw new Error(opened.error)
+      return { sessionId: 'ses_coord' }
+    },
     releaseWorker: async () => {},
     readWorker: async () => '',
     probeLimit: async () => null,
@@ -334,9 +361,35 @@ async function rig(o: RigOpts) {
       const pid = Number(cmd.args[cmd.args.indexOf('/pid') + 1])
       const p = ptys.get(pid)
       if (p) setTimeout(() => p.exit(1), 5)
-    }
+    },
+    ...(o.gate ? { admission: () => admission } : {})
   })
   box.wiring = wiring
+  const gate = o.gate
+  const admission = createHostAdmission({
+    remote: async () => ({ open: true, limits: { ...LIMIT_DEFAULTS, ...(gate?.jobWorkers !== undefined ? { jobWorkers: gate.jobWorkers } : {}) } }),
+    disk: async () => ({ free: gate?.short ? 1 * GIB : 100 * GIB }),
+    memory: async () => (gate?.memoryShort ? { total: 16 * GIB, available: 0.1 * GIB } : null),
+    state: () => orchOf().state()
+  })
+
+  const gitOf = async (cwd: string, args: string[]): Promise<string | null> => {
+    try {
+      return gitSync(cwd, args)
+    } catch {
+      return null
+    }
+  }
+  const recorder = o.recordGit
+    ? createRunGitRecorder({
+        record: (args) => orchOf().handle('runs-git-record', args as Record<string, unknown>),
+        headOf: track((cwd: string) => gitOf(cwd, ['rev-parse', 'HEAD'])),
+        mergeBase: track((cwd: string, ref: string) => gitOf(cwd, ['merge-base', 'HEAD', ref])),
+        baseRefOf: (p) => worktrees.infoOf(p)?.baseRef ?? null,
+        isDir: (p) => fs.stat(p).then((x) => x.isDirectory(), () => false),
+        log
+      })
+    : null
 
   const orch = createHostOrch({
     profileDir,
@@ -349,7 +402,7 @@ async function rig(o: RigOpts) {
       throw new Error('the rig’s app answers no act')
     },
     hasApp: () => server.app,
-    onState: () => {},
+    onState: (s) => recorder?.onState(s),
     log,
     sessions: {
       listSessions: async () => [],
@@ -407,21 +460,25 @@ async function rig(o: RigOpts) {
     objective: 'the rig',
     cwd: repo,
     concurrency: o.concurrency ?? 1,
+    ...(o.coordinator ? { coordinatorAccount: accounts[0].id } : {}),
     ...(o.convergence ? { convergence: true, ...(o.convergence.maxFixAttempts ? { maxFixAttempts: o.convergence.maxFixAttempts } : {}) } : {})
   })
   const jobId = job.id as string
   let previous: string | null = null
+  const planned: string[] = []
   for (let i = 0; i < o.tasks; i++) {
+    const deps = o.dependsOn?.[i]?.map((n) => planned[n]) ?? (o.chained && previous ? [previous] : [])
     const task = await ok('tasks-add', {
       job: jobId,
       title: `task ${i + 1}`,
       spec: `do part ${i + 1}`,
       account: accounts[0].id,
-      ...(o.chained && previous ? { deps: [previous] } : {}),
+      ...(deps.length > 0 ? { deps } : {}),
       ...(o.validate ? { validate: o.validate.join(',') } : {}),
       ...(o.review ? { review: true } : {})
     })
     previous = task.id as string
+    planned.push(previous)
   }
 
   const state = (): OrchState => orch.state()
@@ -490,8 +547,10 @@ async function rig(o: RigOpts) {
     server,
     profileDir,
     logs,
+    admission,
     jobId,
     repo,
+    accountId: accounts[0].id,
     get runId() {
       return latestRunId()
     },
@@ -505,6 +564,7 @@ async function rig(o: RigOpts) {
     cli,
     spawns: () => spawns,
     settle,
+    state: () => state(),
     openGates: () => state().gates.filter((g) => g.status === 'open'),
     runOutcome: () => outcomeOf(state(), latestRunId()),
     runPtys,
@@ -527,6 +587,12 @@ async function rig(o: RigOpts) {
         s.sessionId
       )
       if (r.status !== 200) throw new Error(`rig: worker_done answered ${r.status} ${JSON.stringify(r.body)}`)
+    },
+    /** The worker `s` commits one file, by its name, in the folder it works in. */
+    workerCommits: async (s: Spawn, file: string, body = file) => {
+      await fs.writeFile(path.join(s.cwd, file), body)
+      gitSync(s.cwd, ['add', file])
+      gitSync(s.cwd, ['commit', '-m', `${file} of ${s.taskId}`])
     },
     /** A legacy app's mirror: the state and the version it fills itself with. */
     appStateGet: async (): Promise<{ state: OrchState; version: number }> => {
@@ -621,6 +687,144 @@ describe('the Host drives with no app (§9.3)', { timeout: 40_000 }, () => {
     h.exitRunPty(1)
     const waited = await h.cli('runs-wait', { id: h.runId, timeoutMs: 5_000 })
     expect(waited.body).toMatchObject({ state: 'waiting' })
+  })
+
+  // Remote short resources design §5.2 (5): work already under way is finished, but not onto a full disk
+  it('on a remote whose disk fills during the check, the repair waits with its Dispatch open and nothing fails; it starts at the tick after space is freed', async () => {
+    const gate = { short: false }
+    const h = await rig({ tasks: 1, validate: ['seed:npm:test'], convergence: { maxFixAttempts: 1 }, gate })
+    await h.cli('jobs-run', { id: h.jobId })
+    await until(() => expect(h.spawns()).toHaveLength(1))
+    await h.workerReports(h.spawns()[0], 'succeeded')
+    await until(() => expect(h.runPtys()).toHaveLength(1))
+    gate.short = true
+    h.exitRunPty(1)
+    await until(() => expect(h.logs.some((m) => /repair dispatch=\S+ waits for the Runtime \(disk/.test(m))).toBe(true))
+    await h.settle()
+    expect(h.spawns()).toHaveLength(1)
+    expect(h.openGates()).toEqual([])
+    expect(h.repairDispatches()).toEqual([expect.objectContaining({ specPath: '' })])
+    expect(h.repairDispatches()[0].endedAt).toBeUndefined()
+    expect(h.runOutcome()).toBe('running')
+    expect(await h.admission.now()).toMatchObject({ hold: { why: 'disk' }, held: { [h.runId]: 1 }, n: 1 })
+    // a tick while it is still short asks again and starts nothing
+    await h.wiring.driving.tick()
+    await h.settle()
+    expect(h.spawns()).toHaveLength(1)
+
+    gate.short = false
+    await h.wiring.driving.tick()
+    await until(() => expect(h.spawns()).toHaveLength(2))
+    await until(async () => expect(await h.admission.now()).toEqual({ hold: null, held: {}, n: 0 }))
+  })
+
+  // Final review, Minor 10: what the Host does when `astera runtime limits` raised the limit. The settings read kicks
+  // the loop (hostWiring.overview.test.ts pins that), and the kick starts what waited, with no tick in between
+  it('work held by the limit on work agents starts at the kick after the limit is raised', async () => {
+    const gate = { short: false, jobWorkers: 1 }
+    const h = await rig({ tasks: 2, chained: false, concurrency: 2, gate })
+    await h.cli('jobs-run', { id: h.jobId })
+    await until(() => expect(h.spawns()).toHaveLength(1))
+    await h.settle()
+    expect(h.spawns()).toHaveLength(1)
+    expect(await h.admission.now()).toMatchObject({ hold: { why: 'limit', limit: 1, open: 1 }, n: 1 })
+    // a kick with the limit as it was starts nothing
+    h.wiring.driving.kick('the limits changed')
+    await h.settle()
+    expect(h.spawns()).toHaveLength(1)
+
+    gate.jobWorkers = 2
+    h.wiring.driving.kick('the limits changed')
+    await until(() => expect(h.spawns()).toHaveLength(2))
+    await until(async () => expect(await h.admission.now()).toEqual({ hold: null, held: {}, n: 0 }))
+  })
+
+  // Final review (declined: the log): a wait is one line while its reason lasts, and the reason it is held for now is
+  // what someone reading the log needs. A repair held for the disk and then for the memory says both, each once
+  it('a held repair says its wait once for each reason: the disk, then the memory when that is what holds it', async () => {
+    const gate: { short: boolean; memoryShort?: boolean } = { short: false }
+    const h = await rig({ tasks: 1, validate: ['seed:npm:test'], convergence: { maxFixAttempts: 1 }, gate })
+    await h.cli('jobs-run', { id: h.jobId })
+    await until(() => expect(h.spawns()).toHaveLength(1))
+    await h.workerReports(h.spawns()[0], 'succeeded')
+    await until(() => expect(h.runPtys()).toHaveLength(1))
+    gate.short = true
+    h.exitRunPty(1)
+    const said = (why: string): number => h.logs.filter((m) => new RegExp(`repair dispatch=\\S+ waits for the Runtime \\(${why}`).test(m)).length
+    await until(() => expect(said('disk')).toBe(1))
+    await h.wiring.driving.tick()
+    await h.settle()
+    expect(said('disk')).toBe(1)
+    gate.short = false
+    gate.memoryShort = true
+    await h.wiring.driving.tick()
+    await until(() => expect(said('memory')).toBe(1))
+    await h.wiring.driving.tick()
+    await h.settle()
+    expect(said('memory')).toBe(1)
+    expect(said('disk')).toBe(1)
+    expect(h.spawns()).toHaveLength(1)
+    gate.memoryShort = false
+    await h.wiring.driving.tick()
+    await until(() => expect(h.spawns()).toHaveLength(2))
+  })
+
+  it('on a remote whose disk is short when the work is done, the reviewer waits and the Task is not taken for stalled; it starts after space is freed', async () => {
+    const gate = { short: false }
+    const h = await rig({ tasks: 1, review: true, accounts: ['claude', 'codex'], gate })
+    await h.cli('jobs-run', { id: h.jobId })
+    await until(() => expect(h.spawns()).toHaveLength(1))
+    gate.short = true
+    await h.workerReports(h.spawns()[0], 'succeeded')
+    await until(() => expect(h.logs.some((m) => /review of task=\S+ waits for the Runtime \(disk/.test(m))).toBe(true))
+    await h.settle()
+    expect(h.spawns()).toHaveLength(1)
+    expect(h.openGates()).toEqual([])
+    expect(h.task(h.onlyTaskId).status).toBe('reviewing')
+    expect(h.wiring.checks.checking(h.onlyTaskId)).toBe(true)
+    expect(await h.admission.now()).toMatchObject({ hold: { why: 'disk' }, held: { [h.runId]: 1 }, n: 1 })
+
+    // Asked about again it is still held, all through: a change of version counts what is held as nothing at work
+    const seen: boolean[] = []
+    const again = h.wiring.driving.tick()
+    for (let i = 0; i < 20; i++) {
+      seen.push(h.admission.heldTasks().has(h.onlyTaskId))
+      await Promise.resolve()
+    }
+    await again
+    expect(seen).not.toContain(false)
+    expect(h.admission.heldTasks().has(h.onlyTaskId)).toBe(true)
+
+    gate.short = false
+    await h.wiring.driving.tick()
+    await until(() => expect(h.spawns()).toHaveLength(2))
+    expect(h.spawns()[1]).toMatchObject({ provider: 'codex', worktree: 'current' })
+    expect(h.admission.heldTasks().size).toBe(0)
+    await h.workerReports(h.spawns()[1], 'succeeded')
+    await until(() => expect(h.runOutcome()).toBe('completed'))
+  })
+
+  // Remote update design §5.2, final review C1: `checking` is true only until the reviewer runs, so a change of version
+  // read a review under way as nothing at work, and cut it without a word. Over the real checks, step by step
+  it('a Job is at work for a change of version from its worker’s start to the end of its review, the reviewer running included', async () => {
+    const h = await rig({ tasks: 1, review: true, accounts: ['claude', 'codex'] })
+    const working = () =>
+      workingNow({
+        state: h.state(), sessions: [], heldTasks: h.admission.heldTasks(), checking: (id) => h.wiring.checks.checking(id),
+        turnOf: () => ({ state: 'unknown', prompt: false }), lastOutputAt: () => null, runs: [], shells: [], now: 0
+      }).working.map((w) => w.kind)
+    await h.cli('jobs-run', { id: h.jobId })
+    await until(() => expect(h.spawns()).toHaveLength(1))
+    expect(working()).toEqual(['job'])
+    await h.workerReports(h.spawns()[0], 'succeeded')
+    await until(() => expect(h.spawns()).toHaveLength(2))
+    await h.settle()
+    expect(h.task(h.onlyTaskId).status).toBe('reviewing')
+    expect(h.wiring.checks.checking(h.onlyTaskId)).toBe(false)
+    expect(working()).toEqual(['job'])
+    await h.workerReports(h.spawns()[1], 'succeeded')
+    await until(() => expect(h.runOutcome()).toBe('completed'))
+    expect(working()).toEqual([])
   })
 
   it('review with a second provider, headless', async () => {
@@ -883,6 +1087,12 @@ describe('the Host drives with no app (§9.3)', { timeout: 40_000 }, () => {
     expect(leave.indexOf('wiring?.dispose()')).toBeLessThan(leave.indexOf('server.stopAccepting()'))
   })
 
+  // host/server.ts armIdle reads `remote`; what counts is remotePlacement.test.ts's
+  it('index.ts keeps the Host for a Task that waits for another computer, as it does while Remote is on', () => {
+    const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'index.ts'), 'utf8')
+    expect(src).toMatch(/remote: remoteEnabled \|\| waitsOnRemotes\(orch\.state\(\), Date\.now\(\)\)/)
+  })
+
   it('announces dispatch and rolling exactly when it announces spawn, and index.ts builds the driving and the rolling through their compositions (R7, N11, S6 R17)', () => {
     const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'index.ts'), 'utf8')
     // One expression for what the hello announces, also handed to a plugin's client (plugin runtime design P10).
@@ -972,5 +1182,281 @@ describe('the Host drives with no app (§9.3)', { timeout: 40_000 }, () => {
     // Final review I1: every app greeting re-reads the setting, with the state only once it is loaded.
     const greeted = src.slice(src.indexOf('onAppGreeted: (send, yields) => {'))
     expect(greeted.slice(0, greeted.indexOf('},'))).toMatch(/void hostJournal\.appGreeted\(\(\) => \(orch\.loaded\(\) \? orch\.state\(\) : null\)\)/)
+  })
+})
+
+// Several-remotes design §9: every Task starts from a commit that contains the work of every Task it depends on.
+describe('a task starts with the work it depends on', { timeout: 60_000 }, () => {
+  const committed = (dir: string): string[] => gitSync(dir, ['ls-tree', '--name-only', 'HEAD']).split('\n')
+
+  it('in a parallel run Astera drives', async () => {
+    const h = await rig({ tasks: 3, concurrency: 2, dependsOn: [[], [], [0, 1]] })
+    await h.cli('jobs-run', { id: h.jobId })
+    await until(() => expect(h.spawns()).toHaveLength(2))
+    const [a, b] = h.spawns()
+    await h.workerCommits(a, 'a.txt')
+    await h.workerCommits(b, 'b.txt')
+    await h.workerReports(a, 'succeeded')
+    await h.workerReports(b, 'succeeded')
+    await until(() => expect(h.spawns()).toHaveLength(3))
+    expect(h.spawns()[2].worktree).toBe('new')
+    expect(committed(h.spawns()[2].cwd)).toEqual(expect.arrayContaining(['a.txt', 'b.txt']))
+  })
+
+  /** What an integration worker does in the folder it was started in: the branch each of `from` works on, merged. */
+  const mergeIn = (at: { cwd: string }, from: { cwd: string }[]): void => {
+    for (const f of from) gitSync(at.cwd, ['merge', '--no-edit', '-X', 'ours', gitSync(f.cwd, ['symbolic-ref', '--short', 'HEAD'])])
+  }
+
+  /** A Run its coordinator (`ses_coord`) drives, of three Tasks, the third built on the first two. */
+  const coordinated = async () => {
+    const h = await rig({ tasks: 3, concurrency: 2, coordinator: true, dependsOn: [[], [], [0, 1]] })
+    const run = await h.cli('jobs-run', { id: h.jobId })
+    expect(run.status, JSON.stringify(run.body)).toBe(200)
+    expect(h.state().runs.at(-1)).toMatchObject({ coordinatorSessionId: 'ses_coord', worktree: expect.any(String) })
+    return h
+  }
+  type Rig = Awaited<ReturnType<typeof coordinated>>
+  const start = (h: Rig, task: string, more: Record<string, unknown> = {}) =>
+    h.cli('worker-start', { task, agent: 'claude', account: h.accountId, ...more }, 'ses_coord')
+  /** Starts `task` in a folder of its own, and its worker commits `file` and reports. */
+  const worked = async (h: Rig, task: string, name: string, file: string, body?: string) => {
+    const started = await start(h, task, { worktree: 'new', name })
+    expect(started.status, JSON.stringify(started.body)).toBe(200)
+    const s = h.spawns().at(-1)!
+    await h.workerCommits(s, file, body)
+    await h.workerReports(s, 'succeeded')
+    return s
+  }
+
+  it('when a coordinator starts it with --worktree new', async () => {
+    const h = await coordinated()
+    const [a, b, c] = h.state().tasks.filter((t) => t.runId === h.runId).map((t) => t.id)
+    await worked(h, a, 'a', 'a.txt')
+    await worked(h, b, 'b', 'b.txt')
+    const third = await start(h, c, { worktree: 'new', name: 'c' })
+    expect(third.status, JSON.stringify(third.body)).toBe(200)
+    expect(committed(h.spawns()[2].cwd)).toEqual(expect.arrayContaining(['a.txt', 'b.txt']))
+  })
+
+  it("in the Run's own worktree, which the work is merged into first", async () => {
+    const h = await coordinated()
+    const [a, b, c] = h.state().tasks.filter((t) => t.runId === h.runId).map((t) => t.id)
+    await worked(h, a, 'a', 'a.txt')
+    await worked(h, b, 'b', 'b.txt')
+    expect((await start(h, c)).status).toBe(200)
+    expect(h.spawns()[2].cwd).toBe(h.state().runs.at(-1)!.worktree)
+    expect(committed(h.spawns()[2].cwd)).toEqual(expect.arrayContaining(['a.txt', 'b.txt']))
+  })
+
+  it('after an integration task settled what conflicts, when a coordinator drives', async () => {
+    const h = await coordinated()
+    const [a, b, c] = h.state().tasks.filter((t) => t.runId === h.runId).map((t) => t.id)
+    const ends = [await worked(h, a, 'a', 'same.txt', 'one'), await worked(h, b, 'b', 'same.txt', 'two')]
+    const before = h.state()
+    const refused = await start(h, c, { worktree: 'new', name: 'c' })
+    expect(refused).toMatchObject({ status: 409, body: { code: 'START_CONFLICT' } })
+    expect((refused.body as { error: string }).error).toContain('same.txt')
+    expect(h.state().dispatches).toEqual(before.dispatches)
+
+    const made = await h.cli('task-create', { runId: h.runId, parent: c, deps: [a, b], account: h.accountId, title: 'merge', spec: 'merge them' }, 'ses_coord')
+    const integration = (made.body as { id: string }).id
+    expect((await start(h, integration)).status).toBe(200)
+    const s = h.spawns().at(-1)!
+    expect(s.cwd).toBe(h.state().runs.at(-1)!.worktree)
+    mergeIn(s, ends)
+    await h.workerReports(s, 'succeeded')
+
+    expect((await start(h, c, { worktree: 'new', name: 'c' })).status).toBe(200)
+    expect(gitSync(h.spawns().at(-1)!.cwd, ['show', 'HEAD:same.txt'])).toBe('one')
+    for (const e of ends) gitSync(h.spawns().at(-1)!.cwd, ['merge-base', '--is-ancestor', gitSync(e.cwd, ['rev-parse', 'HEAD']), 'HEAD'])
+  })
+
+  it("in a Run without a worktree, with the conflict settled away from the person's project folder", async () => {
+    const h = await rig({ tasks: 1, concurrency: 1 })
+    const run = ((await h.cli('run-create', { objective: 'by hand', cwd: h.repo, concurrency: 2 }, 'ses_coord')).body as { id: string }).id
+    const add = async (more: Record<string, unknown> = {}): Promise<string> =>
+      ((await h.cli('task-create', { runId: run, account: h.accountId, spec: 's', ...more }, 'ses_coord')).body as { id: string }).id
+    const [a, b] = [await add(), await add()]
+    const c = await add({ deps: [a, b] })
+    const ends = [await worked(h, a, 'a', 'same.txt', 'one'), await worked(h, b, 'b', 'same.txt', 'two')]
+    const project = gitSync(h.repo, ['rev-parse', 'HEAD'])
+    expect(await start(h, c, { worktree: 'new', name: 'c' })).toMatchObject({ status: 409, body: { code: 'START_CONFLICT' } })
+
+    const integration = await add({ parent: c, deps: [a, b] })
+    expect((await start(h, integration, { worktree: 'new', name: 'merge' })).status).toBe(200)
+    mergeIn(h.spawns().at(-1)!, ends)
+    await h.workerReports(h.spawns().at(-1)!, 'succeeded')
+
+    expect((await start(h, c, { worktree: 'new', name: 'c' })).status).toBe(200)
+    expect(gitSync(h.spawns().at(-1)!.cwd, ['show', 'HEAD:same.txt'])).toBe('one')
+    expect(gitSync(h.repo, ['rev-parse', 'HEAD'])).toBe(project)
+    expect(gitSync(h.repo, ['status', '--porcelain'])).toBe('')
+  })
+
+  it('and a revised Task with its own earlier work, an integration task first when that conflicts', async () => {
+    const h = await rig({ tasks: 3, concurrency: 2, dependsOn: [[], [], [1]] })
+    await h.cli('jobs-run', { id: h.jobId })
+    await until(() => expect(h.spawns()).toHaveLength(2))
+    const [a, b] = h.spawns()
+    await h.workerCommits(a, 'same.txt', 'one')
+    await h.workerCommits(b, 'same.txt', 'two')
+    await h.workerReports(a, 'succeeded')
+    await h.workerReports(b, 'succeeded')
+    // The third is built on the second alone, whose work is merged into the Run's worktree for it
+    await until(() => expect(h.spawns()).toHaveLength(3))
+    const revised = await h.cli('tasks-revise', { task: a.taskId, instruction: 'once more' })
+    expect(revised.status, JSON.stringify(revised.body)).toBe(200)
+    await until(() => expect(h.spawns()).toHaveLength(4))
+    const integration = h.spawns()[3]
+    expect(h.task(integration.taskId).parentId).toBe(a.taskId)
+    expect(h.openGates()).toEqual([])
+    mergeIn(integration, [a])
+    await h.workerReports(integration, 'succeeded')
+    await until(() => expect(h.spawns()).toHaveLength(5))
+    const again = h.spawns()[4]
+    expect(again.taskId).toBe(a.taskId)
+    expect(h.state().dispatches.at(-1)).toMatchObject({ taskId: a.taskId, revision: 2 })
+    gitSync(again.cwd, ['merge-base', '--is-ancestor', gitSync(a.cwd, ['rev-parse', 'HEAD']), 'HEAD'])
+    expect(gitSync(again.cwd, ['show', 'HEAD:same.txt'])).toBe('two')
+  })
+
+  it('and never with the work of another Job whose Task has the same title', async () => {
+    const h = await rig({ tasks: 3, concurrency: 2, dependsOn: [[], [0], [0, 1]] })
+    await h.cli('jobs-run', { id: h.jobId })
+    await until(() => expect(h.spawns()).toHaveLength(1))
+    const a = h.spawns()[0]
+    await h.workerCommits(a, 'a.txt')
+    await h.workerReports(a, 'succeeded')
+    // The first folder is merged into the Run's worktree and removed for the second
+    await until(() => expect(h.spawns()).toHaveLength(2))
+    const b = h.spawns()[1]
+    await expect(fs.stat(a.cwd)).rejects.toMatchObject({ code: 'ENOENT' })
+
+    const add = async (job: string, title: string, deps: string[] = []): Promise<string> =>
+      ((await h.cli('tasks-add', { job, title, spec: 'x', account: h.accountId, ...(deps.length > 0 ? { deps } : {}) })).body as { id: string }).id
+    const other = ((await h.cli('jobs-create', { objective: 'another job', cwd: h.repo, concurrency: 2 })).body as { id: string }).id
+    const [one, two] = [await add(other, 'task 1'), await add(other, 'slow one')]
+    await add(other, 'last one', [one, two])
+    await h.cli('jobs-run', { id: other })
+    await until(() => expect(h.spawns()).toHaveLength(4))
+    const [o1, o2] = h.spawns().slice(2)
+    expect(o1.cwd).not.toBe(a.cwd)
+    await h.workerCommits(o1, 'other-job.txt')
+    await h.workerReports(o1, 'succeeded')
+    await h.workerCommits(b, 'b.txt')
+    await h.workerReports(b, 'succeeded')
+    await until(() => expect(h.spawns()).toHaveLength(5))
+    expect(committed(h.spawns()[4].cwd).sort()).toEqual(['a.txt', 'b.txt', 'f.txt', 'package.json'])
+
+    await h.workerCommits(o2, 'slow.txt')
+    await h.workerReports(o2, 'succeeded')
+    await until(() => expect(h.spawns()).toHaveLength(6))
+    expect(committed(h.spawns()[5].cwd).sort()).toEqual(['f.txt', 'other-job.txt', 'package.json', 'slow.txt'])
+  })
+
+  it.each([
+    ['in a folder of its own', 2],
+    ["in the Run's worktree", 1]
+  ])('and what it is recorded to have changed is its own change, %s', async (_where, concurrency) => {
+    const h = await rig({ tasks: 2, concurrency, chained: true, recordGit: true })
+    await h.cli('jobs-run', { id: h.jobId })
+    await until(() => expect(h.spawns()).toHaveLength(1))
+    await h.workerCommits(h.spawns()[0], 'a.txt')
+    await h.workerReports(h.spawns()[0], 'succeeded')
+    await until(() => expect(h.spawns()).toHaveLength(2))
+    const second = h.spawns()[1]
+    const range = () => h.state().dispatches.find((d) => d.id === second.dispatchId)!.git
+    await until(() => expect(range()?.base).toBeDefined())
+    await h.workerCommits(second, 'b.txt')
+    await h.workerReports(second, 'succeeded')
+    await until(() => expect(range()?.head).toBeDefined())
+    expect(gitSync(h.repo, ['diff', '--name-only', range()!.base!, range()!.head!])).toBe('b.txt')
+  })
+
+  it('and a conflict settled by an integration task is not met again when the Run is merged', async () => {
+    const h = await coordinated()
+    const [a, b, c] = h.state().tasks.filter((t) => t.runId === h.runId).map((t) => t.id)
+    const ends = [await worked(h, a, 'a', 'same.txt', 'one'), await worked(h, b, 'b', 'same.txt', 'two')]
+    const made = await h.cli('task-create', { runId: h.runId, parent: c, deps: [a, b], account: h.accountId, title: 'merge', spec: 'merge them' }, 'ses_coord')
+    expect((await start(h, (made.body as { id: string }).id)).status).toBe(200)
+    mergeIn(h.spawns().at(-1)!, ends)
+    await h.workerReports(h.spawns().at(-1)!, 'succeeded')
+    await worked(h, c, 'c', 'c.txt')
+    const merged = await h.cli('run-merge', { run: h.runId })
+    expect(merged.status, JSON.stringify(merged.body)).toBe(200)
+    expect(committed(h.repo)).toEqual(expect.arrayContaining(['same.txt', 'c.txt']))
+    expect(gitSync(h.repo, ['show', 'HEAD:same.txt'])).toBe('one')
+  })
+
+  it("and two starts in the Run's worktree at once do not merge under each other", async () => {
+    const h = await rig({ tasks: 4, concurrency: 3, coordinator: true, dependsOn: [[], [], [0], [1]] })
+    await h.cli('jobs-run', { id: h.jobId })
+    const [a, b, c, d] = h.state().tasks.filter((t) => t.runId === h.runId).map((t) => t.id)
+    await worked(h, a, 'a', 'a.txt')
+    await worked(h, b, 'b', 'b.txt')
+    const replies = await Promise.all([start(h, c), start(h, d)])
+    expect(replies.map((r) => r.status).sort(), JSON.stringify(replies)).toEqual([200, 409])
+    expect(replies.find((r) => r.status === 409)!.body).toMatchObject({ code: 'START_BUSY' })
+    const root = h.state().runs.at(-1)!.worktree!
+    expect(gitSync(root, ['status', '--porcelain'])).toBe('')
+    expect(committed(root)).toContain(replies[0].status === 200 ? 'a.txt' : 'b.txt')
+  })
+
+  it('and a start refused over the state of the folder can be sent again with the same request id', async () => {
+    const h = await rig({ tasks: 2, concurrency: 2, coordinator: true, chained: true })
+    await h.cli('jobs-run', { id: h.jobId })
+    const [a, b] = h.state().tasks.filter((t) => t.runId === h.runId).map((t) => t.id)
+    await worked(h, a, 'a', 'a.txt')
+    const root = h.state().runs.at(-1)!.worktree!
+    await fs.writeFile(path.join(root, 'package.json'), 'changed')
+    const send = () =>
+      h.orch.call({
+        cmd: 'worker-start',
+        args: { task: b, agent: 'claude', account: h.accountId },
+        sessionId: 'ses_coord',
+        request: 'req-1',
+        from: { role: 'cli', toOthers: () => {} }
+      })
+    const refused = await send()
+    expect(refused).toMatchObject({ status: 409, body: { code: 'START_FOLDER' } })
+    // English, as every answer to a command is, and with no word of a Gate: none was opened
+    expect((refused.body as { error: string }).error).toMatch(/^[\x20-\x7e]+$/)
+    expect((refused.body as { error: string }).error).not.toContain('Gate')
+    gitSync(root, ['checkout', '--', 'package.json'])
+    const again = await send()
+    expect(again.status, JSON.stringify(again.body)).toBe(200)
+    expect(committed(root)).toContain('a.txt')
+  })
+
+  it("and a start in the project folder is told of work that is in the Run's worktree", async () => {
+    const h = await rig({ tasks: 2, concurrency: 1, coordinator: true, chained: true })
+    await h.cli('jobs-run', { id: h.jobId })
+    const [a, b] = h.state().tasks.filter((t) => t.runId === h.runId).map((t) => t.id)
+    expect((await start(h, a)).status).toBe(200)
+    await h.workerCommits(h.spawns().at(-1)!, 'a.txt')
+    await h.workerReports(h.spawns().at(-1)!, 'succeeded')
+    const root = h.state().runs.at(-1)!.worktree!
+    const r = await start(h, b, { worktree: 'current' })
+    expect(r).toMatchObject({ status: 200, body: { cwd: h.repo, lacking: [{ path: root, commit: gitSync(root, ['rev-parse', 'HEAD']) }] } })
+  })
+
+  it('and not with what a failed attempt left, once another attempt succeeded', async () => {
+    const h = await rig({ tasks: 2, concurrency: 2, coordinator: true, chained: true })
+    await h.cli('jobs-run', { id: h.jobId })
+    const [a, b] = h.state().tasks.filter((t) => t.runId === h.runId).map((t) => t.id)
+    expect((await start(h, a, { worktree: 'new', name: 'try-1' })).status).toBe(200)
+    const failed = h.spawns().at(-1)!
+    await h.workerCommits(failed, 'same.txt', 'broken')
+    await h.workerReports(failed, 'failed')
+    await worked(h, a, 'try-2', 'same.txt', 'good')
+    const next = await start(h, b, { worktree: 'new', name: 'next' })
+    expect(next.status, JSON.stringify(next.body)).toBe(200)
+    expect(gitSync(h.spawns().at(-1)!.cwd, ['show', 'HEAD:same.txt'])).toBe('good')
+    await h.workerReports(h.spawns().at(-1)!, 'succeeded')
+    const merged = await h.cli('run-merge', { run: h.runId })
+    expect(merged.status, JSON.stringify(merged.body)).toBe(200)
+    expect(gitSync(h.repo, ['show', 'HEAD:same.txt'])).toBe('good')
+    expect((merged.body as { merged: string[] }).merged).not.toContain(failed.cwd)
   })
 })

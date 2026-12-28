@@ -10,13 +10,21 @@ import { untilEnter } from '../core/sessions/sessionDriver'
 import { agentInputText, type AgentInput, type AgentInputBy, type AgentInputResult } from '../core/sessions/agentInput'
 import type { AcpSessionManager } from './acpSessions'
 
-type Turn = { alive: boolean; state: SessionState; prompt: 'permission' | 'question' | null }
+/** `resendsEnter`: its input box can let an Enter go by while it gets ready (DeepSeek's dsh-tui, as Orca found). */
+type Turn = { alive: boolean; state: SessionState; prompt: 'permission' | 'question' | null; resendsEnter?: true }
+
+/** How often, and for how long, such an Enter is given again while the agent's state has not moved since the first. */
+const ENTER_AGAIN_MS = 1000
+const ENTER_AGAIN_TIMES = 30
 
 const busyReason = (t: Turn): 'working' | 'prompt' | 'unknown' =>
   t.prompt !== null ? 'prompt' : t.state === 'working' ? 'working' : 'unknown'
 
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
 export function createAgentInput(d: {
-  agentTurn(id: string): Turn | null
+  /** `since`: a state that has not moved since then reads unknown. */
+  agentTurn(id: string, since?: number): Turn | null
   agentPty(id: string): string | null
   write(pty: string, data: string, by?: { person: true }): void
   lastOutput(pty: string): number | null
@@ -80,7 +88,17 @@ export function createAgentInput(d: {
     const after = d.agentTurn(id)
     if (after === null || !after.alive) return { ok: false, code: 'ENDED', typed: true }
     if (agentTerminalBusy(after)) return { ok: false, code: 'BUSY', reason: busyReason(after), typed: true }
+    const enteredAt = now()
     d.write(pty, '\r', person)
+    if (after.resendsEnter === true) {
+      // Unmoved since the Enter is the state it was free in, no prompt opened meanwhile, so another Enter answers nothing
+      for (let i = 0; i < ENTER_AGAIN_TIMES; i++) {
+        await (d.wait ?? sleep)(ENTER_AGAIN_MS)
+        const t = d.agentTurn(id, enteredAt)
+        if (t === null || !t.alive || t.state !== 'unknown') break
+        d.write(pty, '\r', person)
+      }
+    }
     return { ok: true }
   }
 

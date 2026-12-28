@@ -21,7 +21,18 @@ const typed = async (): Promise<void> => {
   const keys: string[] = await a.storage.keys()
   const ctx = await a.context()
   const root: string | undefined = ctx.project?.root
-  void [enc, first, off, opened, keys, root]
+  const where: 'sidebar' | 'tab' | undefined = ctx.view
+  const what: unknown = ctx.tab?.data
+  const shown: { opened: true } = await a.panels.open({ key: 'table:orders', title: 'orders', hint: 'shop', data: { table: 'orders' } })
+  await a.panels.open()
+  if (f) await a.panels.open({ file: f.handle })
+  const renamed: null = await a.panels.update({ title: 'orders *' })
+  const again: () => void = a.panels.onOpen((tab) => void [tab.key, tab.data])
+  // @ts-expect-error a tab under a key needs a title
+  await a.panels.open({ key: 'a' })
+  // @ts-expect-error a file or a key, not both
+  await a.panels.open({ key: 'a', title: 'a', file: 'h' })
+  void [enc, first, off, opened, keys, root, where, what, shown, renamed, again]
   // @ts-expect-error a request names its url
   await a.net.request({ method: 'GET' })
   // @ts-expect-error files.save needs the revision it last read or saved
@@ -40,11 +51,14 @@ const typed = async (): Promise<void> => {
 describe('@astera-app/plugin-sdk/panel', () => {
   it('lists the bridge’s methods and the refusal codes it rejects with', () => {
     void typed
-    expect(PANEL_METHODS).toHaveLength(20)
+    expect(PANEL_METHODS).toHaveLength(23)
     expect(PANEL_METHODS).toContain('clipboard.writeText')
     // Batch C design §1b: a source plugin's panel opens Astera's window for making a Job from one of its items
     expect(PANEL_METHODS).toContain('jobs.fromSource')
     expect(PANEL_ERROR_CODES).toContain('NOT_A_SOURCE')
+    // Plugin results in tabs: what a person picked in a panel opens as a tab of it
+    for (const m of ['panels.open', 'panels.update', 'panels.onOpen']) expect(PANEL_METHODS).toContain(m)
+    expect(PANEL_ERROR_CODES).toContain('NOT_A_TAB')
     // The theme variables a page draws from (plugin panel theme design)
     expect(PANEL_THEME_VARIABLES).toContain('--astera-bg')
     expect(PANEL_THEME_VARIABLES).toContain('--astera-danger')

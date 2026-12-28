@@ -160,6 +160,11 @@ export async function removeWithSnapshot(o: {
   onEntry?: (stage: FileOpStage) => void
   /** The probe the target is asked through first (the budgeted session-folder probe by default). */
   gate?: Probe
+  /** The removal, left to the caller after the snapshot: `remove` removes the target, under another name for it when one is
+   *  given (server file operations design: the Host looks at the target's real parent again there, and names the target in
+   *  the parent it holds, heldParent.ts). A throw before `remove` is called removes nothing and takes the snapshot back, as
+   *  a failed removal of a file does. */
+  around?: (remove: (at?: string) => Promise<void>) => Promise<void>
 }): Promise<{ snapshotSkipped: 'too-large' | 'failed' | null; snapshotId: string | null }> {
   const { projectRoot, targetPath, history, onEntry, gate } = o
   // Before the snapshot, not only before the delete: a target that does not answer is neither
@@ -178,8 +183,13 @@ export async function removeWithSnapshot(o: {
   } catch {
     snapshotSkipped = 'failed'
   }
+  let begun = false
+  const remove = (at: string = targetPath): Promise<void> => {
+    begun = true
+    return removeTree(at, onEntry && (() => onEntry('delete')), { rm: fs.rm, ...(gate ? { gate } : {}) })
+  }
   try {
-    await removeTree(targetPath, onEntry && (() => onEntry('delete')), { rm: fs.rm, ...(gate ? { gate } : {}) })
+    await (o.around ? o.around(remove) : remove())
   } catch (err) {
     // Even when the delete fails the snapshot is already committed to the index — leaving it means a
     // file that was not deleted shows up in Local History as "deleted", and pressing restore creates a
@@ -187,9 +197,9 @@ export async function removeWithSnapshot(o: {
     // A file: deleting a single entry is atomic, so on failure the original is intact → discard the
     // snapshot, nothing is lost. A folder: a recursive delete can fail after deleting some children, so
     // discarding the snapshot would lose the only copy of children that are already gone → leave the
-    // snapshot in place.
+    // snapshot in place. One whose removal never began is whole, whatever it is.
     // A failed discard is swallowed too — it must not mask the original failure.
-    if (snapshotId !== null && !isDir) {
+    if (snapshotId !== null && (!begun || !isDir)) {
       await history.discard(projectRoot, snapshotId).catch(() => {})
     }
     throw err

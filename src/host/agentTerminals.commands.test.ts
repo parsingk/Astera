@@ -30,7 +30,14 @@ const NOW = '2026-12-11T00:00:00.000Z'
 const OPEN_GATE: LaunchGate = { check: async () => ({ ok: true, env: {}, secretNames: [] }) }
 const AGY: ExternalReviewer = { id: 'ext_0000a9a9', name: 'Google Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' }
 const OPENCODE: ExternalReviewer = { id: 'ext_0000c0de', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' }
-const COPILOT: ExternalReviewer = { id: 'ext_0000c0b1', name: 'Copilot CLI', command: 'copilot', args: ['--acp'], preset: 'copilot' }
+const COPILOT: ExternalReviewer = { id: 'ext_0000c0b0', name: 'Copilot', command: 'copilot', args: ['--acp'], preset: 'copilot' }
+const GROK: ExternalReviewer = { id: 'ext_0000c0b2', name: 'Grok Build', command: 'grok', args: ['--permission-mode', 'default', 'agent', 'stdio'], preset: 'grok' }
+const KIMI: ExternalReviewer = { id: 'ext_0000c0b3', name: 'Kimi Code', command: 'kimi', args: ['acp'], preset: 'kimi' }
+const QWEN: ExternalReviewer = { id: 'ext_0000c0b4', name: 'Qwen Code', command: 'qwen', args: ['--acp'], preset: 'qwen' }
+const PI: ExternalReviewer = { id: 'ext_0000c0b5', name: 'Pi', command: 'pi', args: ['acp'], preset: 'pi' }
+// Its terminal program is a file that is there on every system: the fake pty never runs it
+const DSH: ExternalReviewer = { id: 'ext_0000c0b6', name: 'DeepSeek Harness', command: 'dsh', args: ['--profile', 'acp'], preset: 'deepseek-harness', terminal: process.execPath }
+const GEMINI: ExternalReviewer = { id: 'ext_0000c0b1', name: 'Gemini CLI', command: 'gemini', args: ['--acp'], preset: 'gemini' }
 
 /** An OSC 7501 record as agy prints it with AGY_CLI_OSC7501=on. */
 const osc = (body: string): string => `\x1b]7501;${body}\x07`
@@ -89,7 +96,7 @@ async function until(check: () => boolean | Promise<boolean>, ms = 5_000): Promi
 /** The Host as index.ts builds it for these commands: the registry, the manager over it, the sessions joining its rows,
  *  and whether a caller's session is held and sandboxed, read off the same registry. */
 /** `version`: the version every agent's check reads; absent, none can be read. `agents`: the registrations; absent, agy,
- *  OpenCode and Copilot. `gate`: the launch gate over the rig's profile; absent, one that lets every start through. */
+ *  Copilot, OpenCode and Gemini. `gate`: the launch gate over the rig's profile; absent, one that lets every start through. */
 function rig(version?: string, o: { agents?: ExternalReviewer[]; gate?: (profileDir: string) => LaunchGate } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'astera-agt-commands-'))
   roots.push(root)
@@ -114,10 +121,11 @@ function rig(version?: string, o: { agents?: ExternalReviewer[]; gate?: (profile
     profileDir,
     platform: process.platform,
     ptys,
-    agents: async () => o.agents ?? [AGY, OPENCODE, COPILOT],
+    agents: async () => o.agents ?? [AGY, COPILOT, OPENCODE, GROK, KIMI, QWEN, PI, DSH, GEMINI],
     bypass: async () => true,
     policyMode: async () => 'compatibility',
     env: () => ({ PATH: '/usr/bin' }),
+    homedir: () => root,
     nodePath: () => 'node',
     orchEnv: () => undefined,
     mintGateway: () => ({}),
@@ -202,11 +210,12 @@ describe('sessions create --agent --kind terminal (S5b Task 7)', () => {
     expect(made).toHaveLength(4)
   })
 
-  it('--kind terminal for a copilot registration is refused 2 naming the presets that open in a terminal', async () => {
+  it('--kind terminal for a gemini registration is refused 2 naming the presets that open in a terminal', async () => {
     const h = rig()
-    const r = await h.call('sessions-create', { agent: COPILOT.id, kind: 'terminal', cwd: h.cwd })
+    const r = await h.call('sessions-create', { agent: GEMINI.id, kind: 'terminal', cwd: h.cwd })
     expect(r.status).toBe(400)
     expect(r.body).toMatchObject({ code: 'UNSUPPORTED_AGENT' })
+    expect(error(r)).toContain('Gemini CLI')
     expect(error(r)).toContain('Copilot CLI')
     expect(error(r)).toContain('Google Antigravity')
     expect(error(r)).toContain('OpenCode')
@@ -311,10 +320,16 @@ describe('sessions list, read and send of an agent terminal session (S5b Task 7)
   })
 })
 
-// The evidence records of both agents cite this test, so it runs for each preset: the command layer does not depend on which
+// The evidence records of every agent here cite this test, so it runs for each preset: the command layer does not depend on which
 describe.each([
   ['Antigravity', AGY],
-  ['OpenCode', OPENCODE]
+  ['Copilot', COPILOT],
+  ['OpenCode', OPENCODE],
+  ['Grok Build', GROK],
+  ['Kimi Code', KIMI],
+  ['Qwen Code', QWEN],
+  ['Pi', PI],
+  ['DeepSeek Harness', DSH]
 ])('an agent terminal session coordinates a Run on its own (UA R1 Task 4), %s', (_name, agent) => {
   it("an agent terminal session that runs run-create becomes the Run's external coordinator, and check --run keeps it", async () => {
     const h = rig()

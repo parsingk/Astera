@@ -268,6 +268,9 @@ describe('ACP sessions through remoteSessions (S5 Task 9)', () => {
     const answered = await h.call('sessions-answer', { id: ACP, request: 'perm_1', answer: { kind: 'approval', decision: 'accept' } }, h.controller('c1', 'person'))
     expect(answered).toMatchObject({ status: 200, body: { answered: true } })
     expect(h.acp.gate.answer).toHaveBeenCalledWith(ACP, 'perm_1', { kind: 'approval', decision: 'accept' }, 'person')
+    // Remote verification design F4: a card that is not there says so by the app's word for it
+    const gone = await h.call('sessions-answer', { id: ACP, request: 'perm_9', answer: { kind: 'approval', decision: 'accept' } }, h.controller('c1', 'person'))
+    expect(gone).toMatchObject({ status: 409, body: { reason: 'not-open' } })
   })
 
   it('an agent controller reading another agent’s ACP session is refused', async () => {

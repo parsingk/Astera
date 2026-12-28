@@ -23,17 +23,9 @@
 // **`AGENTS.md` is left alone** — that is a user file and would need its own decision.
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import type { SkillSettings, StubState } from '../../core/orchestration/skills'
+import { STUB_MARKER, type SkillSettings, type StubState } from '../../core/orchestration/skills'
 
-/** Marks the file as owned by the app. It sits in the first line of the body of
- *  `resources/skills/orchestration-stub.md`, and when a target file lacks it the file is **left
- *  untouched** (see installStub below).
- *
- *  Why after the front matter rather than before it: a skill file must start with its YAML front
- *  matter for the loader to register it. A comment in front makes registration fail silently, which
- *  removes the very discovery path this stub exists to provide. Detection is by containment, not
- *  position, so the first line of the body is enough. */
-export const STUB_MARKER = 'managed by Astera'
+export { STUB_MARKER }
 
 /** The marker the app wrote before the claude-manager → Astera rebrand (`managed by claude-manager
  *  (SERVER-3004)`). Only ever used to recognise a file as **ours to remove** — nothing is written with

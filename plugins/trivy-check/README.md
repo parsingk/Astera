@@ -41,8 +41,10 @@ press. A panel shows Trivy, its database, a scan of the project and its ignore e
 - **The panel.** Trivy's version and where it is; the database's age, with **Update database**, which says first how
   much it downloads and from where, then runs `trivy fs --download-db-only` with Trivy's own cache (one at a time, and
   it can be cancelled); **Scan now**, the check's scan of the project, compared with the last commit when the folder has
-  changes in no commit, its findings by severity; the ignore entries with why each is or is not honoured. Four
-  languages, the app's look.
+  changes in no commit, its findings by severity; the ignore entries with why each is or is not honoured. In the sidebar
+  it shows the counts and the verdict, and **Show results** opens the findings and the ignore entries in a tab; the whole
+  panel in one opens as a tab from its command or the button on the sidebar's title row. On an Astera older than 1.5.12
+  the sidebar draws it all. Four languages, the app's look.
 
 ## The Trivy it needs
 

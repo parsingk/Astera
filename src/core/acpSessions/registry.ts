@@ -9,6 +9,7 @@ import { profilePaths } from '../profile/paths'
 import { renameRetrying } from '../renameRetry'
 import { hasKeptCopy, keepDamaged, readStoreFile, StoreUnread } from '../storeFile'
 import { oneAtATime, writeThroughTmp } from '../accounts/fileQueue'
+import { storedOptions } from './envelope'
 import type { AcpLifecycle } from './lifecycle'
 import type { NotedThread } from '../slack/threadNote'
 import type { ModelBinding } from '../modelProfiles/types'
@@ -39,6 +40,8 @@ export interface AcpSessionRecord {
   lifecycle: AcpLifecycle
   generation: number
   capabilities: HandshakeFacts | null
+  /** As the agent offered them while it runs: they are set by these values. In the file they are redacted (`storedOptions`),
+   *  since an agent may name a secret of its environment there, and a resume takes them from the agent again. */
   configOptions: AcpConfigOption[]
   unattended?: 'hold' | 'deny-after-60s'
   startedBy?: 'agent'
@@ -95,8 +98,12 @@ async function keepOnce(file: string, text: string): Promise<void> {
 
 async function writeRegistryFile(file: string, records: readonly AcpSessionRecord[]): Promise<void> {
   await fs.mkdir(path.dirname(file), { recursive: true })
-  await writeThroughTmp(file, JSON.stringify({ schemaVersion: 1, sessions: records }, null, 2))
+  const sessions = records.map((r) => ({ ...r, configOptions: storedOptions(r.configOptions) }))
+  await writeThroughTmp(file, JSON.stringify({ schemaVersion: 1, sessions }, null, 2))
 }
+
+/** Whether a record read from the file holds options as the agent offered them, which versions up to 1.5.11 wrote. */
+export const optionsUnredacted = (r: AcpSessionRecord): boolean => JSON.stringify(storedOptions(r.configOptions)) !== JSON.stringify(r.configOptions)
 
 /** The records; a missing file is empty, a damaged one (or an entry without an id) is kept as .bak (UA-20). A file that
  *  could not be read at all throws StoreUnread: nothing read, nothing healed. */

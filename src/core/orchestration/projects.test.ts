@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import path from 'node:path'
 import { emptyState } from './state'
-import { ensureProject, findProject, findProjectByPath, nameFromPath, renameProject } from './projects'
+import { ensureProject, findProject, findProjectByKey, findProjectByPath, nameFromPath, renameProject } from './projects'
 import { foldsCaseHere } from '../testPaths'
 
 /** An absolute path this platform actually produces, so the case and separator rules under test are
@@ -74,5 +74,37 @@ describe('renameProject', () => {
     const { state, project } = ensureProject(emptyState(), { path: abs('work', 'astera'), now: 'T0' })
     expect(renameProject(state, project.id, '   ').ok).toBe(false)
     expect(renameProject(state, 'proj_nope', 'x').ok).toBe(false)
+  })
+})
+
+// The remote file commands name a project by id or by name, never by a path (remote files design, Roots)
+describe('findProjectByKey', () => {
+  const three = () => {
+    let s = emptyState()
+    const a = ensureProject(s, { path: abs('work', 'web'), now: 'T0' })
+    s = a.state
+    const b = ensureProject(s, { path: abs('one', 'dup'), now: 'T0' })
+    s = b.state
+    const c = ensureProject(s, { path: abs('two', 'dup'), now: 'T0' })
+    return { s: c.state, web: a.project, dup1: b.project, dup2: c.project }
+  }
+
+  it('finds a project by its id', () => {
+    const { s, dup1 } = three()
+    expect(findProjectByKey(s, dup1.id)).toEqual({ project: dup1 })
+  })
+
+  it('finds a project by a name only it has', () => {
+    const { s, web } = three()
+    expect(findProjectByKey(s, 'web')).toEqual({ project: web })
+  })
+
+  it('refuses a name two projects share, naming both ids', () => {
+    const { s, dup1, dup2 } = three()
+    expect(findProjectByKey(s, 'dup')).toEqual({ error: 'AMBIGUOUS_ROOT', ids: [dup1.id, dup2.id] })
+  })
+
+  it('says when nothing is called that', () => {
+    expect(findProjectByKey(three().s, 'nope')).toEqual({ error: 'ROOT_NOT_FOUND' })
   })
 })

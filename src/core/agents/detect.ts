@@ -1,18 +1,23 @@
-// Finding Antigravity (`agy`), which a person adds as an account (agyAccount.ts), and OpenCode, which needs no account and
-// is registered by the search itself (S5c). Node-free: platform, environment and
+// Finding the agents that open in a terminal: those a person adds as accounts (agentAccount.ts), and OpenCode, which needs
+// no account and is registered by the search itself (S5c). Node-free: platform, environment and
 // the file check come in as arguments. Nothing here runs a program; main/agentDetect.ts asks the OS where one is.
 import {
   MAX_EXTERNAL_REVIEWERS, REVIEWER_PRESETS, presetOf,
-  type ExternalReviewer, type ReviewerSettings
+  type ExternalReviewer, type PresetKey, type ReviewerSettings
 } from '../settings/externalReviewers'
 import { registrationsForPreset } from '../agentTerminals/ids'
+import type { SearchProgram } from './agentSearch'
 
-export type TerminalPresetKey = 'antigravity' | 'opencode'
-export const TERMINAL_PRESET_ORDER: readonly TerminalPresetKey[] = ['antigravity', 'opencode']
-export const DETECTED_NAME: Record<TerminalPresetKey, string> = { antigravity: 'Antigravity', opencode: 'OpenCode' }
+export type TerminalPresetKey = 'antigravity' | 'copilot' | 'grok' | 'kimi' | 'qwen' | 'pi' | 'deepseek-harness' | 'hermes' | 'opencode'
+export const TERMINAL_PRESET_ORDER: readonly TerminalPresetKey[] = ['antigravity', 'copilot', 'grok', 'kimi', 'qwen', 'pi', 'deepseek-harness', 'hermes', 'opencode']
+export const DETECTED_NAME: Record<TerminalPresetKey, string> = {
+  antigravity: 'Antigravity', copilot: 'Copilot', grok: 'Grok Build', kimi: 'Kimi Code', qwen: 'Qwen Code', pi: 'Pi', 'deepseek-harness': 'DeepSeek Harness', hermes: 'Hermes Agent', opencode: 'OpenCode'
+}
+export const isTerminalPreset = (key: string | null | undefined): key is TerminalPresetKey => (TERMINAL_PRESET_ORDER as readonly unknown[]).includes(key)
 
 export interface AgentDetection {
-  presets: Record<TerminalPresetKey, { found: boolean; path: string | null }>
+  /** `terminal`: DeepSeek's dsh-tui beside the dsh found (dshTui.ts), absent when there is none. */
+  presets: Record<TerminalPresetKey, { found: boolean; path: string | null; terminal?: string }>
   /** Per registration id: whether its command is there, computed at each read. */
   commandExists: Record<string, boolean>
   searchedAt: string | null
@@ -22,11 +27,18 @@ const ABSOLUTE = /^(?:[A-Za-z]:[\\/]|\\\\|\/)/
 const SHIM_EXTENSIONS = ['.com', '.exe', '.bat', '.cmd']
 const LAUNCHER_EXTENSION = /\.(?:com|exe|bat|cmd)$/i
 
-/** Where agy installs itself on Windows; no other default place is assumed. */
-export function agyDefaultPath(platform: string, env: Record<string, string | undefined>): string | null {
-  if (platform !== 'win32') return null
-  const base = env.LOCALAPPDATA
-  return base ? `${base.replace(/[\\/]+$/, '')}\\agy\\bin\\agy.exe` : null
+/** Where a program's own installer puts it, for one PATH does not name yet (an app started before the install has the old
+ *  one): agy's on Windows, and Grok Build's and Kimi Code's, which is in their own folder. No other is assumed. */
+export function defaultPathOf(program: SearchProgram, platform: string, env: Record<string, string | undefined>): string | null {
+  const win = platform === 'win32'
+  const under = (base: string | undefined, ...rest: string[]): string | null => (base ? [base.replace(/[\\/]+$/, ''), ...rest].join(win ? '\\' : '/') : null)
+  const exe = `${program}${win ? '.exe' : ''}`
+  if (program === 'agy') return win ? under(env.LOCALAPPDATA, 'agy', 'bin', exe) : null
+  const home = win ? env.USERPROFILE : env.HOME
+  if (program === 'grok') return under(home, '.grok', 'bin', exe)
+  // Hermes's installer puts it under its own folder on Windows and in ~/.local/bin elsewhere (install.ps1, install.sh 1.0.7)
+  if (program === 'hermes') return win ? under(env.LOCALAPPDATA, 'hermes', 'bin', exe) : under(home, '.local', 'bin', 'hermes')
+  return program === 'kimi' ? under(home, '.kimi-code', 'bin', exe) : null
 }
 
 /** A located program as a registration's command: an absolute path only. A Windows `.ps1` becomes the launcher beside it
@@ -41,7 +53,7 @@ export function detectedCommandOf(found: string | null, platform: string, exists
   return found
 }
 
-/** What the search registers when it finds it. Not Antigravity: it is an account, so a person names it and signs it in. */
+/** What the search registers when it finds it. Any other is an account, so a person names it and signs it in. */
 const SEARCH_REGISTERS: readonly TerminalPresetKey[] = ['opencode']
 
 /** Adds a registration for each preset of SEARCH_REGISTERS found that has none (hidden ones count). Returns `s` itself when
@@ -62,7 +74,7 @@ export function withDetectedRegistrations(
   return added.length === 0 ? s : { ...s, reviewers: [...s.reviewers, ...added] }
 }
 
-const NONE_FOUND: AgentDetection['presets'] = { antigravity: { found: false, path: null }, opencode: { found: false, path: null } }
+export const NONE_FOUND = Object.fromEntries(TERMINAL_PRESET_ORDER.map((p) => [p, { found: false, path: null }])) as AgentDetection['presets']
 
 /** A registration the search made (`source: 'detected'`, an absolute path) whose program is gone, pointed at the path the
  *  search just found for its agent (the person's answer, 2026-12-12: a moved program is followed when the app starts).
@@ -75,7 +87,7 @@ export function withRepointedRegistrations(
   const reviewers = s.reviewers.map((r) => {
     if (r.source !== 'detected' || !ABSOLUTE.test(r.command)) return r
     const key = presetOf(r)
-    if (key !== 'antigravity' && key !== 'opencode') return r
+    if (!isTerminalPreset(key)) return r
     const to = found[key]
     if (to === undefined || to === r.command || commandExistsOf(r, NONE_FOUND, exists, platform)) return r
     repointed.push({ id: r.id, name: r.name, from: r.command, to })
@@ -96,7 +108,7 @@ export function commandExistsOf(
     return platform === 'win32' && !LAUNCHER_EXTENSION.test(r.command) && SHIM_EXTENSIONS.some((ext) => exists(r.command + ext))
   }
   const key = presetOf({ command: r.command, args: r.args, preset: r.preset })
-  if (key === 'antigravity' || key === 'opencode') {
+  if (isTerminalPreset(key)) {
     const bare = REVIEWER_PRESETS.find((p) => p.key === key)?.command
     if (r.command === bare) return presets[key].found
   }

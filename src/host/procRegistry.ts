@@ -37,6 +37,8 @@ interface Entry {
   id: string
   proc: RegistryProc
   pid: number
+  /** The clock when it was opened (epoch ms). */
+  openedAt: number
   meta: PtyMeta | null
   /** The folder this process was opened in (`opts.cwd`), for "is this folder in use" (host S3 R8). */
   cwd: string
@@ -136,6 +138,7 @@ export class ProcRegistry {
       id: a.id,
       proc,
       pid: proc.pid,
+      openedAt: (this.deps.now ?? Date.now)(),
       meta: a.meta ?? null,
       cwd: a.opts.cwd,
       lines: [],
@@ -279,6 +282,11 @@ export class ProcRegistry {
    *  arriving meanwhile. */
   buffer(id: string): Array<{ seq: number; line: string }> {
     return [...(this.entries.get(id)?.lines ?? [])]
+  }
+
+  /** When the entry was opened (epoch ms), for a Runtime's overview; null for an id the registry does not hold. */
+  openedAt(id: string): number | null {
+    return this.entries.get(id)?.openedAt ?? null
   }
 
   list(): PtyEntry[] {

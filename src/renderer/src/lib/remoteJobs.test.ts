@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { LOCAL, controlReason, detailOffScreen, detailRunGone, isRemoteRuntime, offlineNote, projectOptions, remoteDetailKey, remoteNewJobFolder, remotePollReady, runtimeOptions } from './remoteJobs'
+import { LOCAL, controlReason, detailOffScreen, detailRunGone, isRemoteRuntime, offlineNote, projectOptions, remoteDetailKey, remoteHold, remoteNewJobFolder, remotePollReady, runtimeOptions } from './remoteJobs'
 import type { OrchSnapshot } from '../../../core/types'
 
 const t = (key: string, params?: Record<string, unknown>): string => `${key}${params ? ` ${JSON.stringify(params)}` : ''}`
@@ -41,12 +41,24 @@ describe('the remote Jobs view, review minors', () => {
     ])
   })
   it("polls a Runtime only with that Runtime's own project, never the last Runtime's", () => {
-    const base = { open: true, runtimeId: 'rt_b', project: 'p1', projectFor: 'rt_b' }
+    // R3 gap 1: the Jobs view or sidebar being closed no longer stops it; the Jobs panel's choice does
+    const base = { runtimeId: 'rt_b', project: 'p1', projectFor: 'rt_b' }
     expect(remotePollReady(base)).toBe(true)
     expect(remotePollReady({ ...base, projectFor: 'rt_a' })).toBe(false)
     expect(remotePollReady({ ...base, project: null })).toBe(false)
-    expect(remotePollReady({ ...base, open: false })).toBe(false)
     expect(remotePollReady({ ...base, runtimeId: LOCAL, projectFor: LOCAL })).toBe(false)
+  })
+  // Remote status design §7.8: nothing is asked of a Runtime this computer disconnected from
+  it('polls nothing of a disconnected Runtime, and says so in the place of "does not answer"', () => {
+    const base = { runtimeId: 'rt_b', project: 'p1', projectFor: 'rt_b' }
+    expect(remotePollReady({ ...base, disconnected: true })).toBe(false)
+    expect(remotePollReady({ ...base, disconnected: false })).toBe(true)
+    const t = ((key: string, p?: Record<string, string | number>) => `${key}${p ? JSON.stringify(p) : ''}`) as never
+    expect(offlineNote(undefined, 'Build', null, t, (iso) => iso, true)).toBe('settings.remote.now.disconnected.band{"name":"Build"}')
+    // What it last showed is still shown, under that line, never "does not answer"
+    const view = { runtimeId: 'rt_b', offline: true, stale: true, version: 1 }
+    expect(offlineNote(view, 'Build', '2026-12-25T00:00:00.000Z', t, (iso) => iso, true)).toBe('settings.remote.now.disconnected.band{"name":"Build"}')
+    expect(offlineNote(view, 'Build', null, t, (iso) => iso, false)).toBe('jobs.runtime.offline{"name":"Build"}')
   })
   it("a remote detail is asked again only when its own row or the Runtime's reach changes", () => {
     const row = (id: string, eventCount: number) => ({ id, objective: id, status: 'running', eventCount }) as unknown as OrchSnapshot['runs'][number]
@@ -96,5 +108,41 @@ describe('closing a detail when the Jobs view leaves the screen', () => {
     expect(detailOffScreen({ jobsOpen: true, sidebarOpen: true })).toBe(false)
     expect(detailOffScreen({ jobsOpen: false, sidebarOpen: true })).toBe(true)
     expect(detailOffScreen({ jobsOpen: true, sidebarOpen: false })).toBe(true)
+  })
+})
+
+describe('remoteHold: what a paired Runtime says of work it holds back (short resources design §6)', () => {
+  const GIB = 1024 ** 3
+  const base: OrchSnapshot = { runs: [], projectFolderBusy: false }
+
+  it('reads the hold and how many wait per Run', () => {
+    const hold = { why: 'disk', free: 3 * GIB, keep: 5 * GIB }
+    expect(remoteHold({ ...base, hold, held: { run_a: 2, run_b: 1 } } as OrchSnapshot)).toEqual({ hold, held: { run_a: 2, run_b: 1 } })
+  })
+
+  it('reads the Runs that wait for the computer that handed them over', () => {
+    expect(remoteHold({ ...base, away: ['run_a', 3, 'run_b'] } as unknown as OrchSnapshot).away).toEqual(['run_a', 'run_b'])
+    expect(remoteHold({ ...base, away: 'run_a' } as unknown as OrchSnapshot).away).toBeUndefined()
+    expect(remoteHold({ ...base, away: ['run_a'], runtime: { runtimeId: 'rt_a', version: 3, offline: true } } as unknown as OrchSnapshot).away).toBeUndefined()
+  })
+
+  it('an answer with neither says nothing', () => {
+    expect(remoteHold(base)).toEqual({ hold: null, held: undefined })
+    expect(remoteHold(null)).toEqual({ hold: null, held: undefined })
+  })
+
+  it('reads them as another computer\u2019s words: a hold it cannot read is none, a count that is no count is dropped', () => {
+    const snapshot = { ...base, hold: { why: 'quota', left: 1 }, held: { run_a: 2, run_b: 0, run_c: -1, run_d: 1.5, run_e: '3', run_f: null } } as unknown as OrchSnapshot
+    expect(remoteHold(snapshot)).toEqual({ hold: null, held: { run_a: 2 } })
+    expect(remoteHold({ ...base, hold: 'disk', held: [1, 2] } as unknown as OrchSnapshot)).toEqual({ hold: null, held: undefined })
+    expect(remoteHold({ ...base, held: 'many' } as unknown as OrchSnapshot)).toEqual({ hold: null, held: undefined })
+  })
+
+  it('an answer kept from before the Runtime went out of reach says nothing of now', () => {
+    const hold = { why: 'memory', total: 16 * GIB, available: GIB / 2, keepPercent: 5 }
+    const kept = { ...base, hold, held: { run_a: 1 }, runtime: { runtimeId: 'rt_a', version: 3, offline: true, stale: true } } as unknown as OrchSnapshot
+    expect(remoteHold(kept)).toEqual({ hold: null, held: undefined })
+    const live = { ...base, hold, held: { run_a: 1 }, runtime: { runtimeId: 'rt_a', version: 3, offline: false } } as unknown as OrchSnapshot
+    expect(remoteHold(live)).toEqual({ hold, held: { run_a: 1 } })
   })
 })

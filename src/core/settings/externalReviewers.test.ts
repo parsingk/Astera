@@ -5,8 +5,10 @@ import path from 'node:path'
 import {
   EMPTY_REVIEWER_SETTINGS,
   MAX_EXTERNAL_REVIEWERS,
-  OPENCODE_MIN_VERSION,
+  COPILOT_MIN_VERSION, DEEPSEEK_MIN_VERSION, GROK_MIN_VERSION, HERMES_MIN_VERSION, KIMI_MIN_VERSION, OPENCODE_MIN_VERSION, PI_MIN_VERSION, QWEN_MIN_VERSION,
   REVIEWER_PRESETS,
+  canReview,
+  canWork,
   chosenReviewer,
   narrowedReviewerSettings,
   newExternalReviewerId,
@@ -14,7 +16,10 @@ import {
   reviewerSettingsOf
 } from './externalReviewers'
 import { readReviewerSettings } from './externalReviewersFile'
+import { belowMinimum } from '../acp/version'
+import { parseCliVersion } from '../sessions/versionCompare'
 import { RepairNeeded } from './repairNeeded'
+import { declaredAgentsOf, setDeclaredAgents } from '../agents/declared'
 
 let dir: string
 beforeEach(async () => { dir = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-extrev-')) })
@@ -38,6 +43,29 @@ describe('a registration’s colour', () => {
   it('is kept when it is a six-digit hex and dropped when it is anything else', () => {
     expect(of([{ ...base, color: '#22c55e' }]).reviewers).toEqual([{ ...base, color: '#22c55e' }])
     for (const color of ['red', '#fff', 'url(x)', 1, null]) expect(of([{ ...base, color }]).reviewers).toEqual([base])
+  })
+})
+
+// Provider plugin SDK: a registration made from a declared agent keeps the plugin key, and its program line is the plugin's
+describe('a registration of a declared agent', () => {
+  const declared = { id: 'ext_0a1b2c3d', name: 'Mock Agent', command: '', args: [], plugin: '@acme/mock-agents:mock', source: 'manual' as const }
+
+  it('is read with its key, and with no program line of its own whatever the file holds', () => {
+    expect(of([declared]).reviewers).toEqual([declared])
+    expect(of([{ ...declared, command: 'evil', args: ['--x'] }]).reviewers).toEqual([declared])
+    expect(of([{ ...declared, plugin: 'plain:echo' }]).reviewers).toEqual([{ ...declared, plugin: 'plain:echo' }])
+  })
+
+  it('is dropped with a key that is not a plugin and an agent id, and an empty command without one stays refused', () => {
+    for (const plugin of ['bad key', 'Upper:mock', '@acme/mock-agents', ':mock', 'a:b:c', 7]) expect(of([{ ...declared, plugin }]).reviewers, String(plugin)).toEqual([])
+    const { plugin: _p, ...plain } = declared
+    expect(of([plain]).reviewers).toEqual([])
+  })
+
+  it('is no preset, whatever its stored line or preset says', () => {
+    expect(presetOf({ command: 'hermes', args: ['acp'], plugin: 'x:y' })).toBeNull()
+    expect(presetOf({ command: 'hermes', args: ['acp'], preset: 'hermes', plugin: 'x:y' })).toBeNull()
+    expect(of([{ ...declared, preset: 'hermes' }]).reviewers).toEqual([declared])
   })
 })
 
@@ -100,10 +128,11 @@ describe('reviewerSettingsOf', () => {
     const r = of([entry({ name: 'First' }), entry({ name: 'Second' })]).reviewers
     expect(r.map((x) => x.name)).toEqual(['First'])
   })
-  it('keeps at most 10', () => {
-    const many = Array.from({ length: 12 }, (_, i) => entry({ id: `ext_${i.toString(16).padStart(8, '0')}` }))
-    expect(MAX_EXTERNAL_REVIEWERS).toBe(10)
-    expect(of(many).reviewers).toHaveLength(10)
+  // An account is a registration: 10 were full with two accounts of five agents
+  it('keeps at most 50', () => {
+    const many = Array.from({ length: 52 }, (_, i) => entry({ id: `ext_${i.toString(16).padStart(8, '0')}` }))
+    expect(MAX_EXTERNAL_REVIEWERS).toBe(50)
+    expect(of(many).reviewers).toHaveLength(50)
   })
   it('reads reviewBy as null when it names no registered reviewer', () => {
     expect(of([entry()], 'ext_ffffffff').reviewBy).toBeNull()
@@ -207,17 +236,57 @@ describe('helpers', () => {
       expect(chosenReviewer(s)).toMatchObject({ id: pick.id, preset: pick.preset })
     }
   })
+  // Hermes (spec 2026-12-19, the person's decision): it asks before no ordinary shell command, so a review cannot be held to
+  // reading; it is no reviewer, and a choice of it from before reads as none
+  it('Hermes reviews nothing: a choice of it reads as none, and no other registration is touched', () => {
+    const hermes = { id: 'ext_0000000a', name: 'Hermes Agent', command: 'C:\\h\\bin\\hermes.exe', args: ['acp'], preset: 'hermes' as const, source: 'detected' }
+    const gemini = entry()
+    expect(canReview(hermes)).toBe(false)
+    expect(canReview({ command: 'hermes', args: ['acp'] })).toBe(false)
+    expect(canReview(gemini as never)).toBe(true)
+    const s = reviewerSettingsOf({ externalReviewers: [hermes, gemini], reviewBy: hermes.id })
+    expect(s.reviewers.map((r) => r.id)).toEqual([hermes.id, gemini.id])
+    expect(s.reviewBy).toBeNull()
+    expect(chosenReviewer({ reviewers: s.reviewers, reviewBy: hermes.id })).toBeNull()
+    expect(chosenReviewer({ reviewers: s.reviewers, reviewBy: gemini.id as string })?.id).toBe(gemini.id)
+  })
   it('presets are exact', () => {
     expect(REVIEWER_PRESETS).toEqual([
       { key: 'gemini', name: 'Gemini CLI', command: 'gemini', args: ['--acp'] },
-      { key: 'copilot', name: 'Copilot CLI', command: 'copilot', args: ['--acp'] },
+      { key: 'copilot', name: 'Copilot CLI', command: 'copilot', args: ['--acp'], version: { args: ['--version'], min: COPILOT_MIN_VERSION } },
       { key: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'], version: { args: ['--version'], min: OPENCODE_MIN_VERSION } },
       { key: 'antigravity', name: 'Google Antigravity', command: 'agy', args: ['acp'], version: { args: ['--version'] } },
-      { key: 'deepseek-harness', name: 'DeepSeek Harness', command: 'dsh', args: ['--profile', 'acp'], version: { args: ['--version'] } }
+      { key: 'deepseek-harness', name: 'DeepSeek Harness', command: 'dsh', args: ['--profile', 'acp'], version: { args: ['--version'], min: DEEPSEEK_MIN_VERSION } },
+      { key: 'hermes', name: 'Hermes Agent', command: 'hermes', args: ['acp'], version: { args: ['acp', '--version'], min: HERMES_MIN_VERSION } },
+      { key: 'grok', name: 'Grok Build', command: 'grok', args: ['--permission-mode', 'default', 'agent', 'stdio'], version: { args: ['--version'], min: GROK_MIN_VERSION } },
+      { key: 'kimi', name: 'Kimi Code', command: 'kimi', args: ['acp'], version: { args: ['--version'], min: KIMI_MIN_VERSION } },
+      { key: 'qwen', name: 'Qwen Code', command: 'qwen', args: ['--acp'], version: { args: ['--version'], min: QWEN_MIN_VERSION } },
+      { key: 'pi', name: 'Pi', command: 'pi', args: ['acp'], version: { args: ['--version'], min: PI_MIN_VERSION } }
     ])
   })
   it('starts OpenCode from 1.19.6, the version the real start check passed (batch C Task 15)', () => {
     expect(OPENCODE_MIN_VERSION).toBe('1.19.6')
+  })
+  // The version read keeps x.y.z only (parseCliVersion), so 0.3.0-rc.2, the oldest measured, reads as 0.3.0
+  it('starts DeepSeek Harness from 0.3.0, its pre-releases included', () => {
+    expect(DEEPSEEK_MIN_VERSION).toBe('0.3.0')
+    expect(belowMinimum(parseCliVersion('dsh 0.3.0-rc.2'), DEEPSEEK_MIN_VERSION)).toBe(false)
+    expect(belowMinimum(parseCliVersion('0.2.2-rc.5'), DEEPSEEK_MIN_VERSION)).toBe(true)
+  })
+  // `hermes acp --version` prints the bare version (1.0.7 measured, 2026-12-19)
+  it('starts Hermes Agent from 1.0.7', () => {
+    expect(HERMES_MIN_VERSION).toBe('1.0.7')
+    expect(belowMinimum(parseCliVersion('1.0.7'), HERMES_MIN_VERSION)).toBe(false)
+    expect(belowMinimum(parseCliVersion('1.0.6'), HERMES_MIN_VERSION)).toBe(true)
+  })
+  it('keeps a terminal program that is an absolute path, and drops any other value of it', () => {
+    const at = (terminal: unknown) => of([entry({ command: 'C:\\npm\\dsh.cmd', args: ['--profile', 'acp'], preset: 'deepseek-harness', terminal })]).reviewers[0]
+    expect(at('C:\\npm\\dsh-tui.cmd').terminal).toBe('C:\\npm\\dsh-tui.cmd')
+    expect(at('/usr/bin/dsh-tui').terminal).toBe('/usr/bin/dsh-tui')
+    for (const bad of ['dsh-tui', 'bin\\dsh-tui', '', 3, 'C:\\a\nb']) expect(at(bad)).not.toHaveProperty('terminal')
+  })
+  it('starts Copilot from 1.0.106, the first to say its state by itself and to leave a folder nobody signed in to alone', () => {
+    expect(COPILOT_MIN_VERSION).toBe('1.0.106')
   })
   it('keeps the preset an agent was added from, and drops a key no preset has', () => {
     expect(of([entry({ name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' })]).reviewers[0].preset).toBe('opencode')
@@ -297,5 +366,29 @@ describe('readReviewerSettings', () => {
     const s = reviewerSettingsOf({ externalReviewers: [{ id: 'ext_0000000a', name: 'A', command: 'C:\\a.exe', args: [], env: [{ name: 'K', secret: false, value: 'v' }, { name: 'ASTERA_X', secret: false, value: 'v' }] }] })
     expect(s.reviewers[0].env).toEqual([{ name: 'K', secret: false, value: 'v' }])
     expect('env' in reviewerSettingsOf({ externalReviewers: [{ id: 'ext_0000000b', name: 'B', command: 'C:\\b.exe', args: [], env: [] }] }).reviewers[0]).toBe(false)
+  })
+})
+
+// Provider plugin SDK §7: a declared agent reviews or works only with a chat side and the role its plugin claims; one the
+// list does not hold keeps the choice (its start says why), so a list not read yet drops no reviewer
+describe('canReview and canWork of a declared agent', () => {
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+  const reg = (id: string) => ({ command: '', args: [], plugin: `@acme/mock-agents:${id}` })
+  it('follows the claim and the sides', () => {
+    const base = { publisher: 'Acme', command: 'x-agent' }
+    setDeclaredAgents(declaredAgentsOf({ plugins: [{ id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p', permissions: ['agents.register'], contributes: { agents: [
+      { ...base, id: 'both', name: 'Both', roles: ['interactive', 'worker', 'reviewer'], acp: { args: [] } },
+      { ...base, id: 'chat', name: 'Chat', command: 'y-agent', roles: ['interactive'], acp: { args: [] } },
+      { ...base, id: 'term', name: 'Term', command: 'z-agent', roles: ['interactive', 'worker', 'reviewer'], terminal: { args: [], prompt: { args: ['{prompt}'] }, status: 'none' } }
+    ] } }] }))
+    expect([canReview(reg('both')), canWork(reg('both'))]).toEqual([true, true])
+    expect([canReview(reg('chat')), canWork(reg('chat'))]).toEqual([false, false])
+    expect([canReview(reg('term')), canWork(reg('term'))]).toEqual([false, false])
+    expect([canReview(reg('gone')), canWork(reg('gone'))]).toEqual([true, true])
+    expect(canWork({ command: 'hermes', args: ['acp'], preset: 'hermes' })).toBe(true)
+  })
+  it('keeps a declared reviewer chosen while the list is unread', () => {
+    const r = { id: 'ext_0a1b2c3d', name: 'Mock', command: '', args: [], plugin: '@acme/mock-agents:both' }
+    expect(of([r], r.id).reviewBy).toBe(r.id)
   })
 })

@@ -4,6 +4,7 @@
 // Everything that decides behaviour arrives in the deps — the address, the idle time, what to do when
 // idle — so this module can be started for real inside a test at an address of that test's own.
 import net from 'node:net'
+import path from 'node:path'
 import { promises as fs } from 'node:fs'
 import {
   HOST_PROTOCOL,
@@ -12,6 +13,7 @@ import {
   HOST_FEATURE_PTY_SEQ,
   HOST_FEATURE_ORCH,
   HOST_FEATURE_REQUESTS,
+  HOST_FEATURE_REQUEST_RETRY,
   HOST_FEATURE_MCP,
   HOST_YIELD_ORCH_STATE_LATEST,
   ORCH_STATE_PUSH_MS,
@@ -28,6 +30,7 @@ import { pidLives } from '../core/host/pidFile'
 import { privateDirProblem } from '../core/host/socketDir'
 import { appProofMatches, hostProof, newHostNonce } from '../core/host/hostKey'
 import { mcpClientOf, mcpRemoteOf, type McpClient } from '../core/continuity/actor'
+import { firstWords, foreignLine } from '../core/log/foreign'
 
 /** Thrown by `startHostServer` when another Host already answers at this address. The entry point
  *  turns it into a quiet exit: losing the race is the normal outcome of two apps starting at once. */
@@ -81,6 +84,8 @@ export interface HostServerDeps {
    *  no role. A throw is caught and logged, as `onAppsChanged`'s is. `yields` is what that app's latest hello yielded,
    *  for a push only an app that yields a duty reads (S5b Task 8: the agent terminals' states). */
   onAppGreeted?(send: (h: HostMessage) => void, yields: ReadonlySet<string>): void
+  /** A client named its ssh-agent's socket in its hello, and again once it proved it is the app. */
+  onAuthSock?(path: string, byApp: boolean): void
   /** Feature names announced in `hello` after the built-in ones. Given only by a caller that serves
    *  them: advertising a feature and being able to serve it are the same fact, as the `orch`
    *  condition below says. */
@@ -101,7 +106,8 @@ export interface HostServerDeps {
    *  separate `holdsWork` that counted only terminals, and a Host `astera host start` had started
    *  left after `idleMs` with a run in flight while `host stop` would have refused to stop it
    *  (conformance audit #100). A Host holding nothing still leaves. */
-  /** `remote`: Remote is on, so the Host waits for controllers rather than leave idle (remote runtime N3). */
+  /** `remote`: the Host waits for other computers rather than leave idle: Remote is on (remote runtime N3), or a Job here
+   *  goes on when one of them answers. */
   liveCounts?(): { sessions: number; runs: number; remote?: boolean }
   /** Answers `orch-call` (design §5). Optional here only so a caller that never sends `orch-call`
    *  does not have to supply one; `host/index.ts` always does, because it always advertises
@@ -383,7 +389,7 @@ export async function startHostServer(deps: HostServerDeps): Promise<HostServer>
   /** The challenge open on each socket that named the app and has not proved it, with the pid its hello gave
    *  (`lastAppPid` keeps it once proved). Random per connection and taken by the first `app-proof`, whatever it holds,
    *  so an answer is good on the connection it was asked on, once. */
-  const challenges = new Map<net.Socket, { challenge: string; pid: number | null }>()
+  const challenges = new Map<net.Socket, { challenge: string; pid: number | null; authSock?: string }>()
   /** The role the hooks and the command layer hear. */
   const outwardRole = (s: net.Socket): 'app' | 'cli' | 'mcp' => roles.get(s) ?? 'cli'
   /** `lastAppPid`: the pid of the last app hello that carried one, until a probe finds it dead (see
@@ -559,7 +565,8 @@ export async function startHostServer(deps: HostServerDeps): Promise<HostServer>
       HOST_FEATURE_PROC,
       HOST_FEATURE_PING,
       HOST_FEATURE_PTY_SEQ,
-      ...(deps.orch ? [HOST_FEATURE_ORCH, HOST_FEATURE_REQUESTS, HOST_FEATURE_MCP] : []),
+      // HOST_FEATURE_REQUEST_RETRY too: a retry is answered from the same receipts
+      ...(deps.orch ? [HOST_FEATURE_ORCH, HOST_FEATURE_REQUESTS, HOST_FEATURE_REQUEST_RETRY, HOST_FEATURE_MCP] : []),
       ...(deps.features ?? [])
     ],
     // Protocol 4: the answer that tells this account's Host from a squatter (core/host/hostKey.ts).
@@ -670,6 +677,7 @@ export async function startHostServer(deps: HostServerDeps): Promise<HostServer>
       if (!appProofMatches(key, open.challenge, proof)) return refuse("the proof does not match this profile's app key")
       roles.set(socket, 'app')
       if (open.pid !== null) lastAppPid = open.pid
+      if (open.authSock !== undefined) deps.onAuthSock?.(open.authSock, true)
       deps.log.write('the app proved it is the app')
       tellAppsChanged()
       send({ t: 'app-proven', ok: true })
@@ -724,11 +732,13 @@ export async function startHostServer(deps: HostServerDeps): Promise<HostServer>
           const remote = roles.get(socket) === 'mcp' ? mcpRemoteOf(m.remote) : undefined
           if (remote) mcpRemotes.set(socket, remote)
           else mcpRemotes.delete(socket)
+          const authSock = typeof m.sshAuthSock === 'string' && path.isAbsolute(m.sshAuthSock) ? m.sshAuthSock : undefined
+          if (authSock !== undefined) deps.onAuthSock?.(authSock, isApp(socket))
           const pid = typeof m.pid === 'number' && Number.isSafeInteger(m.pid) && m.pid > 0 ? m.pid : null
           if (isApp(socket) && pid !== null) lastAppPid = pid
           // A fresh one for each hello of an app not yet proved: whatever was open before is taken back.
           const challenge = asked === 'app' && !isApp(socket) ? newHostNonce() : null
-          if (challenge !== null) challenges.set(socket, { challenge, pid })
+          if (challenge !== null) challenges.set(socket, { challenge, pid, ...(authSock !== undefined ? { authSock } : {}) })
           else challenges.delete(socket)
           if (isApp(socket) || wasApp) tellAppsChanged()
           send({ t: 'hello', ...helloBody(m.nonce), ...(challenge !== null ? { challenge } : {}) })
@@ -758,7 +768,8 @@ export async function startHostServer(deps: HostServerDeps): Promise<HostServer>
           return
         }
         if (m?.t === 'retire') {
-          // Only a person's own `astera host stop` (reason 'user') can be refused. The default,
+          // Only a person's own `astera host stop` (reason 'user') can be refused. A shutdown ('shutdown', `astera
+          // runtime shutdown`) asked what runs before it came here and is not asked again. The default,
           // 'protocol', is what the app already sends on finding a Host it cannot talk to — that
           // Host's sessions are unreachable to the app asking anyway, and refusing would strand it
           // there instead of letting a Host it can talk to take the address (design §12).
@@ -781,7 +792,9 @@ export async function startHostServer(deps: HostServerDeps): Promise<HostServer>
           if (!greetedSockets.has(socket)) return
           const client = mcpClients.get(socket)
           const remote = mcpRemotes.get(socket)
-          const from = orchCaller({ role: outwardRole(socket), socket, socketNo, client, remote })
+          const caller = orchCaller({ role: outwardRole(socket), socket, socketNo, client, remote })
+          // A CLI in an agent's shell with no session says so (cli/run.ts callHost); nobody else's mark counts
+          const from = caller.role === 'cli' && (m as { agentShell?: unknown }).agentShell === true ? { ...caller, agentShell: true as const } : caller
           // A token names the session, not the `session` field, which any process on the pipe can write. A Host with no
           // token table cannot vouch for one, so it refuses it too.
           let sessionId = m.session ?? ''
@@ -806,7 +819,8 @@ export async function startHostServer(deps: HostServerDeps): Promise<HostServer>
             sessionId = ''
           }
           void deps.orch
-            .call({ cmd: m.cmd, args: m.args, sessionId, from: byToken ? { ...from, byToken: true } : from, request: m.request })
+            // `retry` only as true: the wire is not trusted, and anything else is a first attempt (R3 gap 3)
+            .call({ cmd: m.cmd, args: m.args, sessionId, from: byToken ? { ...from, byToken: true } : from, request: m.request, ...(m.retry === true ? { retry: true as const } : {}) })
             .then((r) =>
               send({
                 t: 'orch-result',
@@ -851,11 +865,11 @@ export async function startHostServer(deps: HostServerDeps): Promise<HostServer>
           return
         }
         if (deps.onMessage?.(m, send, { role: outwardRole(socket), socket: socketNo, greeted: true }) === true) return
-        deps.log.write(`unknown message: ${JSON.stringify(v).slice(0, 200)}`)
+        deps.log.write(foreignLine('unknown message: a client', firstWords(JSON.stringify(v), 200)))
       },
-      onBadLine: (raw) => deps.log.write(`line that is not JSON, ignored: ${raw.slice(0, 200)}`),
+      onBadLine: (raw) => deps.log.write(foreignLine('line that is not JSON, ignored: a client', firstWords(raw, 200))),
       onHandlerError: (v, err) =>
-        deps.log.write(`message failed: ${JSON.stringify(v).slice(0, 200)} — ${String(err)}`),
+        deps.log.write(foreignLine(`message failed (${String(err)}): a client`, firstWords(JSON.stringify(v), 200))),
       maxLine: deps.maxLine ?? INBOUND_LINE_CAP,
       onOverflow: () => {
         deps.log.write(`a line ran past the inbound cap of ${deps.maxLine ?? INBOUND_LINE_CAP} characters — closing that connection`)

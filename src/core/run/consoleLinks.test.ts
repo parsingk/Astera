@@ -7,6 +7,19 @@ const only = (line: string) => {
   return links[0]
 }
 
+/** How long reading `line` takes, the fastest of three: a quadratic reading is slow every time, while one slow run (the
+ *  first call's compile, a collection, a busy CI runner: 298 ms once on windows/node 24 where it takes 43 here) is not
+ *  the reading's. */
+const readTime = (line: string): number => {
+  let best = Infinity
+  for (let i = 0; i < 3; i++) {
+    const t0 = performance.now()
+    findConsoleLinks(line)
+    best = Math.min(best, performance.now() - t0)
+  }
+  return best
+}
+
 describe('findConsoleLinks — paths', () => {
   it('a relative path with line and column', () => {
     expect(only('  at src/core/run/instances.ts:42:7')).toEqual({
@@ -101,9 +114,7 @@ describe('findConsoleLinks — a path with a word glued to it', () => {
   // on every hover of the row.
   it('reads a long run of CJK text with no space in linear time', () => {
     const line = 'あ'.repeat(20_000) + 'x' + '/' + '中'.repeat(20_000) + 'y'
-    const t0 = performance.now()
-    findConsoleLinks(line)
-    expect(performance.now() - t0).toBeLessThan(250)
+    expect(readTime(line)).toBeLessThan(250)
   })
 
   it('offers nothing more when no word is glued on, or nothing is left without it', () => {
@@ -176,9 +187,7 @@ describe('findConsoleLinks — a quoted path with spaces', () => {
 
   it('takes an unclosed quote over a long line in linear time', () => {
     const line = '"C:\\' + 'a '.repeat(20_000)
-    const t0 = performance.now()
-    findConsoleLinks(line)
-    expect(performance.now() - t0).toBeLessThan(250)
+    expect(readTime(line)).toBeLessThan(250)
   })
 })
 
@@ -186,11 +195,6 @@ describe('findConsoleLinks — a quoted path with spaces', () => {
 describe('findConsoleLinks — review fixes', () => {
   const readingsOf = (line: string) =>
     findConsoleLinks(line).flatMap((l) => (l.kind === 'path' ? [l, ...(l.alts ?? [])].map((r) => r.target) : []))
-  const fast = (line: string) => {
-    const t0 = performance.now()
-    findConsoleLinks(line)
-    return performance.now() - t0
-  }
 
   // m1: the path is at the token's end, after the last of what is glued to its front
   it('takes the starts nearest the path, and a drive letter always', () => {
@@ -206,10 +210,10 @@ describe('findConsoleLinks — review fixes', () => {
 
   // m2, m3: linear on the inputs that were quadratic
   it('reads many curly quotes, and long runs of trailing punctuation, in linear time', () => {
-    expect(fast('“/a '.repeat(20_000))).toBeLessThan(250)
-    expect(fast('a=b(c[d=e/' + '.'.repeat(20_000) + 'x')).toBeLessThan(250)
-    expect(fast('http://a/' + '.'.repeat(20_000) + 'x')).toBeLessThan(250)
-    expect(fast('x' + ')'.repeat(20_000) + 'y')).toBeLessThan(250)
+    expect(readTime('“/a '.repeat(20_000))).toBeLessThan(250)
+    expect(readTime('a=b(c[d=e/' + '.'.repeat(20_000) + 'x')).toBeLessThan(250)
+    expect(readTime('http://a/' + '.'.repeat(20_000) + 'x')).toBeLessThan(250)
+    expect(readTime('x' + ')'.repeat(20_000) + 'y')).toBeLessThan(250)
   })
 
   // m5: a folder reading from a glued word only when that word is a particle or a copula, not a name

@@ -10,6 +10,29 @@ import { parseControlPlaneReport, type RuntimeFacts, type RuntimeSnapshot } from
 // Declared beside the report, which the renderer may import (RuntimeDetail in core/types.ts carries both).
 export type { RuntimeFacts, RuntimeSnapshot } from '../controlPlane/report'
 
+/** How this computer reaches the Runtime over SSH (managed SSH design §3 step 6): `ssh -W` to the profile's address and
+ *  port, which are the Gateway's as the server sees them. */
+export interface SshRoute {
+  /** What `ssh` takes: an alias from ~/.ssh/config, `user@host` or `ssh://user@host:port`. */
+  destination: string
+  /** The program run on the server instead of `astera` (`--remote-command`). */
+  remoteCommand?: string
+  /** The host key fingerprint (`SHA256:…`) the person confirmed, when Astera pinned one. */
+  hostKey?: string
+}
+
+export const isSshRoute = (v: unknown): v is SshRoute => {
+  const r = v as Partial<SshRoute> | null
+  return (
+    typeof r === 'object' &&
+    r !== null &&
+    typeof r.destination === 'string' &&
+    r.destination !== '' &&
+    (r.remoteCommand === undefined || (typeof r.remoteCommand === 'string' && r.remoteCommand !== '')) &&
+    (r.hostKey === undefined || typeof r.hostKey === 'string')
+  )
+}
+
 export interface RuntimeProfile {
   runtimeId: string
   name: string
@@ -26,6 +49,18 @@ export interface RuntimeProfile {
   snapshot?: RuntimeSnapshot
   /** This computer's extension ids the person expects there (§6.1). */
   expected?: string[]
+  /** Reached over SSH (managed SSH design). Null: the file has an `ssh` part that does not read, and such a profile is
+   *  never dialled at its address, which is the server's own loopback. */
+  ssh?: SshRoute | null
+  /** This computer disconnected from it on purpose (remote status design §7.8): nothing here dials it until it is
+   *  reconnected or paired again. In the file only while it is true. */
+  disconnected?: true
+}
+
+/** What every surface of this computer says when it is asked to reach a disconnected Runtime. The command names it by
+ *  its id: a name may hold a space, and a command pasted with one would be refused. */
+export function disconnectedMessage(p: Pick<RuntimeProfile, 'name' | 'runtimeId'>): string {
+  return `${p.name} is disconnected on this computer. Reconnect it with "astera runtimes reconnect --id ${p.runtimeId}", or with Reconnect in the app's Settings.`
 }
 
 export interface RuntimeRegistry {
@@ -44,6 +79,9 @@ export interface RuntimeRegistry {
   keepSnapshot(runtimeId: string, s: RuntimeSnapshot): Promise<boolean>
   /** Repeats dropped, first-seen order kept. */
   setExpected(runtimeId: string, ids: string[]): Promise<void>
+  /** Marks a pairing disconnected or connected again, and answers it as it is then; null for an id with no profile.
+   *  Writes only when the mark changes. */
+  setDisconnected(runtimeId: string, on: boolean): Promise<RuntimeProfile | null>
 }
 
 export const factsOf = (h: Pick<HelloFrame, 'asteraVersion' | 'platform' | 'hostProtocol' | 'capabilities'>, readAt: string): RuntimeFacts => ({
@@ -143,12 +181,29 @@ const snapshotIn = (v: unknown): RuntimeSnapshot | null => {
   return 'error' in report ? null : { readAt: s.readAt, report }
 }
 
-/** A part that does not read reads as absent, with no migration and no write; the pairing itself is kept. */
+/** The route's own fields only, so a field this version does not know is not carried on by the next write. */
+const sshRouteOf = (r: SshRoute): SshRoute => ({
+  destination: r.destination,
+  ...(r.remoteCommand !== undefined && { remoteCommand: r.remoteCommand }),
+  ...(r.hostKey !== undefined && { hostKey: r.hostKey })
+})
+
+/** A part that does not read reads as absent, with no migration and no write; the pairing itself is kept. An `ssh` part
+ *  that does not read is the exception: it reads as null, since without it the profile would be dialled directly. */
 const profileIn = (r: RuntimeProfile): RuntimeProfile => {
-  const { facts, snapshot, expected, ...pairing } = r
+  const { facts, snapshot, expected, ssh, disconnected, ...pairing } = r
   const f = factsIn(facts)
   const s = snapshotIn(snapshot)
-  return { ...pairing, ...(f && { facts: f }), ...(s && { snapshot: s }), ...(isStrings(expected) && { expected }) }
+  const route = ssh === undefined ? undefined : isSshRoute(ssh) ? sshRouteOf(ssh) : null
+  return {
+    ...pairing,
+    ...(f && { facts: f }),
+    ...(s && { snapshot: s }),
+    ...(isStrings(expected) && { expected }),
+    ...(route !== undefined && { ssh: route }),
+    // Only `true` is the mark: a hand-edited "yes" must not cut a person off from their own Runtime
+    ...((disconnected as unknown) === true && { disconnected: true as const })
+  }
 }
 
 const readAll = async (tx: Pick<SecretTx, 'read'>): Promise<RuntimeProfile[]> => {
@@ -216,6 +271,8 @@ export async function openRuntimeRegistry(store: SecretStore): Promise<RuntimeRe
         const next: RuntimeProfile = { ...p }
         delete next.facts
         delete next.snapshot
+        // Pairing again is connecting again (remote status design §7.8)
+        delete next.disconnected
         if (held?.expected) next.expected = held.expected
         await writeAll(tx, [...list.filter((r) => r.runtimeId !== p.runtimeId), next])
       })
@@ -258,6 +315,17 @@ export async function openRuntimeRegistry(store: SecretStore): Promise<RuntimeRe
         const list = await readAll(tx)
         if (!list.some((r) => r.runtimeId === id)) return
         await writeAll(tx, list.map((r) => (r.runtimeId === id ? { ...r, expected: [...new Set(ids)] } : r)))
+      }),
+    setDisconnected: (id, on) =>
+      store.withLock(async (tx) => {
+        const list = await readAll(tx)
+        const held = list.find((r) => r.runtimeId === id)
+        if (!held) return null
+        if ((held.disconnected === true) === on) return held
+        const { disconnected: _was, ...rest } = held
+        const next: RuntimeProfile = on ? { ...rest, disconnected: true } : rest
+        await writeAll(tx, list.map((r) => (r.runtimeId === id ? next : r)))
+        return next
       }),
     token: async (id) => {
       const text = await store.read(tokenFile(id))

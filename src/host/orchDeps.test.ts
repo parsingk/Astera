@@ -906,7 +906,7 @@ describe('HOST_DRIVES (R8)', () => {
     repairTargetFor: vi.fn(() => ({ kind: 'fresh' } as never)),
     repairOnce: vi.fn(async () => ({ ok: true as const })), lang: vi.fn(async () => 'ko' as const),
     settleHandedOff: vi.fn(async () => {}),
-    stopValidation: vi.fn(() => false), stopForeignValidations: vi.fn(async () => 0), closeOrphanedExternalReviews: vi.fn(async () => {}), dispose: vi.fn(), checking: vi.fn(() => false), resumeSweep: vi.fn(), langNow: vi.fn(() => 'ko' as const),
+    stopValidation: vi.fn(() => false), stopForeignValidations: vi.fn(async () => 0), closeOrphanedExternalReviews: vi.fn(async () => {}), externalInFlight: vi.fn(() => new Set<string>()), dispose: vi.fn(), checking: vi.fn(() => false), retryHeld: vi.fn(async () => {}), resumeSweep: vi.fn(), langNow: vi.fn(() => 'ko' as const),
     accounts: vi.fn(async () => []), loginStatus: vi.fn(async () => true)
   })
   it('answers all six from the Host while it drives, and forwards nothing', async () => {
@@ -1242,7 +1242,7 @@ describe('an agent coordinator', () => {
       // A Host with no agent terminals or no specs folder starts no agent coordinator, and asks no app for one
       for (const over of [{ agentTerminals: undefined }, { specsDir: undefined }]) {
         const without = hostOrchDeps(base({ act, local, specsDir, agentTerminals: t, ...over }))
-        await expect(without.startCoordinator!(agent)).rejects.toThrow('Antigravity or OpenCode coordinator')
+        await expect(without.startCoordinator!(agent)).rejects.toThrow('cannot start an agent coordinator')
       }
       expect(t.create).toHaveBeenCalledTimes(2)
       expect(act).not.toHaveBeenCalled()
@@ -1342,7 +1342,7 @@ describe('an agent coordinator', () => {
       let effects = 0
       const deps = hostOrchDeps(base({ act, local: fakeLocal(), specsDir, onEffect: () => void (effects += 1), agentTerminals: t }))
       const boxed = { runId: 'run_abcdefghijklmnop', cwd: 'D:/p', agentId: 'ext_0000a9a9', brief: 'B', sandbox: true } as unknown as CoordinatorStart
-      await expect(deps.startCoordinator!(boxed)).rejects.toThrow('an Antigravity or OpenCode coordinator never starts in a sandbox')
+      await expect(deps.startCoordinator!(boxed)).rejects.toThrow('an agent coordinator never starts in a sandbox')
       expect(t.create).not.toHaveBeenCalled()
       expect(await fsp.readdir(specsDir)).toEqual([])
       expect(effects).toBe(0)
@@ -1708,6 +1708,34 @@ describe('hostOrchDeps and the Host work units (E2 §5)', () => {
 
 // S5 Task 9: the Host's ACP sessions are its own (NOT_FORWARDED), and an `acp_` id is answered by them before any chat
 // name would forward it to an attached app: the app holds no ACP session and could only say it does not know it.
+// Remote files design: a write leaves a file behind, so a keyed retry must replay it rather than write again
+describe('hostOrchDeps — files', () => {
+  const port = (write: () => Promise<unknown>) =>
+    ({
+      list: vi.fn(async () => ({ entries: [], truncated: false })),
+      read: vi.fn(async () => ({ revision: 'r', size: 0, mtime: 'T', binary: false, utf8: true, truncated: false, content: '' })),
+      write: vi.fn(write),
+      search: vi.fn(async () => ({ matches: [], truncated: false, partial: false })),
+      changes: vi.fn(async () => ({ git: null, reason: 'not-a-repository' })),
+      diff: vi.fn(async () => ({ notChanged: true }))
+    }) as never
+
+  it('marks an effect once a write wrote, and never for a refused write or a read', async () => {
+    let effects = 0
+    const written = hostOrchDeps(base({ files: port(async () => ({ revision: 'r2', size: 1 })), onEffect: () => void (effects += 1) }))
+    await written.files!.read('D:/p', 'a.txt', { credentials: true })
+    await written.files!.list('D:/p', '', { credentials: true })
+    expect(effects).toBe(0)
+    expect(await written.files!.write('D:/p', 'a.txt', 'x', { create: true, credentials: true })).toEqual({ revision: 'r2', size: 1 })
+    expect(effects).toBe(1)
+    const refused = hostOrchDeps(
+      base({ files: port(async () => ({ refused: { status: 409, code: 'FILE_EXISTS', message: 'm' } })), onEffect: () => void (effects += 1) })
+    )
+    await refused.files!.write('D:/p', 'a.txt', 'x', { create: true, credentials: true })
+    expect(effects).toBe(1)
+  })
+})
+
 describe('hostOrchDeps — acpSessions (S5 Task 9)', () => {
   const ACP = 'acp_0123456789ab'
   const card = { id: 'perm_1', kind: 'approval' as const, about: { tool: 'Bash', lines: ['npm test'] }, decisions: ['accept' as const, 'decline' as const] }

@@ -16,6 +16,8 @@ const KEYS = [
   'agentTerminal.busy',
   'agentTerminal.unsupportedAgent',
   'agentTerminal.conversationOpen',
+  'agentTerminal.dshTuiMissing',
+  'agentTerminal.dshTuiAsksNever',
   // Release step 9 Task 4: the mark after the limit-resume checkbox where an Antigravity terminal starts
   'session.new.previewMark'
 ]
@@ -42,6 +44,9 @@ describe('the agent terminal sessions’ words', () => {
       const m = CATALOGS[lang].messages as Record<string, string>
       expect(m['agentTerminal.unsupportedAgent'], lang).toContain('Google Antigravity')
       expect(m['agentTerminal.unsupportedAgent'], lang).toContain('OpenCode')
+      expect(m['agentTerminal.unsupportedAgent'], lang).toContain('DeepSeek Harness')
+      // The command to install, as it is typed
+      expect(m['agentTerminal.dshTuiMissing'], lang).toContain('npm install -g @deepseek-harness-tui/dsh-tui')
     }
   })
 

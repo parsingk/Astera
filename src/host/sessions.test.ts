@@ -355,7 +355,7 @@ describe('registrySessions — agent terminals', () => {
     expect(alone.screen).toEqual(['a [redacted]', 'b'])
   })
 
-  it('sourcesOf gives osc7501 for antigravity and plugin for opencode', () => {
+  it('sourcesOf gives plugin for opencode 1.x and osc7501 for every other agent that opens in a terminal', () => {
     expect(sourcesOf('terminal', undefined, { preset: 'antigravity', status: 'osc7501' })).toEqual({
       status: 'osc7501',
       prompt: 'osc7501',
@@ -365,8 +365,10 @@ describe('registrySessions — agent terminals', () => {
     expect(sourcesOf('terminal', undefined, { preset: 'opencode', status: 'plugin' })).toEqual({ status: 'plugin', prompt: 'plugin', usage: 'none', conversation: 'none' })
     // An OpenCode session started without the plugin (a user's own OPENCODE_CONFIG_DIR) has no status source
     expect(sourcesOf('terminal', undefined, { preset: 'opencode', status: 'none' })).toEqual({ status: 'none', prompt: 'none', usage: 'none', conversation: 'none' })
+    for (const preset of ['copilot', 'grok', 'kimi', 'qwen', 'pi'] as const)
+      expect(sourcesOf('terminal', undefined, { preset, status: 'osc7501' }), preset).toEqual({ status: 'osc7501', prompt: 'osc7501', usage: 'none', conversation: 'none' })
     // A preset that opens no terminal has no source at all
-    expect(sourcesOf('terminal', undefined, { preset: 'copilot', status: 'osc7501' })).toEqual({ status: 'none', prompt: 'none', usage: 'none', conversation: 'none' })
+    expect(sourcesOf('terminal', undefined, { preset: 'gemini', status: 'osc7501' })).toEqual({ status: 'none', prompt: 'none', usage: 'none', conversation: 'none' })
   })
 })
 
@@ -986,6 +988,20 @@ describe('registrySessions — sessionTurn', () => {
     expect(await h.sessions.sessionTurn('ses-1')).toEqual({ alive: true, state: 'waiting', prompt: 'permission' })
     h.event({ hook_event_name: 'PreToolUse', tool_name: 'AskUserQuestion' }, 1_000_200)
     expect(await h.sessions.sessionTurn('ses-1')).toEqual({ alive: true, state: 'waiting', prompt: 'question' })
+  })
+
+  // R3 re-check: Claude Code sends its permission notification a few seconds after AskUserQuestion goes up, and the
+  // question is still what the person is asked
+  it('the permission notification a question that is up sends is still the question', async () => {
+    const h = withEvents()
+    h.event({ hook_event_name: 'PreToolUse', tool_name: 'AskUserQuestion', tool_use_id: 'tu1' }, 1_000_000)
+    h.event({ hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission' }, 1_006_000)
+    expect(await h.sessions.sessionTurn('ses-1')).toEqual({ alive: true, state: 'waiting', prompt: 'question' })
+    // Answered, the next permission prompt is a permission
+    h.event({ hook_event_name: 'PostToolUse', tool_name: 'AskUserQuestion', tool_use_id: 'tu1' }, 1_010_000)
+    h.event({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'tu2' }, 1_011_000)
+    h.event({ hook_event_name: 'Notification', notification_type: 'permission_prompt' }, 1_017_000)
+    expect(await h.sessions.sessionTurn('ses-1')).toEqual({ alive: true, state: 'waiting', prompt: 'permission' })
   })
 
   it('input after the event leaves it unknown, as state does', async () => {

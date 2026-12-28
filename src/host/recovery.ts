@@ -38,6 +38,11 @@ import type { ResumeStrategy } from '../core/types'
 import type { HostChecks } from './checks'
 import type { HostJournal } from './hostJournal'
 import { createLostGateGuard, type LostGateGuard } from './lostGateGuard'
+import type { HostAdmission } from './admission'
+import type { Hold } from '../core/remote/limits'
+
+/** The reason the Runtime's gate holds a restart for. */
+type HeldWhy = Hold['why']
 
 export interface HostRecoveryDeps {
   journal: Pick<HostJournal, 'reconcilerJournal' | 'writes'>
@@ -56,6 +61,9 @@ export interface HostRecoveryDeps {
   /** Test seams. */
   /** Shared with the driving's lost-worker Gate (lostGateGuard.ts). */
   guard?: LostGateGuard
+  /** The Runtime's gate for a Job's work agent (remote short resources design §5.2), read at the call: a restart
+   *  waits at it, and the Task of a held restart is noted for the reports (§5.3). Null or absent: nothing is held. */
+  admission?(): Pick<HostAdmission, 'ask' | 'note' | 'clear'> | null
   readGitFacts?(cwd: string): Promise<GitFacts>
   readResumeStrategy?(settingsPath: string): Promise<ResumeStrategy>
   executeRecovery?: typeof realExecuteRecovery
@@ -103,6 +111,28 @@ export function createHostRecovery(d: HostRecoveryDeps): HostRecovery {
   const execute = d.executeRecovery ?? realExecuteRecovery
   /** The candidates the reconciler left for a later pass, by Dispatch id. */
   const waiting = new Set<string>()
+  /** Of those, the ones the Runtime's gate held: Dispatch id to the Task noted with the gate. */
+  const heldTask = new Map<string, string>()
+  /** What a held restart was already said to wait for, by Dispatch id: it is asked about again at every catch-up, so
+   *  the log has one line for each reason it is held for and not one a pass. Forgotten once it is no longer held. */
+  const saidHeld = new Map<string, { why: HeldWhy; taskId: string }>()
+  const sayHeld = (dispatchId: string, taskId: string, why: HeldWhy): void => {
+    if (saidHeld.get(dispatchId)?.why === why) return
+    saidHeld.set(dispatchId, { why, taskId })
+    const reason = why === 'limit' ? 'its limit on work agents at once' : why
+    log(`recovery: the restart of task=${taskId} waits for the Runtime (${reason}) — nothing failed, it starts by itself`)
+  }
+  /** Before a held restart is asked about again, and when it is no longer lost. Asking again notes it afresh. */
+  const unhold = (dispatchId: string): void => {
+    const taskId = heldTask.get(dispatchId)
+    if (taskId === undefined) return
+    heldTask.delete(dispatchId)
+    try {
+      d.admission?.()?.clear(taskId)
+    } catch (err) {
+      log(`recovery: the Runtime's gate could not be told task=${taskId} no longer waits: ${String(err)}`)
+    }
+  }
   /** The recovery work in flight: every sweep and lost-worker start, so `catchUp` can wait for them all. */
   const inFlight = new Set<Promise<void>>()
   const track = (p: Promise<void>): Promise<void> => {
@@ -161,9 +191,18 @@ export function createHostRecovery(d: HostRecoveryDeps): HostRecovery {
     onUnwitnessed: (seed) => {
       void gateUnwitnessed(seed).catch((err) => log(`recovery: the lost-worker Gate failed: ${String(err)}`))
     },
-    onLeftForLater: (seed) => {
+    onLeftForLater: (seed, why) => {
       waiting.add(seed.dispatch.id)
-    }
+      if (why === undefined) {
+        saidHeld.delete(seed.dispatch.id)
+        return
+      }
+      sayHeld(seed.dispatch.id, seed.taskId, why)
+      if (heldTask.has(seed.dispatch.id)) return
+      heldTask.set(seed.dispatch.id, seed.taskId)
+      d.admission?.()?.note(seed.taskId, 'restart')
+    },
+    ...(d.admission ? { admit: async (taskId: string) => (await d.admission?.()?.ask({ taskId })) ?? { ok: true as const, room: Infinity } } : {})
   })
 
   return {
@@ -202,13 +241,23 @@ export function createHostRecovery(d: HostRecoveryDeps): HostRecovery {
         waiting.clear()
         await readStrategy()
         for (const id of asked) {
-          if (!lostNow.has(id)) continue
+          unhold(id)
+          if (!lostNow.has(id)) {
+            saidHeld.delete(id)
+            continue
+          }
           if (!owns()) {
             waiting.add(id)
             continue
           }
           // reconcileOne tells onLeftForLater again when there is still no room.
           await track(reconciler.reconcileOne(id))
+          // It was said to wait and was not left for later again: the other half of that line, so the log reads whole
+          const said = saidHeld.get(id)
+          if (said !== undefined && !waiting.has(id)) {
+            saidHeld.delete(id)
+            log(`recovery: the restart of task=${said.taskId} no longer waits for the Runtime`)
+          }
         }
       } catch (err) {
         log(`recovery: catching up failed: ${String(err)}`)

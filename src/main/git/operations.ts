@@ -11,7 +11,7 @@ import { QUOTEPATH_OFF } from '../../core/git/changes'
 import { gitSide, sameStop } from '../../core/git/operation'
 import type { GitOperationKind, GitOperationStop, GitRefTarget, GitResetMode, GitWriteReply } from '../../core/git/panelTypes'
 import { readOperation } from './reads'
-import { startStopping, thrown, withConflicts, write, type Run } from './writes'
+import { startStopping, thrown, withConflicts, write, type Run } from '../../core/git/writes'
 
 const NUL = String.fromCharCode(0)
 

@@ -4,13 +4,14 @@
 import { appCoordinatorOf, type AppCoordinator } from './appCoordinator'
 import { buildChatHandoverPrompt } from './chatHandover'
 import { policyOf } from './convergence'
-import type { HandoverInput } from './handover'
+import type { BriefComputers, HandoverInput } from './handover'
 import type { OrchState } from './state'
 import { DEFAULT_CONCURRENCY, type Job } from './types'
 
 /** What the brief of `runId` is built from, read on `state` (the state that holds the Run and its Tasks as they are). */
-export function coordinatorBriefInput(state: OrchState, job: Job, runId: string, coord: AppCoordinator): HandoverInput {
+export function coordinatorBriefInput(state: OrchState, job: Job, runId: string, coord: AppCoordinator, computers?: BriefComputers): HandoverInput {
   return {
+    ...(computers ? { computers } : {}),
     runId,
     objective: job.objective,
     concurrency: job.concurrency ?? DEFAULT_CONCURRENCY,
@@ -28,13 +29,13 @@ export function coordinatorBriefInput(state: OrchState, job: Job, runId: string,
 }
 
 /** The chat coordinator brief for the Run whose `coordinatorSessionId` is `sessionId`, or null: no unfinished Run holds
- *  the slot, its Job no longer exists, or the Job is not coordinated from a chat. */
-export function chatCoordinatorBriefOf(state: OrchState, sessionId: string): string | null {
+ *  the slot, its Job no longer exists, or the Job is not coordinated from a chat. `computers` asks a Job's other computers. */
+export async function chatCoordinatorBriefOf(state: OrchState, sessionId: string, computers: (job: Job) => Promise<BriefComputers | undefined>): Promise<string | null> {
   const run = state.runs.find((r) => r.coordinatorSessionId === sessionId)
   if (!run || run.endedAt !== undefined) return null
   const job = state.jobs.find((j) => j.id === run.jobId)
   if (!job || job.coordinatorAgentKind !== 'chat') return null
   const coord = appCoordinatorOf(job)
   if (coord?.kind !== 'agent') return null
-  return buildChatHandoverPrompt(coordinatorBriefInput(state, job, run.id, coord))
+  return buildChatHandoverPrompt(coordinatorBriefInput(state, job, run.id, coord, await computers(job)))
 }

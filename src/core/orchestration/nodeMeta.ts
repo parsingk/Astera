@@ -2,11 +2,17 @@
 // 그릴지 고르는 규칙을 여기 순수 함수로 두고, 렌더러는 kind 를 t() 로 문장으로 바꾸기만 한다 — core 가 i18n 을
 // 모르게, 그리고 문장이 아니라 판정을 테스트하게(UI 설계 U11). 이름이 taskMeta 가 아닌 이유: JobsView.tsx 에
 // 이미 사이드바 줄의 경과 문구를 만드는 taskMeta() 가 있다.
-import type { JobCheck, JobTask } from '../types'
+import type { JobCheck, JobComputer, JobTask, NeedsPersonKind } from '../types'
 import type { Provider } from '../providers/meta'
 
 export type NodeMeta =
+  /** Its worker waits on a person (R3 gap 1): said before anything else, since nothing moves until someone answers */
+  | { kind: 'needs-person'; ask: NeedsPersonKind }
   | { kind: 'gate'; question: string }
+  /** The other computer it runs on has not answered since then (several-remotes design §17) */
+  | { kind: 'remote-lost'; at: string; why?: 'unpaired' | 'disconnected' }
+  /** What that computer does with it now */
+  | { kind: 'remote-step'; step: NonNullable<JobComputer['step']> }
   /** 사람이 이 Task 의 자동 수정을 멈춰 뒀다(설계 §4.2 의 V3). 도는 수리보다 **뒤**, Gate 보다
    *  **앞**은 아니다 — 아래 nodeMetaOf 가 그 자리를 설명한다 */
   | { kind: 'stopped'; failed: string | null; unavailable?: true; unknown?: true }
@@ -64,7 +70,12 @@ export const retryingCheckOf = (task: Pick<JobTask, 'status' | 'checks' | 'resum
 /** 제목 아래 한 줄. 위에서부터 첫 규칙이 이긴다 — Gate 질문 → 막힌 검사 → 도는 검사 → 검토 라운드 → provider.
  *  앞의 셋은 자동 수정 Run 이 아니어도 나온다(U2): 사람이 알아야 할 것은 provider 보다 어느 검사가 막혔는가다(U7). */
 export function nodeMetaOf(task: JobTask): NodeMeta {
+  if (task.needsPerson) return { kind: 'needs-person', ask: task.needsPerson.kind }
   if (task.gate) return { kind: 'gate', question: task.gate.question }
+  // Its checks, repairs and reviews are that computer's, so what it says of them stands for everything below
+  const { lost, step } = task.computer ?? {}
+  if (lost) return { kind: 'remote-lost', at: lost.at, ...(lost.why ? { why: lost.why } : {}) }
+  if (step) return { kind: 'remote-step', step }
   const conv = task.convergence
   // 설계 §4.2(V3). **도는 수리보다 뒤에 본다** — 사람이 멈춤을 눌러도 이미 뜬 수리는 끝까지 가고
   // 그 판정이 Gate 로 온다(server.ts 의 task-update --convergence off). 그 사이에 "멈춤" 이라고
@@ -95,6 +106,11 @@ export function nodeMetaOf(task: JobTask): NodeMeta {
   if (task.provider) return { kind: 'provider', provider: task.provider }
   return { kind: 'none' }
 }
+
+/** Whether the open question of a Task can be answered in the graph. One of a Task here blocks it; what another computer asks
+ *  leaves the Task as it is, since the work there is still its open attempt. */
+export const canAnswerGate = (task: Pick<JobTask, 'status' | 'gate' | 'computer'>): boolean =>
+  task.gate !== undefined && (task.status === 'blocked' || task.computer?.name !== undefined)
 
 export type ConvergenceChip =
   | { kind: 'repairing'; repairs: number; max: number }

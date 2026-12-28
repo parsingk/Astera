@@ -15,8 +15,9 @@ import { createLineReader } from './framing'
 import type { ControllerRegistry } from './controllers'
 import type { OrchCall } from '../core/host/orchProtocol'
 import { createLaneWriter } from '../core/remote/lanes'
+import { shellOwnerOf } from '../core/remote/serverShells'
 import { FRAME_CAP, parseLinkFrame, type GatewayLinkFrame, type HelloFrame, type HostLinkFrame } from '../core/remote/frames'
-import { CHUNK_THRESHOLD, REASSEMBLED_CAP, chunksOf } from '../core/remote/chunks'
+import { CHUNK_THRESHOLD, CONTROL_FRAME_MAX, REASSEMBLED_CAP, chunksOf } from '../core/remote/chunks'
 import type { PtyRegistry } from './registry'
 import type { PtyEvent } from './ptyRing'
 
@@ -168,7 +169,7 @@ export function attachGatewayLink(o: {
         body: { error: `the reply is ${bytes} bytes, over the 64 MiB a remote reply may be`, code: 'REMOTE_REPLY_TOO_LARGE' }
       })
     const lines = bytes <= CHUNK_THRESHOLD ? [`${line}\n`] : chunksOf(`h${++ref}`, line).map((c) => `${JSON.stringify({ ...c, conn: f.conn })}\n`)
-    if (f.t !== 'result' && lines.length === 1) return out.control(lines[0])
+    if (f.t !== 'result' && bytes <= CONTROL_FRAME_MAX) return out.control(lines[0])
     const asked = f.t === 'result' && requested.delete(keyOf(f.conn, f.id))
     if (out.reply(lines)) return
     if (f.t === 'result') return out.control(`${JSON.stringify({ t: 'result', conn: f.conn, id: f.id, status: 503, body: refusedAnswer(asked) })}\n`)
@@ -252,11 +253,21 @@ export function attachGatewayLink(o: {
         return o.controllers.unbind(o.linkGen, f.conn)
       case 'subscribe': {
         const refuse = (code: string, message: string): void => send({ t: 'sub-error', conn: f.conn, sub: f.sub, code, message })
-        if (!o.controllers.principalFor(o.linkGen, f.conn)) return refuse('RUNTIME_AUTH_FAILED', 'this connection is not authenticated')
+        const principal = o.controllers.principalFor(o.linkGen, f.conn)
+        if (!principal) return refuse('RUNTIME_AUTH_FAILED', 'this connection is not authenticated')
         if (!o.ptys) return refuse('RUNTIME_CAPABILITY_MISSING', 'this Runtime does not stream pty output')
         // Sessions only (security audit SEC-7, §4.8): the person's own shell tabs, Run consoles and checks are not a
-        // controller's to read, and are answered as a pty that does not exist.
-        if (o.ptys.metaOf(f.pty)?.kind !== 'session') return refuse('RUNTIME_NOT_FOUND', `no pty ${f.pty} on this Runtime (or its output is no longer kept)`)
+        // controller's to read, and are answered as a pty that does not exist. And a server shell (server terminal design
+        // 1.1), to the computer that opened it alone, while it is a person there with full control: to any other, the
+        // same computer at read-only or as an agent included, it does not exist either. And a server run (server runs
+        // design §5.5): the runs this server started for its paired computers are theirs to watch, any person paired with
+        // it at any permission, the way the Run tab is shared; an agent's controller still gets none, and the app's own
+        // runs and checks (`run`) stay out of reach.
+        const meta = o.ptys.metaOf(f.pty)
+        const shellOfCaller =
+          meta?.kind === 'shell' && shellOwnerOf(meta) === principal.clientId && principal.kind === 'person' && principal.permission === 'full-control'
+        const serverRunForPerson = meta?.kind === 'server-run' && principal.kind === 'person'
+        if (meta?.kind !== 'session' && !shellOfCaller && !serverRunForPerson) return refuse('RUNTIME_NOT_FOUND', `no pty ${f.pty} on this Runtime (or its output is no longer kept)`)
         const key = keyOf(f.conn, f.sub)
         // The same id again replaces the old subscription (a resubscribe after a gap).
         if (subs.has(key)) dropSub(key)

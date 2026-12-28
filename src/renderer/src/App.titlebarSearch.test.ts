@@ -22,10 +22,11 @@ describe('the title bar search box', () => {
   // A modal's backdrop covers the title bar, but the update gate starts below it (styles.css .update-gate) and a confirm
   // dialog is asked for, not drawn here: the box keeps to the key's rule, and under the gate it is not drawn at all
   it('opens the palette through the registry, as its key does, and not while a dialog or the update gate is up', () => {
-    expect(src).toMatch(/const searchTarget = titlebarSearchTarget\(currentProject !== null\)/)
+    expect(src).toMatch(/const searchTarget = titlebarSearchTarget\(currentProject !== null \|\| workspaceServerRoot !== null\)/)
+    expect(src).toMatch(/const searchLabel = workspaceServerRoot !== null \? `[^`]*` : t\(searchTarget\.labelKey\)/)
     expect(src).toMatch(/const openFromTitlebar = \(\): void => \{\s*if \(modalOpenRef\.current \|\| isConfirmOpen\(\)\) return\s*actionRegistry\.run\(searchTarget\.action\)\s*\}/)
     expect(src).toMatch(/searchSlot=\{\s*campaign\?\.mode === 'block' \? null : \(\s*<TitlebarSearch/)
-    expect(src).toMatch(/<TitlebarSearch\s+label=\{t\(searchTarget\.labelKey\)\}\s+chord=\{searchChord \? formatChord\(searchChord\) : undefined\}\s+onOpen=\{openFromTitlebar\}/)
+    expect(src).toMatch(/<TitlebarSearch\s+label=\{searchLabel\}\s+chord=\{searchChord \? formatChord\(searchChord\) : undefined\}\s+onOpen=\{openFromTitlebar\}/)
     expect(src).toMatch(/const searchChord = bindingsRef\.current\[searchTarget\.action\]\?\.\[0\]/)
   })
 

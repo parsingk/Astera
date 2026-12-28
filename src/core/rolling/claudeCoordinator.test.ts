@@ -11,6 +11,7 @@ import { BlockRegistry } from './blockRegistry'
 import type { RollConfig } from './config'
 import { RollingCoordinator, type RollingDeps } from './claudeCoordinator'
 import { parseRollSnapshot, type RollSnapshot } from './snapshot'
+import { withoutForeign } from '../log/foreign'
 
 const acc = (id: string, label: string): Account => ({
   id,
@@ -272,6 +273,20 @@ describe('RollingCoordinator', () => {
     })
     await vi.advanceTimersByTimeAsync(400)
     expect(h.written).toContainEqual({ id: 's2', data: '\r' })
+  })
+
+  // 2.1.353 부터 커서가 거절에 놓인다. Enter 만 치면 방금 띄운 세션이 끝난다
+  it('커서가 거절에 있으면 한 칸 내린 뒤에 Enter 를 친다', async () => {
+    const h = harness()
+    h.payloads.set('s1', payload(97))
+    h.coord.register(h.info1)
+    h.coord.handleData({ sessionId: 's1', data: LIMIT_TEXT })
+    await flush()
+    h.coord.handleData({ sessionId: 's2', data: ' Trust this repository?\n\n /home/u/project\n\n ❯ No, exit\n   Yes, I trust this repository\n' })
+    await vi.advanceTimersByTimeAsync(400)
+    expect(h.written.filter((w) => w.id === 's2')).toEqual([{ id: 's2', data: '\x1b[B' }])
+    await vi.advanceTimersByTimeAsync(400)
+    expect(h.written.filter((w) => w.id === 's2')).toEqual([{ id: 's2', data: '\x1b[B' }, { id: 's2', data: '\r' }])
   })
 
   it('awaitingReady 구간에서는 forceRoll도 재롤하지 않는다 — 신뢰 타이머는 살아있는 세션에 정상 발화한다 (리뷰 Finding 2)', async () => {
@@ -676,6 +691,8 @@ describe('RollingCoordinator', () => {
     expect(matchesLimitPhrase(notFoundLog!)).toBe(false) // 프로덕션 스캐너(OutputScanner)가 다시 물지 않는다
     expect(parseResetTime(notFoundLog!, Date.now())).toBeNull() // reset 절도 문구 접두 없이는 파싱되지 않는다
     expect(notFoundLog).toContain('session=s1') // 진단 가치(세션 식별)는 남아 있다
+    // 화면의 글은 남의 말로 적힌다 — 진단 파일이 그것을 뺀다 (remote logs and diagnosis, final review C1)
+    expect(withoutForeign([`2026-12-26T05:03:21.000Z ${notFoundLog}`])[0]).toMatch(/session=s1 .*; the screen wrote: \[left out: /)
   })
 
   // 선택지 목록이 먼저 그려지고 한도 문구가 뒤 청크로 오는 순서 — 스캐너가 매치 시점의 누적

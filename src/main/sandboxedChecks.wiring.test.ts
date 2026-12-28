@@ -58,7 +58,7 @@ describe("the app's checks of a sandboxed Task", () => {
     expect(spawner).toMatch(/const checkRunnerPath = d\.checkRunnerPath !== undefined && exists\(d\.checkRunnerPath\) \? d\.checkRunnerPath : null/)
     expect(spawner).toMatch(/platform !== 'win32' && checkRunnerPath\) sessions\.checkRunner = srtCheckRunner\(\{ execPath: process\.execPath, runnerPath: checkRunnerPath \}\)/)
     expect(spawner).toMatch(/if \(checkRunnerPath\) sessions\.codexCheckRunner = codexCheckRunner\(\{ execPath: process\.execPath, runnerPath: checkRunnerPath \}\)/)
-    expect(read('src/main/index.ts')).toMatch(/createCore\(app\.getPath\('userData'\), app\.getLocale\(\), \{ sandboxCheck: path\.join\(__dirname, 'sandbox-check\.js'\) \}\)/)
+    expect(read('src/main/index.ts')).toMatch(/createCore\(app\.getPath\('userData'\), app\.getLocale\(\), \{ sandboxCheck: path\.join\(__dirname, 'sandbox-check\.js'\), /)
     expect(read('electron.vite.config.ts')).toContain("'sandbox-check': 'src/sandboxCheck/index.ts'")
   })
 

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Toast } from './toast'
 
@@ -156,5 +158,13 @@ describe('액션 버튼', () => {
     mod.toast.info('안내', { onDismiss })
     vi.advanceTimersByTime(4000)
     expect(onDismiss).toHaveBeenCalledOnce()
+  })
+})
+
+// Real check (remote update): a Korean sentence broke inside a word
+describe('a toast', () => {
+  it('breaks its sentence between words', () => {
+    const css = readFileSync(path.resolve(__dirname, '../styles.css'), 'utf8')
+    expect(css).toMatch(/\.toast-msg \{[^}]*word-break: keep-all;[^}]*overflow-wrap: anywhere/)
   })
 })

@@ -6,11 +6,12 @@ import {
   agentIdOf, confirmShownOf, createAgentRegistrations, hostAgentCheckRecorder, hostAgentUseRecorder, readAgentList, saveOptionsOf, testAgentRegistration, type AgentRegistrations
 } from './agentRegistrations'
 import { canonicalOf } from '../core/agents/trustView'
-import { narrowedReviewerSettings, type ExternalReviewer, type ReviewerSettings } from '../core/settings/externalReviewers'
+import { MAX_EXTERNAL_REVIEWERS, narrowedReviewerSettings, type ExternalReviewer, type ReviewerSettings } from '../core/settings/externalReviewers'
 import { agentSecretStore } from '../core/agents/agentStore'
 import { SecretFileUnsafe, SecretStoreBusy, type SecretStore } from '../core/secrets/secretStore'
 import type { CredentialUse } from '../core/audit/types'
 import type { ReviewerProbe } from '../core/acp/probeTypes'
+import { declaredAgentsOf, setDeclaredAgents } from '../core/agents/declared'
 
 const OLD: ExternalReviewer = { id: 'ext_0000000a', name: 'Old', command: 'oldagent', args: ['acp'] }
 const NEW: ExternalReviewer = {
@@ -56,6 +57,48 @@ afterEach(async () => {
 
 const storeOf = (): SecretStore => agentSecretStore(profileDir)
 
+// Provider plugin SDK: Settings › Agents registers a declared agent by its key, from the list main holds
+describe('registerDeclared', () => {
+  const mock = { id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive'], acp: { args: ['acp'] } }
+  const row = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', installedAt: 1,
+    permissions: ['agents.register'], contributes: { commands: [], panels: [], agents: [mock] }, ...over
+  })
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+
+  it('saves a registration of a live declared agent, confirmed, with its key and no program line', async () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [row()] }))
+    const out = await reg.registerDeclared('@acme/mock-agents:mock')
+    if (!out.ok) throw new Error(JSON.stringify(out))
+    expect(current.reviewers.map((r) => r.id)).toEqual([OLD.id, out.id])
+    expect(current.reviewers[1]).toMatchObject({ name: 'Mock Agent', command: '', args: [], plugin: '@acme/mock-agents:mock', source: 'manual' })
+    expect((await reg.states()).trusted).toContain(out.id)
+  })
+
+  it('refuses one it cannot start or does not know, saving nothing, each with its own words', async () => {
+    const cases: [unknown, string, unknown][] = [
+      [null, '@acme/mock-agents:mock', { key: 'agentList.declared.notRead' }],
+      [{ plugins: [] }, '@acme/mock-agents:mock', { key: 'agentList.orphan.not-installed', params: { plugin: '@acme/mock-agents' } }],
+      [{ plugins: [row({ contributes: { commands: [], panels: [] } })] }, '@acme/mock-agents:mock', { key: 'agentList.orphan.dropped', params: { plugin: 'Mock Agents' } }],
+      [{ plugins: [row({ enabled: false })] }, '@acme/mock-agents:mock', { key: 'agentList.dormant.off', params: { plugin: 'Mock Agents' } }],
+      [{ plugins: [row({ permissions: [] })] }, '@acme/mock-agents:mock', { key: 'agentList.dormant.not-granted', params: { plugin: 'Mock Agents' } }],
+      [{ plugins: [row()] }, 'not a key', { key: 'agentList.orphan.not-installed', params: { plugin: 'not a key' } }]
+    ]
+    for (const [body, key, message] of cases) {
+      setDeclaredAgents(declaredAgentsOf(body))
+      expect(await reg.registerDeclared(key), JSON.stringify(body)).toEqual({ ok: false, message })
+    }
+    expect(saved).toEqual([])
+  })
+
+  it('refuses at the limit of registrations', async () => {
+    current = { reviewers: Array.from({ length: MAX_EXTERNAL_REVIEWERS }, (_, i) => ({ ...OLD, id: `ext_${String(i).padStart(8, '0')}` })), reviewBy: null }
+    setDeclaredAgents(declaredAgentsOf({ plugins: [row()] }))
+    expect(await reg.registerDeclared('@acme/mock-agents:mock')).toEqual({ ok: false, message: { key: 'settings.reviewer.limit', params: { max: MAX_EXTERNAL_REVIEWERS } } })
+    expect(saved).toEqual([])
+  })
+})
+
 describe('createAgentRegistrations', () => {
   it('saves an added registration confirmed, with its secret, and never answers the value', async () => {
     const out = await reg.save(withNew, { confirm: [NEW.id], secrets: [{ id: NEW.id, name: 'MY_API_KEY', value: SECRET }] })
@@ -81,7 +124,24 @@ describe('createAgentRegistrations', () => {
     expect((await reg.states()).trusted).toEqual([OLD.id, NEW.id])
   })
 
-  // Antigravity accounts (agyAccounts.ts): the list is read and written in the queue, so a save beside it loses nothing
+  // Antigravity and Copilot accounts (agentAccounts.ts): the list is read and written in the queue, so a save beside it loses nothing
+  // An older Host kept over an update starts what it does not know wrongly or not at all, so it is said here, at the save
+  it('adds nothing the running Host cannot start, and saves everything else', async () => {
+    const asked: unknown[][] = []
+    reg = createAgentRegistrations({ profileDir, appSettings, log: (m) => void logs.push(m), hostCannot: (...a) => asked.push(a) > 0 && a[0] === 'pi' })
+    const pi: ExternalReviewer = { id: 'ext_000000aa', name: 'My Pi', command: 'pi', args: ['acp'], preset: 'pi', env: [{ name: 'PI_CODING_AGENT_DIR', value: 'C:\\x', secret: false }] }
+    const withPi = { reviewers: [OLD, pi], reviewBy: null }
+    await expect(reg.save(withPi, { confirm: [pi.id], secrets: [] })).rejects.toThrow('AGENT_HOST_OLD: My Pi')
+    await expect(reg.setSettings(withPi)).rejects.toThrow('AGENT_HOST_OLD: My Pi')
+    expect(asked).toEqual([['pi', true, 1], ['pi', true, 1]])
+    expect(saved).toEqual([])
+    // One that is turned into it is one added; one that is there already is not
+    await expect(reg.save({ reviewers: [{ ...OLD, command: 'pi', args: ['acp'] }], reviewBy: null }, { confirm: [OLD.id], secrets: [] })).rejects.toThrow('AGENT_HOST_OLD')
+    current = withPi
+    await reg.save({ reviewers: [OLD, { ...pi, name: 'Pi' }], reviewBy: null }, { confirm: [], secrets: [] })
+    expect(current.reviewers[1].name).toBe('Pi')
+  })
+
   it('change reads the list as it stands at its turn, and confirms what it says it added', async () => {
     const third: ExternalReviewer = { id: 'ext_0000000c', name: 'Third', command: 'third', args: ['acp'] }
     const [, changed] = await Promise.all([
@@ -332,7 +392,7 @@ describe('saveOptionsOf', () => {
     ['secrets missing', { confirm: [] }],
     ['a confirm id of the wrong shape', { confirm: ['ext_XYZ'], secrets: [] }],
     ['a confirm id that is not a string', { confirm: [5], secrets: [] }],
-    ['11 confirm ids', { confirm: Array.from({ length: 11 }, (_, i) => `ext_0000000${i.toString(16)}`.slice(-12)), secrets: [] }],
+    [`${MAX_EXTERNAL_REVIEWERS + 1} confirm ids`, { confirm: Array.from({ length: MAX_EXTERNAL_REVIEWERS + 1 }, (_, i) => `ext_${String(i).padStart(8, '0')}`), secrets: [] }],
     ['201 secret writes', { confirm: [], secrets: Array.from({ length: 201 }, () => ({ id: NEW.id, name: 'MY_API_KEY', value: 'v' })) }],
     ['a secret write without a value', { confirm: [], secrets: [{ id: NEW.id, name: 'MY_API_KEY' }] }],
     ['a secret write with a number', { confirm: [], secrets: [{ id: NEW.id, name: 'MY_API_KEY', value: 5 }] }],
@@ -340,8 +400,8 @@ describe('saveOptionsOf', () => {
   ])('refuses %s', (_what, raw) => {
     expect(() => saveOptionsOf(raw)).toThrow()
   })
-  it('accepts 10 confirm ids and 200 secret writes', () => {
-    const confirm = Array.from({ length: 10 }, (_, i) => `ext_0000000${i}`)
+  it('accepts as many confirm ids as there can be registrations, and 200 secret writes', () => {
+    const confirm = Array.from({ length: MAX_EXTERNAL_REVIEWERS }, (_, i) => `ext_${String(i).padStart(8, '0')}`)
     const secrets = Array.from({ length: 200 }, () => ({ id: NEW.id, name: 'MY_API_KEY', value: 'v' }))
     expect(saveOptionsOf({ confirm, secrets }).secrets).toHaveLength(200)
   })
@@ -567,6 +627,22 @@ describe('testAgentRegistration', () => {
       expect(probe).not.toHaveBeenCalled(); expect(gate.check).not.toHaveBeenCalled()
     }
   })
+  // A declared agent runs here from main's list: it is read again from the Host first, before the gate and the probe
+  it('reads the list of declared agents again before testing one, and only for one', async () => {
+    const order: string[] = []
+    const DECLARED = { ...NEW, command: '', plugin: '@acme/mock-agents:mock' }
+    const go = (r: ExternalReviewer) =>
+      testAgentRegistration({
+        input: { id: r.id }, registrations: () => [r], gate: { check: async () => (order.push('gate'), ok) }, baseEnv: {}, platform: 'win32',
+        probe: async () => (order.push('probe'), probeResult), fresh: async () => void order.push('fresh')
+      })
+    await go(DECLARED)
+    expect(order).toEqual(['fresh', 'gate', 'probe'])
+    order.length = 0
+    await go(NEW)
+    expect(order).toEqual(['gate', 'probe'])
+  })
+
   it('refuses an id that is not saved, without a probe', async () => {
     const { out, probe } = await run({ id: 'ext_0000000f' }, ok)
     expect(out).toMatchObject({ ok: false, kind: 'refused', code: 'AGENT_UNTRUSTED' })

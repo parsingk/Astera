@@ -49,7 +49,7 @@ export async function acpSessionsForInUse(
 }
 
 /** The agent sessions running now, each by its tab's name and the registration it runs on: what keeps an Antigravity
- *  account in the list (agyAccounts.ts). Read as acpSessionsForInUse reads them. */
+ *  account in the list (agentAccounts.ts). Read as acpSessionsForInUse reads them. */
 export async function agentUsers(list: () => Promise<{ status: number; body: unknown }>): Promise<Array<{ agentId: string; title: string }> | 'unknown'> {
   let body: unknown = null
   const rows = await acpSessionsForInUse(async () => {

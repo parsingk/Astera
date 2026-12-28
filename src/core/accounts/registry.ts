@@ -13,7 +13,7 @@ import { renameRetrying } from '../renameRetry'
 
 // Paths compare through comparablePath (core/files/tree.ts): case folded on win32 and darwin, exact on linux.
 
-/** A folder name from an account's name. The Antigravity accounts' folders are named by it too (main/agyAccounts.ts). */
+/** A folder name from an account's name. The Antigravity and Copilot accounts' folders are named by it too (main/agentAccounts.ts). */
 export function slugify(label: string): string {
   const s = label
     .toLowerCase()
@@ -22,10 +22,12 @@ export function slugify(label: string): string {
   return s || 'account'
 }
 
-/** `<root>/<slug>`, or the first `<root>/<slug>-<n>` that is not there yet. */
-export async function uniqueDir(root: string, slug: string): Promise<string> {
+/** `<root>/<slug>`, or the first `<root>/<slug>-<n>` that is not there yet and whose name is not `retired`. */
+export async function uniqueDir(root: string, slug: string, retired: (name: string) => boolean = () => false): Promise<string> {
   for (let n = 0; ; n++) {
-    const dir = path.join(root, n === 0 ? slug : `${slug}-${n + 1}`)
+    const name = n === 0 ? slug : `${slug}-${n + 1}`
+    if (retired(name)) continue
+    const dir = path.join(root, name)
     try {
       await fs.access(dir)
     } catch {
