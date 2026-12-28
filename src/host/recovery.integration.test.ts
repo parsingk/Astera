@@ -180,7 +180,11 @@ async function boot(
       spawns.push({ dispatchId: a.dispatchId, taskId: a.taskId, sessionId, worktree: a.worktree, cwd, specFileContent: a.specFileContent, resume: a.resume })
       return { sessionId, cwd, specPath }
     }),
-    startCoordinator: async () => ({ sessionId: `ses_coord_${startedAt.slice(-6)}` }),
+    startCoordinator: async (a) => {
+      const opened = registry.open({ id: 'pty_ses_coord', file: 'agent', args: [], opts: { cwd: a.cwd, cols: 80, rows: 24, env: {} }, meta: { kind: 'session', id: 'ses_coord', restore: {} } })
+      if (!opened.ok) throw new Error(opened.error)
+      return { sessionId: 'ses_coord' }
+    },
     releaseWorker: async () => {},
     readWorker: async () => '',
     probeLimit: async () => null,
@@ -353,7 +357,7 @@ async function lostWorker(
   const p = await profile({ jobContinuityEnabled: true, ...o.settings }, { reviewer: o.review === true })
   const server = { app: false, keeps: new Set<string>() }
   const first = await boot(p, '2026-10-08T01:00:00.000Z', server, o.gate)
-  const job = await first.ok('jobs-create', { objective: 'the rig', cwd: p.repo, concurrency: 1, ...(o.convergence ? { convergence: true, maxFixAttempts: 1 } : {}) })
+  const job = await first.ok('jobs-create', { objective: 'the rig', cwd: p.repo, concurrency: 1, ...(o.convergence ? { convergence: true, maxFixAttempts: 1 } : {}), ...(o.coordinator ? { coordinatorAccount: p.accountId } : {}) })
   const task = await first.ok('tasks-add', {
     job: job.id,
     title: 'task 1',
@@ -363,7 +367,13 @@ async function lostWorker(
     ...(o.review ? { review: true } : {})
   })
   for (let i = 2; i <= (o.tasks ?? 1); i++) await first.ok('tasks-add', { job: job.id, title: `task ${i}`, spec: 'do it too', account: p.accountId })
-  await first.ok('jobs-run', { id: job.id, ...(o.coordinator ? { coordinator: p.accountId } : {}) })
+  await first.ok('jobs-run', { id: job.id })
+  if (o.coordinator) {
+    // Nothing places a coordinator's Run but the coordinator, whose session starts the worker as its CLI would
+    expect(first.state().runs[0].coordinatorSessionId).toBe('ses_coord')
+    const started = await first.cli('worker-start', { task: first.state().tasks.find((t) => t.runId === first.state().runs[0].id)!.id, agent: 'claude', account: p.accountId }, 'ses_coord')
+    expect(started.status, JSON.stringify(started.body)).toBe(200)
+  }
   await until(() => expect(first.spawns()).toHaveLength(1))
   // The Run's own Task (jobs-run copies the Job's definition Task into the Run under a new id).
   void task
@@ -564,26 +574,23 @@ describe('Host-owned recovery after a restart, with no app (remote runtime desig
     expect(second.state().gates.filter((g) => g.status === 'open')).toEqual([])
   })
 
-  it('a lost coordinator: the restarted Host empties its slot and recovers its worker as the Run’s rules say', async () => {
+  it('a lost coordinator: the restarted Host empties its slot, and asks a person about the worker its Run lost', async () => {
     const { p, server, first, taskId } = await lostWorker({ coordinator: true })
     first.kill()
     const second = await boot(p, '2026-10-08T02:00:00.000Z', server)
     await second.cli('jobs-list', {})
-    // The sweep reads git before it starts anything, so a quiet spell alone is not the end of it.
-    await until(() => expect(second.spawns()).toHaveLength(1))
+    // What to start in a coordinator's Run is the coordinator's to say, and it died with the Host (recovery/decide.ts): the
+    // Host starts nothing, and the Gate says why
+    await until(() => expect(second.state().tasks.find((t) => t.id === taskId)?.status).toBe('blocked'))
     await second.settle()
     const s = second.state()
     const run = s.runs.find((r) => r.id === s.tasks.find((t) => t.id === taskId)!.runId)!
-    // The outcome the acceptance asks to be documented (the design's Done note states it).
-    const outcome = {
-      coordinatorSlot: run.coordinatorSessionId ?? null,
-      taskStatus: s.tasks.find((t) => t.id === taskId)?.status,
-      newWorkers: second.spawns().length,
-      openGates: s.gates.filter((g) => g.status === 'open').length
-    }
-    // The slot is emptied by the load (today's path: the Run's own restart offers a new coordinator), and the
-    // worker the coordinator's Run lost is recovered by the Host once, with no Gate.
-    expect(outcome).toEqual({ coordinatorSlot: null, taskStatus: 'dispatched', newWorkers: 1, openGates: 0 })
+    expect(run.coordinatorSessionId).toBeUndefined()
+    expect(second.spawns()).toEqual([])
+    const gates = s.gates.filter((g) => g.status === 'open')
+    expect(gates).toHaveLength(1)
+    expect(gates[0]).toMatchObject({ taskId, options: ['새 워커로 다시 시작'] })
+    expect(gates[0].question).toContain('이 Job 은 코디네이터가 관리합니다')
   })
 
   it('an attached app that yields recovery: the Host recovers; one that keeps it: the Host starts nothing', async () => {
