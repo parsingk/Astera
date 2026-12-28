@@ -72,8 +72,11 @@ function isLifecycleIntegration(s: OrchState, t: Task): boolean {
  *  손으로 고친 파일에는 그 칸이 없다. graph.ts 가 순환을 다루는 것과 같은 이유다.
  *
  *  건너뛴 Task 가 조용히 멈추지는 않는다 — 아래 tasksMissingAccounts 가 그것들을 따로 내고,
- *  배선이 그 목록에 Gate 를 연다(accountToDispatchOn 이 거절할 때와 같은 자리). */
-export function slotsToFill(s: OrchState): Slot[] {
+ *  배선이 그 목록에 Gate 를 연다(accountToDispatchOn 이 거절할 때와 같은 자리).
+ *
+ *  `silent`: Tasks whose computer does not answer now (several-remotes design §11). They are no candidates, so one waits
+ *  without taking the place another could start in. */
+export function slotsToFill(s: OrchState, silent?: ReadonlySet<string>): Slot[] {
   const slots: Slot[] = []
   for (const run of s.runs) {
     // 앱이 모는 회차가 아니어도 **lifecycle Task 의 통합 Task 는 낸다**(GitHub lifecycle §3.3) — lifecycle Task 를
@@ -92,6 +95,7 @@ export function slotsToFill(s: OrchState): Slot[] {
       (t) =>
         t.runId === run.id &&
         t.status === 'ready' &&
+        !silent?.has(t.id) &&
         // worker-start 가 어차피 회로 차단으로 거절한다. 여기서 걸러야 같은 실패가 매 저장마다
         // 로그를 채우지 않는다 — 그 로그는 진짜 문제를 덮는다
         t.consecutiveFailures < FAILURE_LIMIT &&
@@ -142,7 +146,7 @@ export function openWorkCount(s: OrchState): number {
 
 /** `slotsToFill`, within the room a computer used as a remote gives across all its Jobs (remote short resources design
  *  §5.2). `room`: how many more work agents may start now; `Infinity` where nothing is counted. `skip`: Tasks left out
- *  before choosing (the loop's "already tried this round").
+ *  before choosing (the loop's "already tried this round"). `silent`: slotsToFill's.
  *
  *  One slot at a time goes to the Run with the fewest work agents open, counting what this call already gave it, and
  *  to the earlier Run on a tie: a Job with twenty ready Tasks does not take every place a Job with one is waiting for.
@@ -151,8 +155,13 @@ export function openWorkCount(s: OrchState): number {
  *
  *  `held`: per Run, the slots its own limit would have started and the Runtime's room did not. A Task that stays
  *  `ready` is all that "waiting" is; nothing is stored, and the next call decides afresh. */
-export function slotsWithin(s: OrchState, room: number, skip?: ReadonlySet<string>): { slots: Slot[]; held: Record<string, number> } {
-  const all = skip ? slotsToFill(s).filter((x) => !skip.has(x.taskId)) : slotsToFill(s)
+export function slotsWithin(
+  s: OrchState,
+  room: number,
+  skip?: ReadonlySet<string>,
+  silent?: ReadonlySet<string>
+): { slots: Slot[]; held: Record<string, number> } {
+  const all = skip ? slotsToFill(s, silent).filter((x) => !skip.has(x.taskId)) : slotsToFill(s, silent)
   const here = all.filter((x) => x.placement === undefined)
   if (!(room < here.length)) return { slots: all, held: {} }
   const load = new Map<string, number>()

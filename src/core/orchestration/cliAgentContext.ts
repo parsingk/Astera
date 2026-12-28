@@ -218,6 +218,15 @@ const SESSION = {
     detail: 'The dispatch loop starts it itself (Phase 5): it opens the Dispatch and runs the agent over ACP; anyone else is refused.',
     flags: [req('task', '<taskId>', 'the Task an external agent works')]
   },
+  'remote-work-start': {
+    summary: 'hand a Task to the computer that works it',
+    detail: 'The dispatch loop starts it itself: it opens the Dispatch and the Host sends the work there; anyone else is refused.',
+    flags: [
+      req('task', '<taskId>', 'the Task another computer works'),
+      req('base', '<commit>', 'the commit it starts from'),
+      req('computer', '<name>', 'what that computer is called here')
+    ]
+  },
   'lifecycle-start': {
     summary: "start a GitHub lifecycle Task's checks in its run's root",
     detail: 'The dispatch loop starts it itself, once every Task worktree is folded into the run root (GitHub lifecycle); anyone else is refused.',

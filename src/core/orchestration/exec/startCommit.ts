@@ -176,7 +176,8 @@ export async function startCommit(a: { root: string; ends: End[] }, ctx: StartGi
 
 /** The ref that holds the commit attempt `dispatchId` starts from until a branch does: one startCommit made is reached by
  *  nothing else, and a worktree is not made of it at once when the work runs on another computer. */
-const startRef = (dispatchId: string): string => `refs/astera/start/${dispatchId}`
+export const START_REFS = 'refs/astera/start'
+export const startRef = (dispatchId: string): string => `${START_REFS}/${dispatchId}`
 export async function holdStart(root: string, dispatchId: string, commit: string, git: typeof realGit = realGit): Promise<void> {
   const r = await git(['update-ref', startRef(dispatchId), commit], { cwd: root })
   if (!r.ok) throw new Error(`the commit ${commit} could not be held in ${root}: ${r.stderr || r.stdout}`)

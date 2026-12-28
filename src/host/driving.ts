@@ -165,6 +165,9 @@ export function createHostDriving(d: {
   /** The Runtime's gate for a Job's work agent (remote short resources design §5.2), read at each start. Absent: the
    *  loop fills every slot, as a computer that is not used as a remote does. */
   admission?: DispatchLoopContext['admission']
+  /** The Tasks other computers work (several-remotes design §11): what the loop asks of them, and the driver that goes on with
+   *  what is under way there whenever this Host drives. Absent: such a Task waits. */
+  remotes?: NonNullable<DispatchLoopContext['remotes']> & { resume(): void }
   /** What the Runtime holds back now and why (design §5.3), for the report to this computer's own app (§5.9). Asked
    *  at each tick and when an app attaches, only while one is attached. Absent: the report says nothing of it. */
   holdNow?(): Promise<{ hold: Hold | null; held: Record<string, number>; n: number }>
@@ -515,6 +518,7 @@ export function createHostDriving(d: {
       : {}),
     ...(d.chat ? { chat: d.chat } : {}),
     ...(d.admission ? { admission: d.admission } : {}),
+    ...(d.remotes ? { remotes: d.remotes } : {}),
     mayStart,
     log,
     nowMs: () => d.nowMs()
@@ -556,6 +560,8 @@ export function createHostDriving(d: {
   const pass = async (): Promise<void> => {
     await handover
     if (!mayStart()) return
+    // Before anything a person or a slow git could hold up: what is under way on other computers is followed on its own
+    d.remotes?.resume()
     // Recovery first (Phase 3R final review C1): a lost worker holds no slot, so a loop that ran while its recovery
     // read git would fill that slot from the ready queue and leave the lost Task with no room, no worker and no Gate.
     if (d.recovery) {

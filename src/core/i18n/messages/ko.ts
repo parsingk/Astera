@@ -3956,6 +3956,16 @@ export const ko = {
   // 스케줄러가 워커를 띄울 계정을 못 골랐을 때 여는 Gate 의 문구(ipc.ts). 첫째는 예전부터
   // 있던 경우(그 provider 에 로그인된 계정이 없다), 둘째는 사람이 이 Task 에 지정한 계정을
   // 쓸 수 없는 경우다 — 지정을 무시하고 기본 계정으로 갈아타지 않으므로 사람에게 말해야 한다
+  'jobs.gate.remote.notStarted': '{name}에서 Task를 시작하지 못했습니다. {reason}',
+  'jobs.gate.remote.notFetched': '{name}의 작업 결과를 가져오지 못했습니다. {reason}',
+  'jobs.gate.remote.stopped': '{name}에서 작업이 중지되었습니다. Task를 처음부터 다시 실행할까요?',
+  'jobs.remote.why.project': '같은 저장소가 없습니다. 클론한 뒤 프로젝트로 등록하세요.',
+  'jobs.remote.why.account': '선택한 계정이 없거나 로그인되어 있지 않습니다.',
+  'jobs.remote.why.check': '선택한 실행 구성이 없습니다.',
+  'jobs.remote.why.readOnly': '읽기 전용 연결에서는 Task를 실행할 수 없습니다.',
+  'jobs.remote.why.tooOld': 'Astera 업데이트가 필요합니다. (현재 {version})',
+  'jobs.remote.why.disk': '디스크 공간이 부족합니다.',
+  'jobs.remote.why.tooBig': '전송할 커밋이 너무 큽니다. (최대 {size} MB)',
   'jobs.gate.noAccountAssigned': '이 Task 에 계정이 지정되지 않아 어느 에이전트로 띄울지 알 수 없습니다. 계정을 지정하세요',
   'jobs.gate.noAccount': '{provider} 계정에 로그인되어 있지 않아 이 Task 를 시작할 수 없습니다',
   'jobs.gate.workerLostNoApp': '이 Task 의 워커가 복구해 줄 Astera 가 열려 있지 않은 동안 사라졌습니다(dispatch {dispatch}). 이 Gate 를 해결하면 다시 시작합니다.',

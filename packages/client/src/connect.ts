@@ -47,6 +47,8 @@ export async function connectHost(a: {
   /** The network address an `mcp` connection serves over HTTP (MCP HTTP design §5), stored by the Host as
    *  given. Left out for stdio. */
   remote?: string
+  /** This client's SSH_AUTH_SOCK, for a Host that has none of its own (ClientHelloMessage). */
+  sshAuthSock?: string
   timeoutMs?: number
   /** Where a malformed line or a handler that threw gets reported. Every other real caller of
    *  `createLineReader` in this repo — `main/host/client.ts`'s `attach()`, `host/server.ts`'s
@@ -134,7 +136,7 @@ export async function connectHost(a: {
     const client = a.client
     socket.on('connect', () =>
       socket.write(
-        encodeLine({ t: 'hello', protocol: HOST_PROTOCOL, app: a.app, role: a.role ?? 'cli', nonce, ...(client ? { client } : {}), ...(a.remote ? { remote: a.remote } : {}) })
+        encodeLine({ t: 'hello', protocol: HOST_PROTOCOL, app: a.app, role: a.role ?? 'cli', nonce, ...(client ? { client } : {}), ...(a.remote ? { remote: a.remote } : {}), ...(a.sshAuthSock ? { sshAuthSock: a.sshAuthSock } : {}) })
       )
     )
   })

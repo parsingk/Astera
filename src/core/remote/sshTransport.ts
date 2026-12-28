@@ -56,9 +56,15 @@ const sshError = (reason: SshReason, message: string): RemoteError => new Remote
 const missing = (program: string): RemoteError =>
   sshError('ssh-missing', `OpenSSH (${program}) was not found on this computer; install the OpenSSH client to reach a Runtime over SSH`)
 
+/** The person's ssh-agent as the last app or CLI that attached named it: a Host that a service started has none of its own
+ *  (several-remotes design §11). */
+let offeredAuthSock: string | undefined
+export const offerAuthSock = (path: string): void => void (offeredAuthSock = path)
+
 /** The environment ssh runs in: this process's own. Not a C locale: ssh sends LANG and LC_* to a server that accepts
  *  them, and a Host `--start` starts there keeps them. classifySsh reads ssh's own English words, never the system's. */
-const sshEnv = (): NodeJS.ProcessEnv => ({ ...process.env })
+export const sshEnv = (own: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv =>
+  own.SSH_AUTH_SOCK || offeredAuthSock === undefined ? { ...own } : { ...own, SSH_AUTH_SOCK: offeredAuthSock }
 
 type Ran = { code: number | null; stdout: string; stderr: string; error?: NodeJS.ErrnoException; timedOut?: boolean }
 

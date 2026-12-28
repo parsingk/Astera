@@ -113,14 +113,14 @@ export function runRootOf(run: JobRun, job: Pick<Job, 'cwd'> | undefined): strin
 }
 
 /** Whether the dispatch loop places this Task in its Run's current root as it stands, forking no Run worktree for it
- *  (task-delegate fix round 1): a delegated Task (`hostPlaced`) on a Run Astera gives no worktree (rootFromAstera: run-create's
+ *  (task-delegate fix round 1): a delegated Task (`hostPlaced`), or one another computer works, on a Run Astera gives no worktree (rootFromAstera: run-create's
  *  Run, driven from outside) that has none. That Run's coordinator works there, as its own worker-start lands there by
  *  default ('current'), so a Run worktree forked for the delegated Task would move the Run's root (runRootOf) under a
  *  coordinator that is still going. The loop then mirrors that worker-start: no fork and no merge, which are that
  *  coordinator's. A Run with a worktree keeps it, and a Run Astera gives one still gets it first. */
 export function worksInCurrentRoot(s: OrchState, taskId: string): boolean {
   const task = s.tasks.find((t) => t.id === taskId)
-  if (task?.hostPlaced !== true) return false
+  if (task?.hostPlaced !== true && task?.placement === undefined) return false
   const run = s.runs.find((r) => r.id === task.runId)
   return run !== undefined && run.worktree === undefined && !rootFromAstera(jobOf(s, run), run)
 }

@@ -1204,7 +1204,7 @@ export function createHostSpawner(d: HostSpawnerDeps): HostSpawner | null {
     // R4/§3.1: the same three names, the same registry `createWorktree` above forks into.
     makeRunWorktree: (a) => d.worktrees.makeRunWorktree(a),
     mergeWorktrees: (runCwd, ends) => d.worktrees.mergeWorktrees(runCwd, ends),
-    removeWorktrees: (paths, results) => d.worktrees.removeWorktrees(paths, results),
+    removeWorktrees: (...a) => d.worktrees.removeWorktrees(...a),
     owns: (name, args) => {
       const a = (args[0] ?? {}) as { terminal?: string; worktree?: string; dispatchId?: string }
       // R4: worktree work is the Host's unless an attached app still does it itself.

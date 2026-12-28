@@ -32,6 +32,7 @@ import {
   isIntegrationTask,
   pendingMerges,
   runRootOf,
+  startEnds,
   workingInRunRoot,
   worksInCurrentRoot,
   worktreeDepsOf,
@@ -40,7 +41,7 @@ import {
 import { reapableChildRuns } from '../reap'
 import { lostAttemptOf } from '../../recovery/candidates'
 import { awayTasks } from '../remotePlacement'
-import { lifecycleToStart, slotsToFill, slotsWithin, tasksMissingAccounts, type Slot } from '../schedule'
+import { appDriven, lifecycleToStart, slotsToFill, slotsWithin, tasksMissingAccounts, type Slot } from '../schedule'
 import type { Admission, Hold } from '../../remote/limits'
 import { holdFigure, holdRefusal, refusedHold } from '../../remote/holdText'
 import { coordinatorStarting, jobOf, workSandboxed, type OrchState } from '../state'
@@ -49,7 +50,7 @@ import { tasksOwnedBy } from '../running'
 import { outcomeOf } from '../view'
 import { ptyDriver } from '../../sessions/sessionDriver'
 import type { Integration, MergeSource } from './integrateGit'
-import type { TaskEnd } from './startCommit'
+import { StartRefused, type TaskEnd } from './startCommit'
 
 /** 15초 — 세션 스케줄러의 TICK_MS 와 같은 값이다 */
 export const ORCH_FIRE_TICK_MS = 15_000
@@ -153,6 +154,16 @@ export interface DispatchLoopContext {
   /** `base`: the commit another computer's work order starts from (Job.placed), in place of the branch the project is on. */
   forkRunWorktree(a: { repoPath: string; name: string; base?: string }): Promise<string>
   integrate(runRoot: string, merges: End[]): Promise<Integration>
+  /** Tasks that other computers work (several-remotes design §11), in the process that carries them: the Host. Absent, they
+   *  wait. */
+  remotes?: {
+    /** Whether the computer answers now. One not heard from lately is asked, and the loop runs again once it answers. */
+    answers(runtimeId: string): boolean
+    nameOf(runtimeId: string): Promise<string>
+    /** The commit such a Task starts from: what `root` stands on, with the work of `ends` in it, and no folder touched
+     *  (startCommit.ts). Throws StartRefused. */
+    startCommit(root: string, ends: End[]): Promise<string>
+  }
   reap(worktreePath: string): Promise<boolean>
   /** True on a Host other computers may connect to (remote short resources design §5.8): a worktree that will not be
    *  removed is then given up for good and listed (`leftover`), not tried hourly. Nobody is at such a computer to
@@ -671,6 +682,14 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     return null
   }
 
+  /** The accounts an integration Task runs on when the Task that waits for it has none: those of the one most recently
+   *  completed among `of` that had any. */
+  const latestAccounts = (of: (Task | undefined)[]): string[] =>
+    of
+      .filter((t): t is Task => t !== undefined && t.status === 'completed' && (t.accountIds?.length ?? 0) > 0)
+      .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
+      .at(-1)?.accountIds ?? []
+
   /** A ready lifecycle Task (GitHub lifecycle §3.3): every Task worktree folded into the Run root first, then
    *  `lifecycle-start` moves it to validating and starts its checks there. No account and no worker: an integration
    *  Task a conflict needs runs on the accounts of the Task most recently completed among the ones it folds in. Null
@@ -686,12 +705,8 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
         reason: '이 Run 에는 자기 브랜치가 없어 GitHub 으로 가져갈 수 없습니다',
         why: 'the run has no branch of its own to carry through GitHub'
       }
-    const latestDone = task.deps
-      .map((id) => state.tasks.find((t) => t.id === id))
-      .filter((t): t is Task => t !== undefined && t.status === 'completed' && (t.accountIds?.length ?? 0) > 0)
-      .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
-      .at(-1)
-    const waiting = await integrateBefore(l, state, task, runRootOf(run, jobOf(state, run)), latestDone?.accountIds ?? [])
+    const accounts = latestAccounts(task.deps.map((id) => state.tasks.find((t) => t.id === id)))
+    const waiting = await integrateBefore(l, state, task, runRootOf(run, jobOf(state, run)), accounts)
     if (waiting) return waiting
     const started = await c.handle('lifecycle-start', { task: l.taskId })
     if (started.status >= 400)
@@ -796,12 +811,8 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     if (!inCurrentRoot) {
       // A conflict's integration Task runs on the accounts of the latest completed Task it folds in, as the lifecycle
       // Task's does (startLifecycle); with none, integrateBefore puts the conflict to a person (final review M12)
-      const latestDone = task.deps
-        .map((id) => state.tasks.find((t) => t.id === id))
-        .filter((t): t is Task => t !== undefined && t.status === 'completed' && (t.accountIds?.length ?? 0) > 0)
-        .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
-        .at(-1)
-      const waiting = await integrateBefore(slot, state, task, runRoot, latestDone?.accountIds ?? [])
+      const accounts = latestAccounts(task.deps.map((id) => state.tasks.find((t) => t.id === id)))
+      const waiting = await integrateBefore(slot, state, task, runRoot, accounts)
       if (waiting) return waiting
     }
     if (workingInRunRoot(c.getState(), slot.runId)) {
@@ -815,7 +826,54 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     return reply.status >= 400 ? { kind: 'refused', reply } : { kind: 'started', reply }
   }
 
+  /** A Task another computer works (several-remotes design §11): nothing of it runs here, so it needs no account, no folder and
+   *  no merge into one. What it needs is a commit that has the work it builds on, which git makes beside every folder. */
+  const placeRemote = async (slot: Slot, runtimeId: string): Promise<SlotEnd> => {
+    const remotes = c.remotes
+    if (!remotes) return { kind: 'wait', why: 'the Astera Host starts it on its computer, and this process is not it' }
+    // Where a coordinator from outside works in the project folder itself, its Tasks start from what stands there
+    if (!worksInCurrentRoot(c.getState(), slot.taskId)) {
+      const unmade = await ensureRunWorktree(slot)
+      if (unmade) return unmade
+    }
+    const state = c.getState()
+    const run = state.runs.find((r) => r.id === slot.runId)!
+    const task = state.tasks.find((t) => t.id === slot.taskId)!
+    const computer = await remotes.nameOf(runtimeId)
+    const merging = integrationTaskFor(state, task.id)
+    if (merging && merging.status !== 'completed') {
+      log(`scheduler: task=${task.id} waits for integration task=${merging.id} (${merging.status})`)
+      return { kind: 'wait', why: `it waits for its integration task ${merging.id} (${merging.status}) to finish` }
+    }
+    const runRoot = runRootOf(run, jobOf(state, run))
+    let base: string
+    try {
+      base = await remotes.startCommit(runRoot, startEnds(state, task.id))
+    } catch (e) {
+      if (!(e instanceof StartRefused)) throw e
+      if (e.code === 'START_BUSY') return { kind: 'wait', why: e.message }
+      if (e.code !== 'START_CONFLICT') return { kind: 'refused', reply: { status: 409, body: { error: e.message, code: e.code } } }
+      if (appDriven(state, run))
+        return askIntegration(slot, state, task, runRoot, latestAccounts(state.tasks.filter((t) => t.runId === run.id)), {
+          reason: e.message,
+          worktrees: e.ends
+        })
+      // How a conflict is settled is the coordinator's where one drives, as it is when its own worker-start answers one
+      const body =
+        `Task ${task.id} was not started on ${computer}: ${e.message.replace(/\.$/, '')}. Make a task that merges them with task-create --parent ${task.id}` +
+        `${task.deps.length > 0 ? ` --deps '${JSON.stringify(task.deps)}'` : ''} and start it ` +
+        `${run.worktree !== undefined ? 'without --worktree' : 'with --worktree new --name <name>'}. ${task.id} starts by itself once that one is completed.`
+      if (!state.messages.some((m) => m.taskId === task.id && m.body === body))
+        await c.handle('send', { type: 'escalation', taskId: task.id, subject: `${task.id} waits for a merge`, body })
+      return { kind: 'wait', why: `what it builds on conflicts, and its coordinator was told: ${e.message}` }
+    }
+    const reply = await c.handle('remote-work-start', { task: task.id, base, computer })
+    if (reply.status === 409 && typeof (reply.body as { retry?: unknown })?.retry === 'string') return { kind: 'leaving', reply }
+    return reply.status >= 400 ? { kind: 'refused', reply } : { kind: 'started', reply }
+  }
+
   const placeSlot = async (slot: Slot, accounts: Account[], loggedIn: Set<string>): Promise<SlotEnd> => {
+    if (slot.placement !== undefined) return placeRemote(slot, slot.placement.runtimeId)
     if (slot.externalAgentId !== undefined) return placeExternal(slot)
     // 사람이 이 Task 에 계정을 지정했으면 그 목록의 첫 계정, 아니면 그 provider 의 기본
     // 계정. 판정은 core 에 있다(accountToDispatchOn) — 이 파일에는 테스트가 닿지 않는다.
@@ -1026,6 +1084,16 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
   // CLI 가 지나는 검사(회로 차단, 열린 Dispatch, 실패 롤백)를 앱만 건너뛰는 두 번째 문이 생긴다.
   let scheduling = false
   let scheduleAgain = false
+  /** The Tasks that would start now if their computer answered. Only of those is a computer asked: one whose Job is paused, or
+   *  has no place free, is not dialled for it. */
+  const silentTasks = (): ReadonlySet<string> => {
+    const silent = new Set<string>()
+    for (;;) {
+      const quiet = slotsToFill(c.getState(), silent).filter((x) => x.placement !== undefined && c.remotes?.answers(x.placement.runtimeId) !== true)
+      if (quiet.length === 0) return silent
+      for (const x of quiet) silent.add(x.taskId)
+    }
+  }
   /** Who waits for `scheduling` to drop: a `dispatchOne` that arrived during a pass. */
   let idleWaiters: Array<() => void> = []
   const wakeIdle = (): void => {
@@ -1106,7 +1174,8 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
         // Not of work another computer handed over and does not ask for any more (several-remotes design §12)
         const passed = (): ReadonlySet<string> => new Set([...attempted, ...awayTasks(c.getState(), c.nowMs())])
         const skip = passed()
-        let slots = slotsToFill(c.getState()).filter((s) => !skip.has(s.taskId))
+        const silent = silentTasks()
+        let slots = slotsToFill(c.getState(), silent).filter((s) => !skip.has(s.taskId))
         // 띄울 자리가 없으면 계정 조회까지 가지 않는다. 이 함수는 **모든 저장마다** 불리고 그
         // 대부분은 띄울 것이 없는 저장이다 — 아래 조회에 계정마다 파일(macOS 에서는 Keychain)
         // 읽기가 하나씩 붙으므로, 빈 바퀴에 그것을 치르면 상태를 쓰는 모든 명령이 그만큼 느려진다.
@@ -1117,7 +1186,7 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
         // as it is after the gate answered, since its read of the disk is an await.
         if (c.admission) {
           const answer = await admissionNow()
-          const within = slotsWithin(c.getState(), answer.ok ? answer.room : 0, passed())
+          const within = slotsWithin(c.getState(), answer.ok ? answer.room : 0, passed(), silent)
           slots = within.slots
           noteWaiting(Object.values(within.held).reduce((a, b) => a + b, 0), answer.ok ? null : answer.hold)
           if (slots.length === 0) continue
@@ -1300,7 +1369,7 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
       // The lifecycle Task has no account by design: the loop starts it (G3a final review M6)
       if (task.kind === 'lifecycle') return refuse('Astera carries this Task through GitHub itself; it has no worker')
       // An external agent works a Task with none (Phase 5 A1, final review I4)
-      if ((task.accountIds?.length ?? 0) === 0 && task.externalAgentId === undefined)
+      if ((task.accountIds?.length ?? 0) === 0 && task.externalAgentId === undefined && task.placement === undefined)
         return refuse(`task ${taskId} names no account to run on; give it one with tasks add --account`)
       if (s.dispatches.some((d) => d.taskId === taskId && !d.outcome && !d.endedAt))
         return refuse(`task ${taskId} already has a worker`)
@@ -1320,8 +1389,11 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
       const mine = new Set(s.tasks.filter((t) => t.runId === run.id).map((t) => t.id))
       const openHere = s.dispatches.filter((d) => mine.has(d.taskId) && !d.outcome && !d.endedAt).length
       if (openHere >= limit) return refuse(`run ${run.id} is at its concurrency limit: ${openHere} of ${limit} workers are open`)
-      // The Runtime's gate, before a worktree is made for the Task: the answer is the one `worker-start` gives
-      if (c.admission) {
+      if (task.placement && c.remotes?.answers(task.placement.runtimeId) !== true)
+        return refuse(`${(await c.remotes?.nameOf(task.placement.runtimeId)) ?? task.placement.runtimeId} does not answer now; task ${taskId} starts once it does`)
+      // The Runtime's gate, before a worktree is made for the Task: the answer is the one `worker-start` gives. A Task
+      // another computer works waits at that computer's own
+      if (c.admission && task.placement === undefined) {
         const answer = await admissionNow()
         if (!answer.ok) return holdRefusal(answer.hold)
       }
@@ -1334,9 +1406,11 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
       if (!c.mayStart()) return refuse('this process stopped placing Jobs while the task was being placed')
       // Built as slotsToFill builds it
       const slot: Slot =
-        task.externalAgentId !== undefined
-          ? { runId: task.runId, taskId, accountIds: [], externalAgentId: task.externalAgentId }
-          : { runId: task.runId, taskId, accountIds: task.accountIds as string[] }
+        task.placement !== undefined
+          ? { runId: task.runId, taskId, accountIds: [], placement: task.placement }
+          : task.externalAgentId !== undefined
+            ? { runId: task.runId, taskId, accountIds: [], externalAgentId: task.externalAgentId }
+            : { runId: task.runId, taskId, accountIds: task.accountIds as string[] }
       const end = await placeSlot(slot, accounts, loggedIn)
       if (end.kind === 'started') {
         log(`scheduler: task=${taskId} placed on request`)

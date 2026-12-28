@@ -149,6 +149,8 @@ import { createHostOrch } from './orch'
 import { chatNewsPort } from './chatNewsPort'
 import { chatSlotHolders, watchChatCoordinators, type ChatCoordinatorWatch } from './chatCoordinatorWatch'
 import { composeHostDriving } from './drivingWiring'
+import { createRemoteLinks } from './remoteLinks'
+import { offerAuthSock } from '../core/remote/sshTransport'
 import { composeHostRolling } from './rollingWiring'
 import { hostFeatures } from './features'
 import { loadSlackSdk } from './slackSdk'
@@ -821,6 +823,7 @@ async function main(): Promise<void> {
         profileDir,
         admission: () => admission,
         reapGivesUp: () => remoteOpenNow(),
+        remotes: createRemoteLinks({ profileDir, version: hostVersion }),
         loginPath,
         launch,
         platform: process.platform,
@@ -2353,6 +2356,7 @@ async function main(): Promise<void> {
       onTokenCall: (id) => chatWatch?.used(id),
       address: addr.address,
       hostKey,
+      onAuthSock: offerAuthSock,
       // Read at each proof, so a key made after this Host started is the one checked
       appKey: () => readAppKeySync(profileDir),
       bootId,

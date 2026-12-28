@@ -331,7 +331,11 @@ export interface RemoteWork {
   /** Set while the remote does not answer: when it last did. `lostWhy` for a cause that will not mend itself. */
   lostAt?: string
   lostWhy?: string
+  /** One commit the remote had before anything was sent, for the evidence. */
+  sharedCommit?: string
   result?: PlacementEvidence
+  /** What the remote said came of it, kept with `result` until the attempt's own outcome says it. */
+  outcome?: Outcome
   /** The branch of this repository its result is on. */
   branch?: string
 }

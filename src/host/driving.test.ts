@@ -118,6 +118,7 @@ interface RigOpts {
   admission?: Parameters<typeof createHostDriving>[0]['admission']
   /** What the Runtime holds back now (design §5.3, §5.9), for the report to its own app. */
   holdNow?: Parameters<typeof createHostDriving>[0]['holdNow']
+  remotes?: Parameters<typeof createHostDriving>[0]['remotes']
   /** Other computers may connect to this Host, so a worktree that will not go is given up for good (design §5.8). */
   reapGivesUp?: Parameters<typeof createHostDriving>[0]['reapGivesUp']
   gone?: Parameters<typeof createHostDriving>[0]['gone']
@@ -351,6 +352,7 @@ async function rig(o: RigOpts = {}) {
     ...(o.guard ? { guard: o.guard } : {}),
     ...(o.admission ? { admission: o.admission } : {}),
     ...(o.holdNow ? { holdNow: o.holdNow } : {}),
+    ...(o.remotes ? { remotes: o.remotes } : {}),
     ...(o.reapGivesUp ? { reapGivesUp: o.reapGivesUp } : {}),
     ...(o.gone ? { gone: o.gone } : {}),
     ...(o.refuseGates
@@ -526,6 +528,24 @@ describe('createHostDriving', () => {
     const before = h.retryHeld.mock.calls.length
     await h.tickNow()
     await settled(() => expect(h.retryHeld.mock.calls.length).toBeGreaterThan(before))
+  })
+  // several-remotes design §11
+  it('goes on with the work on other computers at each pass, and leaves it to nobody while an app keeps the dispatch', async () => {
+    let resumed = 0
+    const h = await rig({ readyTasks: 0, remotes: { answers: () => false, nameOf: async (id) => id, startCommit: async () => 'c', resume: () => void resumed++ } })
+    await h.orch.call({ cmd: 'jobs-list', args: {}, sessionId: '' })
+    await settled(() => expect(resumed).toBeGreaterThan(0))
+    await h.settle()
+    const before = resumed
+    await h.tickNow()
+    expect(resumed).toBeGreaterThan(before)
+    h.server.app = true
+    h.server.keeps = true
+    h.driving.appsChanged()
+    await h.settle()
+    const then = resumed
+    await h.tickNow()
+    expect(resumed).toBe(then)
   })
   it('a retry of what was held that throws costs the pass nothing', async () => {
     const h = await rig({ readyTasks: 1 })

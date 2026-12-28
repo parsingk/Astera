@@ -24,6 +24,10 @@ import path from 'node:path'
 import type { DispatchGate, Driver } from '../core/host/driver'
 import { HOST_YIELD_DISPATCH, type HostMessage } from '../core/host/protocol'
 import { createHostChecks, type HostChecks } from './checks'
+import { createRemoteWorks } from '../core/orchestration/exec/remoteWork'
+import { startCommit } from '../core/orchestration/exec/startCommit'
+import { createPlacementFiles } from './placements/store'
+import type { RemoteLinks } from './remoteLinks'
 import type { LaunchGate } from '../core/agents/launchGate'
 import type { DispatchLoopContext } from '../core/orchestration/exec/dispatchLoop'
 import { createHostDriving, type HostDriving } from './driving'
@@ -53,6 +57,8 @@ export interface HostDrivingWiring {
     driverStatus(): { driver: Driver; appAttached: boolean }
     validationStop(runId: string): boolean
     dispatchTask(taskId: string): Promise<{ status: number; body: unknown }>
+    /** The driver of the Tasks other computers work. Absent without links to them. */
+    startRemoteWork?: NonNullable<OrchServerDeps['startRemoteWork']>
     /** The Runtime's gate, for the three commands that start a Job's work agent (remote short resources design
      *  §5.2). */
     gateFigures: NonNullable<OrchServerDeps['gateFigures']>
@@ -115,6 +121,9 @@ export function composeHostDriving(a: {
   /** Whether other computers may connect to this Host now (design §5.8): a worktree that will not be removed is then
    *  given up for good and listed. Read at each pass. */
   reapGivesUp?(): boolean
+  /** This Host's links to the paired computers (several-remotes design §11), closed with this wiring. Absent (most test
+   *  rigs): a Task for another computer waits. */
+  remotes?: RemoteLinks
   /** Test seams, passed through to createHostDriving. */
   every?(ms: number, fn: () => void): () => void
   after?(ms: number, fn: () => void): () => void
@@ -202,6 +211,30 @@ export function composeHostDriving(a: {
     now: () => a.now()
   })
 
+  const links = a.remotes
+  const works = links
+    ? createRemoteWorks({
+        getState: () => a.orch().state(),
+        setState: (next) => a.orch().internalDeps().setState(next),
+        now: () => a.now(),
+        log,
+        lang: () => checks.langNow(),
+        handle: (cmd, args) => a.orch().handle(cmd, args),
+        call: (runtimeId, cmd, args, o) => links.call(runtimeId, cmd, args, o),
+        versionOf: (runtimeId) => links.versionOf(runtimeId),
+        // Not `placements`, where the work of other computers on this one is kept: one computer may be both
+        files: createPlacementFiles(path.join(a.profileDir, 'placed-out')),
+        mayWork: () => mayStart(),
+        fits: async (bytes) => {
+          const f = (await a.admission?.()?.figures()) ?? null
+          return !f?.disk || f.disk.free - bytes >= f.limits.freeDiskGb * 1024 ** 3
+        },
+        onAnswer: () => {
+          if (!disposed) driving.kick('a remote answers')
+        }
+      })
+    : null
+
   const driving = createHostDriving({
     profileDir: a.profileDir,
     ...(a.agentTurn ? { agentTurn: a.agentTurn } : {}),
@@ -240,6 +273,16 @@ export function composeHostDriving(a: {
     ...(a.reapGivesUp ? { reapGivesUp: () => a.reapGivesUp?.() === true, gone: folderGone } : {}),
     // What it holds back, for the report this computer's own app reads (design §5.9)
     ...(a.admission ? { holdNow: async () => (await a.admission?.()?.now()) ?? { hold: null, held: {}, n: 0 } } : {}),
+    ...(links && works
+      ? {
+          remotes: {
+            answers: (runtimeId) => works.answers(runtimeId),
+            nameOf: (runtimeId) => links.nameOf(runtimeId),
+            startCommit: (root, ends) => startCommit({ root, ends }, { log }),
+            resume: () => works.resume()
+          }
+        }
+      : {}),
     startRepair: (x) => checks.startRepair(x),
     registry: a.registry,
     procs: a.procs,
@@ -281,6 +324,7 @@ export function composeHostDriving(a: {
         disposed
           ? Promise.resolve({ status: 409, body: { error: 'the Host is leaving and places nothing; try again once a Host is up' } })
           : driving.dispatchOne(taskId),
+      ...(works ? { startRemoteWork: (x) => works.start(x) } : {}),
       gateFigures: async () => (await a.admission?.()?.figures()) ?? null,
       shortNote: async () => (await a.admission?.()?.shortNote()) ?? null
     },
@@ -306,6 +350,8 @@ export function composeHostDriving(a: {
     dispose: () => {
       if (disposed) return
       disposed = true
+      works?.dispose()
+      links?.close()
       driving.dispose()
       checks.dispose()
     }

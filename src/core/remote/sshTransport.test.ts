@@ -6,7 +6,7 @@ import tls from 'node:tls'
 import { generateKeyPairSync } from 'node:crypto'
 import { buildCertificate, certificatePem, spkiSha256 } from './cert'
 import { connectRuntime, RemoteError } from './client'
-import { openSshForward, openSshPortForward, runOverSsh, scanHostKeys, sshConfigOf, SSH_CONNECT_TIMEOUT_S, type SshRunner } from './sshTransport'
+import { offerAuthSock, openSshForward, openSshPortForward, runOverSsh, scanHostKeys, sshConfigOf, sshEnv, SSH_CONNECT_TIMEOUT_S, type SshRunner } from './sshTransport'
 import { sshForwardOptions, type SshConfig } from './sshRoute'
 import { existsSync, promises as fsp } from 'node:fs'
 import path from 'node:path'
@@ -404,6 +404,13 @@ describe('scanHostKeys (managed SSH design §2)', () => {
 // Final review I-2: ssh sends LANG and LC_* to a server that accepts them (Debian's and macOS's ssh_config, Ubuntu's
 // sshd_config), and a Host started with --start keeps them: a forced C locale garbled every terminal there
 describe('the environment ssh runs in', () => {
+  // A Host a service started has no ssh-agent of its own: the person's, named by the app or CLI that attached (several-remotes §11)
+  it('has the ssh-agent it was offered, unless it has one', () => {
+    expect(sshEnv({ A: '1' })).toEqual({ A: '1' })
+    offerAuthSock('/run/user/1000/agent')
+    expect(sshEnv({ A: '1' })).toEqual({ A: '1', SSH_AUTH_SOCK: '/run/user/1000/agent' })
+    expect(sshEnv({ SSH_AUTH_SOCK: '/own' })).toEqual({ SSH_AUTH_SOCK: '/own' })
+  })
   it("is this process's own, its locale untouched", async () => {
     const saved = { LANG: process.env.LANG, LC_ALL: process.env.LC_ALL }
     process.env.LANG = 'ko_KR.UTF-8'

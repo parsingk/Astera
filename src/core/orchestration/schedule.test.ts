@@ -423,6 +423,22 @@ describe('slotsToFill and tasksMissingAccounts with an external agent', () => {
   })
 })
 
+// several-remotes design §11: a Task whose computer does not answer waits, and takes no place another could start in
+describe('slotsToFill and slotsWithin with Tasks whose computer is silent', () => {
+  const placed = (id: string): Task => task(id, { accountIds: undefined, placement: { runtimeId: 'rt_box', accountIds: ['a'], by: 'agent' } })
+  const s = (): OrchState => state({ runs: [run({ concurrency: 1 })], tasks: [placed('t1'), task('t2')] })
+  const ids = (slots: { taskId: string }[]): string[] => slots.map((x) => x.taskId)
+
+  it('leaves them out before it counts the places', () => {
+    expect(ids(slotsToFill(s()))).toEqual(['t1'])
+    expect(ids(slotsToFill(s(), new Set(['t1'])))).toEqual(['t2'])
+  })
+
+  it('and so does the share of a Runtime’s room', () => {
+    expect(slotsWithin(s(), 1, undefined, new Set(['t1']))).toMatchObject({ slots: [{ taskId: 't2' }], held: {} })
+  })
+})
+
 // Remote short resources design §5.2: a computer used as a remote lets only so many work agents run at once, across
 // every Job. What does not fit stays `ready`; nothing here is stored.
 describe('slotsWithin: the room a Runtime gives', () => {

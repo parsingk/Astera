@@ -94,7 +94,7 @@ import { checksForRun } from './runChecks'
 import { completionForRun } from './runCompletion'
 import { taskDetailOf } from './taskDetail'
 import { checkOutputSlice, tailWindow } from './taskOutput'
-import { TAIL_UNTRACKED, TAIL_EMPTY, EXTERNAL_REVIEW_NO_OUTPUT, EXTERNAL_WORK_NO_OUTPUT } from './exec/tail'
+import { TAIL_UNTRACKED, TAIL_EMPTY, EXTERNAL_REVIEW_NO_OUTPUT, EXTERNAL_WORK_NO_OUTPUT, remoteWorkOutput } from './exec/tail'
 import { eventCountFor, timelineWith } from './timeline'
 import { workerDoneFieldError } from './sendArgs'
 import type { SessionState } from '../hooks/sessionState'
@@ -137,10 +137,12 @@ import {
   type JobSourceRef,
   type MessageType,
   type Project,
+  type RemoteWork,
   type Task,
   type TaskStatus,
   DEFAULT_TITLE_MAX,
-  EXTERNAL_REVIEW_SESSION_PREFIX
+  EXTERNAL_REVIEW_SESSION_PREFIX,
+  REMOTE_SESSION_PREFIX
 } from './types'
 import { endName, mergedEnds, resultBranches, runRootOf, runWorktrees, startEnds, workingInRunRoot, type End } from './integrate'
 import { capAsked, readyForRepair, repairEligibility } from './taskRepair'
@@ -929,6 +931,9 @@ export interface OrchServerDeps {
   /** Phase 5 A1: starts the run of an external agent on a Dispatch `external-work-start` opened (exec/externalWork.ts).
    *  Absent: the caller has no such driver, and the command refuses. */
   startExternalWork?(a: { dispatchId: string }): void
+  /** Sends the work of a Dispatch `remote-work-start` opened to its computer and brings it back (exec/remoteWork.ts). Only the
+   *  Host has it: absent, the command refuses. */
+  startRemoteWork?(a: { dispatchId: string }): void
   /** 소진 Gate(kind: 'convergence-exhausted')의 retry-once 답(repair.ts 의 repairOnce) — 예산 밖의
    *  repair 를 정확히 하나 연다. gate-resolve 가 그 kind 의 Gate 를 이 답으로 풀 때만 부른다.
    *  **비동기다 — gate-resolve 가 그 반환을 기다린다.** repairOnce 자신은 Dispatch 를 열어 커밋한
@@ -1340,8 +1345,9 @@ const stillStarting = (open: readonly Dispatch[], now: string): Reply | null => 
 }
 /** Whether stopping this Dispatch has a session to kill. A placeholder that got past `stillStarting`
  *  is a start that died: no pty was ever opened for it, so there is nothing to release. An external review
- *  never had a session (its `acp:` id names no pty), so there is nothing to release either. */
-const releases = (d: Dispatch): boolean => !isPlaceholderSessionId(d.sessionId) && !d.externalReviewer && !d.externalAgent
+ *  never had a session (its `acp:` id names no pty), so there is nothing to release either, and the session of a Task
+ *  another computer works is there. */
+const releases = (d: Dispatch): boolean => !isPlaceholderSessionId(d.sessionId) && !d.externalReviewer && !d.externalAgent && !d.remote
 
 /** The Job's latest Run **while it still runs**, else undefined. `jobs run` refuses on it, and a fire
  *  skips on it (`run-spawn --unless-running`; the user's ruling of 2026-09-25 on U1): the same test in
@@ -5644,6 +5650,37 @@ export async function handleCommand(
       deps.startExternalWork({ dispatchId })
       return okBody({ dispatchId, cwd })
     }
+    case 'remote-work-start': {
+      // several-remotes design §11: the dispatch loop's door for a Task another computer works. `base`: the commit it starts
+      // from, which the loop had git make. The computer's own gate decides whether there is room for it, so this one's does not
+      if (caller.sessionId !== APP_CALLER && caller.sessionId !== HOST_CALLER) return denied('remote-work-start is the dispatch loop’s own step')
+      if (!deps.startRemoteWork) return conflict('the Astera Host starts work on another computer, and this process is not it')
+      const id = str(args.task)
+      const base = str(args.base)
+      const computer = str(args.computer)
+      if (!id || !base || !computer) return bad('--task, --base and --computer are required')
+      const latest = deps.getState()
+      const task = latest.tasks.find((t) => t.id === id)
+      if (!task) return notFound(`unknown task: ${id}`)
+      if (!task.placement) return conflict(`task ${id} is not for another computer`)
+      if (task.status !== 'ready') return conflict(`task ${id} is ${task.status}, not ready`)
+      if (workSandboxed(latest, task)) return conflict(`task ${id} must run in a sandbox, which another computer does not give it`)
+      if (latest.dispatches.some((d) => d.taskId === id && !d.outcome && !d.endedAt)) return conflict(`task ${id} already has an open Dispatch`)
+      const run = latest.runs.find((r) => r.id === task.runId)
+      const job = run && jobOf(latest, run)
+      if (!run || !job) return conflict(`task ${id} is not in a run`)
+      const { runtimeId } = task.placement
+      if (!job.computers?.remotes.some((c) => c.runtimeId === runtimeId)) return conflict(`${computer} is not one of the computers of job ${job.id}`)
+      const cwd = runRootOf(run, job)
+      const sessionId = `${REMOTE_SESSION_PREFIX}${randomBytes(4).toString('hex')}`
+      const opened = openDispatch(latest, { taskId: id, provider: 'claude', accountId: '', sessionId, cwd, specPath: '' }, now)
+      if (!opened.ok) return refused(opened)
+      const dispatchId = opened.value.id
+      const remote: RemoteWork = { key: `plc_${randomBytes(16).toString('hex')}`, runtimeId, computer, base, phase: 'sending' }
+      await deps.setState({ ...opened.state, dispatches: opened.state.dispatches.map((d) => (d.id === dispatchId ? { ...d, remote } : d)) })
+      deps.startRemoteWork({ dispatchId })
+      return okBody({ dispatchId, computer })
+    }
     case 'lifecycle-start': {
       // The dispatch loop's own step (GitHub lifecycle §3.3), after it folded every Task worktree into the Run root: a
       // caller that skipped the folding would check, push and review a branch missing some Task's work.
@@ -6213,7 +6250,7 @@ export async function handleCommand(
         )
       if (task.consecutiveFailures >= FAILURE_LIMIT)
         return conflict(`task ${id} has failed ${task.consecutiveFailures} times in a row (circuit break); reset it with task-update first`)
-      if ((task.accountIds?.length ?? 0) === 0 && task.externalAgentId === undefined)
+      if ((task.accountIds?.length ?? 0) === 0 && task.externalAgentId === undefined && task.placement === undefined)
         return conflict(`task ${id} names no account to run on`)
       const limit = job?.concurrency ?? DEFAULT_CONCURRENCY
       const mine = new Set(s.tasks.filter((t) => t.runId === run.id).map((t) => t.id))
@@ -6274,7 +6311,8 @@ export async function handleCommand(
         if (log === null) return okBody({ taskId: id, dispatchId: latest.id, recorded: false, totalLines: 0, more: false, lines: [] })
         return okBody({ taskId: id, dispatchId: latest.id, recorded: true, ...tailWindow(log, skipLines, lines) })
       }
-      const raw = await deps.readWorker({ dispatchId: latest.id, limit: 100000 })
+      // What a Task another computer works printed is there
+      const raw = latest.remote ? TAIL_UNTRACKED : await deps.readWorker({ dispatchId: latest.id, limit: 100000 })
       if (raw === TAIL_UNTRACKED)
         return okBody({ taskId: id, dispatchId: latest.id, recorded: false, totalLines: 0, more: false, lines: [] })
       const window = tailWindow(raw === TAIL_EMPTY ? '' : raw, skipLines, lines)
@@ -6452,6 +6490,8 @@ export async function handleCommand(
       // Its repairs are Astera's (G3c), through the repair path, never this command (G3a final review)
       if (isLifecycleTask(task)) return conflict(LIFECYCLE_NO_WORKER)
       // An external agent works it, and only Astera starts one (final review I3): an account worker would override the choice
+      if (task.placement !== undefined)
+        return conflict(`task ${taskId} is worked by another computer, which Astera hands it to itself; it takes no worker-start`)
       if (task.externalAgentId !== undefined)
         return conflict(`task ${taskId} is worked by the external agent ${task.externalAgentId}, which Astera starts itself; it takes no worker-start`)
       // A delegated Task is Astera's to place (`tasks delegate`, Task.hostPlaced): the dispatch loop starts its worker through
@@ -6592,6 +6632,7 @@ export async function handleCommand(
             `terminal ${terminal} is a session of ${prevRunId ? `run ${prevRunId}` : 'no known run'}, ` +
               `not of run ${run.id}. --terminal reuses only a session of the same run; start a fresh worker instead`
           )
+        if (prev.remote) return conflict(`terminal ${terminal} is a session of ${prev.remote.computer}; start a fresh worker instead`)
         // An external agent's attempt (acp:...) has no terminal: said so here, not as the provider mismatch its placeholder would be
         if (prev.externalAgent !== undefined || prev.externalReviewer !== undefined || prev.sessionId.startsWith('acp:'))
           return conflict(
@@ -6752,6 +6793,7 @@ export async function handleCommand(
       if (outOfScope) return outOfScope
       if (ext?.externalReviewer) return okBody({ output: EXTERNAL_REVIEW_NO_OUTPUT })
       if (ext?.externalAgent) return okBody({ output: EXTERNAL_WORK_NO_OUTPUT })
+      if (ext?.remote) return okBody({ output: remoteWorkOutput(ext.remote) })
       return okBody({
         output: await deps.readWorker({
           dispatchId: id,
@@ -6896,8 +6938,9 @@ export async function handleCommand(
         // 회로 차단에 한 걸음 다가가면서, 그 계정이 언제 풀리는지는 아무도 알지 못한다. 위 주석이
         // 말하는 "이 경로로만 닫히는 세션"은 검토자에게도 똑같이 있다.
         let limitResetsAt: number | null = null
-        // An external agent (Phase 5 A1) runs on no account, so it has no limit to find
-        if (outcome === 'failed' && deps.probeLimit && reporting && !reporting.externalAgent) {
+        // An external agent (Phase 5 A1) runs on no account, so it has no limit to find. An account of another computer has
+        // its own there, and what this one is short of has nothing to do with its failure either
+        if (outcome === 'failed' && deps.probeLimit && reporting && !reporting.externalAgent && !reporting.remote) {
           // The probe reads files — a failure there must not block handling the worker's report.
           try {
             limitResetsAt = await deps.probeLimit(reporting)
@@ -6908,7 +6951,7 @@ export async function handleCommand(
         // What the Runtime was short of as this report arrived (remote short resources design §5.7). Above the review
         // branch for the reason the limit probe is: a reviewer that failed on a full disk is no verdict on the work.
         let short: string | null = null
-        if (outcome === 'failed' && deps.shortNote && reporting) {
+        if (outcome === 'failed' && deps.shortNote && reporting && !reporting.remote) {
           try {
             short = await deps.shortNote()
           } catch (err) {

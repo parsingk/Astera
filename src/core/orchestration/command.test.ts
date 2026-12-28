@@ -12172,6 +12172,105 @@ describe('handleCommand — an external review Dispatch', () => {
 })
 
 // Phase 5 A1: the dispatch loop's door for a Task an external agent works
+// several-remotes design §11: the loop's door for a Task another computer works
+describe('remote-work-start', () => {
+  const BASE = 'c'.repeat(40)
+  const setup = async (over: Partial<Task> = {}) => {
+    const started: string[] = []
+    const released: string[] = []
+    const deps = Object.assign(makeDeps(), {
+      startRemoteWork: (a: { dispatchId: string }) => void started.push(a.dispatchId),
+      releaseWorker: async (sessionId: string) => void released.push(sessionId)
+    })
+    const runId = ((await call(deps, 'run-create', { objective: 'o', cwd: 'D:/p' }, APP_CALLER)).body as { id: string }).id
+    const taskId = ((await call(deps, 'task-create', { runId, spec: 'do it', account: 'acc1' }, APP_CALLER)).body as { id: string }).id
+    const s = deps.getState()
+    await deps.setState({
+      ...s,
+      jobs: s.jobs.map((j) => ({ ...j, computers: { here: true, remotes: [{ runtimeId: 'rt_box', projectId: 'prj' }] } })),
+      tasks: s.tasks.map((t) => ({ ...t, accountIds: undefined, placement: { runtimeId: 'rt_box', accountIds: ['acc_box'], by: 'agent' as const }, ...over }))
+    })
+    const start = (args: Record<string, unknown> = {}, caller = HOST_CALLER) => call(deps, 'remote-work-start', { task: taskId, base: BASE, computer: 'build-box', ...args }, caller)
+    return { deps, taskId, runId, started, released, start }
+  }
+
+  it('opens a Dispatch that says where the work goes and from which commit, then hands it to the driver', async () => {
+    const { deps, taskId, started, start } = await setup()
+    const r = await start()
+    expect(r.status).toBe(200)
+    const { dispatchId } = r.body as { dispatchId: string }
+    const d = deps.getState().dispatches.find((x) => x.id === dispatchId)!
+    expect(d).toMatchObject({ taskId, accountId: '', cwd: 'D:/p', remote: { runtimeId: 'rt_box', computer: 'build-box', base: BASE, phase: 'sending' } })
+    expect(d.remote!.key).toMatch(/^plc_[0-9a-f]{32}$/)
+    expect(d.sessionId).toMatch(/^remote:[0-9a-f]{8}$/)
+    expect(d.remote!.key).not.toContain(d.sessionId.slice('remote:'.length))
+    expect(deps.getState().tasks.find((x) => x.id === taskId)?.status).toBe('dispatched')
+    expect(started).toEqual([dispatchId])
+  })
+
+  it.each([
+    ['a session', {}, {}, 'coordinator', 403],
+    ['a Task for this computer', { placement: undefined }, {}, HOST_CALLER, 409],
+    ['a Task that is not ready', { status: 'pending' as const }, {}, HOST_CALLER, 409],
+    ['a computer the Job no longer has', { placement: { runtimeId: 'rt_gone', accountIds: ['a'], by: 'agent' as const } }, {}, HOST_CALLER, 409],
+    ['no commit to start from', {}, { base: undefined }, HOST_CALLER, 400],
+    ['a Task that is not there', {}, { task: 'tsk_none' }, HOST_CALLER, 404]
+  ])('is refused for %s', async (_what, over, args, caller, status) => {
+    const { deps, started, start } = await setup(over)
+    expect((await start(args, caller)).status).toBe(status)
+    expect([started, deps.getState().dispatches]).toEqual([[], []])
+  })
+
+  it('is refused twice, and by a process that carries no work to other computers', async () => {
+    const { deps, start } = await setup()
+    expect((await start()).status).toBe(200)
+    expect((await start()).status).toBe(409)
+    Object.assign(deps, { startRemoteWork: undefined })
+    expect((await start()).body).toMatchObject({ error: expect.stringContaining('the Astera Host starts work on another computer') })
+  })
+
+  it('leaves a sandboxed Job here', async () => {
+    const { deps, start } = await setup()
+    const s = deps.getState()
+    await deps.setState({ ...s, jobs: s.jobs.map((j) => ({ ...j, sandboxed: true })) })
+    expect(await start()).toMatchObject({ status: 409, body: { error: expect.stringContaining('sandbox') } })
+  })
+
+  it('has no worker here: no start, no output, no session to end, no limit to find', async () => {
+    const { deps, taskId, runId, released, start } = await setup()
+    expect(await call(deps, 'worker-start', { task: taskId, agent: 'claude', account: 'acc1' }, APP_CALLER)).toMatchObject({ status: 409, body: { error: expect.stringContaining('another computer') } })
+    const { dispatchId } = (await start()).body as { dispatchId: string }
+    expect((await call(deps, 'worker-read', { dispatch: dispatchId }, APP_CALLER)).body).toEqual({ output: 'this task runs on build-box, and its terminal output is there' })
+    const sessionId = deps.getState().dispatches[0].sessionId
+    const next = ((await call(deps, 'task-create', { runId, spec: 'another', account: 'acc1' }, APP_CALLER)).body as { id: string }).id
+    expect(await call(deps, 'worker-start', { task: next, agent: 'claude', account: 'acc1', terminal: sessionId }, APP_CALLER)).toMatchObject({ status: 409, body: { error: expect.stringContaining('build-box') } })
+    const probed: string[] = []
+    Object.assign(deps, { probeLimit: async (d: { id: string }) => (probed.push(d.id), 1), shortNote: async () => (probed.push('short'), 'the disk is full') })
+    const done = await call(deps, 'send', { type: 'worker_done', taskId, dispatchId, outcome: 'failed', subject: 'FAILED: no', body: 'b' }, HOST_CALLER)
+    expect(done.status).toBe(200)
+    expect([probed, released]).toEqual([[], []])
+  })
+
+  it('is stopped with nothing to end here', async () => {
+    const { deps, released, start } = await setup()
+    const { dispatchId } = (await start()).body as { dispatchId: string }
+    expect((await call(deps, 'worker-stop', { dispatch: dispatchId }, APP_CALLER)).status).toBe(200)
+    expect(deps.getState().dispatches[0]).toMatchObject({ closedBy: 'stop' })
+    expect(released).toEqual([])
+  })
+
+  it('is shown to an agent with its computer, and without the key of its order or an account it never had', async () => {
+    const { deps, taskId, start } = await setup()
+    await start()
+    const shown = (await call(deps, 'worker-show', { dispatch: deps.getState().dispatches[0].id }, 'coordinator')).body
+    expect(shown).toMatchObject({ remote: { computer: 'build-box', phase: 'sending' } })
+    expect(shown).not.toHaveProperty('accountId')
+    for (const said of [shown, (await call(deps, 'tasks-get', { id: taskId }, 'coordinator')).body, (await call(deps, 'tasks-list', {}, 'coordinator')).body])
+      expect(JSON.stringify(said)).not.toContain('plc_')
+    expect((await call(deps, 'tasks-output', { id: taskId }, 'coordinator')).body).toMatchObject({ recorded: false, lines: [] })
+  })
+})
+
 describe('external-work-start', () => {
   const setup = async (over: Record<string, unknown> = {}) => {
     const started: string[] = []

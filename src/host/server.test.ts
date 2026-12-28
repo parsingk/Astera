@@ -52,6 +52,7 @@ const server = async (
     maxQueuedBytes?: HostServerDeps['maxQueuedBytes']
     maxAppQueuedBytes?: HostServerDeps['maxAppQueuedBytes']
     onTokenCall?: HostServerDeps['onTokenCall']
+    onAuthSock?: HostServerDeps['onAuthSock']
   } = {}
 ): Promise<{
   s: HostServer
@@ -1887,6 +1888,23 @@ describe.runIf(process.platform !== 'win32')('a socket file left behind', () => 
     expect(logs.some((l) => l.includes(addr.dirToPrepare!))).toBe(true)
     // Nothing was bound: the refusal happens before listen.
     await expect(fs.stat(addr.address)).rejects.toThrow()
+  })
+})
+
+describe('the ssh-agent a client names in its hello', () => {
+  it('is told to the Host when it is a path, whoever says it', async () => {
+    const onAuthSock = vi.fn()
+    const h = await server({ onAuthSock })
+    const at = path.resolve('agent.sock')
+    for (const sshAuthSock of [at, 'agent.sock', 7, undefined]) {
+      const sock = net.connect(h.address)
+      await new Promise((r) => sock.once('connect', r))
+      const ch = messageChannel(sock)
+      ch.send({ t: 'hello', protocol: HOST_PROTOCOL, app: '1.0.0', sshAuthSock } as ClientMessage)
+      expect(await ch.next()).toMatchObject({ t: 'hello' })
+      sock.end()
+    }
+    expect(onAuthSock.mock.calls).toEqual([[at]])
   })
 })
 

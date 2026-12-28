@@ -4,6 +4,7 @@
 // Everything that decides behaviour arrives in the deps — the address, the idle time, what to do when
 // idle — so this module can be started for real inside a test at an address of that test's own.
 import net from 'node:net'
+import path from 'node:path'
 import { promises as fs } from 'node:fs'
 import {
   HOST_PROTOCOL,
@@ -83,6 +84,8 @@ export interface HostServerDeps {
    *  no role. A throw is caught and logged, as `onAppsChanged`'s is. `yields` is what that app's latest hello yielded,
    *  for a push only an app that yields a duty reads (S5b Task 8: the agent terminals' states). */
   onAppGreeted?(send: (h: HostMessage) => void, yields: ReadonlySet<string>): void
+  /** A client named its ssh-agent's socket in its hello. */
+  onAuthSock?(path: string): void
   /** Feature names announced in `hello` after the built-in ones. Given only by a caller that serves
    *  them: advertising a feature and being able to serve it are the same fact, as the `orch`
    *  condition below says. */
@@ -727,6 +730,7 @@ export async function startHostServer(deps: HostServerDeps): Promise<HostServer>
           const remote = roles.get(socket) === 'mcp' ? mcpRemoteOf(m.remote) : undefined
           if (remote) mcpRemotes.set(socket, remote)
           else mcpRemotes.delete(socket)
+          if (typeof m.sshAuthSock === 'string' && path.isAbsolute(m.sshAuthSock)) deps.onAuthSock?.(m.sshAuthSock)
           const pid = typeof m.pid === 'number' && Number.isSafeInteger(m.pid) && m.pid > 0 ? m.pid : null
           if (isApp(socket) && pid !== null) lastAppPid = pid
           // A fresh one for each hello of an app not yet proved: whatever was open before is taken back.

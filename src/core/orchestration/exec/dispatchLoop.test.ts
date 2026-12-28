@@ -225,6 +225,7 @@ function rig(o: RigOpts = {}) {
     stopCoordinator,
     releaseWorker,
     startExternalWork: () => {},
+    startRemoteWork: () => {},
     listAccounts: async () => [{ id: 'accA', label: 'accA', provider: 'claude' as const }],
     log: () => {},
     runningSessions: () => 0,
@@ -2526,5 +2527,133 @@ describe('the Runtime’s gate', () => {
     const r = await h.loop.dispatchOne('tsk_1')
     expect(r).toEqual(holdRefusal(DISK))
     await h.settle()
+  })
+})
+
+// several-remotes design §11: a Task another computer works goes there through the same loop, by a door of its own
+describe('a Task another computer works', () => {
+  const COMMIT = 'c'.repeat(40)
+  const REMOTE = { runtimeId: 'rt_box', accountIds: ['acc_box'], by: 'agent' as const }
+  const placedRig = (o: RigOpts & { driven?: true } = {}) => {
+    const h = rig(o)
+    const s = h.state()
+    h.setState({
+      ...s,
+      jobs: s.jobs.map((j) => ({ ...j, computers: { here: true, remotes: [{ runtimeId: 'rt_box', projectId: 'prj' }] }, ...(o.driven ? { autoDispatch: undefined } : {}) })),
+      runs: s.runs.map((r) => ({ ...r, ...(o.driven ? { coordinatorSessionId: 'coord-1' } : {}) })),
+      tasks: s.tasks.map((t) => (t.id === 'tsk_1' ? { ...t, accountIds: undefined, placement: REMOTE } : t))
+    })
+    const asked: { root: string; ends: unknown[] }[] = []
+    const remote = { up: true, asked: [] as string[], started: asked, refuse: null as StartRefused | null }
+    h.ctx.remotes = {
+      answers: (id) => (remote.asked.push(id), remote.up),
+      nameOf: async () => 'build-box',
+      startCommit: async (root, ends) => {
+        asked.push({ root, ends })
+        if (remote.refuse) throw remote.refuse
+        return COMMIT
+      }
+    }
+    return { h, remote, run: async () => (await h.loop.run(), await h.settle()) }
+  }
+
+  it('is started through remote-work-start at the commit its Run stands on, the Run worktree made first', async () => {
+    const { h, remote, run } = placedRig({ runWithoutWorktree: true })
+    await run()
+    expect(h.handled().slice(0, 2)).toEqual(['run-worktree-set', 'remote-work-start'])
+    expect(remote.started).toEqual([{ root: '/wt-forked', ends: [] }])
+    expect(h.state().dispatches.find((x) => x.taskId === 'tsk_1')).toMatchObject({
+      cwd: '/wt-forked', accountId: '', remote: { runtimeId: 'rt_box', computer: 'build-box', base: COMMIT, phase: 'sending', key: expect.stringMatching(/^plc_[0-9a-f]{32}$/) }
+    })
+    expect(h.state().gates).toEqual([])
+  })
+
+  it('waits, and gives its place to another, while its computer does not answer', async () => {
+    const { h, remote, run } = placedRig()
+    remote.up = false
+    await run()
+    expect(h.handled()).toEqual(['worker-start'])
+    expect(h.state().tasks.map((t) => [t.id, t.status])).toEqual([['tsk_1', 'ready'], ['tsk_2', 'dispatched']])
+    expect(remote.asked).toContain('rt_box')
+    expect(h.state().gates).toEqual([])
+  })
+
+  it('asks no computer for a Run that places nothing now, and waits where no remote is carried', async () => {
+    const { h, remote, run } = placedRig()
+    h.setState({ ...h.state(), runs: h.state().runs.map((r) => ({ ...r, paused: true })) })
+    await run()
+    expect(remote.asked).toEqual([])
+    h.setState({ ...h.state(), runs: h.state().runs.map((r) => ({ ...r, paused: undefined })) })
+    h.ctx.remotes = undefined
+    await run()
+    expect(h.handled()).toEqual(['worker-start'])
+  })
+
+  it('needs no room at this computer’s own gate', async () => {
+    const { h, run } = placedRig({ concurrency: 2 })
+    h.ctx.admission = async () => ({ ok: false, hold: { why: 'disk', freeGb: 1, needGb: 10 } as never })
+    await run()
+    expect(h.handled()).toEqual(['remote-work-start'])
+  })
+
+  it('is placed on request too, and not while its computer does not answer', async () => {
+    const { h, remote } = placedRig()
+    remote.up = false
+    expect(await h.loop.dispatchOne('tsk_1')).toMatchObject({ status: 409, body: { error: expect.stringContaining('build-box does not answer') } })
+    remote.up = true
+    expect((await h.loop.dispatchOne('tsk_1')).status).toBe(200)
+    expect(h.handled()).toContain('remote-work-start')
+  })
+
+  const clash = new StartRefused('START_CONFLICT', 'a.ts conflicts', [{ branch: 'a', commit: COMMIT }])
+  it('has an agent here merge first what it builds on, on the accounts of the latest Task that ran here', async () => {
+    const { h, remote, run } = placedRig()
+    const s = h.state()
+    h.setState({ ...s, tasks: s.tasks.map((t) => (t.id === 'tsk_2' ? { ...t, status: 'completed' as const } : t)) })
+    remote.refuse = clash
+    await run()
+    const merge = h.state().tasks.find((t) => t.parentId === 'tsk_1')
+    expect(merge).toMatchObject({ accountIds: ['accA'], spec: expect.stringContaining('a.ts conflicts') })
+    expect(h.handled()).not.toContain('remote-work-start')
+    // And waits for it, asking git nothing more
+    remote.started.length = 0
+    await run()
+    expect(remote.started).toEqual([])
+  })
+
+  it('puts the conflict to a person when nothing ran on an account here, and a start that cannot be read', async () => {
+    const { h, remote, run } = placedRig()
+    h.setState({ ...h.state(), tasks: h.state().tasks.filter((t) => t.id === 'tsk_1') })
+    remote.refuse = clash
+    await run()
+    expect(h.state().gates.map((g) => g.taskId)).toEqual(['tsk_1'])
+    const other = placedRig()
+    other.remote.refuse = new StartRefused('START_UNREADABLE', 'git did not say')
+    await other.run()
+    expect(other.h.state().gates.find((g) => g.taskId === 'tsk_1')?.question).toContain('git did not say')
+  })
+
+  it('waits while the folder it starts from is being merged into', async () => {
+    const { h, remote, run } = placedRig()
+    remote.refuse = new StartRefused('START_BUSY', 'a worker works there')
+    await run()
+    expect(h.handled()).not.toContain('remote-work-start')
+    expect(h.state().gates).toEqual([])
+  })
+
+  it('in a Run its coordinator drives, tells the coordinator of a conflict once and stays ready', async () => {
+    const { h, remote, run } = placedRig({ driven: true })
+    remote.refuse = clash
+    await run()
+    await run()
+    const said = h.state().messages.filter((m) => m.taskId === 'tsk_1')
+    expect(said).toMatchObject([{ type: 'escalation', body: expect.stringContaining('task-create --parent tsk_1') }])
+    expect(said[0].body).toContain('a.ts conflicts')
+    expect(h.state().tasks.find((t) => t.id === 'tsk_1')?.status).toBe('ready')
+    expect(h.state().tasks.some((t) => t.parentId === 'tsk_1')).toBe(false)
+    expect(h.state().gates).toEqual([])
+    remote.refuse = null
+    await run()
+    expect(h.handled()).toContain('remote-work-start')
   })
 })

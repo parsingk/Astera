@@ -110,6 +110,9 @@ export interface ClientHelloMessage {
   nonce?: string
   client?: { name: string; version?: string }
   remote?: string
+  /** Where this client's ssh finds the person's ssh-agent (`SSH_AUTH_SOCK`): a path, for a Host that a service started and
+   *  that has none of its own. */
+  sshAuthSock?: string
 }
 
 /** One RPC call, routed by `cmd` (host control plane design §5). Answered only for a socket that has said hello — the

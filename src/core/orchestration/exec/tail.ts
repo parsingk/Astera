@@ -43,6 +43,9 @@ export const EXTERNAL_REVIEW_NO_OUTPUT =
 /** The same for an external agent working a Task (Phase 5 A1): its transcript is kept beside the reviews'. */
 export const EXTERNAL_WORK_NO_OUTPUT =
   'an external agent has no terminal output; its transcript is in the review-logs folder of the profile'
+/** The same for a Task another computer works: its session, and what that prints, are there. */
+export const remoteWorkOutput = (w: { computer: string; sessionId?: string }): string =>
+  `this task runs on ${w.computer}, and its terminal output is there${w.sessionId !== undefined ? ` (session ${w.sessionId})` : ''}`
 /** Tracked, and nothing has arrived yet. Returning an empty string reads to the LLM on the other
  *  end as "the worker printed nothing" and leads it to decide to kill a live worker (this
  *  necessarily holds in the window right after worker-start, before the first PTY chunk arrives). */

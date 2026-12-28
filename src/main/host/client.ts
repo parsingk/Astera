@@ -633,6 +633,8 @@ export class HostClient {
       role: 'app',
       // Leftovers Task 1 (S6-3): the Host asks whether this pid lives when app.pid could not be written.
       pid: process.pid,
+      // For a Host a service started, which has none (several-remotes design §11)
+      ...(process.env.SSH_AUTH_SOCK ? { sshAuthSock: process.env.SSH_AUTH_SOCK } : {}),
       // `orch-state-latest` (stage 3 T4): the `orch-state` handler in ipc.ts swaps the mirror for whatever
       // arrives, and its commit hook diffs against the last one it took, so a push a newer one replaced
       // is never missed. The one reader that needs every commit — the app's own journal recorder — is
