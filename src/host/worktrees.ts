@@ -78,7 +78,7 @@ export interface HostWorktrees {
   /** Once, at Host start: the one read that may heal a damaged file (R10). */
   load(): Promise<void>
   /** OrchCoordinator's createWorktree and makeRunWorktree's body: forkWorktree over the Host's registry. */
-  fork(a: { repoPath: string; name?: string; start?: Pick<StartFrom, 'root' | 'ends'> }): Promise<string>
+  fork(a: { repoPath: string; name?: string; start?: Pick<StartFrom, 'root' | 'ends'>; base?: string }): Promise<string>
   /** OrchCoordinator's mergeInto: the work a Task builds on, into the Run's own worktree. The folders it came from stay. */
   mergeInto(root: string, ends: End[]): Promise<Integration>
   makeRunWorktree: NonNullable<OrchServerDeps['makeRunWorktree']>

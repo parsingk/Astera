@@ -503,6 +503,21 @@ describe('performRepair', () => {
     expect(deps.started[0].specFileContent).toContain('project folder itself')
     expect(deps.started[0].specFileContent).toContain('## Repair request')
   })
+  it('다른 컴퓨터가 맡긴 Job 의 repair 도 푸시하지 말라는 절을 갖는다', async () => {
+    const specOf = async (placed: boolean): Promise<string | undefined> => {
+      const s = placed ? { ...failedState, jobs: failedState.jobs.map((j) => ({ ...j, placed: { key: 'plc_1', from: 'laptop', base: 'b'.repeat(40) } })) } : failedState
+      const deps = makeDeps(s)
+      await performRepair(deps, { dispatchId: s.dispatches.find((d) => d.repair)!.id })
+      return deps.started[0].specFileContent
+    }
+    let { state: s, value: run } = seedRun({ objective: 'o', cwd: 'D:/p', convergence: {} }, NOW)
+    const t = unwrap<{ id: string }>(createTask(s, { runId: run.id, title: 'Auth', spec: 'do auth', deps: [], validateConfigIds: ['c1', 'c2'] }, NOW) as never)
+    const d = unwrap<{ id: string }>(openDispatch(t.state, { taskId: t.value.id, provider: 'claude', accountId: 'accA', sessionId: 'sess1', cwd: 'D:/wt', specPath: 'C:/specs/a.md' }, NOW) as never)
+    s = unwrap(applyWorkerDone(d.state, { taskId: t.value.id, dispatchId: d.value.id, outcome: 'succeeded', subject: 's', body: 'b' }, NOW) as never).state
+    const failedState = unwrap<Task>(applyValidationResult(s, { taskId: t.value.id, results: failing, repair: repairTargetFor(s, t.value.id, () => true)! }, NOW) as never).state
+    expect(await specOf(true)).toContain('## Work from another computer')
+    expect(await specOf(false)).not.toContain('## Work from another computer')
+  })
   it('createGate 마저 거절하면(다른 Dispatch 가 이미 열려 있어) Dispatch 를 지우고 Task 를 failed 로 옮긴다', async () => {
     const { s, taskId } = validating()
     const judged = unwrap<Task>(applyValidationResult(s, { taskId, results: failing, repair: repairTargetFor(s, taskId, () => true)! }, NOW) as never)

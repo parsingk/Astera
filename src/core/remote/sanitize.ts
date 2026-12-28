@@ -1,8 +1,16 @@
 import type { OrchState } from '../orchestration/state'
-import type { CheckResult } from '../orchestration/types'
+import type { CheckResult, Job } from '../orchestration/types'
 
 /** A check as a controller sees it: the output body is gone, its length stays. */
 export type ControllerCheck = Omit<CheckResult, 'outputTail'> & { outputTailLength?: number }
+
+/** A Job, or a view of one, without who made it, whose revoke paused it and who handed it over. */
+export function jobForController<T extends object>(job: T): T {
+  const j = job as T & Partial<Pick<Job, 'createdBy' | 'pausedBy' | 'placed'>>
+  if (j.createdBy === undefined && j.pausedBy === undefined && j.placed === undefined) return job
+  const { createdBy: _maker, pausedBy: _why, ...rest } = j
+  return (j.placed ? { ...rest, placed: { key: '', from: '', base: j.placed.base } } : rest) as unknown as T
+}
 
 /**
  * The state a controller is shown (remote runtime design §3.6, D10.2). A check's output tail is up to
@@ -21,11 +29,7 @@ export function sanitizeForController(state: OrchState): OrchState {
     ...shown,
     // Which controller made a Job, and whose revoke paused it (remote governance design §8.1, §8.2; ruling R7-3): one
     // controller is not shown another's pairing, as clients-list is not open to it. The 403 on a resume says why.
-    jobs: state.jobs.map((j) => {
-      if (j.createdBy === undefined && j.pausedBy === undefined && j.placed === undefined) return j
-      const { createdBy: _maker, pausedBy: _why, ...rest } = j
-      return rest.placed ? { ...rest, placed: { key: '', from: '', base: rest.placed.base } } : rest
-    }),
+    jobs: state.jobs.map(jobForController),
     // What a remote answered of its checks, as this Host's own checks below
     dispatches: state.dispatches.map((d) =>
       d.remote?.result?.checks.some((c) => c.outputTail !== undefined)

@@ -96,6 +96,18 @@ describe('executeRecovery', () => {
     expect((plain.started[0] as { delegated?: true }).delegated).toBeUndefined()
   })
 
+  it('says again to the worker of a task another computer handed over that nothing is pushed, in a repair too', async () => {
+    const start = async (repair: boolean) => {
+      const h = deps({}, task({ checks: [{ configId: 'c1', name: 'Tests', status: 'failed', exitCode: 1 }] }))
+      const state = { ...h.state, jobs: h.state.jobs.map((j) => ({ ...j, placed: { key: 'plc_1', from: 'laptop', base: 'b'.repeat(40) } })) }
+      await h.d.setState(state)
+      await executeRecovery({ attempt: attempt(repair ? { repair: 'check-failure' } : {}), decision: decision(), state, now: NOW }, h.d as never)
+      return h.started[0] as { placed?: true; specFileContent?: string }
+    }
+    expect(await start(false)).toMatchObject({ placed: true })
+    expect((await start(true)).specFileContent).toContain('## Work from another computer')
+  })
+
   it('a recovered repair of a delegated Task in the project folder carries the commit obligation; not delegated, or in a worktree, as before', async () => {
     const checks = [{ configId: 'c1', name: 'Tests', status: 'failed' as const, exitCode: 1 }]
     const specOf = async (t: Task, cwd: string): Promise<string> => {

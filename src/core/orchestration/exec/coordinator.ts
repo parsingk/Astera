@@ -590,6 +590,9 @@ export function buildSpecFile(a: {
   revision?: RevisionSection
   /** The work this Task builds on that is not in the worker's folder (startCommit.ts bringWork). Absent or empty: no section. */
   lacking?: TaskEnd[]
+  /** The Task was handed over by another computer (Job.placed): its commits are carried back, and nothing it does there
+   *  may leave this one. */
+  placed?: true
 }): string {
   // 커밋·보고 의무보다 앞에 둔다 — 그 둘은 일이 끝난 뒤의 의무이고 이것은 시작하기 전에 읽을
   // 것이다. spec 본문 뒤인 이유: 무엇을 하는 일인지 읽은 다음에야 "그 결정이 어디 있는지"가
@@ -648,10 +651,23 @@ Commit before you report below.
 `
     : ''
 
+  // The computer that handed the task over may start it again elsewhere when it cannot reach this one, and what was sent
+  // out by then could not be taken back
+  const placedSection = a.placed
+    ? `
+---
+## Work from another computer (assembled by the app, do not delete)
+
+Another computer handed this task to this one. Astera carries the commits you make back to it and merges them there.
+Do not push, and do not open a pull request, publish a tag or make a release: nothing of this work leaves this computer
+except through Astera. If the task asks for one of these, leave it undone and say so in your report.
+`
+    : ''
+
   return `# ${a.title}
 
 ${a.spec}
-${a.revision ? revisionSection(a.revision, 'assembled by the app, do not delete') : ''}${lackingSection(a.lacking, 'assembled by the app, do not delete')}${knowledgeSection}${commitObligation}${a.repair ? repairSection(a.repair) : ''}
+${a.revision ? revisionSection(a.revision, 'assembled by the app, do not delete') : ''}${lackingSection(a.lacking, 'assembled by the app, do not delete')}${knowledgeSection}${commitObligation}${placedSection}${a.repair ? repairSection(a.repair) : ''}
 ---
 ## Reporting obligation (assembled by the app — do not delete)
 
@@ -1173,6 +1189,8 @@ export class OrchCoordinator {
     revision?: RevisionSection
     /** The Task was made by `tasks delegate` (Task.delegation): its worker commits wherever it works (commitDuty). */
     delegated?: true
+    /** Another computer handed the Task over (Job.placed): its brief says that nothing is pushed. */
+    placed?: true
     /** The work the Task builds on (several-remotes design §9): in the worker's folder before it starts, or named in the
      *  answer's `lacking` when the folder is not Astera's to merge into. Absent for a reviewer, a repair and a recovery,
      *  which start in the folder the work was done in. */
@@ -1307,7 +1325,8 @@ export class OrchCoordinator {
           ...commitDuty(a.delegated === true, cwd, a.runCwd),
           knowledge: await knowledgeIn(cwd, this.deps.log),
           ...(a.revision ? { revision: a.revision } : {}),
-          lacking
+          lacking,
+          ...(a.placed ? { placed: a.placed } : {})
         }),
       'utf8'
     )

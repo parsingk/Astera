@@ -92,6 +92,27 @@ describe('forkWorktree', SLOW_IO, () => {
     const wt = await forkWorktree({ repoPath: repo, name: 'part' }, { registry, log: logTo(), remembered: () => [] })
     expect(path.basename(wt)).toMatch(/^part-[0-9a-f]{6}$/)
   })
+  it('forks from the commit it is given, whatever the project folder stands on, and leaves that folder alone', async () => {
+    const base = gitSync(repo, ['rev-parse', 'HEAD'])
+    await fs.writeFile(path.join(repo, 'later.txt'), 'l'); gitSync(repo, ['add', '.']); gitSync(repo, ['commit', '-m', 'later'])
+    const later = gitSync(repo, ['rev-parse', 'HEAD'])
+    gitSync(repo, ['checkout', '--detach'])
+    await fs.writeFile(path.join(repo, 'later.txt'), 'being written')
+    const wt = await forkWorktree({ repoPath: repo, name: 'placed', base }, { registry, log: logTo(), remembered: () => [] })
+    expect(gitSync(wt, ['rev-parse', 'HEAD'])).toBe(base)
+    expect(gitSync(wt, ['symbolic-ref', '--short', 'HEAD'])).toBe(registry.list()[0].branch)
+    // Measured against the default branch, since the folder is on none
+    expect(registry.list()[0].baseRef).toBe('main')
+    expect(gitSync(repo, ['rev-parse', 'HEAD'])).toBe(later)
+    expect(await fs.readFile(path.join(repo, 'later.txt'), 'utf8')).toBe('being written')
+  })
+  it('forks from the commit it is given in a repository with no default branch, detached', async () => {
+    gitSync(repo, ['branch', '-m', 'main', 'trunk']); gitSync(repo, ['checkout', '--detach'])
+    const base = gitSync(repo, ['rev-parse', 'HEAD'])
+    const wt = await forkWorktree({ repoPath: repo, name: 'placed', base }, { registry, log: logTo(), remembered: () => [] })
+    expect(gitSync(wt, ['rev-parse', 'HEAD'])).toBe(base)
+    expect(registry.list()[0].baseRef).toBe('trunk')
+  })
   it('makes nothing when the ends conflict', async () => {
     const root = await worked('run', 'same.txt', 'one')
     const end = await worked('end', 'same.txt', 'two')

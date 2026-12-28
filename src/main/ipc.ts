@@ -3708,7 +3708,7 @@ export function registerIpc(
       loginStatus: (accountId) => core.accounts.loginStatus(accountId),
       lang: () => core.lang,
       forkRunWorktree: (a) =>
-        forkWorktree({ repoPath: a.repoPath, name: a.name }, forkCtx),
+        forkWorktree({ repoPath: a.repoPath, name: a.name, ...(a.base !== undefined ? { base: a.base } : {}) }, forkCtx),
       // A dependency folder already merged and reaped is skipped (integrateLive, G5c final review C1)
       integrate: (runRoot, merges) => integrateLive(runRoot, merges, (into, ends) => integrateWorktrees(into, ends, {}, gitCtx), { log: orchLog }),
       reap: (p) => reapWorktree(p),

@@ -607,6 +607,15 @@ describe('createDispatchLoop', () => {
     expect(h.handled().slice(0, 2)).toEqual(['run-worktree-set', 'worker-start'])
   })
 
+  it('forks the Run worktree of work another computer handed over from the commit it named', async () => {
+    const h = rig({ runWithoutWorktree: true })
+    const base = 'b'.repeat(40)
+    h.setState({ ...h.state(), jobs: h.state().jobs.map((j) => ({ ...j, placed: { key: 'plc_1', from: 'laptop', base } })) })
+    await h.loop.run()
+    await h.settle()
+    expect(h.forked).toEqual([expect.objectContaining({ base })])
+  })
+
   // Review m3: the re-read after run-worktree-set is what puts the first worker in the new Run worktree.
   // A stale `run` has no worktree, so runRootOf answers the project folder (/p).
   it('starts the first worker of a lazily forked Run in the Run worktree, not the project folder', async () => {

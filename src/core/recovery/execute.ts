@@ -47,6 +47,8 @@ export interface ExecuteDeps {
     revision?: RevisionSection
     /** The Task was made by `tasks delegate`: its worker commits in the project folder too (commitDuty; startWorker's). */
     delegated?: true
+    /** Another computer handed the Task over (Job.placed): its brief says that nothing is pushed. */
+    placed?: true
   }): Promise<StartedWorker>
   /** Not injected = recheck cannot start a check; the Task still moves to `validating` and waits. */
   startValidation?(a: { taskId: string; cwd: string }): void
@@ -178,6 +180,7 @@ async function startAttempt(a: ExecuteInput, deps: ExecuteDeps): Promise<Execute
       taskId: task.id,
       dispatchId,
       ...commitDuty(task.delegation !== undefined, attempt.cwd, jobOf(state, run)?.cwd ?? ''),
+      ...(jobOf(state, run)?.placed ? { placed: true as const } : {}),
       knowledge,
       ...(revision ? { revision } : {}),
       repair: {
@@ -236,7 +239,8 @@ async function startAttempt(a: ExecuteInput, deps: ExecuteDeps): Promise<Execute
       ...(opened.value.agentProfileId !== undefined ? { agentProfileId: opened.value.agentProfileId } : {}),
       // A revision past the first says what changes, in a plain redispatch's brief as in worker-start's (Task 12)
       ...(revision && !specFileContent ? { revision } : {}),
-      ...(task.delegation !== undefined ? { delegated: true as const } : {})
+      ...(task.delegation !== undefined ? { delegated: true as const } : {}),
+      ...(jobOf(state, run)?.placed ? { placed: true as const } : {})
     })
   } catch (e) {
     // A worker that could not be (re)started must not leave an orphaned open Dispatch behind, and

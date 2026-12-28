@@ -149,7 +149,8 @@ export interface DispatchLoopContext {
   accounts(): Account[] | Promise<Account[]>
   loginStatus(accountId: string): Promise<boolean>
   lang(): Lang
-  forkRunWorktree(a: { repoPath: string; name: string }): Promise<string>
+  /** `base`: the commit another computer's work order starts from (Job.placed), in place of the branch the project is on. */
+  forkRunWorktree(a: { repoPath: string; name: string; base?: string }): Promise<string>
   integrate(runRoot: string, merges: End[]): Promise<Integration>
   reap(worktreePath: string): Promise<boolean>
   /** True on a Host other computers may connect to (remote short resources design §5.8): a worktree that will not be
@@ -725,7 +726,8 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
         const runJob = jobOf(state, run)
         const created = await c.forkRunWorktree({
           repoPath: runJob?.cwd ?? '',
-          name: nameForRun({ id: run.jobId, objective: runJob?.objective ?? '' })
+          name: nameForRun({ id: run.jobId, objective: runJob?.objective ?? '' }),
+          ...(runJob?.placed ? { base: runJob.placed.base } : {})
         })
         const set = await c.handle('run-worktree-set', { run: run.id, worktree: created })
         if (set.status >= 400)

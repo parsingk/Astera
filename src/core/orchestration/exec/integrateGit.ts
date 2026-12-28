@@ -12,13 +12,20 @@ import type { OrchServerDeps } from '../command'
 import { isSamePath } from '../../files/tree'
 import { createWorktree } from '../../worktrees/create'
 import { workerBaseFailure } from '../../worktrees/base'
-import { git as realGit, gitDir, gitVersionAtLeast, listGitWorktrees, toFullRef, GIT_WRITE_TIMEOUT_MS, type GitWorktreeRow } from '../../worktrees/git'
+import { detectBaseRef, git as realGit, gitDir, gitVersionAtLeast, listGitWorktrees, toFullRef, GIT_WRITE_TIMEOUT_MS, type GitWorktreeRow } from '../../worktrees/git'
 import { dropMergedBranch, removeWorktree } from '../../worktrees/remove'
 import { askUntilAnswered, defaultActionPresenceCheck, type CheckResult, type PresenceCheck } from '../../worktrees/presence'
 import type { WorktreeStore } from '../../worktrees/registry'
 import { defaultGateProbe, type Probe } from '../../sessions/pathProbe'
 import { endName, type End } from '../integrate'
 import { startCommit, type StartFrom } from './startCommit'
+
+/** The branch committed to last: what a worktree is measured against in a repository whose folder is on no branch and
+ *  which has no default one. */
+const newestBranch = async (repo: string): Promise<string | null> => {
+  const r = await realGit(['for-each-ref', '--count=1', '--sort=-committerdate', '--format=%(refname:lstrip=2)', 'refs/heads', 'refs/remotes'], { cwd: repo })
+  return r.ok && r.stdout !== '' ? r.stdout : null
+}
 
 /** 프로젝트 폴더가 **서 있는 브랜치**에서 워크트리를 하나 만들고 그 경로를 낸다.
  *
@@ -59,6 +66,9 @@ export async function forkWorktree(
     /** Fork for a Task: from the Run's root instead of the branch the project stands on, with the work in `ends` in it
      *  (startCommit.ts). Absent for the Run's own worktree. Throws StartRefused, before anything is made. */
     start?: Pick<StartFrom, 'root' | 'ends'>
+    /** Fork from this commit, by its full id, whatever the project folder stands on: the commit another computer's work
+     *  order named (several-remotes design §8). Nothing is merged there, so a detached folder is no refusal. */
+    base?: string
   },
   ctx: {
     registry: WorktreeStore
@@ -88,15 +98,20 @@ export async function forkWorktree(
   const baseFailure = workerBaseFailure({
     repoPath: from,
     repoReachable: gitDirProbe.ok,
-    onBranch: head.ok,
+    onBranch: head.ok || a.base !== undefined,
     stderr: gitDirProbe.stderr || gitDirProbe.stdout
   })
   if (baseFailure !== null) throw new Error(baseFailure)
-  const baseCommit = a.start ? await startCommit({ root: from, ends: a.start.ends }, { log: ctx.log }) : undefined
+  const baseCommit = a.start ? await startCommit({ root: from, ends: a.start.ends }, { log: ctx.log }) : a.base
   // A Task's worktree is recorded against the branch its Run was forked from, as the Run's own is: the Run's branch is
   // Astera's and is on no remote, so a pull request from the worktree could not be made against it
   const forkedFrom = a.start ? ctx.registry.list().find((w) => isSamePath(w.path, from))?.baseRef : undefined
-  const baseRef = forkedFrom !== undefined && (await toFullRef(from, forkedFrom)) ? forkedFrom : head.stdout
+  const baseRef =
+    a.base !== undefined && !(head.ok && (await toFullRef(from, head.stdout)))
+      ? ((await detectBaseRef(from)) ?? (await newestBranch(from)) ?? undefined)
+      : forkedFrom !== undefined && (await toFullRef(from, forkedFrom))
+        ? forkedFrom
+        : head.stdout
   const make = (name: string | undefined): ReturnType<typeof createWorktree> =>
     createWorktree({
       repoPath: a.repoPath,

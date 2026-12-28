@@ -86,6 +86,7 @@ import { SESSION_INPUT_MAX } from '../remote/sessions'
 import { SESSION_BY_HERE, SESSION_BY_NOBODY } from '../remote/overview'
 import { admit, type GateFigures } from '../remote/limits'
 import { holdRefusal } from '../remote/holdText'
+import { jobForController } from '../remote/sanitize'
 import { relPathRefusal } from '../files/relPath'
 import { isCredentialFile } from '../files/textMatch'
 import { stateWord } from './cliHuman'
@@ -655,6 +656,8 @@ export interface OrchServerDeps {
     revision?: RevisionSection
     /** The Task was made by `tasks delegate`: its worker commits wherever it works, the project folder too (commitDuty). */
     delegated?: true
+    /** Another computer handed the Task over (Job.placed): its brief says that nothing is pushed. */
+    placed?: true
     /** The work the Task builds on, and the root it is brought to (exec/startCommit.ts). worker-start always sets it; the
      *  review, repair and recovery paths start in the folder the work was done in and never do. A start that cannot have
      *  that work throws StartRefused. */
@@ -3036,13 +3039,11 @@ function jobActedOn(s: OrchState, cmd: string, args: Record<string, unknown>): J
   return run ? jobOf(s, run) : s.jobs.find((j) => j.id === id)
 }
 
-/** A Job as a reply shows it to the caller: a remote controller is not shown which controller made it or whose revoke
- *  paused it (ruling R7-3, as sanitizeForController leaves them out of the pushed state). Every other caller gets the
- *  view as it is; the CLI hides both itself (JOB_HIDDEN). */
+/** A Job as a reply shows it to the caller: a remote controller is not shown which controller made it, whose revoke paused
+ *  it (ruling R7-3) or who handed it over, as sanitizeForController leaves them out of the pushed state. Every other caller
+ *  gets the view as it is; the CLI hides them itself (JOB_HIDDEN). */
 function jobForCaller<T extends object>(caller: RuleCaller, view: T): T {
-  if (caller.role !== 'controller' || (!('createdBy' in view) && !('pausedBy' in view))) return view
-  const { createdBy: _maker, pausedBy: _why, ...rest } = view as T & { createdBy?: unknown; pausedBy?: unknown }
-  return rest as T
+  return caller.role === 'controller' ? (jobForController(view) as T) : view
 }
 
 /** jobForCaller on the Job a state change answers with (final review F3): run-create, run-start and run-resume reply
@@ -3435,7 +3436,7 @@ async function sessionAliveOf(deps: OrchServerDeps, cmd: string): Promise<(sessi
  *  through its port). A plugin's check (plugin Phase 5 C7): its plugin must be here, offer checks and be enabled; it is no
  *  run configuration, so the configuration list neither knows it nor is needed for it. Every other id is one of the run
  *  configurations of the Job's project folder. */
-async function checksRefusal(deps: OrchServerDeps, owner: Job, ids: string[]): Promise<Reply | null> {
+export async function checksRefusal(deps: OrchServerDeps, owner: Pick<Job, 'cwd' | 'id'>, ids: string[]): Promise<Reply | null> {
   const pluginRefusal = await pluginCheckRefusal(deps, ids)
   if (pluginRefusal) return pluginRefusal
   const configIds = ids.filter((x) => pluginIdOfCheck(x) === null)
@@ -6659,6 +6660,7 @@ export async function handleCommand(
           ...(revisionNow ? { revision: revisionNow } : {}),
           // A delegated Task's worker commits in the project folder too (a commit per revision for `tasks review`)
           ...(task.delegation !== undefined ? { delegated: true as const } : {}),
+          ...(runJob?.placed ? { placed: true as const } : {}),
           // Read from `s`, before this start's own Dispatch was opened: it must not count as a worker in the root
           start: {
             root: runRootOf(run, runJob),
