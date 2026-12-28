@@ -103,7 +103,7 @@ describe('the app’s own workflows (spec §4.4)', () => {
 
   // The app's whole flow on a remote (remote verification design §5): before every merge, and not in a release, which
   // builds what was merged. Nothing it runs on may see a secret or keep the checkout's token
-  it('CI plays the app on a remote on three systems, a release does not, and what fails leaves its logs', () => {
+  it('CI plays the app on a remote on three systems, on macOS only when started by hand, a release does not, and what fails leaves its logs', () => {
     const ci = workflow('.github/workflows/ci.yml')
     const linux = workflow('.github/workflows/linux-package.yml')
     const on = linux.on as Record<'workflow_call' | 'workflow_dispatch', { inputs?: Record<string, { type: string; default: boolean }> }>
@@ -120,10 +120,11 @@ describe('the app’s own workflows (spec §4.4)', () => {
     expect(plays(windows, 'windows')?.if).toBe('inputs.app')
     // The Ubuntu that the command line's check used is left up for the app's
     expect((windows?.steps ?? []).find((s) => s.run?.includes('release-check/windows.mjs'))?.run).toContain('--keep')
-    const mac = plays(ci.jobs.build, 'macos') as Step & { 'timeout-minutes'?: number }
-    expect(mac.if).toBe("runner.os == 'macOS' && matrix.node == 24")
+    const macApp = ci.jobs['app-macos']
+    const mac = plays(macApp, 'macos') as Step & { 'timeout-minutes'?: number }
+    expect(macApp.if).toBe("github.event_name == 'workflow_dispatch'")
     expect(mac['timeout-minutes']).toBeGreaterThan(0)
-    for (const job of [app, windows, ci.jobs.build]) {
+    for (const job of [app, windows, macApp]) {
       const kept = (job?.steps ?? []).filter((s) => s.uses?.startsWith('actions/upload-artifact@'))
       expect(kept.length).toBeGreaterThan(0)
       for (const s of kept) {
@@ -131,7 +132,7 @@ describe('the app’s own workflows (spec §4.4)', () => {
         expect(s.with?.['retention-days']).toBe(7)
       }
     }
-    for (const job of [app, windows, ci.jobs.build]) expect((job?.steps ?? []).find((s) => s.uses?.startsWith('actions/checkout@'))?.with?.['persist-credentials']).toBe(false)
+    for (const job of [app, windows, macApp, ci.jobs.build]) expect((job?.steps ?? []).find((s) => s.uses?.startsWith('actions/checkout@'))?.with?.['persist-credentials']).toBe(false)
   })
 
   it('the release refuses a build whose trust root still holds test keys', () => {
@@ -177,7 +178,7 @@ describe('the official plugin release (PE-F batch A)', () => {
   it('runs the plugin compatibility smoke from CI and before a plugin release, reading only, with no secret', () => {
     const ci = workflow('.github/workflows/ci.yml')
     expect(ci.jobs['plugin-compat']?.uses).toBe('./.github/workflows/plugin-compat.yml')
-    expect(Object.keys(ci.jobs)).toEqual(['build', 'linux-package', 'plugin-compat'])
+    expect(Object.keys(ci.jobs)).toEqual(['build', 'app-macos', 'linux-package', 'plugin-compat'])
     // Final review I4: only in a CI run started by hand, never on a pull request or a push to main (the design: it does
     // not run on every push; before a release its tag cells are red by design)
     expect(ci.jobs['plugin-compat']?.if).toBe("github.event_name == 'workflow_dispatch'")

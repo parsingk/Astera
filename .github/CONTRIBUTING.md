@@ -98,7 +98,9 @@ account rolling.
 A couple of things worth knowing before you change code:
 
 - Run `npm run typecheck`, `npm test` and `npm run build` before opening a PR; that is what CI checks,
-  in that order, after `npm ci`.
+  in that order, after `npm ci`. CI runs on Windows and Linux; on macOS a maintainer runs the same by hand before a
+  release ([scripts/mac-check/ci.md](../scripts/mac-check/ci.md), in Korean), so say so in the PR when a change is about
+  macOS and you could not try it there.
 - `npm run typecheck` covers two TypeScript projects, and the split matters. `tsconfig.web.json` lists
   the node-free `src/core` files the renderer may import, one by one. Adding a core module and
   importing it from the renderer means adding it to that `include` array and keeping it free of `node:`

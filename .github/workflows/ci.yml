@@ -8,11 +8,15 @@ on:
   # of its own — and Linux support needs the matrix green on the branch before a PR exists.
   workflow_dispatch:
 
-# Runs on Windows, macOS and Linux because `npm ci` triggers `electron-builder install-app-deps`,
-# which compiles node-pty against the Electron ABI with a platform-specific toolchain (MSVC on
-# Windows, clang on macOS, gcc on Linux — node-pty ships no linux prebuild, so there it is a full
-# node-gyp build). A successful build on one platform proves nothing about the others. If the build
-# breaks here, it breaks in the release workflow too, so every platform must be tested.
+# Runs on Windows and Linux, and on macOS outside GitHub: `node scripts/mac-check/ci.mjs`, on a maintainer's own Mac, runs
+# what `build` runs here and leaves the status `mac check` on the commit (scripts/mac-check/ci.md). GitHub had too few Macs
+# to give: a job waited longer for one than it ran, or was never given one.
+#
+# On all three because `npm ci` triggers `electron-builder install-app-deps`, which compiles node-pty
+# against the Electron ABI with a platform-specific toolchain (MSVC on Windows, clang on macOS, gcc on
+# Linux — node-pty ships no linux prebuild, so there it is a full node-gyp build). A successful build on
+# one platform proves nothing about the others. If the build breaks on one, it breaks in the release
+# workflow too, so every platform must be tested.
 #
 # Running all three also matters for the suite itself, not just the native build. The tests were
 # written on Windows and, until they were published, had never run anywhere else — so they had picked
@@ -36,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest]
         node: [22, 24]
     runs-on: ${{ matrix.os }}
     steps:
@@ -57,7 +61,7 @@ jobs:
       # callback miss its window (see settleIo). Core count also decides how many vitest workers
       # compete for the machine. When one of those tests fails here, this line is the difference
       # between knowing and guessing. node is used rather than nproc/sysctl because it is the one
-      # thing already installed on all three.
+      # thing already installed on both.
       - name: Runner spec
         shell: bash
         run: node -e 'const os = require("node:os"); console.log(os.platform(), os.arch(), "|", os.cpus().length, "vCPU |", Math.round(os.totalmem() / 1024 ** 3), "GB RAM")'
@@ -103,10 +107,10 @@ jobs:
           node -e 'const r = require(process.argv[1]); const name = process.argv[2]; const hits = r.testResults.flatMap((f) => f.assertionResults).filter((t) => t.fullName.includes(name)); if (hits.length !== 1 || hits[0].status !== "passed") { console.error(`expected the test "${name}" to pass, got ${hits.map((t) => t.status).join(", ") || "no such test"}`); process.exit(1) }' "$RUNNER_TEMP/mcp-http.json" "$IT_NAME"
 
       # The agent app workspace against a real display (docs/agent-workspace-isolation.md). The unit
-      # tests above drive every desk with fakes; these two start Xvfb or a background app for real.
-      # They are gated on ASTERA_DESKTOP_E2E=1, so `npm test` collects and skips them. A run that skips
-      # them here still exits 0, so each step reads vitest's JSON report afterward and fails unless every
-      # test in the file passed (three on Linux, one on macOS): a gate that did not open is a red step.
+      # tests above drive every desk with fakes; these start Xvfb for real (the macOS desk's own runs in
+      # scripts/mac-check/ci.mjs). They are gated on ASTERA_DESKTOP_E2E=1, so `npm test` collects and
+      # skips them. A run that skips them here still exits 0, so the step reads vitest's JSON report
+      # afterward and fails unless all three passed: a gate that did not open is a red step.
       # After the build (preflight ruling F6), so a failing or flaky e2e never skips the build step.
       # Ten minutes each: a hung Xvfb, xdotool or ps would otherwise hold the job for GitHub's 6 h.
       #
@@ -130,18 +134,6 @@ jobs:
           ASTERA_DESKTOP_E2E: '1'
           E2E_FILE: src/host/workspace/desktop.linux.e2e.test.ts
           E2E_EXPECT: '3'
-        run: |
-          npx vitest run "$E2E_FILE" --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/e2e.json"
-          node -e 'const r = require(process.argv[1]); const want = Number(process.argv[2]); if (r.numTotalTests !== want || r.numPassedTests !== want) { console.error(`expected ${want} of ${want} e2e tests to pass, got ${r.numPassedTests} passed of ${r.numTotalTests} (${r.numPendingTests} skipped)`); process.exit(1) }' "$RUNNER_TEMP/e2e.json" "$E2E_EXPECT"
-
-      - name: Agent workspace e2e (macOS, background)
-        if: runner.os == 'macOS'
-        timeout-minutes: 10
-        shell: bash
-        env:
-          ASTERA_DESKTOP_E2E: '1'
-          E2E_FILE: src/host/workspace/desktop.mac.e2e.test.ts
-          E2E_EXPECT: '1'
         run: |
           npx vitest run "$E2E_FILE" --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/e2e.json"
           node -e 'const r = require(process.argv[1]); const want = Number(process.argv[2]); if (r.numTotalTests !== want || r.numPassedTests !== want) { console.error(`expected ${want} of ${want} e2e tests to pass, got ${r.numPassedTests} passed of ${r.numTotalTests} (${r.numPendingTests} skipped)`); process.exit(1) }' "$RUNNER_TEMP/e2e.json" "$E2E_EXPECT"
@@ -177,21 +169,40 @@ jobs:
           npx vitest run "$E2E_FILE" --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/tools-e2e.json"
           node -e 'const r = require(process.argv[1]); const want = Number(process.argv[2]); if (r.numTotalTests !== want || r.numPassedTests !== want) { console.error(`expected ${want} of ${want} e2e tests to pass, got ${r.numPassedTests} passed of ${r.numTotalTests} (${r.numPendingTests} skipped)`); process.exit(1) }' "$RUNNER_TEMP/tools-e2e.json" "$E2E_EXPECT"
 
-      # The app on a remote, the flow linux-package.yml plays on Linux and on Windows
-      # (docs/superpowers/specs/2026-12-27-remote-verification-design.md §5). A macOS runner has no Linux beside it, so the
-      # remote is the runner itself: a user's own sshd, and this commit's command line in a home and a profile of its own.
+  # The app on a remote, the flow linux-package.yml plays on Linux and on Windows
+  # (docs/superpowers/specs/2026-12-27-remote-verification-design.md §5). A macOS runner has no Linux beside it, so the
+  # remote is the runner itself: a user's own sshd, and this commit's command line in a home and a profile of its own. It
+  # changes ~/.ssh/config and Astera's profile and opens the app on the screen, so a person's own Mac is no place for it:
+  # it is the one macOS job left here, in a run started by hand.
+  app-macos:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build
+
       - name: The app on a remote (macOS)
-        if: runner.os == 'macOS' && matrix.node == 24
         timeout-minutes: 20
         run: |
           brew install --quiet ffmpeg || brew install --quiet ffmpeg
           node scripts/app-check/flow.mjs --on macos --logs "$RUNNER_TEMP/app-check"
 
       - name: Keep the logs of a failure
-        if: failure() && runner.os == 'macOS'
+        if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: check-logs-app-macos-node${{ matrix.node }}
+          name: check-logs-app-macos
           path: ${{ runner.temp }}/app-check/
           if-no-files-found: ignore
           retention-days: 7
@@ -206,10 +217,10 @@ jobs:
     with:
       app: true
 
-  # PE-J design §3: each official plugin installed, started, tested and removed on a scratch Host, on three OS, in this
-  # commit's build and in the release its minimum names (plugin-compat.yml). Only in a run started by hand, never on a
-  # pull request or a push to main, and not one of develop's required checks: before a release its tag cells fail by
-  # design, "not run".
+  # PE-J design §3: each official plugin installed, started, tested and removed on a scratch Host, on Windows and Linux
+  # (macOS: scripts/mac-check/ci.mjs), in this commit's build and in the release its minimum names (plugin-compat.yml).
+  # Only in a run started by hand, never on a pull request or a push to main, and not one of develop's required checks:
+  # before a release its tag cells fail by design, "not run".
   plugin-compat:
     if: github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/plugin-compat.yml

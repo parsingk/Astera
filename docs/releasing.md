@@ -39,8 +39,10 @@ Releases, and installed apps then update themselves through `electron-updater`.
    git commit -am "chore: v1.0.1"
    ```
 
-4. **Tag and push.** The tag must be `v` plus the `package.json` version, **exactly**. Push main first, and the
-   tag once main's CI is green on all three platforms:
+4. **Tag and push.** The tag must be `v` plus the `package.json` version, **exactly**. GitHub's CI runs on Windows and
+   Linux; the macOS part runs on a maintainer's Mac, with `node scripts/mac-check/ci.mjs`, and leaves the status
+   `mac check` on the commit ([scripts/mac-check/ci.md](../scripts/mac-check/ci.md), in Korean). Push main first, and the
+   tag once CI and `mac check` are green on what is released:
    ```bash
    git push origin main
    git tag v1.0.1
@@ -221,7 +223,7 @@ that for a workflow on the default branch, main, only, so it becomes available o
 ## Plugin compatibility
 
 [plugin-compat.yml](../.github/workflows/plugin-compat.yml) shows that each official plugin installs and runs on the
-Astera versions it claims. It packs every plugin once from the commit, then on Windows, macOS and Ubuntu runs
+Astera versions it claims. It packs every plugin once from the commit, then on Windows and Ubuntu runs
 [scripts/plugin-smoke.mjs](../scripts/plugin-smoke.mjs) with the shipped CLI on a scratch profile: `host start`, the
 catalog's automatic check off, then per plugin `plugins install --file`, its placeholder settings when it needs them
 (`plugins/<folder>/test/smoke-settings.json`, never a secret), a wait of up to 60 seconds until it runs (a plugin held
@@ -239,9 +241,13 @@ that does not exist yet fails its cell, "not run: vX.Y.Z is not released", rathe
 run is never counted as passed. So before a release the
 tag cells are red by design, and the develop cells are what tells.
 
-It runs inside every CI run started by hand (`ci.yml` calls it, beside the six build jobs develop's ruleset requires;
-its jobs are not required), never on a pull request or a push to main, so main's CI before an app release is the six
-build jobs alone; and before each plugin release (`plugin-release.yml` waits for it). GitHub starts a
+On macOS the same is done by `node scripts/mac-check/ci.mjs`, for every plugin at once: run it on the commit before its
+plugin tags are pushed, since `plugin-release.yml` does not wait for it. A minimum that is not released yet is told as
+"not run" there, and is no pass: run it again once it is.
+
+It runs inside every CI run started by hand (`ci.yml` calls it, beside the four build jobs develop's ruleset requires;
+its jobs are not required), never on a pull request or a push to main, so main's CI before an app release has the four
+build jobs and no smoke; and before each plugin release (`plugin-release.yml` waits for it). GitHub starts a
 workflow by hand only from the default branch, so `plugin-compat.yml` gets its own **Run workflow** button once it
 reaches main.
 
@@ -517,8 +523,8 @@ Nothing is attached to a release page until every job here is green. A failure s
 macOS files with it, and there is no switch past one: fix what it found, or take a wrong check out in a commit.
 
 The Linux packages ([linux-package.yml](../.github/workflows/linux-package.yml)), on every CI run as well as at a release.
-A CI run also plays the app itself on a remote, from Linux, Windows and macOS (`scripts/app-check/flow.mjs`); a release
-does not do that again, since it is built from what CI passed.
+A CI run also plays the app itself on a remote, from Linux and Windows, and from macOS when it was started by hand
+(`app-macos`, `scripts/app-check/flow.mjs`); a release does not do that again, since it is built from what CI passed.
 
 | Job | What it holds the packages to |
 |---|---|
