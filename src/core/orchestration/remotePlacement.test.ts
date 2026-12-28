@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { dispatchesWorkingIn, mergedWorktrees, rememberedFolders, runWorktrees, startEnds } from './integrate'
+import { buildIntegrationSpec, dispatchesWorkingIn, mergedEnds, pendingMerges, rememberedFolders, resultBranches, runWorktrees, startEnds } from './integrate'
 import { stateFromLegacy } from './legacyState'
 import { openWorkCount, roomIn, slotsToFill, slotsWithin, tasksMissingAccounts } from './schedule'
 import { createJob, createTask, deleteJobs, deleteRuns, startJobRun, type OrchState } from './state'
@@ -50,13 +50,50 @@ describe('an attempt on another computer works in no folder here', () => {
   it('is nobody in the Run’s root, and no worktree of the Run', () => {
     expect(dispatchesWorkingIn(s, '/p-worktrees/odd')).toEqual([])
     expect(runWorktrees(s, 'run_1')).toEqual([ROOT])
-    expect(mergedWorktrees(s, 'run_1')).toEqual([ROOT])
+    expect(mergedEnds(s, 'run_1')).toEqual([ROOT])
   })
 
   it('is no folder a later start is built on or a name is kept for', () => {
     const over: OrchState = { ...s, tasks: [{ ...s.tasks[0], status: 'completed' }, s.tasks[1]], dispatches: [{ ...s.dispatches[0], ...ended }] }
     expect(startEnds(over, 't2')).toEqual([])
     expect(rememberedFolders(over)).toEqual([ROOT])
+  })
+})
+
+describe('the branch a result came back on', () => {
+  const HEAD = 'd'.repeat(40)
+  const result = { runtimeId: 'rt_1', projectId: 'prj', jobId: 'job_r', runId: 'run_r', taskId: 'tsk_r', revision: 1, base: 'c'.repeat(40), head: HEAD, changedPaths: [], checks: [], startedAt: NOW, finishedAt: LATER, limitations: [] }
+  const s = state({
+    tasks: [placedTask('t1', { status: 'completed' }), task('t2', { deps: ['t1'] })],
+    dispatches: [dispatch('d1', { ...ended, accountId: '', remote: remote({ phase: 'fetching', branch: 'me/part', result }) })]
+  })
+
+  it('is an end: a later start is built on it, and it is merged into the Run and with it', () => {
+    expect(startEnds(s, 't2')).toEqual([{ branch: 'me/part', commit: HEAD }])
+    expect(pendingMerges(s, 't2')).toEqual([{ branch: 'me/part', commit: HEAD }])
+    expect(mergedEnds(s, 'run_1')).toEqual([{ branch: 'me/part', commit: HEAD }, ROOT])
+    expect(runWorktrees(s, 'run_1')).toEqual([ROOT])
+    expect(resultBranches(s, 'run_1')).toEqual(['me/part'])
+  })
+
+  it('of an attempt that was done again is not merged, and still goes with the Run', () => {
+    const again: OrchState = {
+      ...s,
+      dispatches: [
+        dispatch('d0', { ...ended, outcome: 'failed', accountId: '', remote: remote({ phase: 'fetching', branch: 'me/first', result }) }),
+        ...s.dispatches
+      ]
+    }
+    expect(mergedEnds(again, 'run_1')).toEqual([{ branch: 'me/part', commit: HEAD }, ROOT])
+    expect(resultBranches(again, 'run_1')).toEqual(['me/first', 'me/part'])
+  })
+
+  it('is given to the agent that merges it by its commit, since no worktree has it checked out', () => {
+    const text = buildIntegrationSpec({ mergeInto: ROOT, reason: 'r', worktrees: [{ path: '/w/a', branch: 'a' }, { branch: 'me/part', commit: HEAD }] })
+    expect(text).toContain('1. git merge --no-edit refs/heads/a')
+    expect(text).toContain(`2. git merge --no-edit ${HEAD}`)
+    expect(text).toContain('me/part')
+    expect(text).not.toContain('undefined')
   })
 })
 
@@ -70,7 +107,7 @@ describe('an attempt a move left behind', () => {
       ]
     })
     expect(startEnds(s, 't2')).toEqual(['/p-worktrees/b'])
-    expect(mergedWorktrees(s, 'run_1')).toEqual(['/p-worktrees/b', ROOT])
+    expect(mergedEnds(s, 'run_1')).toEqual(['/p-worktrees/b', ROOT])
     // Deleting the Run still removes its folder
     expect(runWorktrees(s, 'run_1')).toContain('/p-worktrees/a')
   })

@@ -12,10 +12,28 @@ import { isSamePath } from '../files/tree'
 import { jobOf, rootFromAstera, type OrchState } from './state'
 import { revisionOf, type Dispatch, type Job, type JobRun, type Task } from './types'
 
-/** 의존 하나가 남긴 워크트리 — 그 의존 Task 의 id 와 그것이 돌았던 폴더 */
+/** Where finished work is: the folder an attempt worked in, or a branch of this repository that no folder has, which is how a
+ *  result comes back from another computer (RemoteWork.branch). `commit` is what that result ended on, and stands for the
+ *  branch once a person deleted it, as people do with one that was merged. */
+export type End = string | BranchEnd
+export interface BranchEnd {
+  branch: string
+  commit?: string
+}
+export const endName = (e: End): string => (typeof e === 'string' ? e : e.branch)
+const sameEnd = (a: End, b: End): boolean =>
+  typeof a === 'string' ? typeof b === 'string' && isSamePath(a, b) : typeof b !== 'string' && a.branch === b.branch
+/** Null while nothing of the attempt is here: one on another computer whose result has not been taken, or that left none. */
+const endOf = (d: Dispatch): End | null => {
+  if (d.remote === undefined) return d.cwd
+  const { branch, result } = d.remote
+  return branch === undefined ? null : { branch, ...(result ? { commit: result.head } : {}) }
+}
+
+/** 의존 하나가 남긴 일 — 그 의존 Task 의 id 와 그 일이 있는 자리 */
 interface WorktreeDep {
   taskId: string
-  cwd: string
+  end: End
 }
 
 /** Whether the Task was done again after attempt `d`, and that went well: `d` did not succeed, or a retry named it (its
@@ -72,10 +90,10 @@ function worktreeDeps(s: OrchState, taskId: string): WorktreeDep[] {
       // "아직 열려 있다"의 판정은 이 저장소의 것을 그대로 쓴다(schedule.ts 의 slotsToFill,
       // server.ts 의 worker-start). 두 번째 정의를 만들면 둘이 갈라진다.
       if (!d.outcome && !d.endedAt) continue
-      // On another computer: no folder of this one holds its work (RemoteWork)
-      if (d.remote !== undefined || overtaken(s, d)) continue
-      if (isSamePath(d.cwd, runRootOf(run, jobOf(s, run)))) continue
-      found.push({ taskId: depId, cwd: d.cwd })
+      const end = endOf(d)
+      if (end === null || overtaken(s, d)) continue
+      if (typeof end === 'string' && isSamePath(end, runRootOf(run, jobOf(s, run)))) continue
+      found.push({ taskId: depId, end })
     }
   }
   return found
@@ -127,13 +145,30 @@ export function runWorktrees(s: OrchState, runId: string): string[] {
   return runWorktreesFrom(run, jobOf(s, run)?.cwd, s.dispatches.filter((d) => taskIds.has(d.taskId)))
 }
 
-/** The worktrees of runWorktrees whose work goes into the project when the Run is merged: a folder where every attempt was
- *  overtaken is left out, and with it work the Run did again elsewhere. Deleting the Run still removes it. */
-export function mergedWorktrees(s: OrchState, runId: string): string[] {
+/** What goes into the project when the Run is merged: the branches its results came back on, and the worktrees of runWorktrees.
+ *  A place where every attempt was overtaken is left out, and with it work the Run did again elsewhere. Deleting the Run
+ *  still removes it. */
+export function mergedEnds(s: OrchState, runId: string): End[] {
   const own = new Set(s.tasks.filter((t) => t.runId === runId).map((t) => t.id))
-  const kept = s.dispatches.filter((d) => own.has(d.taskId) && d.remote === undefined && !overtaken(s, d))
+  const kept = uniqueEnds(s.dispatches.filter((d) => own.has(d.taskId) && !overtaken(s, d)).map(endOf))
   const root = s.runs.find((r) => r.id === runId)?.worktree
-  return runWorktrees(s, runId).filter((p) => (root !== undefined && isSamePath(p, root)) || kept.some((d) => isSamePath(d.cwd, p)))
+  return [
+    ...kept.filter((e) => typeof e !== 'string'),
+    ...runWorktrees(s, runId).filter((p) => (root !== undefined && isSamePath(p, root)) || kept.some((e) => sameEnd(e, p)))
+  ]
+}
+
+/** Every branch a result of this Run came back on, whatever became of the attempt: they go with the Run, as its worktrees
+ *  and their branches do. */
+export function resultBranches(s: OrchState, runId: string): string[] {
+  const own = new Set(s.tasks.filter((t) => t.runId === runId).map((t) => t.id))
+  return [...new Set(s.dispatches.flatMap((d) => (own.has(d.taskId) && d.remote?.branch !== undefined ? [d.remote.branch] : [])))]
+}
+
+const uniqueEnds = (ends: readonly (End | null)[]): End[] => {
+  const out: End[] = []
+  for (const e of ends) if (e !== null && !out.some((x) => sameEnd(x, e))) out.push(e)
+  return out
 }
 
 /** runWorktrees with the Run's Job folder and its Tasks' Dispatches (in state order) already gathered — the Jobs
@@ -188,15 +223,11 @@ export function rememberedFolders(s: OrchState): string[] {
  *  대소문자만 다른 두 값이 다른 것으로 남으면 애초에 이 함수가 막으려던 헛 병합이 그대로 생긴다.
  *  돌려주는 문자열은 처음 만난 쪽의 원래 값이다(정규화한 값을 주면 실제로 존재하지 않는 대소문자의
  *  경로를 git 에 넘기게 된다). */
-export function pendingMerges(s: OrchState, taskId: string): string[] {
-  const out: string[] = []
-  for (const w of worktreeDeps(s, taskId)) {
-    if (!out.some((p) => isSamePath(p, w.cwd))) out.push(w.cwd)
-  }
-  return out
+export function pendingMerges(s: OrchState, taskId: string): End[] {
+  return uniqueEnds(worktreeDeps(s, taskId).map((w) => w.end))
 }
 
-/** The folders that hold the work Task `taskId` is built on, for the start that has to have it (exec/startCommit.ts): those of
+/** What holds the work Task `taskId` is built on, for the start that has to have it (exec/startCommit.ts): those of
  *  every Task it depends on, near and far, of the integration Task that merged them once it is completed, and of its own
  *  earlier revisions. An attempt counts once it ended, whatever its outcome, as for a merge (worktreeDeps above says why).
  *
@@ -204,15 +235,15 @@ export function pendingMerges(s: OrchState, taskId: string): string[] {
  *  What the start's folder already holds costs nothing here, since git drops it, and so the Run's root is one of them when
  *  work was done in it: a Task placed in another folder starts without that. An integration Task is given none: merging
  *  them is its work. */
-export function startEnds(s: OrchState, taskId: string): string[] {
+export function startEnds(s: OrchState, taskId: string): End[] {
   const task = s.tasks.find((t) => t.id === taskId)
   const run = task && s.runs.find((r) => r.id === task.runId)
   if (!task || !run || isIntegrationTask(task)) return []
-  const out: string[] = []
+  const out: (End | null)[] = []
   const take = (id: string, before = Infinity): void => {
     for (const d of s.dispatches) {
-      if (d.taskId !== id || d.remote !== undefined || (!d.outcome && !d.endedAt) || (d.revision ?? 1) >= before || overtaken(s, d)) continue
-      if (!out.some((p) => isSamePath(p, d.cwd))) out.push(d.cwd)
+      if (d.taskId !== id || (!d.outcome && !d.endedAt) || (d.revision ?? 1) >= before || overtaken(s, d)) continue
+      out.push(endOf(d))
     }
   }
   const walked = new Set([taskId])
@@ -229,7 +260,7 @@ export function startEnds(s: OrchState, taskId: string): string[] {
   walk(task)
   for (const t of s.tasks) if (t.parentId === taskId && t.status === 'completed') take(t.id)
   take(taskId, revisionOf(task))
-  return out
+  return uniqueEnds(out)
 }
 
 /** 그 워크트리들을 남긴 의존 Task 들의 id. 통합 Task 의 `deps` 가 된다 — 그래프에서 통합 Task 가
@@ -348,12 +379,16 @@ export function buildIntegrationSpec(a: {
   mergeInto: string
   /** 앱이 스스로 합치지 않고 멈춘 이유. 영어로 온다(git 의 말이 그대로 실릴 수 있다) */
   reason: string
-  /** 합칠 워크트리들. branch 가 null 이면 앱이 그 폴더의 브랜치를 알아내지 못했다는 뜻이다 */
-  worktrees: { path: string; branch: string | null }[]
+  /** 합칠 워크트리들. branch 가 null 이면 앱이 그 폴더의 브랜치를 알아내지 못했다는 뜻이다. path 가 없으면 폴더 없이
+   *  브랜치만 있는 일이다(다른 컴퓨터에서 돌아온 결과): 사람이 그 브랜치를 지웠을 수도 있어 커밋으로 합친다. */
+  worktrees: { path?: string; branch: string | null; commit?: string }[]
 }): string {
   const steps = a.worktrees
     .map((w, i) =>
-      w.branch
+      w.path === undefined
+        ? `${i + 1}. git merge --no-edit ${w.commit}\n` +
+          `   (the work of the branch ${w.branch}; no worktree has it checked out)`
+        : w.branch
         ? `${i + 1}. git merge --no-edit refs/heads/${w.branch}\n` +
           `   (that branch is checked out in the worktree at ${w.path})`
         : `${i + 1}. The app could not work out which branch belongs to the worktree at ${w.path}.\n` +

@@ -13,6 +13,7 @@ import {
   type IntegrateContext,
   type ReapContext
 } from './integrateGit'
+import type { End } from '../integrate'
 import { createActionPresenceCheck } from '../../worktrees/presence'
 import { PROBE_TIMEOUT_MS } from '../../sessions/pathProbe'
 
@@ -439,6 +440,65 @@ describe('integrateWorktrees — the rules of the one automatic writer into a re
   })
 })
 
+describe('a result that is a branch without a worktree', SLOW_IO, () => {
+  /** A branch with one commit of its own and no folder, as a result taken from another computer leaves it. */
+  const branch = async (name: string, file = `${name}.txt`, body = name): Promise<string> => {
+    const wt = path.join(await tempDir('astera-integrate-far-'), name)
+    gitSync(repo, ['worktree', 'add', '-b', name, wt])
+    await fs.writeFile(path.join(wt, file), body)
+    gitSync(wt, ['add', file]); gitSync(wt, ['commit', '-m', name])
+    const at = gitSync(wt, ['rev-parse', 'HEAD'])
+    gitSync(repo, ['worktree', 'remove', '--force', wt])
+    return at
+  }
+  const real = (over: { log?: (m: string) => void } = {}): ReturnType<typeof worktreeDeps> => {
+    const c = ctx()
+    return worktreeDeps({ integrate: (into, ends, opts) => integrateWorktrees(into, ends, opts, c), reap: async () => true, log: over.log ?? (() => {}) })
+  }
+
+  it('is folded by the integrate, which leaves the branch and reaps nothing for it', async () => {
+    const a = await worked('a')
+    const at = await branch('far')
+    expect(await integrateLive(repo, [a, { branch: 'far', commit: at }], (into, ends) => integrateWorktrees(into, ends, {}, ctx()), { log: () => {} })).toEqual({ kind: 'merged', uncommitted: 0 })
+    for (const f of ['a.txt', 'far.txt']) await expect(fs.stat(path.join(repo, f))).resolves.toBeTruthy()
+    expect(reaped).toEqual([a])
+    expect(gitSync(repo, ['rev-parse', 'refs/heads/far'])).toBe(at)
+  })
+  it('is folded by the final merge, which names it', async () => {
+    const at = await branch('far')
+    expect(await real().mergeWorktrees(repo, [{ branch: 'far', commit: at }])).toEqual({ ok: true, merged: ['far'], uncommitted: 0 })
+    await expect(fs.stat(path.join(repo, 'far.txt'))).resolves.toBeTruthy()
+  })
+  it('is merged by the commit it came with once a person deleted it', async () => {
+    const at = await branch('far')
+    gitSync(repo, ['branch', '-D', 'far'])
+    expect((await integrateWorktrees(repo, [{ branch: 'far', commit: at }], {}, ctx())).kind).toBe('merged')
+    await expect(fs.stat(path.join(repo, 'far.txt'))).resolves.toBeTruthy()
+  })
+  it('that is missing stops the merge, and is named to a person', async () => {
+    const a = await worked('a')
+    const r = await integrateWorktrees(repo, [a, { branch: 'far' }], {}, ctx())
+    expect(r.kind).toBe('human')
+    if (r.kind === 'human') { expect(r.reason).toContain('far'); expect(r.why).toContain('far') }
+    // Nothing was merged before it was found out
+    await expect(fs.stat(path.join(repo, 'a.txt'))).rejects.toThrow()
+    expect(ops).toEqual([])
+  })
+  it('that conflicts goes to an agent with its commit, for no worktree has it checked out', async () => {
+    const at = await branch('far', 'same.txt', 'far')
+    await fs.writeFile(path.join(repo, 'same.txt'), 'here'); gitSync(repo, ['add', '.']); gitSync(repo, ['commit', '-m', 'here'])
+    expect(await integrateWorktrees(repo, [{ branch: 'far' }], {}, ctx())).toMatchObject({ kind: 'agent', worktrees: [{ branch: 'far', commit: at }] })
+    expect(status()).toBe('')
+  })
+  it('goes with its Run once it is merged, and otherwise stays and is named', async () => {
+    await branch('in'); await branch('out'); await branch('squashed')
+    gitSync(repo, ['merge', '--no-edit', 'in'])
+    gitSync(repo, ['merge', '--squash', 'squashed']); gitSync(repo, ['commit', '-m', 'squashed'])
+    expect(await real().removeWorktrees([], { repo, branches: ['in', 'out', 'squashed', 'gone'] })).toEqual({ failed: [], uncommitted: 0, branchesKept: ['out'] })
+    expect(gitSync(repo, ['branch', '--format=%(refname:short)']).split('\n').sort()).toEqual(['main', 'out'])
+  })
+})
+
 describe('reapWorktree (rule 11)', SLOW_IO, () => {
   /** `exitAfterMs` makes a kill land later, as pty.kill does: the session is gone only on its exit event. */
   const sessions = (live: Array<{ id: string; cwd: string }>, exitAfterMs = 0) => ({
@@ -519,7 +579,7 @@ const cleanGit = (async () => ({ ok: true, stdout: '', stderr: '' })) as unknown
 describe('integrateLive', SLOW_IO, () => {
   const answers = (by: Record<string, 'present' | 'missing' | 'unknown'>) => async (p: string) => by[p] as never
   it('skips the folders that are gone and integrates the rest', async () => {
-    const calls: string[][] = []
+    const calls: End[][] = []
     const log = logTo()
     const r = await integrateLive('D:/root', ['D:/gone', 'D:/alive'], async (_into, paths) => { calls.push(paths); return { kind: 'merged', uncommitted: 0 } }, { log, presence: answers({ 'D:/gone': 'missing', 'D:/alive': 'present' }) })
     expect(r).toEqual({ kind: 'merged', uncommitted: 0 })
@@ -527,12 +587,12 @@ describe('integrateLive', SLOW_IO, () => {
     expect(logs.join('\n')).toMatch(/skipping 1 removed worktree/)
   })
   it('with every folder gone there is nothing to merge, and git does not run', async () => {
-    const calls: string[][] = []
+    const calls: End[][] = []
     expect(await integrateLive('D:/root', ['D:/gone'], async (_into, paths) => { calls.push(paths); return { kind: 'merged', uncommitted: 0 } }, { log: logTo(), presence: answers({ 'D:/gone': 'missing' }) })).toEqual({ kind: 'merged', uncommitted: 0 })
     expect(calls).toEqual([])
   })
   it('keeps a folder it could not reach: that is not gone', async () => {
-    const calls: string[][] = []
+    const calls: End[][] = []
     await integrateLive('D:/root', ['D:/far'], async (_into, paths) => { calls.push(paths); return { kind: 'merged', uncommitted: 0 } }, { log: logTo(), presence: answers({ 'D:/far': 'unknown' }) })
     expect(calls).toEqual([['D:/far']])
   })

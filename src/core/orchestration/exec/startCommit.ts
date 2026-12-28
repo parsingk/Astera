@@ -1,8 +1,8 @@
 // The commit a Task starts from: one that contains the work of every Task it builds on (several-remotes design §9).
 //
-// The ends are the folders finished attempts worked in; a commit in one of them that the root lacks is work the next Task
-// would otherwise start without. A new worktree is forked from the commit computed here, and joining two ends touches no
-// folder: `merge-tree --write-tree` makes the tree and `commit-tree` the commit. Which folders are asked about is decided
+// The ends are the folders finished attempts worked in, and the branches results came back on from another computer; a commit
+// in one of them that the root lacks is work the next Task would otherwise start without. A new worktree is forked from the commit computed here, and joining two ends touches no
+// folder: `merge-tree --write-tree` makes the tree and `commit-tree` the commit. Which ends are asked about is decided
 // from the state alone (integrate.ts startEnds); this file only does the git.
 //
 // This module must stay importable by the Host: no electron, nothing from src/main.
@@ -11,23 +11,25 @@ import { isSamePath } from '../../files/tree'
 import { refusedBeforeActing } from '../../host/orchProtocol'
 import { git as realGit, gitVersionAtLeast, GIT_WRITE_TIMEOUT_MS, listGitWorktrees, type GitWorktreeRow } from '../../worktrees/git'
 import { askUntilAnswered, defaultActionPresenceCheck, type PresenceCheck } from '../../worktrees/presence'
+import type { BranchEnd, End } from '../integrate'
 import type { Integration } from './integrateGit'
 
 /** What a start is told about the work its Task builds on. */
 export interface StartFrom {
   /** The Run's root: its own worktree, or the project folder when it has none. A new worktree is forked from it. */
   root: string
-  /** The folders that hold that work (integrate.ts startEnds), the root among them when some of it was done there. */
-  ends: string[]
+  /** What holds that work (integrate.ts startEnds), the root among them when some of it was done there. */
+  ends: End[]
   /** The root is the Run's own worktree, so work it lacks may be merged into it. The project folder is the person's. */
   merge: boolean
   /** A worker is in the root now: nothing is merged under it. */
   busy: boolean
 }
 
-/** One end the root lacks. `branch` is null for a detached worktree, which is taken by its commit. */
+/** One end the root lacks. `branch` is null for a detached worktree, which is taken by its commit; `path` is absent for a
+ *  branch no folder has. */
 export interface TaskEnd {
-  path: string
+  path?: string
   branch: string | null
   commit: string
 }
@@ -83,10 +85,22 @@ const standsOn = async (root: string, p: string, rows: GitWorktreeRow[], ctx: St
   return { path: p, branch: on.ok ? on.stdout : null, commit: at.stdout }
 }
 
+/** What a branch with no folder stands on: the branch as it is now, or the commit it came with once somebody deleted it. A
+ *  worktree that is gone was merged first; nothing says that of a branch, so one that is nowhere is no start. */
+const branchStandsOn = async (root: string, end: BranchEnd, ctx: StartGitContext): Promise<TaskEnd> => {
+  const git = ctx.git ?? realGit
+  for (const at of [`refs/heads/${end.branch}`, ...(end.commit !== undefined ? [end.commit] : [])]) {
+    const r = await git(['rev-parse', '--verify', '--quiet', `${at}^{commit}`], { cwd: root })
+    if (r.ok) return { branch: end.branch, commit: r.stdout }
+    if (r.exitCode === undefined) throw refuse('START_UNREADABLE', `git did not answer in ${root}: ${r.stderr}`)
+  }
+  throw refuse('START_UNREADABLE', `the branch ${end.branch}, which holds work it builds on, is not in ${root} any more`)
+}
+
 /** What `root` stands on, the ends it lacks, and whether one of those contains what it stands on. */
 const compare = async (
   root: string,
-  paths: string[],
+  from: End[],
   ctx: StartGitContext
 ): Promise<{ head: TaskEnd; lacking: TaskEnd[]; headIsIn: boolean }> => {
   const git = ctx.git ?? realGit
@@ -101,7 +115,11 @@ const compare = async (
   const head = await standsOn(root, root, rows, ctx)
   if (!head) throw refuse('START_UNREADABLE', `${root} stands on no commit`)
   const ends: TaskEnd[] = []
-  for (const p of paths) {
+  for (const p of from) {
+    if (typeof p !== 'string') {
+      ends.push(await branchStandsOn(root, p, ctx))
+      continue
+    }
     if (isSamePath(p, root)) continue
     const end = await standsOn(root, p, rows, ctx)
     if (end) ends.push(end)
@@ -116,17 +134,17 @@ const compare = async (
   return { head, lacking, headIsIn: !kept.has(head.commit) }
 }
 
-/** The work in `paths` that the commit `root` stands on does not contain, in order; an end another one contains is left
+/** The work in `ends` that the commit `root` stands on does not contain, in order; an end another one contains is left
  *  out. Throws StartRefused when git does not answer. */
-export async function lackingEnds(a: { root: string; paths: string[] }, ctx: StartGitContext): Promise<TaskEnd[]> {
-  return a.paths.every((p) => isSamePath(p, a.root)) ? [] : (await compare(a.root, a.paths, ctx)).lacking
+export async function lackingEnds(a: { root: string; ends: End[] }, ctx: StartGitContext): Promise<TaskEnd[]> {
+  return a.ends.every((e) => typeof e === 'string' && isSamePath(e, a.root)) ? [] : (await compare(a.root, a.ends, ctx)).lacking
 }
 
-/** The full id of a commit that contains what `root` stands on and the work in every one of `paths`. Throws StartRefused,
+/** The full id of a commit that contains what `root` stands on and the work in every one of `ends`. Throws StartRefused,
  *  and then nothing was made. */
-export async function startCommit(a: { root: string; paths: string[] }, ctx: StartGitContext): Promise<string> {
+export async function startCommit(a: { root: string; ends: End[] }, ctx: StartGitContext): Promise<string> {
   const git = ctx.git ?? realGit
-  const { head, lacking, headIsIn } = await compare(a.root, a.paths, ctx)
+  const { head, lacking, headIsIn } = await compare(a.root, a.ends, ctx)
   const [first, ...rest] = headIsIn ? lacking : [head, ...lacking]
   let at = first.commit
   const taken = [nameOf(first)]
@@ -156,11 +174,23 @@ export async function startCommit(a: { root: string; paths: string[] }, ctx: Sta
   return at
 }
 
+/** The ref that holds the commit attempt `dispatchId` starts from until a branch does: one startCommit made is reached by
+ *  nothing else, and a worktree is not made of it at once when the work runs on another computer. */
+const startRef = (dispatchId: string): string => `refs/astera/start/${dispatchId}`
+export async function holdStart(root: string, dispatchId: string, commit: string, git: typeof realGit = realGit): Promise<void> {
+  const r = await git(['update-ref', startRef(dispatchId), commit], { cwd: root })
+  if (!r.ok) throw new Error(`the commit ${commit} could not be held in ${root}: ${r.stderr || r.stdout}`)
+}
+export async function dropStart(root: string, dispatchId: string, git: typeof realGit = realGit): Promise<void> {
+  const r = await git(['update-ref', '-d', startRef(dispatchId)], { cwd: root })
+  if (!r.ok) throw new Error(`the ref ${startRef(dispatchId)} could not be removed in ${root}: ${r.stderr || r.stdout}`)
+}
+
 /** What a folder somebody else keeps lacks of the work in `ends`, for the brief of whoever works there. It is only told, so
  *  one that cannot be read is logged and none is told. */
-export async function lackingHere(a: { cwd: string; ends: string[] }, ctx: StartGitContext): Promise<TaskEnd[]> {
+export async function lackingHere(a: { cwd: string; ends: End[] }, ctx: StartGitContext): Promise<TaskEnd[]> {
   try {
-    return await lackingEnds({ root: a.cwd, paths: a.ends }, ctx)
+    return await lackingEnds({ root: a.cwd, ends: a.ends }, ctx)
   } catch (e) {
     ctx.log(`start: what ${a.cwd} lacks could not be read, and the start goes on: ${e instanceof Error ? e.message : String(e)}`)
     return []
@@ -173,17 +203,17 @@ export async function lackingHere(a: { cwd: string; ends: string[] }, ctx: Start
  *  answered, for the worker's brief and whoever started it. */
 export async function bringWork(
   a: { cwd: string; start: StartFrom },
-  ctx: StartGitContext & { merge(root: string, paths: string[]): Promise<Integration> }
+  ctx: StartGitContext & { merge(root: string, ends: End[]): Promise<Integration> }
 ): Promise<TaskEnd[]> {
   const { root, ends, merge, busy } = a.start
   if (!merge || !isSamePath(a.cwd, root)) return lackingHere({ cwd: a.cwd, ends }, ctx)
-  const lacking = await lackingEnds({ root, paths: ends }, ctx)
+  const lacking = await lackingEnds({ root, ends }, ctx)
   if (lacking.length === 0) return []
   const names = lacking.map(nameOf).join(', ')
   if (busy) throw refuse('START_BUSY', `${names} must be merged into ${root} first, and a worker is still working there`)
   const merged = await ctx.merge(
     root,
-    lacking.map((e) => e.path)
+    lacking.map((e) => e.path ?? { branch: nameOf(e), commit: e.commit })
   )
   if (merged.kind === 'merged') return []
   const refusal = new StartRefused(

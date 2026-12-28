@@ -34,7 +34,8 @@ import {
   runRootOf,
   workingInRunRoot,
   worksInCurrentRoot,
-  worktreeDepsOf
+  worktreeDepsOf,
+  type End
 } from '../integrate'
 import { reapableChildRuns } from '../reap'
 import { lostAttemptOf } from '../../recovery/candidates'
@@ -46,7 +47,7 @@ import { DEFAULT_CONCURRENCY, FAILURE_LIMIT, revisionOf, type JobRun, type Messa
 import { tasksOwnedBy } from '../running'
 import { outcomeOf } from '../view'
 import { ptyDriver } from '../../sessions/sessionDriver'
-import type { Integration } from './integrateGit'
+import type { Integration, MergeSource } from './integrateGit'
 import type { TaskEnd } from './startCommit'
 
 /** 15초 — 세션 스케줄러의 TICK_MS 와 같은 값이다 */
@@ -149,7 +150,7 @@ export interface DispatchLoopContext {
   loginStatus(accountId: string): Promise<boolean>
   lang(): Lang
   forkRunWorktree(a: { repoPath: string; name: string }): Promise<string>
-  integrate(runRoot: string, merges: string[]): Promise<Integration>
+  integrate(runRoot: string, merges: End[]): Promise<Integration>
   reap(worktreePath: string): Promise<boolean>
   /** True on a Host other computers may connect to (remote short resources design §5.8): a worktree that will not be
    *  removed is then given up for good and listed (`leftover`), not tried hourly. Nobody is at such a computer to
@@ -551,7 +552,7 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     task: Task,
     runRoot: string,
     accounts: readonly string[],
-    work: { reason: string; worktrees: { path: string; branch: string | null }[] }
+    work: { reason: string; worktrees: MergeSource[] }
   ): Promise<SlotEnd> => {
     const existing = integrationTaskFor(state, at.taskId)
     // 통합 Task 가 이미 completed 인데 아직 깨끗하지 않다면 넘길 곳이 없다 — 두 번째

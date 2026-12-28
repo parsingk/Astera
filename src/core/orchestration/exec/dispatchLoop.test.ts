@@ -16,6 +16,7 @@ import {
   idleWorkersOf,
   saidBy
 } from './dispatchLoop'
+import type { End } from '../integrate'
 import { coordinatorReleaseOf } from './releaseDefer'
 import { handleCommand, type OrchServerDeps } from '../command'
 import { APP_CALLER } from '../../host/driver'
@@ -2085,7 +2086,7 @@ describe('the lifecycle Task is started by the loop', () => {
   it('folds a Task worktree into the Run root first', async () => {
     const h = rig()
     h.setState(lifecycleState({ dispatchCwd: '/wt-a' }))
-    const integrated: [string, string[]][] = []
+    const integrated: [string, End[]][] = []
     h.ctx.integrate = async (root, merges) => (integrated.push([root, merges]), { kind: 'merged', uncommitted: [] } as never)
     await h.loop.run()
     await h.settle()

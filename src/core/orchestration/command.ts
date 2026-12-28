@@ -141,7 +141,7 @@ import {
   DEFAULT_TITLE_MAX,
   EXTERNAL_REVIEW_SESSION_PREFIX
 } from './types'
-import { mergedWorktrees, runRootOf, runWorktrees, startEnds, workingInRunRoot } from './integrate'
+import { endName, mergedEnds, resultBranches, runRootOf, runWorktrees, startEnds, workingInRunRoot, type End } from './integrate'
 import { capAsked, readyForRepair, repairEligibility } from './taskRepair'
 import { taskFindings, taskFoldersOf, taskRowRefs } from '../problems/completionProblems'
 import { cleanNote, findingRevision, findingSourceOf, moveFinding } from '../problems/findingStates'
@@ -688,12 +688,12 @@ export interface OrchServerDeps {
    *  src/host/worktrees.ts 에서 그것을 부른다), 이 파일은 그것을 호출만 한다 — now?/backup? 과 같은
    *  관례로 optional 이다(주입되지 않으면
    *  병합을 요청받아도 할 수 없으므로 거절한다).
-   *  `merged` 는 넘긴 `paths` 중 폴더가 아직 남아 있던 것들의 부분집합이다(이미 사라진 폴더는
-   *  배선이 조용히 걸러 낸다) — 호출자는 이 값을 그대로 사람에게 보여야 한다, 넘긴 목록을 그대로
+   *  `ends` 는 워크트리 폴더이거나 폴더 없는 브랜치다(integrate.ts 의 End). `merged` 는 그중 폴더가 아직 남아 있던
+   *  것들과 브랜치의 이름이다(이미 사라진 폴더는 배선이 조용히 걸러 낸다) — 호출자는 이 값을 그대로 사람에게 보여야 한다, 넘긴 목록을 그대로
    *  돌려주면 아무것도 합치지 못했을 때도 성공을 알리게 된다. */
   mergeWorktrees?(
     runCwd: string,
-    paths: string[]
+    ends: End[]
   ): Promise<
     | {
         ok: true
@@ -718,13 +718,17 @@ export interface OrchServerDeps {
    *  integrateGit.ts 의 worktreeDeps). `failed` 는 지워지지 않은 경로 전부이고, 그 가운데 이유가
    *  있어 남긴 것을 `dirty`(변경이 있다)와 `unchecked`(폴더에 닿지 못했거나 status 를 읽지 못했다)가
    *  말한다. `uncommitted` 는 센 변경의 수다. 셋 다 optional 이다: 그것을 모르는 배선(옛 앱)은
-   *  `failed` 만 준다. */
-  removeWorktrees?(paths: string[]): Promise<{
+   *  `failed` 만 준다.
+   *
+   *  `results` 는 폴더 없이 브랜치만 있는 결과들이다(다른 컴퓨터에서 돈 Task). 폴더와 함께 지워지는 브랜치처럼, 합쳐진
+   *  것은 지우고 아닌 것은 남겨 `branchesKept` 로 알린다. */
+  removeWorktrees?(paths: string[], results?: { repo: string; branches: string[] }): Promise<{
     failed: string[]
     uncommitted?: number
     dirty?: string[]
     unchecked?: string[]
-    /** The branches of removed folders that git kept, their commits never merged (headless runtime design §7). */
+    /** The branches of removed folders, and the results' own, that git kept, their commits never merged (headless runtime
+     *  design §7). */
     branchesKept?: string[]
   }>
   /** Risk-6's orphan cleanup: best-effort removal of a Run worktree `run-start` just made with
@@ -1275,10 +1279,11 @@ const workNotBrought = (s: OrchState, run: JobRun, task: Task, e: StartRefused):
   return coded(409, `task ${task.id} was not started: ${e.message.replace(/\.$/, '')}.${settles}`, e.code, { reason: e.message, lacking: e.ends })
 }
 
-/** The worktrees of `all` a merge leaves out, since the attempt in each was done again elsewhere (integrate.ts overtaken):
- *  logged, and said in the answer, so that nobody takes them for merged. */
-const saidRedone = (deps: Pick<OrchServerDeps, 'log'>, id: string, all: string[], merging: string[]): { redone?: string[] } => {
-  const redone = all.filter((p) => !merging.includes(p))
+/** The worktrees and result branches of `all` a merge leaves out, since the attempt in each was done again elsewhere
+ *  (integrate.ts overtaken): logged, and said in the answer, so that nobody takes them for merged. */
+const saidRedone = (deps: Pick<OrchServerDeps, 'log'>, id: string, all: string[], merging: End[]): { redone?: string[] } => {
+  const names = merging.map(endName)
+  const redone = all.filter((p) => !names.includes(p))
   if (redone.length === 0) return {}
   deps.log?.(`merge of ${id}: left out, since another attempt did that work again: ${redone.join(', ')}`)
   return { redone }
@@ -5288,12 +5293,13 @@ export async function handleCommand(
       // 상태를 확인하지 못한 폴더는 지우지 않고(worktreesKept) 그 수와 경로를 응답에 싣는다.
       // 이 명령에는 그것을 넘어서 지우라는 force 플래그가 없다 — 지우려면 사람이 그 폴더를 보고
       // 워크트리 패널에서 지운다.
-      const merging = [...doomed].flatMap((r) => mergedWorktrees(s, r))
-      const redone = args.merge === true ? saidRedone(deps, id, worktrees, merging) : {}
+      const branches = [...doomed].flatMap((r) => resultBranches(s, r))
+      const merging = [...doomed].flatMap((r) => mergedEnds(s, r))
+      const redone = args.merge === true ? saidRedone(deps, id, [...branches, ...worktrees], merging) : {}
+      const cwd = job?.cwd ?? (run && jobOf(s, run)?.cwd)
       let mergeFacts: { uncommitted: number; unchecked: string[]; dirty: string[]; notMerged: string[] } | null = null
       if (args.merge === true && merging.length > 0) {
         if (!deps.mergeWorktrees) return bad('merging is not available in this build')
-        const cwd = job?.cwd ?? (run && jobOf(s, run)?.cwd)
         if (cwd === undefined) return bad(`no project folder for ${String(id)}`)
         const merged = await deps.mergeWorktrees(cwd, merging)
         if (!merged.ok) return conflict(merged.reason)
@@ -5327,8 +5333,9 @@ export async function handleCommand(
       // 않고, 사용자에게는 "체크했는데 폴더가 남았다"로 보인다 — 실제로 그렇게 보고됐고, 그때 로그에
       // 아무 흔적이 없어서 어느 조건이 걸렸는지 알 수 없었다. reapWorktree 는 자기 결과를 남기지만
       // 그것은 불린 뒤의 이야기다. 여기서 한 줄을 남기면 그 물음이 로그로 답해진다.
-      if (args.removeWorktrees === true && toRemove.length > 0 && deps.removeWorktrees) {
-        const r = await deps.removeWorktrees(toRemove)
+      const results = branches.length > 0 && cwd !== undefined ? { repo: cwd, branches } : undefined
+      if (args.removeWorktrees === true && (toRemove.length > 0 || results) && deps.removeWorktrees) {
+        const r = await (results ? deps.removeWorktrees(toRemove, results) : deps.removeWorktrees(toRemove))
         removeFacts = { uncommitted: r.uncommitted, dirty: r.dirty ?? [], unchecked: r.unchecked ?? [], branchesKept: r.branchesKept ?? [] }
         const keptHere = new Set([...removeFacts.dirty, ...removeFacts.unchecked])
         for (const p of keptHere) keep.add(p)
@@ -5731,11 +5738,11 @@ export async function handleCommand(
       const run = s.runs.find((r) => r.id === id)
       if (!run) return notFound(`unknown run: ${id}`)
       // **run-delete 의 병합과 같은 호출이다.** 대상은 `run.cwd`(프로젝트 폴더)이고 재료는
-      // mergedWorktrees — Run 워크트리와 아직 합쳐지지 않은 Task 워크트리들이 함께 온다. Task 가
+      // mergedEnds — Run 워크트리와 아직 합쳐지지 않은 Task 워크트리들이 함께 온다. Task 가
       // 하나뿐인 병렬 Run(Run 워크트리는 비고 그 Task 워크트리에만 일이 있다)까지 이 한 호출로
       // 덮이는 것이 `run.worktree` 하나만 합치지 않는 이유다.
-      const worktrees = mergedWorktrees(s, id)
-      const redone = saidRedone(deps, id, runWorktrees(s, id), worktrees)
+      const worktrees = mergedEnds(s, id)
+      const redone = saidRedone(deps, id, [...resultBranches(s, id), ...runWorktrees(s, id)], worktrees)
       if (worktrees.length === 0) return okBody({ merged: [], ...redone })
       if (!deps.mergeWorktrees) return bad('merging is not available in this build')
       const mergeCwd = jobOf(s, run)?.cwd

@@ -3,7 +3,7 @@ import {
   buildIntegrationSpec,
   integrationTaskFor,
   isIntegrationTask,
-  mergedWorktrees,
+  mergedEnds,
   overtaken,
   pendingMerges,
   rememberedFolders,
@@ -12,7 +12,8 @@ import {
   runWorktrees,
   startEnds,
   workingInRunRoot,
-  worktreeDepsOf
+  worktreeDepsOf,
+  type End
 } from './integrate'
 import { emptyState, type OrchState } from './state'
 import type { Dispatch, Task } from './types'
@@ -593,14 +594,14 @@ describe('an attempt that was done again', () => {
   it('is merged neither before the next Task nor with the Run, and its folder is still the Run’s to remove', () => {
     const s = inRun([dispatch('dsp_1', { cwd: WT_A, outcome: 'failed' }), dispatch('dsp_2', { cwd: WT_B })])
     expect(pendingMerges(s, 't2')).toEqual([WT_B])
-    expect(mergedWorktrees(s, 'run_1')).toEqual([WT_B, ROOT])
+    expect(mergedEnds(s, 'run_1')).toEqual([WT_B, ROOT])
     expect(runWorktrees(s, 'run_1')).toEqual([WT_A, WT_B, ROOT])
   })
 
   it('leaves its folder merged when another attempt worked there too', () => {
     const s = inRun([dispatch('dsp_1', { cwd: WT_A, outcome: 'failed' }), dispatch('dsp_2', { cwd: WT_A })])
     expect(pendingMerges(s, 't2')).toEqual([WT_A])
-    expect(mergedWorktrees(s, 'run_1')).toEqual([WT_A, ROOT])
+    expect(mergedEnds(s, 'run_1')).toEqual([WT_A, ROOT])
   })
 })
 
@@ -666,7 +667,7 @@ describe('startEnds', () => {
   })
 
   it('names the folder its integration Task merged them in, once that Task is completed', () => {
-    const with_ = (status: Task['status']): string[] =>
+    const with_ = (status: Task['status']): End[] =>
       startEnds(
         inRun([...chain(), task('int', { parentId: 't3', deps: ['t2'], status })], [
           dispatch('dsp_1', { taskId: 't2', cwd: WT_A }),

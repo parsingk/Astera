@@ -3525,7 +3525,7 @@ export function registerIpc(
       createWorktree: async (a) => ({
         path: await forkWorktree(a, forkCtx)
       }),
-      mergeInto: (root, paths) => integrateWorktrees(root, paths, { reap: false }, gitCtx),
+      mergeInto: (root, ends) => integrateWorktrees(root, ends, { reap: false }, gitCtx),
       accountProvider: (id) => {
         try {
           return providerOf(core.accounts.get(id))
@@ -3710,7 +3710,7 @@ export function registerIpc(
       forkRunWorktree: (a) =>
         forkWorktree({ repoPath: a.repoPath, name: a.name }, forkCtx),
       // A dependency folder already merged and reaped is skipped (integrateLive, G5c final review C1)
-      integrate: (runRoot, merges) => integrateLive(runRoot, merges, (into, paths) => integrateWorktrees(into, paths, {}, gitCtx), { log: orchLog }),
+      integrate: (runRoot, merges) => integrateLive(runRoot, merges, (into, ends) => integrateWorktrees(into, ends, {}, gitCtx), { log: orchLog }),
       reap: (p) => reapWorktree(p),
       isRegisteredWorktree: (p) => core.worktrees.list().some((w) => isSamePath(w.path, p)),
       // Chats too (2026-10-13, spec E5): a Run's external coordinator can be a chat session. Every other caller asks
@@ -3829,7 +3829,7 @@ export function registerIpc(
       // `run-merge`, `run-delete --merge` and `run-delete --remove-worktrees` — the bodies and their
       // reasons are worktreeDeps in core/orchestration/exec/integrateGit.ts.
       ...worktreeDeps({
-        integrate: (into, paths, opts) => integrateWorktrees(into, paths, opts, gitCtx),
+        integrate: (into, ends, opts) => integrateWorktrees(into, ends, opts, gitCtx),
         reap: reapWorktree,
         log: orchLog
       }),

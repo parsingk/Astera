@@ -28,6 +28,7 @@ import type { ReviewRevision, RevisionSection } from '../revise'
 import type { WeakeningFinding } from '../../github/weakening'
 import { REPAIR_DIAGNOSTICS, diagnosticLine, findingsCountOf } from '../pluginChecks'
 import { boundedSlug } from '../../worktrees/naming'
+import type { End } from '../integrate'
 import { bringWork, type StartFrom, type TaskEnd } from './startCommit'
 import type { Integration } from './integrateGit'
 import { SANDBOXED_LINE_NOTE } from '../sandboxedLine'
@@ -125,7 +126,7 @@ export interface CoordinatorDeps {
    *  anything is made, when it cannot. */
   createWorktree(a: { repoPath: string; name: string; start?: StartFrom }): Promise<{ path: string }>
   /** Merges the branches of `paths` into the Run's own worktree `root`, and keeps their folders (integrateGit.ts). */
-  mergeInto(root: string, paths: string[]): Promise<Integration>
+  mergeInto(root: string, ends: End[]): Promise<Integration>
   accountProvider(accountId: string): Provider | null
   /** Directory to write spec files into (absolute path). It has to be outside the user's repository
    *  — the spec body carries the work instructions the orchestrator wrote, and inside the repository
@@ -244,7 +245,7 @@ export function lackingSection(lacking: readonly TaskEnd[] | undefined, label: s
 
 This task builds on tasks whose commits are not in the folder you work in:
 
-${lacking.map((e) => `  ${e.branch ?? e.commit}  (${e.path})`).join('\n')}
+${lacking.map((e) => `  ${e.branch ?? e.commit}  (${e.path ?? 'a branch with no folder'})`).join('\n')}
 
 Read them there when you need them. Merge one only when this task asks for it.
 `
@@ -1266,7 +1267,7 @@ export class OrchCoordinator {
     const forked = a.terminal === undefined && a.worktree === 'new'
     const lacking: TaskEnd[] =
       a.start && !forked
-        ? await bringWork({ cwd, start: a.start }, { log: (m) => this.deps.log(m), merge: (root, paths) => this.deps.mergeInto(root, paths) })
+        ? await bringWork({ cwd, start: a.start }, { log: (m) => this.deps.log(m), merge: (root, ends) => this.deps.mergeInto(root, ends) })
         : []
 
     // specPath has nothing to do with cwd (it was settled above) — the wiring creates this directory

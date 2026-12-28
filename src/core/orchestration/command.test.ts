@@ -5324,6 +5324,25 @@ describe('run-merge', () => {
     }
   })
 
+  // Several-remotes design §10: a result taken from another computer is on a branch with no folder here
+  it('merges the branch of a result from another computer, and has it removed with the Run', async () => {
+    const REMOTE = { key: `plc_${'a'.repeat(32)}`, runtimeId: 'rt_1', computer: 'build-box', base: 'c'.repeat(40), phase: 'fetching' as const, branch: 'me/part' }
+    for (const [cmd, more] of [['run-merge', {}], ['run-delete', { merge: true, removeWorktrees: true }]] as const) {
+      const { deps, runId, merged } = await withFinishedWorktree()
+      const [done] = deps.getState().dispatches
+      await deps.setState({ ...deps.getState(), dispatches: [{ ...done, id: 'dsp_v', accountId: '', remote: { ...REMOTE, branch: 'me/first' }, outcome: 'failed' }, { ...done, id: 'dsp_r', accountId: '', remote: REMOTE }] })
+      const asked: unknown[][] = []
+      Object.assign(deps, { removeWorktrees: async (...a: unknown[]) => { asked.push(a); return { failed: [] as string[], uncommitted: 0, branchesKept: ['me/first'] } } })
+      const r = await call(deps, cmd, { ...(cmd === 'run-merge' ? { run: runId } : { id: runId }), ...more })
+      expect(r).toMatchObject({ status: 200, body: { redone: ['me/first'] } })
+      expect(merged).toEqual([[{ branch: 'me/part' }]])
+      if (cmd === 'run-delete') {
+        expect(asked).toEqual([[[], { repo: 'D:/p', branches: ['me/first', 'me/part'] }]])
+        expect(r.body).toMatchObject({ branchesKept: ['me/first'] })
+      }
+    }
+  })
+
   it('모두 확인했으면 uncommittedUnchecked 는 없다', async () => {
     const { deps, runId } = await withFinishedWorktree()
     const r = await call(deps, 'run-merge', { run: runId })

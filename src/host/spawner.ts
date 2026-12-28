@@ -946,7 +946,7 @@ export function createHostSpawner(d: HostSpawnerDeps): HostSpawner | null {
         if (trace) trace.forked = forked
         return { path: forked }
       },
-      mergeInto: (root, paths) => d.worktrees.mergeInto(root, paths),
+      mergeInto: (root, ends) => d.worktrees.mergeInto(root, ends),
       accountProvider: (id) => {
         const a = accounts.find((x) => x.id === id)
         return a ? providerOf(a) : null
@@ -1203,8 +1203,8 @@ export function createHostSpawner(d: HostSpawnerDeps): HostSpawner | null {
     },
     // R4/§3.1: the same three names, the same registry `createWorktree` above forks into.
     makeRunWorktree: (a) => d.worktrees.makeRunWorktree(a),
-    mergeWorktrees: (runCwd, paths) => d.worktrees.mergeWorktrees(runCwd, paths),
-    removeWorktrees: (paths) => d.worktrees.removeWorktrees(paths),
+    mergeWorktrees: (runCwd, ends) => d.worktrees.mergeWorktrees(runCwd, ends),
+    removeWorktrees: (paths, results) => d.worktrees.removeWorktrees(paths, results),
     owns: (name, args) => {
       const a = (args[0] ?? {}) as { terminal?: string; worktree?: string; dispatchId?: string }
       // R4: worktree work is the Host's unless an attached app still does it itself.
