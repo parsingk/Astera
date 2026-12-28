@@ -92,7 +92,7 @@ export function MoveTaskDialog({
         <h2 id="move-task-title">{t('jobs.move.title')}</h2>
         <p className="job-move-body">
           {t('jobs.move.body')}
-          {task.computer?.lost && ` ${t('jobs.move.lost', { name: task.computer.name ?? '' })}`}
+          {task.computer?.lost && !task.computer.lost.unsent && ` ${t('jobs.move.lost', { name: task.computer.name ?? '' })}`}
         </p>
         <TaskComputerField
           computers={computers}

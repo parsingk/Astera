@@ -66,6 +66,9 @@ describe('MoveTaskDialog', () => {
     // One that stopped where it was has no result to come
     unmount()
     expect(words(await shown(open({ ...lost, computer: { ...lost.computer, lost: undefined } })))).not.toContain('jobs.move.lost')
+    // Nor has one that was not started there
+    unmount()
+    expect(words(await shown(open({ ...lost, status: 'ready', computer: { ...lost.computer, lost: { at: '2026-12-28T05:06:00.000Z', unsent: true } } })))).not.toContain('jobs.move.lost')
   })
 
   it('fills in the checks it had by their names there, and says the one that is not', async () => {
