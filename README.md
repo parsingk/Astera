@@ -107,7 +107,7 @@ Each name links to the page that covers it step by step, most of them in the [gu
 | [Slack](https://astera.run/guide.html#slack) | A notice when a turn finishes, a limit is hit or your input is needed, and your replies go back into the session |
 | [Host](https://astera.run/guide.html#host) | A background process owns the sessions and Jobs, so they keep running after you close the window |
 | [CLI](https://astera.run/guide.html#headless-cli), [MCP](https://astera.run/guide.html#mcp), [SDK](https://astera.run/guide.html#sdk) | The `astera` command, MCP and a TypeScript SDK drive the same Jobs from a terminal, CI, an agent or your own code |
-| [Remote Runtime](https://astera.run/guide.html#remote-runtime) | Sessions and Jobs run on another computer over your own LAN, VPN or Tailscale, with no Astera cloud in between |
+| [Remote Runtime](https://astera.run/guide.html#remote-runtime) | Open a project that is on another computer, over SSH or your own LAN, VPN or Tailscale: its files, Git, terminals, runs, previews, sessions and Jobs all work there, with no Astera cloud in between |
 
 ### Workspace
 

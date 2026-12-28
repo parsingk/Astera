@@ -108,7 +108,7 @@ Windows は最初から、macOS は 1.5.6 からです。
 | [Slack](https://astera.run/guide.html#slack) | ターンが終わったとき、上限に達したとき、入力が必要なときに通知が届き、Slack からの返信はセッションに入ります |
 | [Host](https://astera.run/guide.html#host) | バックグラウンドのプロセスがセッションと Job を受け持つので、ウィンドウを閉じても動き続けます |
 | [CLI](https://astera.run/guide.html#headless-cli)、[MCP](https://astera.run/guide.html#mcp)、[SDK](https://astera.run/guide.html#sdk) | `astera` コマンド、MCP、TypeScript SDK で、同じ Job をターミナル、CI、エージェント、自作のコードから扱えます |
-| [リモート Runtime](https://astera.run/guide.html#remote-runtime) | セッションと Job を、自分の LAN、VPN、Tailscale でつないだ別のコンピューターで動かせます。間に Astera のクラウドは入りません |
+| [リモート Runtime](https://astera.run/guide.html#remote-runtime) | SSH や自分の LAN、VPN、Tailscale でつないだ別のコンピューターのプロジェクトを開けます。ファイル、Git、ターミナル、実行、プレビュー、セッション、Job はすべてそのコンピューターで動きます。間に Astera のクラウドは入りません |
 
 ### ワークスペース
 

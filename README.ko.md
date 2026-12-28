@@ -107,7 +107,7 @@ Windows는 처음부터, macOS는 1.5.6부터입니다.
 | [Slack](https://astera.run/guide.ko.html#slack) | 턴이 끝나거나 한도에 걸리거나 입력이 필요하면 알림이 오고, Slack에서 보낸 답장은 세션으로 들어갑니다 |
 | [Host](https://astera.run/guide.ko.html#host) | 백그라운드 프로세스가 세션과 Job을 맡고 있어서 창을 닫아도 계속 돌아갑니다 |
 | [CLI](https://astera.run/guide.ko.html#headless-cli), [MCP](https://astera.run/guide.ko.html#mcp), [SDK](https://astera.run/guide.ko.html#sdk) | `astera` 명령, MCP, TypeScript SDK로 같은 Job을 터미널, CI, 에이전트, 직접 짠 코드에서 다룹니다 |
-| [원격 Runtime](https://astera.run/guide.ko.html#remote-runtime) | 세션과 Job을 내 LAN, VPN, Tailscale로 연결한 다른 컴퓨터에서 돌립니다. 중간에 Astera 클라우드를 거치지 않습니다 |
+| [원격 Runtime](https://astera.run/guide.ko.html#remote-runtime) | SSH나 내 LAN, VPN, Tailscale로 연결한 다른 컴퓨터의 프로젝트를 엽니다. 파일, Git, 터미널, 실행, 미리보기, 세션, Job이 모두 그 컴퓨터에서 돌아갑니다. 중간에 Astera 클라우드를 거치지 않습니다 |
 
 ### 작업 공간
 
