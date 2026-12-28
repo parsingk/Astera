@@ -14,7 +14,7 @@ import { createJob, createTask, emptyState, openDispatch, startJobRun, type Orch
 import { BREAKS_KEPT, type Outcome, type PlacementEvidence, type PlacementState, type RemoteWork } from '../types'
 import { HOST_CALLER } from '../../host/driver'
 import { RemoteError } from '../../remote/client'
-import { PIECE_BYTES, type PlacementNews, type PlacementOrder } from '../../remote/placements'
+import { PIECE_BYTES, PLACEMENT_WAIT_MAX, type PlacementNews, type PlacementOrder } from '../../remote/placements'
 import { gitSync, makeRepo, tempDir } from '../../worktrees/testRepo'
 import { createPlacementFiles, type PlacementFiles } from '../../../host/placements/store'
 
@@ -114,7 +114,7 @@ function computer(clone: string, files: PlacementFiles) {
         return ok({ jobId: 'job_box', runId: 'run_box', taskId: 'tsk_box' })
       }
       case 'placements-wait': {
-        const end = Date.now() + 300
+        const end = Date.now() + Math.min(args.timeoutMs as number, 300)
         for (;;) {
           const w = box.work
           if (box.down !== null || Date.now() > end || !w) return ok({ changed: [] })
@@ -323,6 +323,7 @@ describe('a task’s work on another computer', { timeout: 60_000 }, () => {
     expect(branches()).toEqual(['Test-User/Fix-the-parser'])
   })
 
+  const waits = (): number[] => box.calls.flatMap((c) => (c.cmd === 'placements-wait' ? [c.args.timeoutMs as number] : []))
   it('is marked while its remote does not answer, with why when a wait will not mend it, and goes on when it does', async () => {
     works.start({ dispatchId: dispatch().id })
     await begun()
@@ -338,6 +339,11 @@ describe('a task’s work on another computer', { timeout: 60_000 }, () => {
     expect(remote()).not.toHaveProperty('lostWhy')
     // One break, from when it was last heard of to when it answered
     expect(remote().breaks).toEqual([{ at: LATER, backAt: LATER }])
+    // It is asked for an answer at once while it is lost: a wait that says nothing for its whole length keeps it lost here
+    await until(() => expect(waits().at(-1)).toBe(PLACEMENT_WAIT_MAX))
+    const back = waits().lastIndexOf(0)
+    expect(waits().slice(back + 1).every((ms) => ms === PLACEMENT_WAIT_MAX)).toBe(true)
+    expect(back).toBeGreaterThan(0)
     await box.does('parser.txt')
     await settled()
     expect(box.jobs).toBe(1)

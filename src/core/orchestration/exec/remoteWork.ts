@@ -600,11 +600,13 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
     while (!stopped() && watches.get(runtimeId) === me) {
       try {
         if (!(await tell(runtimeId))) throw new NoAnswer()
-        const keys = openOn(runtimeId)
-          .filter((x) => x.remote.phase === 'placed')
+        const placed = openOn(runtimeId).filter((x) => x.remote.phase === 'placed')
+        const keys = placed
           .map(({ remote: { key } }) => ({ key, ...(seen.has(key) ? { seen: seen.get(key)!.digest } : {}), ...(seen.get(key)?.after !== undefined ? { after: seen.get(key)!.after } : {}) }))
         if (keys.length === 0) break
-        const r = await ask(runtimeId, 'placements-wait', { keys, timeoutMs: PLACEMENT_WAIT_MAX }, { timeoutMs: WAIT_CALL_MS })
+        // One that was lost is asked for an answer at once: a wait in which nothing changes would keep it lost for its length
+        const timeoutMs = placed.some((x) => x.remote.lostAt !== undefined) ? 0 : PLACEMENT_WAIT_MAX
+        const r = await ask(runtimeId, 'placements-wait', { keys, timeoutMs }, { timeoutMs: WAIT_CALL_MS })
         if (r.status !== 200) throw new Error(saidBy(r))
         const changed = isRecord(r.body) && Array.isArray(r.body.changed) ? (r.body.changed as PlacementReport[]) : []
         for (const c of changed) if (!stopped()) await read(c)
