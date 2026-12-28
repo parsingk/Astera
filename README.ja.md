@@ -178,6 +178,11 @@ Issue と Pull Request を歓迎します。[CONTRIBUTING](.github/CONTRIBUTING.
 `npm test`、`npm run build` を実行してください。バグは [Issues](https://github.com/parsingk/Astera/issues/new/choose)
 のフォームで報告し、セキュリティの問題は [SECURITY.md](.github/SECURITY.md) の案内に従って非公開で知らせてください。
 
+## スポンサー
+
+Astera は無料のオープンソースです。役に立ったと感じたら、[GitHub Sponsors](https://github.com/sponsors/parsingk) から
+メンテナンスと新機能の開発を支援できます。
+
 ## 謝辞
 
 - ベンダーをまたぐオーケストレーションのモデル(コーディネーターがローカル CLI を通じてワーカーセッションにタスクを割り振り、

@@ -175,6 +175,11 @@ opening a pull request, as CI does. Report bugs with the form in
 [Issues](https://github.com/parsingk/Astera/issues/new/choose), and security problems privately as
 [SECURITY.md](.github/SECURITY.md) says.
 
+## Sponsor
+
+Astera is free and open source. If it is useful to you, you can support its maintenance and new features through
+[GitHub Sponsors](https://github.com/sponsors/parsingk).
+
 ## Acknowledgements
 
 - The cross-vendor orchestration model (a coordinator dispatching tasks to worker sessions through a local CLI,
