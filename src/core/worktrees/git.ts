@@ -26,6 +26,11 @@ export interface GitResult {
 
 const DEFAULT_TIMEOUT_MS = 30_000
 
+/** git's own messages, and the system's it repeats, untranslated, for a call whose words are read: a folder that is no
+ *  repository, a full disk, missing credentials. They follow the computer's language otherwise. Only the language of
+ *  messages: `LANGUAGE` outranks `LC_ALL` for it, and neither changes the character set a hook's tools read. */
+export const PLAIN_WORDS = { LANGUAGE: 'C', LC_MESSAGES: 'C' }
+
 /** Output ceiling for one git call. Node's execFile default is 1 MiB, and a big repository passes that
  *  easily (`status --untracked-files=all`, `for-each-ref` over thousands of branches, a diff range after
  *  a large pull) — execFile then fails the call outright, and the callers used to read that failure as

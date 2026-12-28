@@ -5,7 +5,7 @@
 // goes, and nothing goes when a copy cannot be kept. One write at a time per repository.
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { git } from '../core/worktrees/git'
+import { PLAIN_WORDS, git } from '../core/worktrees/git'
 import { realRootOf } from '../core/files/remoteFiles'
 import { MAX_TOTAL_BYTES, TOO_LARGE_BYTES } from '../core/files/localHistory'
 import { isCredentialFile } from '../core/files/textMatch'
@@ -29,11 +29,6 @@ type Place = { top: string; prefix: string }
 /** No askpass for any git the Host runs: one it inherited (a desktop's, an editor terminal's) could ask on a screen
  *  nobody watches and hold the write queue. An empty GIT_ASKPASS also turns off core.askPass and SSH_ASKPASS for git. */
 const NO_ASKPASS = { GIT_ASKPASS: '', SSH_ASKPASS: '' }
-
-/** git's own messages, and the system's it repeats, untranslated: the app reads them for a full disk and for missing
- *  credentials (`serverGitModel.ts`), and they would follow the remote's language. Only the language of messages:
- *  `LANGUAGE` outranks `LC_ALL` for it, and neither changes the character set a hook's tools read. */
-const PLAIN_WORDS = { LANGUAGE: 'C', LC_MESSAGES: 'C' }
 
 export function createServerGit(d: { history: () => Promise<History>; run?: Run; tooLargeBytes?: number; budgetBytes?: number }): ServerGitPort {
   const base: Run = d.run ?? git

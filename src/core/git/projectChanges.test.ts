@@ -6,6 +6,7 @@ import path from 'node:path'
 import { makeRepo, gitSync, tempDir } from '../worktrees/testRepo'
 import { readProjectChanges, readProjectFileDiff } from './projectChanges'
 import { CHANGES_MAX_FILES, type ChangedFile } from './changedFile'
+import type { GitRun } from './range'
 
 const write = (repo: string, rel: string, text: string | Buffer): Promise<void> =>
   fs.mkdir(path.dirname(path.join(repo, rel)), { recursive: true }).then(() => fs.writeFile(path.join(repo, rel), text))
@@ -77,6 +78,17 @@ describe('readProjectChanges', { timeout: 30_000 }, () => {
     const dir = await tempDir('astera-projchanges-')
     expect(await readProjectChanges(dir)).toEqual({ git: null, reason: 'not-a-repository' })
     expect(await readProjectFileDiff(dir, 'x')).toEqual({ git: null, reason: 'not-a-repository' })
+  })
+
+  // git answers in the computer's language, and Homebrew's git has the translations (a Mac set to Korean, 2026-12-29)
+  it('knows a folder that is no repository whatever language git speaks', async () => {
+    const speaksKorean: GitRun = async (_args, opts) => ({
+      ok: false,
+      stdout: '',
+      stderr: opts?.env?.LANGUAGE === 'C' ? 'fatal: not a git repository (or any of the parent directories): .git' : 'fatal: (현재 폴더 또는 상위 폴더 중 일부가) 깃 저장소가 아닙니다: .git',
+      exitCode: 128
+    })
+    expect(await readProjectChanges('/plain', speaksKorean)).toEqual({ git: null, reason: 'not-a-repository' })
   })
 
   // Review Focus 1: no commit yet, so there is no HEAD to compare with
