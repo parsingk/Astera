@@ -3684,6 +3684,21 @@ describe('interruptStalledTask — convergence Run 은 다시 돌린다', () => 
     const v = unwrap(applyWorkerDone(on, { taskId, dispatchId, outcome: 'succeeded', subject: 's', body: 'b' }, NOW) as never)
     expect(interruptStalledTask(v.state, { taskId }, LATER)).toMatchObject({ interrupted: null, resume: 'review' })
   })
+  // Asked, whoever handed it over can only answer, and an answer does the finished work again from the start
+  it('work another computer handed over is checked and reviewed again without a question, in no convergence Run too', () => {
+    const asks: [Partial<Task>, string][] = [[{ validateConfigIds: ['cfg1'] }, 'validation'], [{ reviewRequested: true }, 'review']]
+    for (const [ask, resume] of asks) {
+      const { s, taskId, dispatchId } = seed()
+      const on: OrchState = {
+        ...s,
+        jobs: s.jobs.map((j) => ({ ...j, placed: { key: 'k', from: 'laptop', base: 'b' } })),
+        tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, ...ask } : t))
+      }
+      const v = unwrap(applyWorkerDone(on, { taskId, dispatchId, outcome: 'succeeded', subject: 's', body: 'b' }, NOW) as never)
+      const r = interruptStalledTask(v.state, { taskId }, LATER)
+      expect(r).toEqual({ state: v.state, interrupted: null, resume, stuck: false })
+    }
+  })
   it('꺼진 Run 은 지금처럼 Gate 를 연다', () => {
     const { s, taskId, dispatchId } = seed()
     const old: OrchState = { ...s, tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, validateConfigIds: ['cfg1'] } : t)) }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createJob, createTask, emptyState, startJobRun, type OrchState } from '../../core/orchestration/state'
+import { blockForReview, createJob, createTask, emptyState, startJobRun, type OrchState } from '../../core/orchestration/state'
 import type { Dispatch, Gate, Message, PlacementEvidence, Task } from '../../core/orchestration/types'
 import { evidenceOf, newsAfter, placedWork, placementStateOf, stateDigest } from './state'
 
@@ -111,6 +111,11 @@ describe('what a remote says of one work order', () => {
     // Its kind goes with it: the windows here put its options in the app's words
     expect(at(gate(placed({ status: 'blocked' }), { kind: 'convergence-exhausted' }))).toMatchObject({ kind: 'convergence-exhausted' })
     expect(at(gate(placed({ status: 'ready' }), { status: 'resolved' }))).toEqual({ at: 'working' })
+    // The way out it names is a command of this computer: on the other one it would close the Task without its result
+    const s = placed({ status: 'reviewing' })
+    const held = blockForReview(s, { taskId: work(s).task!.id, reason: 'no reviewer' }, NOW)
+    if (!held.ok) throw new Error(held.error)
+    expect(at(held.state)).toEqual({ at: 'question', questionId: held.value.id, text: '검토를 실행할 수 없습니다: no reviewer', who: 'person' })
     const asked = message(withDispatch(placed({ status: 'dispatched' })), { type: 'question', subject: 'Which?', body: 'Which one?', options: ['a'] })
     expect(at(asked)).toEqual({ at: 'question', questionId: 'msg_1', text: 'Which one?', options: ['a'], who: 'coordinator' })
     expect(at({ ...asked, messages: [{ ...asked.messages[0], answered: true, answerBody: 'a' }] })).toEqual({ at: 'working' })

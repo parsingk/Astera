@@ -50,7 +50,7 @@ import type { Hold } from '../core/remote/limits'
 import { sweepStaleSpecFiles } from '../core/orchestration/exec/specFiles'
 import { lostWithNobody } from '../core/orchestration/lostGate'
 import { createLostGateGuard, type LostGateGuard } from './lostGateGuard'
-import { policyOf } from '../core/orchestration/convergence'
+import { runsAgainUnasked } from '../core/orchestration/convergence'
 import { interruptStalledTask, type OrchState } from '../core/orchestration/state'
 import { liveAppPid } from '../core/host/pidFile'
 import { APP_LEFT_GRACE_MS, createAppLeftGrace } from './appGone'
@@ -232,8 +232,8 @@ export function createHostDriving(d: {
   /** The loop's own check, asked on entry and before each slot (§4.3). */
   const mayStart = (): boolean => last === 'host' && !d.spawner.isRetiring() && d.orch.loaded()
 
-  /** The Tasks outside a convergence Run left `validating` or `reviewing` that nothing is checking:
-   *  no open Dispatch (a live reviewer or repair) and none of this Host's checks (`checking`: its own
+  /** The Tasks outside a convergence Run, and not handed over by another computer (`runsAgainUnasked`), left
+   *  `validating` or `reviewing` that nothing is checking: no open Dispatch (a live reviewer or repair) and none of this Host's checks (`checking`: its own
    *  validator, a review start in flight, or a foreign validation run alive in its folder). Once that
    *  run is gone, the next tick that drives arms the Task (`tick`). The Tasks the load gates
    *  (`interruptStalledTask` with no `resume`), less the ones with work under way, and the review that never
@@ -242,7 +242,7 @@ export function createHostDriving(d: {
     s.tasks.filter(
       (t) =>
         (t.status === 'validating' || t.status === 'reviewing') &&
-        policyOf(s, t) === null &&
+        !runsAgainUnasked(s, t) &&
         !s.dispatches.some((x) => x.taskId === t.id && !x.outcome && !x.endedAt) &&
         !d.checks.checking(t.id)
     )

@@ -49,6 +49,7 @@ import {
   repairCountOf,
   timeBudgetExceeded,
   reviewRoundOf,
+  runsAgainUnasked,
   unstableChecks,
   type ResolvedPolicy
 } from './convergence'
@@ -1947,6 +1948,9 @@ export function applyReviewResult(
   return ok(routed.state, 'accepted')
 }
 
+/** What the question of a review that cannot run says of the way out: a command for the computer the Task is on. */
+export const CLOSE_WITHOUT_REVIEW = '\n끝난 일을 버리지 않고 이 Task 를 닫으려면 task-update --status completed 를 쓰세요.'
+
 /** 검토를 아예 돌릴 수 없을 때. blockForValidation 과 같은 판단이다 — 조용히 통과시키면 "검토됨"과
  *  "검토 못 함"이 화면에서 같아지고, 실패시키면 인프라 문제로 멀쩡한 작업이 재시도 세 번 끝에 회로
  *  차단까지 간다.
@@ -1966,7 +1970,7 @@ export function blockForReview(
     s,
     {
       taskId: a.taskId,
-      question: `검토를 실행할 수 없습니다: ${a.reason}\n끝난 일을 버리지 않고 이 Task 를 닫으려면 task-update --status completed 를 쓰세요.`
+      question: `검토를 실행할 수 없습니다: ${a.reason}${CLOSE_WITHOUT_REVIEW}`
     },
     now
   )
@@ -2160,7 +2164,8 @@ export function interruptStalledTask(
   // convergence Run 은 묻지 않고 다시 돌린다(설계 §10) — check 는 멱등이고, 검토는 새 세션이면
   // 된다. Gate 는 사람의 결정이 필요할 때의 것이고 여기에는 결정할 것이 없다. Task 와 state 는
   // 건드리지 않는다 — 다시 돌리는 것은 이 함수를 부른 쪽의 일이다.
-  if (policyOf(s, task) !== null)
+  // 다른 컴퓨터가 맡긴 일도 같다(runsAgainUnasked).
+  if (runsAgainUnasked(s, task))
     return { state: s, interrupted: null, resume: task.status === 'validating' ? 'validation' : 'review', stuck: false }
   if (a.unstartedReview === 'resume' && task.status === 'reviewing' && reviewNeverStarted(s, task.id))
     return { state: s, interrupted: null, resume: 'review', stuck: false }

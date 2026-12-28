@@ -44,6 +44,11 @@ export function policyOf(s: OrchState, task: Pick<Task, 'runId'>): ResolvedPolic
   return policyOfJob(task.runId === undefined ? undefined : jobOfRunId(s, task.runId))
 }
 
+/** Whether a check or a review that was cut off is run again without a question: in a convergence Run, and for work another
+ *  computer handed over (`Job.placed`). Nobody is beside that one to ask, and an answer would do the finished work again. */
+export const runsAgainUnasked = (s: OrchState, task: Pick<Task, 'runId'>): boolean =>
+  policyOf(s, task) !== null || (task.runId !== undefined && jobOfRunId(s, task.runId)?.placed !== undefined)
+
 /** A convergence policy with every number the app would fill written in (acceptance fixes Task 6): a GitHub lifecycle Job
  *  keeps the budget it was made with, where `{}` would take whatever the app's defaults are when it is read — an update
  *  could change a running Job's repairs. The time budget stays absent unless given, as policyOfJob leaves it. */

@@ -468,10 +468,11 @@ async function rig(o: RigOpts = {}) {
     checkingIds,
     /** A non-convergence Task left `validating` or `reviewing` after the load, its implementation
      *  Dispatch reported and closed: what a closed app's check, or a forwarded start nobody ran, leaves. */
-    putStalled: async (id: string, status: 'validating' | 'reviewing'): Promise<void> => {
+    putStalled: async (id: string, status: 'validating' | 'reviewing', placed?: Job['placed']): Promise<void> => {
       const s = orch.state()
       await orch.internalDeps().setState({
         ...s,
+        ...(placed ? { jobs: s.jobs.map((j) => ({ ...j, placed })) } : {}),
         tasks: [...s.tasks, task({ id, status })],
         dispatches: [...s.dispatches, dispatch({ id: `dsp_${id}`, taskId: id, outcome: 'succeeded', endedAt: NOW, workerState: 'stopped' })]
       })
@@ -1277,6 +1278,22 @@ describe('createHostDriving — a Task nobody is checking (final review I1)', ()
     expect(h.openGateQuestion()).toMatch(/검증이 중단되었습니다/)
     await h.tickNow()
     expect(h.gates()).toHaveLength(1) // once
+  })
+
+  it('asks nothing about work another computer handed over: the resume sweep runs its check again', async () => {
+    const h = await rig({ readyTasks: 0 })
+    h.server.app = true
+    await h.load()
+    h.driving.appsChanged()
+    await h.putStalled('tsk_v', 'validating', { key: 'k', from: 'laptop', base: 'b' })
+    h.server.app = false
+    h.driving.appsChanged()
+    await settled(() => expect(h.resumeSweep).toHaveBeenLastCalledWith('an app left'))
+    await h.settle()
+    h.clock = NOW_MS + 12_000
+    await h.tickNow()
+    expect(h.gates()).toHaveLength(0)
+    expect(h.statusOf('tsk_v')).toBe('validating')
   })
 
   it('gates a Task left reviewing when a yielding app leaves (the app-left path)', async () => {

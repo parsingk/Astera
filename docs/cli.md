@@ -390,14 +390,14 @@ fire is skipped and logged as before. A run that is still working is skipped as 
 worker reports done, with Astera open or closed. A validation run the Host starts appears in Astera's
 run panel when Astera opens, and stopping it there stops it in the Host. A Host that is stopped or
 replaced while a check runs does not count that check as failed. The next Host starts it again in a
-`--convergence` Job, and otherwise opens a question about it.
+`--convergence` Job or for work another computer handed over, and otherwise opens a question about it.
 
 **A review can be done by an external reviewer.** When the person chose one in Settings (a third-party ACP agent such as
 Gemini CLI), every `--review` goes to it instead of the other provider's model, and the Host runs it too, with Astera closed.
 It never falls back to the other provider: a review it cannot finish opens a question. When the Host runs Jobs (the normal
 case), closing Astera does not touch a running external review. A review in flight is lost when the process that runs it
-goes away (the Host restarting or being replaced, or Astera quitting where Astera itself runs Jobs): a `--convergence` Job
-runs it again, and otherwise a question is opened. `worker-read` on such a review answers that it has no terminal output
+goes away (the Host restarting or being replaced, or Astera quitting where Astera itself runs Jobs): a `--convergence` Job,
+or a computer that was handed the work by another, runs it again, and otherwise a question is opened. `worker-read` on such a review answers that it has no terminal output
 and that its transcript is in the `review-logs` folder of the profile.
 
 **A plugin's completion check that could not be made opens a question.** A `plugin:<id>` check is asked
