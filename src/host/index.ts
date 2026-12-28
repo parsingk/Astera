@@ -218,6 +218,7 @@ import { workingReader } from './update/wiring'
 import { handOver } from './update/handOver'
 import { HOST_LAUNCH_ENV } from '../core/host/spawn'
 import { LIMIT_DEFAULTS, LIMITS_CAPABILITY, holdRulesChanged, limitsOf, type RuntimeLimits } from '../core/remote/limits'
+import { PLACEMENTS_CAPABILITY } from '../core/remote/placements'
 import { loadIdentity, type RuntimeIdentity } from '../core/remote/identity'
 import { readMcpHttp } from '../core/settings/mcpHttp'
 import { languageServersOf, readLanguageServers } from '../core/settings/languageServers'
@@ -1319,7 +1320,7 @@ async function main(): Promise<void> {
           bootId,
           platform: process.platform,
           pathStyle: process.platform === 'win32' ? 'windows' : 'posix',
-          capabilities: ['remote.jobs', 'remote.retry', 'remote.changed-files', 'remote.diff', 'pty.seq', 'pty.checkpoint', 'remote.files', 'remote.files-find', 'remote.files-image', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk', SERVER_SHELL_CAPABILITY, SERVER_GIT_CAPABILITY, SERVER_LSP_CAPABILITY, SERVER_RUN_CAPABILITY, SERVER_TESTS_CAPABILITY, SERVER_MEDIA_CAPABILITY, SERVER_LINK_CAPABILITY, DIAGNOSTICS_CAPABILITY, REPORT_CAPABILITY, OVERVIEW_CAPABILITY, LIMITS_CAPABILITY, ...(ownPackage !== null ? [UPDATE_CAPABILITY] : [])]
+          capabilities: ['remote.jobs', 'remote.retry', 'remote.changed-files', 'remote.diff', 'pty.seq', 'pty.checkpoint', 'remote.files', 'remote.files-find', 'remote.files-image', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk', SERVER_SHELL_CAPABILITY, SERVER_GIT_CAPABILITY, SERVER_LSP_CAPABILITY, SERVER_RUN_CAPABILITY, SERVER_TESTS_CAPABILITY, SERVER_MEDIA_CAPABILITY, SERVER_LINK_CAPABILITY, DIAGNOSTICS_CAPABILITY, REPORT_CAPABILITY, OVERVIEW_CAPABILITY, LIMITS_CAPABILITY, PLACEMENTS_CAPABILITY, ...(ownPackage !== null ? [UPDATE_CAPABILITY] : [])]
         }),
         log: (m) => log.write(m),
         onReady: events.ready,
@@ -1900,6 +1901,7 @@ async function main(): Promise<void> {
     // What this Runtime holds back and its limits (remote short resources design §5.3, §5.5), for `jobs-view` and
     // `runtime-status`
     holdNow: () => hostAdmission.now(),
+    placements: { runtimeId: () => remoteIdentity?.runtimeId },
     runtimeLimits: () => hostAdmission.limits(),
     // A change of the limits from a paired computer (design §5.5): the file, then in force at once, without waiting
     // for the supervisor's next read, then the loop is woken, since work that waited for the old limits may start now
@@ -2558,6 +2560,8 @@ async function main(): Promise<void> {
   // The leftovers of a Host that died with workspaces open (spec, Lifecycle): killed when their start
   // time still matches, then the file is cleared. A launch waits for this. Never rejects.
   void workspaces.sweepLeftovers().catch((err) => log.write(`workspace leftovers: ${String(err)}`))
+  // What work orders of paired computers left behind (several-remotes design §10): their files, and the commits held for them
+  void orch.sweepPlacements().catch((err: unknown) => log.write(`placements: ${String(err)}`))
 
   for (const signal of ['SIGINT', 'SIGTERM'] as const)
     process.on(signal, () => leave(signal))

@@ -4,16 +4,19 @@
 // nothing. Nothing about waiting is stored: what is held is worked out from the state each time someone asks.
 import { LIMIT_DEFAULTS, admit, type Admission, type GateFigures, type Hold, type RuntimeLimits } from '../core/remote/limits'
 import { shortNote } from '../core/remote/holdText'
-import { openWorkCount, roomIn, slotsWithin } from '../core/orchestration/schedule'
+import { awayTasks } from '../core/orchestration/remotePlacement'
+import { openWorkCount, roomIn, slotsToFill, slotsWithin } from '../core/orchestration/schedule'
 import type { OrchState } from '../core/orchestration/state'
+import type { Task } from '../core/orchestration/types'
 
 export interface HostAdmission {
   /** What the command layer decides by, read before it reads the state: the limits and the two figures. Null while
    *  this computer is not used as a remote: nothing is measured and nothing is held back. */
   figures(): Promise<GateFigures | null>
   /** The dispatch loop's and recovery's question: may more start now, and how many. `shortageOnly`: a repair or a
-   *  reviewer of work already under way, which waits for disk and memory but is not counted against the limit. */
-  ask(o?: { shortageOnly?: boolean }): Promise<Admission>
+   *  reviewer of work already under way, which waits for disk and memory but is not counted against the limit.
+   *  `taskId`: whose start it is, held whatever room there is when another computer handed it over and went away. */
+  ask(o?: { shortageOnly?: boolean; taskId?: string }): Promise<Admission>
   /** The limits in force, or null while this computer is not used as a remote. */
   limits(): Promise<RuntimeLimits | null>
   /** What this Host is holding back on the paths that do not go through the loop, by its Task: a lost worker's
@@ -30,9 +33,11 @@ export interface HostAdmission {
    *  §5.7), or null: a full disk, else memory under what is kept. Null while this computer is not used as a remote. */
   shortNote(): Promise<string | null>
   /** What is held now and why. `held`: per Run, the work agents waiting to start. `hold`: a short disk or memory
-   *  whenever there is one, since a person must act on it; the limit only while something waits for it. */
-  now(): Promise<{ hold: Hold | null; held: Record<string, number>; n: number }>
+   *  whenever there is one, since a person must act on it; the limit only while something waits for it. `away`: the Runs
+   *  that would go on and wait for the computer that handed them over instead, which are in none of the counts. */
+  now(): Promise<HeldNow>
 }
+export type HeldNow = { hold: Hold | null; held: Record<string, number>; n: number; away?: string[] }
 
 export type HeldKind = 'restart' | 'check'
 
@@ -47,7 +52,8 @@ const afterMs = (ms: number, fn: () => void): (() => void) => {
   return () => clearTimeout(timer)
 }
 
-const NOTHING = { hold: null, held: {}, n: 0 } as const
+
+const isOver = (t: Task): boolean => t.status === 'completed' || t.status === 'failed'
 
 export function createHostAdmission(d: {
   /** Whether other computers may connect, and the limits, as `remote-runtime.json` has them now. */
@@ -57,7 +63,9 @@ export function createHostAdmission(d: {
   state(): OrchState
   /** For a test: the timer the reads' bound runs on. Runs `fn` after `ms`; what it returns calls it off. */
   after?(ms: number, fn: () => void): () => void
+  nowMs?(): number
 }): HostAdmission {
+  const nowMs = d.nowMs ?? Date.now
   const noted = new Map<string, HeldKind>()
   let update: string | null = null
   const after = d.after ?? afterMs
@@ -88,6 +96,7 @@ export function createHostAdmission(d: {
     figures,
 
     async ask(o) {
+      if (o?.taskId !== undefined && awayTasks(d.state(), nowMs()).has(o.taskId)) return { ok: false, hold: { why: 'away' } }
       const f = await figures()
       if (!f) return { ok: true, room: Infinity }
       return admit({ ...f, open: openWorkCount(d.state()), ...(o?.shortageOnly ? { shortageOnly: true } : {}) })
@@ -110,12 +119,16 @@ export function createHostAdmission(d: {
 
     async now() {
       const f = await figures()
-      if (!f) return { ...NOTHING, held: {} }
       // The state is read after the figures, and nothing is awaited from here on: one picture of one moment
       const s = d.state()
+      const away = awayTasks(s, nowMs())
+      const awayRuns = new Set(away.size === 0 ? [] : slotsToFill(s).filter((x) => away.has(x.taskId)).map((x) => x.runId))
+      for (const t of s.tasks) if (away.has(t.id) && noted.has(t.id) && t.runId !== undefined && !isOver(t)) awayRuns.add(t.runId)
+      const waitsForIt = awayRuns.size > 0 ? { away: [...awayRuns] } : {}
+      if (!f) return { hold: null, held: {}, n: 0, ...waitsForIt }
       const open = openWorkCount(s)
       const answer = admit({ ...f, open })
-      const within = slotsWithin(s, answer.ok ? answer.room : 0)
+      const within = slotsWithin(s, answer.ok ? answer.room : 0, away)
       const count = (into: Record<string, number>, runId: string): void => void (into[runId] = (into[runId] ?? 0) + 1)
       const granted: Record<string, number> = {}
       for (const slot of within.slots) count(granted, slot.runId)
@@ -124,10 +137,11 @@ export function createHostAdmission(d: {
       for (const [taskId, kind] of [...noted]) {
         const t = s.tasks.find((x) => x.id === taskId)
         // The caller clears its own note when the work starts; this is for a Task that ended or went another way
-        if (!t || t.runId === undefined || t.status === 'completed' || t.status === 'failed') {
+        if (!t || t.runId === undefined || isOver(t)) {
           noted.delete(taskId)
           continue
         }
+        if (away.has(taskId)) continue
         count(kind === 'restart' ? restarts : checks, t.runId)
       }
       const held: Record<string, number> = {}
@@ -138,9 +152,9 @@ export function createHostAdmission(d: {
         if (waiting > 0) held[runId] = waiting
       }
       const n = Object.values(held).reduce((a, b) => a + b, 0)
-      if (!answer.ok) return { hold: answer.hold.why === 'limit' && n === 0 ? null : answer.hold, held, n }
+      if (!answer.ok) return { hold: answer.hold.why === 'limit' && n === 0 ? null : answer.hold, held, n, ...waitsForIt }
       // Room for some and not for all: what is left over waits for the limit
-      return { hold: n > 0 ? { why: 'limit', limit: f.limits.jobWorkers, open } : null, held, n }
+      return { hold: n > 0 ? { why: 'limit', limit: f.limits.jobWorkers, open } : null, held, n, ...waitsForIt }
     }
   }
 }

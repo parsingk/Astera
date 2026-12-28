@@ -3337,6 +3337,7 @@ export const es: Catalog = {
   'jobs.held.why.disk': 'Falta disco',
   'jobs.held.why.memory': 'Falta memoria',
   'jobs.held.why.update': 'Empieza en la versión nueva',
+  'jobs.held.why.away': 'A la espera de que se conecte el equipo que la asignó',
   'jobs.held.why.limit': 'Hasta {n} a la vez',
   // Descripciones emergentes de los ocho glifos de estado (JobIcons.tsx). La barra lateral ya no
   // escribe el estado, así que no están siempre en pantalla: son donde se aprenden los iconos.

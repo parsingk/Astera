@@ -743,7 +743,7 @@ describe('onLeftForLater', () => {
 describe('the Runtime’s gate', () => {
   const DISK = { why: 'disk' as const, free: 3, keep: 5 }
   const MEMORY = { why: 'memory' as const, total: 16, available: 0.5, keepPercent: 5 }
-  const gated = (h: ReturnType<typeof harness>, admit: () => unknown, extra: object = {}) => {
+  const gated = (h: ReturnType<typeof harness>, admit: (taskId: string) => unknown, extra: object = {}) => {
     const left: Array<[string, string | undefined]> = []
     const r = new RecoveryReconciler({
       ...(h.r as unknown as { deps: object }).deps,
@@ -765,15 +765,17 @@ describe('the Runtime’s gate', () => {
     expect(left).toEqual([['dsp_1', 'disk'], ['dsp_1', 'disk']])
   })
 
-  it('is restarted once the gate admits', async () => {
+  it('is restarted once the gate, asked of its Task, admits', async () => {
     const h = harness()
     let short = true
-    const { r, left } = gated(h, async () => (short ? { ok: false, hold: DISK } : { ok: true, room: 2 }))
+    const of: unknown[] = []
+    const { r, left } = gated(h, async (taskId: string) => (of.push(taskId), short ? { ok: false, hold: DISK } : { ok: true, room: 2 }))
     expect(await r.reconcileAll()).toBe(0)
     short = false
     await r.reconcileOne('dsp_1')
     expect(h.executed.map((e) => e.dispatchId)).toEqual(['dsp_1'])
     expect(left).toEqual([['dsp_1', 'disk']])
+    expect(new Set(of)).toEqual(new Set(['tsk_1']))
   })
 
   it('a gate that closes while the evidence is read leaves it for a later pass, nothing journaled', async () => {

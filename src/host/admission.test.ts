@@ -4,6 +4,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { GATE_READ_BOUND_MS, createHostAdmission } from './admission'
 import { GIB } from '../core/remote/overview'
 import { LIMIT_DEFAULTS, type RuntimeLimits } from '../core/remote/limits'
+import { LEASE_MS } from '../core/orchestration/remotePlacement'
 import { emptyState, type OrchState } from '../core/orchestration/state'
 import type { Dispatch, Job, JobRun, Task } from '../core/orchestration/types'
 
@@ -43,6 +44,7 @@ const rig = (
     available?: number | null
     state?: OrchState
     after?: (ms: number, fn: () => void) => () => void
+    nowMs?: number
   } = {}
 ) => {
   let state = o.state ?? twoJobs()
@@ -51,7 +53,7 @@ const rig = (
   const disk = vi.fn(async () => (free === null ? null : { free }))
   const memory = vi.fn(async () => (available === null ? null : { total: 16 * GIB, available }))
   const remote = vi.fn(async () => ({ open: o.open ?? true, limits: { ...LIMIT_DEFAULTS, ...o.limits } }))
-  const gate = createHostAdmission({ remote, disk, memory, state: () => state, ...(o.after ? { after: o.after } : {}) })
+  const gate = createHostAdmission({ remote, disk, memory, state: () => state, ...(o.after ? { after: o.after } : {}), ...(o.nowMs !== undefined ? { nowMs: () => o.nowMs! } : {}) })
   return {
     gate,
     disk,
@@ -274,6 +276,36 @@ describe('what is held now', () => {
     // and it stays forgotten
     r.set(s)
     expect(await r.gate.now()).toMatchObject({ held: {}, n: 0 })
+  })
+})
+
+describe('work another computer handed over, which it does not ask for any more', () => {
+  const s = twoJobs()
+  const placed: OrchState = {
+    ...s,
+    jobs: [{ ...s.jobs[0], placed: { key: 'plc_1', from: 'laptop', base: 'c'.repeat(40) } }, s.jobs[1]],
+    placements: [{ key: 'plc_1', jobId: 'job_1', at: NOW }]
+  }
+  const nowMs = Date.parse(NOW) + LEASE_MS + 1
+
+  it('starts nothing more, whatever room there is, on a computer that takes no other connections too', async () => {
+    for (const open of [true, false]) {
+      const r = rig({ state: placed, nowMs, open })
+      expect(await r.gate.ask({ taskId: 'a1' })).toEqual({ ok: false, hold: { why: 'away' } })
+      expect(await r.gate.ask({ shortageOnly: true, taskId: 'a1' })).toEqual({ ok: false, hold: { why: 'away' } })
+      expect(await r.gate.ask({ taskId: 'b1' })).toMatchObject({ ok: true })
+    }
+    expect(await rig({ state: placed, nowMs: Date.parse(NOW) }).gate.ask({ taskId: 'a1' })).toMatchObject({ ok: true })
+  })
+
+  it('is named by its Run, beside what waits for room', async () => {
+    const r = rig({ state: placed, nowMs, limits: { jobWorkers: 1 } })
+    r.gate.note('a1', 'check')
+    expect(await r.gate.now()).toEqual({ hold: { why: 'limit', limit: 1, open: 0 }, held: { run_2: 2 }, n: 2, away: ['run_1'] })
+    expect(await rig({ state: placed, nowMs, open: false }).gate.now()).toEqual({ hold: null, held: {}, n: 0, away: ['run_1'] })
+    // Nothing of it would start now
+    const working = { ...placed, tasks: placed.tasks.map((t) => (t.runId === 'run_1' ? { ...t, status: 'dispatched' as const } : t)) }
+    expect(await rig({ state: working, nowMs }).gate.now()).not.toHaveProperty('away')
   })
 })
 

@@ -63,12 +63,14 @@ export function limitsProblem(patch: unknown): string | null {
 }
 
 /** Why new Job work is held back, with the figures that say so (bytes for the disk and the memory). `update`: the
- *  Runtime is about to change to the version installed on it (remote update design §5.4). */
+ *  Runtime is about to change to the version installed on it (remote update design §5.4). `away`: of one Job only, whose
+ *  computer handed it over and has not asked for it for a day (several-remotes design §12). */
 export type Hold =
   | { why: 'update'; version: string }
   | { why: 'disk'; free: number; keep: number }
   | { why: 'memory'; total: number; available: number; keepPercent: number }
   | { why: 'limit'; limit: number; open: number }
+  | { why: 'away' }
 
 /** The code of the 409 a start that was held back answers: a wait, which the dispatch loop reads as "not now" and
  *  never as a failure or as a Host that is leaving. The reason travels beside it as `hold`. */
@@ -124,6 +126,7 @@ export function holdOf(v: unknown): Hold | null {
       ? { why: 'memory', total: v.total, available: v.available, keepPercent: v.keepPercent }
       : null
   if (v.why === 'update') return typeof v.version === 'string' && v.version !== '' && v.version.length <= 64 ? { why: 'update', version: v.version } : null
+  if (v.why === 'away') return { why: 'away' }
   if (v.why === 'limit') return amount(v.limit) && amount(v.open) ? { why: 'limit', limit: v.limit, open: v.open } : null
   return null
 }

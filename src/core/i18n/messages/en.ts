@@ -3280,6 +3280,7 @@ export const en: Record<keyof typeof ko, string> = {
   'jobs.held.why.disk': 'Short of disk',
   'jobs.held.why.memory': 'Short of memory',
   'jobs.held.why.update': 'Starts on the new version',
+  'jobs.held.why.away': 'Waiting for the computer that assigned it to connect',
   'jobs.held.why.limit': 'Runs up to {n} at once',
   // Tooltips for the eight state glyphs (JobIcons.tsx). The sidebar no longer spells a state out, so
   // these are not on screen all the time — they are where someone meeting the icons learns them.

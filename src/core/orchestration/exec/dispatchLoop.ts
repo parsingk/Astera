@@ -39,6 +39,7 @@ import {
 } from '../integrate'
 import { reapableChildRuns } from '../reap'
 import { lostAttemptOf } from '../../recovery/candidates'
+import { awayTasks } from '../remotePlacement'
 import { lifecycleToStart, slotsToFill, slotsWithin, tasksMissingAccounts, type Slot } from '../schedule'
 import type { Admission, Hold } from '../../remote/limits'
 import { holdFigure, holdRefusal, refusedHold } from '../../remote/holdText'
@@ -1080,7 +1081,7 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
         // `UI_CALLER` 는 열린 Dispatch 를 갖지 않으므로 COORDINATOR_ONLY 가드를 지난다
         // (server.ts 의 isWorker 판정). 실패는 로그로만 남긴다 — 이 자리에서 할 수 있는 것이
         // 없고, 다음 바퀴에 같은 질문이 다시 후보로 올라온다.
-        for (const id of unattendedQuestions(c.getState(), (sessionId) => c.sessionAlive(sessionId))) {
+        for (const id of unattendedQuestions(c.getState(), (sessionId) => c.sessionAlive(sessionId), c.nowMs())) {
           const answered = await c.handle('reply', { id, body: NO_COORDINATOR_ANSWER })
           log(
             answered.status >= 400
@@ -1102,7 +1103,10 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
             await gateSlot(l.taskId, `GitHub 전달을 시작하지 못했습니다: ${String(e)}`)
           }
         }
-        let slots = slotsToFill(c.getState()).filter((s) => !attempted.has(s.taskId))
+        // Not of work another computer handed over and does not ask for any more (several-remotes design §12)
+        const passed = (): ReadonlySet<string> => new Set([...attempted, ...awayTasks(c.getState(), c.nowMs())])
+        const skip = passed()
+        let slots = slotsToFill(c.getState()).filter((s) => !skip.has(s.taskId))
         // 띄울 자리가 없으면 계정 조회까지 가지 않는다. 이 함수는 **모든 저장마다** 불리고 그
         // 대부분은 띄울 것이 없는 저장이다 — 아래 조회에 계정마다 파일(macOS 에서는 Keychain)
         // 읽기가 하나씩 붙으므로, 빈 바퀴에 그것을 치르면 상태를 쓰는 모든 명령이 그만큼 느려진다.
@@ -1113,7 +1117,7 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
         // as it is after the gate answered, since its read of the disk is an await.
         if (c.admission) {
           const answer = await admissionNow()
-          const within = slotsWithin(c.getState(), answer.ok ? answer.room : 0, attempted)
+          const within = slotsWithin(c.getState(), answer.ok ? answer.room : 0, passed())
           slots = within.slots
           noteWaiting(Object.values(within.held).reduce((a, b) => a + b, 0), answer.ok ? null : answer.hold)
           if (slots.length === 0) continue

@@ -1,0 +1,317 @@
+// A Host for the tests of work between computers (several-remotes design §18): a real orch, store, dispatch loop, checks and
+// worktrees over a profile and a repository of its own, as index.ts builds them. Faked is only what starts a process: the
+// spawner's worker, whose starts are written down, and the pty spawn. Two of these beside each other are two computers.
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import { expect, vi } from 'vitest'
+import type { Provider } from '../../core/types'
+import type { ControllerPrincipal, OrchCaller } from '../../core/host/orchProtocol'
+import { HostRetiring } from '../../core/host/hostRetiring'
+import { readDispatchGate } from '../../core/host/driver'
+import { refusedBeforeActing } from '../../core/host/orchProtocol'
+import { bringWork } from '../../core/orchestration/exec/startCommit'
+import { LIMIT_DEFAULTS } from '../../core/remote/limits'
+import { GIB } from '../../core/remote/overview'
+import { removeFixture } from '../../core/testFixtures'
+import { gitSync, tempDir } from '../../core/worktrees/testRepo'
+import { createHostAdmission } from '../admission'
+import { composeHostDriving } from '../drivingWiring'
+import { createHostOrch, type HostOrch } from '../orch'
+import { ProcRegistry } from '../procRegistry'
+import { PtyRegistry, type RegistryPty } from '../registry'
+import { createRunGitRecorder } from '../runGitRecorder'
+import type { HostLocal, HostSpawner } from '../spawner'
+import { createHostWorktrees } from '../worktrees'
+
+export const NOW = '2026-12-28T00:00:00.000Z'
+export const until = <T>(fn: () => T | Promise<T>): Promise<T> => vi.waitFor(fn, { timeout: 20_000, interval: 20 })
+
+export type Answer = { status: number; body: Record<string, unknown> }
+export interface Start {
+  dispatchId: string
+  taskId: string
+  sessionId: string
+  accountId: string
+  cwd: string
+  terminal?: string
+  placed?: true
+}
+export interface TestHostFolders {
+  profileDir: string
+  home: string
+}
+export type TestHost = Awaited<ReturnType<typeof startTestHost>>
+
+/** A commit of one file in `dir`; answers its id. */
+export async function commitFile(dir: string, file: string, body = file): Promise<string> {
+  await fs.writeFile(path.join(dir, file), body)
+  gitSync(dir, ['add', file])
+  gitSync(dir, ['commit', '-m', file])
+  return gitSync(dir, ['rev-parse', 'HEAD'])
+}
+
+/** `cleanups` run last in, first out, after the test. `at`: the folders of a Host that ran before, which this one goes on with. */
+export async function startTestHost(o: { name: string; accounts?: Provider[]; at?: TestHostFolders }, cleanups: Array<() => Promise<void> | void>) {
+  const accounts = (o.accounts ?? ['claude', 'codex']).map((provider) => ({ id: `acc_${provider}`, label: provider, configDir: '', color: '#888', createdAt: NOW, provider }))
+  const at = o.at ?? { profileDir: await tempDir(`astera-${o.name}-profile-`), home: await tempDir(`astera-${o.name}-home-`) }
+  if (!o.at) {
+    cleanups.push(async () => {
+      for (const d of [at.profileDir, at.home]) await removeFixture(d)
+    })
+    for (const a of accounts) {
+      a.configDir = path.join(at.home, 'cfg', a.id)
+      await fs.mkdir(a.configDir, { recursive: true })
+      await fs.writeFile(path.join(a.configDir, a.provider === 'codex' ? 'auth.json' : '.credentials.json'), '{}')
+    }
+    await fs.writeFile(path.join(at.profileDir, 'accounts.json'), JSON.stringify({ accounts }))
+    await fs.writeFile(path.join(at.profileDir, 'app-settings.json'), JSON.stringify({ orchAlwaysOnMigrated: true }))
+    await fs.writeFile(path.join(at.profileDir, 'worktrees.json'), JSON.stringify({ root: path.join(at.home, 'wt'), items: [] }))
+  }
+  const { profileDir, home } = at
+
+  const logs: string[] = []
+  const log = (m: string): void => void logs.push(m)
+  const short = { disk: false }
+  let busy = 0
+  const track =
+    <A extends unknown[], R>(fn: (...args: A) => Promise<R>) =>
+    async (...args: A): Promise<R> => {
+      busy += 1
+      try {
+        return await fn(...args)
+      } finally {
+        busy -= 1
+      }
+    }
+
+  const ptys = new Map<number, RegistryPty & { exit(code: number): void }>()
+  let nextPid = 7000
+  const registry = new PtyRegistry({
+    spawn: () => {
+      let onExit: (e: { exitCode: number }) => void = () => {}
+      const pty = {
+        pid: nextPid++,
+        onData: () => {},
+        onExit: (cb: (e: { exitCode: number }) => void) => void (onExit = cb),
+        write() {},
+        resize() {},
+        kill: () => pty.exit(1),
+        pause() {},
+        resume() {},
+        exit: (code: number) => onExit({ exitCode: code })
+      }
+      ptys.set(pty.pid, pty)
+      return pty
+    },
+    log
+  })
+  const procs = new ProcRegistry({ spawn: () => ({ pid: 1, onData() {}, onExit() {}, write() {}, kill() {} }), log })
+  const box: { orch: HostOrch | null } = { orch: null }
+  const orchOf = (): HostOrch => box.orch!
+  const noApp = async (): Promise<never> => {
+    throw new Error('no app is attached in this rig')
+  }
+  const worktrees = createHostWorktrees({
+    profileDir, homeDir: home, ptys: registry, procs, getState: () => orchOf().state(), broadcast: () => {}, log,
+    app: { hasApp: () => false, act: noApp }, closeTimeoutMs: 500, pollMs: 10
+  })
+  await worktrees.load()
+  worktrees.fork = track(worktrees.fork)
+  worktrees.integrate = track(worktrees.integrate)
+  worktrees.mergeInto = track(worktrees.mergeInto)
+  worktrees.reap = track(worktrees.reap)
+
+  const starts: Start[] = []
+  let retiring = false
+  const open = (sessionId: string, cwd: string): void => {
+    const opened = registry.open({ id: `pty_${sessionId}`, file: 'agent', args: [], opts: { cwd, cols: 80, rows: 24, env: {} }, meta: { kind: 'session', id: sessionId, restore: {} } })
+    if (!opened.ok) throw new Error(opened.error)
+  }
+  const local: HostLocal = {
+    owns: () => true,
+    startWorker: track(async (a: Parameters<HostLocal['startWorker']>[0]) => {
+      if (retiring) throw refusedBeforeActing(new HostRetiring())
+      const cwd =
+        a.terminal !== undefined ? (a.terminalCwd ?? a.runCwd)
+        : a.worktree === 'new' ? await worktrees.fork({ repoPath: a.runCwd, name: a.name ?? a.taskId, start: a.start })
+        : a.worktree === 'current' ? a.runCwd
+        : a.worktree
+      const lacking = a.start && a.worktree !== 'new' ? await bringWork({ cwd, start: a.start }, { log, merge: worktrees.mergeInto }) : []
+      const sessionId = a.terminal ?? `ses_${o.name}_${starts.length + 1}`
+      if (a.terminal === undefined) open(sessionId, cwd)
+      const specPath = path.join(profileDir, 'orch', 'specs', `${a.dispatchId}.md`)
+      await fs.mkdir(path.dirname(specPath), { recursive: true })
+      await fs.writeFile(specPath, a.specFileContent ?? a.spec)
+      starts.push({ dispatchId: a.dispatchId, taskId: a.taskId, sessionId, accountId: a.accountId, cwd, ...(a.terminal !== undefined ? { terminal: a.terminal } : {}), ...(a.placed ? { placed: a.placed } : {}) })
+      return { sessionId, cwd, specPath, ...(lacking.length > 0 ? { lacking } : {}) }
+    }),
+    startCoordinator: async (a) => {
+      open('ses_coord', a.cwd)
+      return { sessionId: 'ses_coord' }
+    },
+    // The worker's session ends with it, as the real one's does
+    releaseWorker: async (a) => {
+      const d = orchOf().state().dispatches.find((x) => x.id === a.dispatchId)
+      const pty = registry.list().find((e) => e.alive && e.meta?.id === d?.sessionId)
+      if (pty) ptys.get(pty.pid)!.exit(0)
+    },
+    readWorker: async () => '',
+    probeLimit: async () => null,
+    readReviewFile: async (p) => await fs.readFile(p, 'utf8').catch(() => null),
+    makeRunWorktree: (a) => worktrees.makeRunWorktree(a),
+    mergeWorktrees: (runCwd, paths) => worktrees.mergeWorktrees(runCwd, paths),
+    removeWorktrees: (paths, results) => worktrees.removeWorktrees(paths, results)
+  }
+  const notHere = (): never => {
+    throw new Error('not in this rig')
+  }
+  const spawner = {
+    orchEnvNow: () => undefined,
+    ...local,
+    inFlight: () => 0,
+    closeAndSettle: async () => void (retiring = true),
+    trackedSessions: () => starts.length,
+    sessionBusy: () => null,
+    typeInto: () => false,
+    isRetiring: () => retiring,
+    prepareRollSpawn: async () => notHere(),
+    rollSpawn: notHere,
+    statusLinePayload: async () => null,
+    onSpawned: () => {},
+    onRolloutLocated: () => {},
+    onBusyChanged: () => {},
+    retarget: () => {},
+    createSession: async () => notHere(),
+    linkLook: null
+  } satisfies HostSpawner
+
+  const admission = createHostAdmission({
+    remote: async () => ({ open: true, limits: LIMIT_DEFAULTS }),
+    disk: async () => ({ free: short.disk ? GIB : 100 * GIB }),
+    memory: async () => null,
+    state: () => orchOf().state()
+  })
+  const wiring = composeHostDriving({
+    profileDir,
+    launch: { check: async () => ({ ok: true as const, env: {}, secretNames: [] }) },
+    platform: process.platform,
+    env: { PATH: process.env.PATH },
+    registry, spawner, worktrees, orch: orchOf,
+    server: () => ({ hasApp: () => false, appsKeep: () => false, broadcast: () => {} }),
+    log,
+    now: () => new Date().toISOString(),
+    nowMs: () => Date.now(),
+    // No tick: every pass comes from a load, a commit or a test's own `tick()`
+    every: () => () => {},
+    after: (_ms, fn) => {
+      const h = setTimeout(fn, 0)
+      return () => clearTimeout(h)
+    },
+    readGate: track((p: string) => readDispatchGate(p)),
+    // Never a real taskkill: the fake pids are numbers some real process may hold
+    killRunner: (cmd) => {
+      const p = ptys.get(Number(cmd.args[cmd.args.indexOf('/pid') + 1]))
+      if (p) setTimeout(() => p.exit(1), 5)
+    },
+    admission: () => admission
+  })
+  const gitOf = async (cwd: string, args: string[]): Promise<string | null> => {
+    try {
+      return gitSync(cwd, args)
+    } catch {
+      return null
+    }
+  }
+  const recorder = createRunGitRecorder({
+    record: (args) => orchOf().handle('runs-git-record', args as Record<string, unknown>),
+    headOf: track((cwd: string) => gitOf(cwd, ['rev-parse', 'HEAD'])),
+    mergeBase: track((cwd: string, ref: string) => gitOf(cwd, ['merge-base', 'HEAD', ref])),
+    baseRefOf: (p) => worktrees.infoOf(p)?.baseRef ?? null,
+    isDir: (p) => fs.stat(p).then((x) => x.isDirectory(), () => false),
+    log
+  })
+  const blocked = new Set<string>()
+  const orch = createHostOrch({
+    profileDir,
+    version: '9.9.9',
+    now: () => new Date().toISOString(),
+    hostStartedAt: () => NOW,
+    runningSessions: () => registry.liveCount(),
+    aliveSessionIds: () => new Set(registry.list().filter((e) => e.alive && e.meta?.kind === 'session').map((e) => e.meta!.id)),
+    act: noApp,
+    hasApp: () => false,
+    onState: (s) => recorder.onState(s),
+    log,
+    sessions: {
+      listSessions: async () => [], readSession: async () => ({ cols: 80, rows: 24, screen: [], scrollback: [] }), sendSession: async () => {},
+      readChat: async () => [], sendChat: async () => {}, serial: (_id, run) => run()
+    },
+    local: spawner,
+    specsDir: path.join(profileDir, 'orch', 'specs'),
+    worktrees,
+    holdNow: () => admission.now(),
+    blockedSessions: () => new Map([...blocked].map((id) => [id, { reason: 'consent' as const, since: NOW }])),
+    placements: { runtimeId: () => `rt_${o.name}`, pollMs: 10 },
+    ...wiring.orchHooks
+  })
+  box.orch = orch
+  const handle = orch.handle
+  orch.handle = track((cmd: string, args: Record<string, unknown>) => handle(cmd, args))
+
+  const call = async (cmd: string, args: Record<string, unknown>, from: OrchCaller, sessionId = ''): Promise<Answer> => (await orch.call({ cmd, args, sessionId, from })) as Answer
+  const cli = (cmd: string, args: Record<string, unknown>, sessionId = ''): Promise<Answer> => call(cmd, args, { role: 'cli', toOthers: () => {} }, sessionId)
+  const ok = async (cmd: string, args: Record<string, unknown>, sessionId = ''): Promise<Record<string, unknown>> => {
+    const r = await cli(cmd, args, sessionId)
+    if (r.status !== 200) throw new Error(`${o.name}: ${cmd} answered ${r.status} ${JSON.stringify(r.body)}`)
+    return r.body
+  }
+  const settle = async (): Promise<void> => {
+    const mark = (): string => JSON.stringify([busy, logs.length, starts.length, registry.list().length, orch.state()])
+    let last = mark()
+    let still = 0
+    await until(async () => {
+      await new Promise((r) => setTimeout(r, 15))
+      const now = mark()
+      still = busy === 0 && now === last ? still + 1 : 0
+      last = now
+      expect(still).toBeGreaterThanOrEqual(8)
+    })
+  }
+  let stopped = false
+  /** The Host ends, with every session it owns. */
+  const stop = async (): Promise<void> => {
+    if (stopped) return
+    stopped = true
+    wiring.dispose()
+    await spawner.closeAndSettle()
+    registry.killAll()
+    await settle().catch(() => {})
+  }
+  cleanups.push(stop)
+
+  return {
+    orch, wiring, registry, worktrees, logs, short, blocked, starts, settle, stop, cli, ok,
+    folders: at,
+    state: () => orch.state(),
+    /** Registers a repository; answers its project's id. */
+    addProject: async (dir: string): Promise<string> => {
+      await ok('projects-add', { path: dir })
+      return orch.state().projects.at(-1)!.id
+    },
+    /** What a paired computer sends. */
+    as:
+      (name: string, over: Partial<ControllerPrincipal> = {}) =>
+      (cmd: string, args: Record<string, unknown> = {}): Promise<Answer> =>
+        call(cmd, args, { role: 'controller', principal: { clientId: `cli_${name}`, name, permission: 'full-control', kind: 'person', ...over }, toOthers: () => {} }),
+    says: (s: Start, args: Record<string, unknown>) => ok('send', { taskId: s.taskId, dispatchId: s.dispatchId, ...args }, s.sessionId),
+    reports: (s: Start, outcome: 'succeeded' | 'failed' = 'succeeded', body = 'It is done.') =>
+      ok('send', { type: 'worker_done', taskId: s.taskId, dispatchId: s.dispatchId, outcome, subject: 'done', body }, s.sessionId),
+    /** Ends the newest check's process. */
+    endCheck: (code: number): void => {
+      const entry = registry.list().filter((e) => e.meta?.kind === 'run').at(-1)
+      if (!entry) throw new Error('no check runs')
+      ptys.get(entry.pid)!.exit(code)
+    },
+    checks: () => registry.list().filter((e) => e.alive && e.meta?.kind === 'run').length
+  }
+}

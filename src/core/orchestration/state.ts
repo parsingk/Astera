@@ -74,9 +74,9 @@ export interface OrchState {
    *  compares paths and so cannot be in this web-safe module. */
   projects: Project[]
   /** The work orders paired computers handed this one (several-remotes design §7), written in the commit that makes the Job.
-   *  This list, and no receipt, is why one order is never carried out twice: it outlives a restart and its Job. `client`:
-   *  whose order it is, the pairing's id. An entry without a Job was stopped before it came. The Host's own record. */
-  placements?: { key: string; client?: string; jobId?: string; at: string; stoppedAt?: string; releasedAt?: string; askedAt?: string }[]
+   *  This list, and no receipt, is why one order is never carried out twice: it outlives a restart and its Job. An entry
+   *  without a Job was stopped before it came. The Host's own record. */
+  placements?: { key: string; jobId?: string; at: string; stoppedAt?: string; releasedAt?: string; askedAt?: string }[]
   /** Remotes that are still to be told that an attempt is over (remotePlacement.ts stampRemoteWork). The Host's own record. */
   owedStops?: { runtimeId: string; key: string; at: string }[]
 }

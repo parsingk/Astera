@@ -92,6 +92,8 @@ import { actorGroupOf, stampActedBy } from '../core/orchestration/actedBy'
 import { stampResultMessages } from '../core/orchestration/inbox'
 import { stampRemoteWork } from '../core/orchestration/remotePlacement'
 import type { WorkspaceManager } from './workspace/manager'
+import { createPlacements, PLACEMENT_COMMANDS } from './placements/commands'
+import { createPlacementFiles } from './placements/store'
 import { DESKTOP_ACTOR, HOST_ACTOR, actorOf, type JournalActor } from '../core/continuity/actor'
 import { recordingGhRunner, recordingGitRunner, workOfSession, type UseCaller, type UseRecorder } from './credentials/recordUses'
 import { defaultPrGit } from '../core/github/prCreate'
@@ -532,6 +534,9 @@ export interface HostOrch extends OrchCall {
    *  arrives as 409 with `retry` (B1). No request id, so no receipt: the Host is not a caller that
    *  retries a lost answer, it reads the state again. */
   handle(cmd: string, args: Record<string, unknown>): Promise<{ status: number; body: unknown }>
+  /** Once, at the Host's start: what paired computers' work orders left behind (placements/commands.ts). Reads the state only
+   *  when there is anything. */
+  sweepPlacements(): Promise<void>
   /** The Host's deps for its own doors: routed like a command's, marks read by nobody (R9). */
   internalDeps(): OrchServerDeps
   /** Whether the state is in memory: the load finished, or the app pushed a whole one. */
@@ -638,6 +643,9 @@ export function createHostOrch(a: {
   /** What this Runtime holds back now and why (remote short resources design §5.3): per Run, the work agents that wait
    *  to start. `jobs-view` and `runtime-status` carry it. Absent, or a read that fails: neither says anything. */
   holdNow?(): Promise<{ hold: Hold | null; held: Record<string, number>; n: number }>
+  /** Work orders of paired computers (several-remotes design §8): this Runtime's id, for the evidence of what came of one.
+   *  `pollMs`: how often a waiting read looks, for a test. Absent: the `placements-*` commands answer 501. */
+  placements?: { runtimeId(): string | undefined; pollMs?: number }
   /** The limits in force, or null on a computer that is not used as a remote, for `runtime-status`. */
   runtimeLimits?(): Promise<RuntimeLimits | null>
   /** The Job worktrees the Runtime gave up removing (remote short resources design §5.8), for `runtime-status` and its
@@ -883,6 +891,21 @@ export function createHostOrch(a: {
   // Built at the first ask: only a call that marks the default needs the descriptors.
   let descriptors: ReturnType<typeof makeDescriptors> | undefined
   const loggedIn = a.isLoggedIn ?? ((x: Account) => isLoggedIn(x, (descriptors ??= makeDescriptors(process.platform))))
+  const placementFiles = createPlacementFiles(path.join(a.profileDir, 'placements'))
+  const drive = a.drive
+  // Only a Host that drives Jobs can carry one out
+  const placements = a.placements && drive
+    ? createPlacements({
+        files: placementFiles,
+        state: () => store.get(),
+        runtimeId: a.placements.runtimeId,
+        loggedIn: (id) => drive.checks.loginStatus(id),
+        holdNow: async () => (await a.holdNow?.()) ?? null,
+        log: a.log,
+        now: a.now,
+        ...(a.placements.pollMs !== undefined ? { pollMs: a.placements.pollMs } : {})
+      })
+    : null
 
   /** The journal, isolated (R3): hostJournal.ts never throws, and a journal that does anyway must not
    *  turn a landed commit into a failed command. */
@@ -2110,6 +2133,11 @@ export function createHostOrch(a: {
       return true
     },
     handle: hostHandle,
+    sweepPlacements: async () => {
+      if (!placements || (await placementFiles.keys()).length === 0) return
+      await ready()
+      await placements.sweep()
+    },
     settle: (ms) => {
       settling = true
       if (inFlight === 0) return Promise.resolve()
@@ -2263,10 +2291,25 @@ export function createHostOrch(a: {
             cmd === 'runtime-overview' ||
             DIAGNOSTIC_READS.has(cmd) ||
             cmd === 'caller-sandboxed' ||
+            PLACEMENT_COMMANDS.has(cmd) ||
             WORKTREE_CALLS.has(cmd)) &&
           request !== undefined
         )
           return { status: 400, body: { error: `${cmd} does not take a request id` } }
+        // **A paired computer's work orders** (several-remotes design §8). Above the receipt line: each asked twice does the
+        // same once, by the key it names, also after this Host started again, which no receipt outlives.
+        if (PLACEMENT_COMMANDS.has(cmd)) {
+          if (from?.role !== 'controller' || !from.principal) return { status: 400, body: { error: `${cmd} is for a paired computer` } }
+          if (!placements) return { status: 501, body: { error: 'this Host takes no work from a paired computer' } }
+          await ready()
+          const { principal } = from
+          const deps = depsFor(marks, actorOf({ sessionId, role: from.role, principal, state: store.get() }), useOf(from, sessionId), principal.kind)
+          return await placements.answer(cmd, args, {
+            principal,
+            deps,
+            run: async (c, x) => answerOf(await handleCommand(deps, { sessionId, role: 'controller', principal }, c, x), marks)
+          })
+        }
         if (cmd === 'state-put') return await statePut(args, from)
         // Open to anyone: reading the state is something every CLI client can already do through
         // `jobs-list` and its neighbours, so a refusal here would be a new one nobody needs. The half

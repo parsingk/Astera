@@ -561,9 +561,9 @@ describe('createHostChecks — the Runtime’s gate', () => {
   const gate = (first: 'memory' | 'disk' | 'limit' | null) => {
     const box = { hold: first, throws: false }
     const noted: string[] = []
-    const asked: Array<{ shortageOnly?: boolean } | undefined> = []
+    const asked: Array<{ shortageOnly?: boolean; taskId?: string } | undefined> = []
     const admission = {
-      ask: async (o?: { shortageOnly?: boolean }) => {
+      ask: async (o?: { shortageOnly?: boolean; taskId?: string }) => {
         asked.push(o)
         if (box.throws) throw new Error('statfs failed')
         if (box.hold === null) return { ok: true as const, room: 6 }
@@ -660,6 +660,8 @@ describe('createHostChecks — the Runtime’s gate', () => {
     await vi.waitFor(() => expect(r.reviewStartRan()).toBe(true))
     expect(g.asked.length).toBeGreaterThanOrEqual(2)
     expect(g.asked.every((o) => o?.shortageOnly === true)).toBe(true)
+    // And of their own Task, which may be work whose computer went away
+    expect(new Set(g.asked.map((o) => o?.taskId))).toEqual(new Set([h.taskId, r.taskId]))
     expect(g.noted).toEqual([])
   })
 

@@ -3488,6 +3488,7 @@ export const ko = {
   'jobs.held.why.disk': '디스크가 모자라서',
   'jobs.held.why.memory': '메모리가 모자라서',
   'jobs.held.why.update': '새 버전으로 바뀌면 시작합니다',
+  'jobs.held.why.away': '할당한 컴퓨터의 연결 대기 중',
   'jobs.held.why.limit': '동시에 {n}개까지 돕니다',
   // 여덟 상태의 툴팁 — JobIcons.tsx 의 글리프가 달고 다닌다. 사이드바가 상태를 말로 적지 않게 된
   // 뒤로 이 문구들은 상시로 보이지 않는다: 아이콘을 처음 보는 사람이 배우는 자리다.

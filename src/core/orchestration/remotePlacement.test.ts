@@ -7,7 +7,7 @@ import { stateFromLegacy } from './legacyState'
 import { openWorkCount, roomIn, slotsToFill, slotsWithin, tasksMissingAccounts } from './schedule'
 import { createJob, createTask, deleteJobs, deleteRuns, startJobRun, type OrchState } from './state'
 import { OrchestrationStore, RUN_TTL_MS } from './store'
-import { stampRemoteWork } from './remotePlacement'
+import { askedFor, ASKED_SAVED_MS, ASKED_SAVED_QUESTION_MS, awayTasks, LEASE_MS, stampRemoteWork, unheard, UNHEARD_MS } from './remotePlacement'
 import type { Dispatch, RemoteWork, Task, TaskPlacement } from './types'
 
 const PROJECT = '/p'
@@ -206,6 +206,54 @@ describe('stampRemoteWork', () => {
     expect(next.placements).toEqual(has.placements)
     // The Host's own commands do take entries away
     expect(stampRemoteWork(has, { ...has, owedStops: [] }, LATER).owedStops).toEqual([])
+  })
+})
+
+describe('a computer that handed work over and does not ask for it', () => {
+  const HOUR = 3_600_000
+  const at = Date.parse(NOW)
+  const time = (ms: number): string => new Date(at + ms).toISOString()
+  const base = state()
+  const placed: OrchState = {
+    ...base,
+    jobs: [{ ...base.jobs[0], placed: { key: KEY, from: 'laptop', base: 'c'.repeat(40) } }],
+    tasks: [task('t1', { status: 'dispatched' })],
+    placements: [{ key: KEY, jobId: base.jobs[0].id, at: NOW }]
+  }
+  const asked = (askedAt: string): OrchState => ({ ...placed, placements: [{ ...placed.placements![0], askedAt }] })
+
+  it('is away after a day of it, counted from when it handed the work over or last asked', () => {
+    expect(LEASE_MS - ASKED_SAVED_MS).toBe(24 * HOUR)
+    expect(awayTasks(placed, at + LEASE_MS)).toEqual(new Set())
+    expect(awayTasks(placed, at + LEASE_MS + 1)).toEqual(new Set(['t1']))
+    expect(awayTasks(asked(time(5 * HOUR)), at + LEASE_MS + 1)).toEqual(new Set())
+    expect(awayTasks({ ...asked(NOW), jobs: base.jobs }, at + 2 * LEASE_MS)).toEqual(new Set())
+  })
+
+  it('is written down when it asks, once an hour, and sooner while a worker’s question is open', () => {
+    expect(askedFor(placed, [KEY], time(ASKED_SAVED_MS - 1))).toBe(placed)
+    const saved = askedFor(placed, [KEY, `plc_${'b'.repeat(32)}`], time(ASKED_SAVED_MS))
+    expect(saved.placements).toEqual([{ ...placed.placements![0], askedAt: time(ASKED_SAVED_MS) }])
+    expect(askedFor(saved, [KEY], time(ASKED_SAVED_MS + 1))).toBe(saved)
+    const question = { id: 'msg_1', runId: 'run_1', type: 'question' as const, taskId: 't1', dispatchId: 'd1', subject: '?', body: '?', answered: false, createdAt: NOW }
+    const open = { ...placed, messages: [question] }
+    expect(askedFor(open, [KEY], time(ASKED_SAVED_QUESTION_MS - 1))).toBe(open)
+    expect(askedFor(open, [KEY], time(ASKED_SAVED_QUESTION_MS)).placements![0].askedAt).toBe(time(ASKED_SAVED_QUESTION_MS))
+    // Nothing is waited for any more
+    const stopped = { ...placed, placements: [{ ...placed.placements![0], stoppedAt: NOW }] }
+    expect(askedFor(stopped, [KEY], time(48 * HOUR))).toBe(stopped)
+  })
+
+  it('has not heard a question after ten minutes without asking, counted from the question at the earliest', () => {
+    expect(UNHEARD_MS - ASKED_SAVED_QUESTION_MS).toBe(10 * 60_000)
+    const run = placed.runs[0]
+    expect(unheard(placed, run, NOW, at + UNHEARD_MS)).toBe(false)
+    expect(unheard(placed, run, NOW, at + UNHEARD_MS + 1)).toBe(true)
+    expect(unheard(placed, run, time(HOUR), at + HOUR + UNHEARD_MS)).toBe(false)
+    expect(unheard(asked(time(HOUR)), run, NOW, at + HOUR + UNHEARD_MS)).toBe(false)
+    expect(unheard(asked(time(HOUR)), run, NOW, at + HOUR + UNHEARD_MS + 1)).toBe(true)
+    // Work of this computer's own is nobody else's to answer
+    expect(unheard(base, base.runs[0], NOW, at)).toBe(true)
   })
 })
 

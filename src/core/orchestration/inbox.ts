@@ -3,6 +3,7 @@
 // 매다는 자리는 main 의 배선이라 테스트가 없다).
 import { isAcpSessionId } from '../acpSessions/ids'
 import { resultStatusOf } from './collabResult'
+import { unheard } from './remotePlacement'
 import type { OrchState } from './state'
 import { RESULT_OUTCOMES, newId, resultKeyOf, type Dispatch, type JobRun, type Message, type ResultOutcome, type Task } from './types'
 
@@ -56,16 +57,22 @@ export const NO_COORDINATOR_ANSWER =
  *  `!answered` 만 보면 기다리는 쪽과 답을 세는 쪽의 판단이 갈리고, 그 틈에서 워커는 영원히 선다:
  *  손으로 고친 파일에 `{answered:true, answerBody:''}` 와 열린 Dispatch 가 함께 있으면 `ask` 는
  *  계속 기다리는데 이 판정은 답한 것으로 읽는다. 이 파일은 프로세스보다 오래 산다. */
-export function unattendedQuestions(s: OrchState, isAlive: (sessionId: string) => boolean): string[] {
-  const unattendedRuns = new Set(
+export function unattendedQuestions(s: OrchState, isAlive: (sessionId: string) => boolean, nowMs: number): string[] {
+  const unattendedRuns = new Map(
     s.runs
       .filter(
         (r) =>
           r.coordinatorSessionId === undefined &&
           (r.externalCoordinatorSessionId === undefined || !isAlive(r.externalCoordinatorSessionId))
       )
-      .map((r) => r.id)
+      .map((r) => [r.id, r])
   )
+  // Work a paired computer handed over: its questions are that computer's to answer, unless it went away (several-remotes
+  // design §13)
+  const nobodyElse = (m: Message): boolean => {
+    const run = unattendedRuns.get(m.runId)
+    return run !== undefined && unheard(s, run, m.createdAt, nowMs)
+  }
   // An external agent's permission request (Phase 5 A1) waits for the person, so it is never answered for them
   const openDispatchIds = new Set(
     s.dispatches.filter((d) => !d.outcome && !d.endedAt && !d.externalAgent).map((d) => d.id)
@@ -76,7 +83,7 @@ export function unattendedQuestions(s: OrchState, isAlive: (sessionId: string) =
         m.type === 'question' &&
         // 위 JSDoc — `ask` 의 probe 와 같은 규칙이다
         (m.answerBody ?? '') === '' &&
-        unattendedRuns.has(m.runId) &&
+        nobodyElse(m) &&
         // 워커가 아직 그 답을 기다리고 있어야 한다. Dispatch 가 끝났으면 기다리는 쪽이 없고,
         // `ask` 는 그 경우를 스스로 abandoned 로 빠져나온다(server.ts 의 probe).
         m.dispatchId !== undefined &&

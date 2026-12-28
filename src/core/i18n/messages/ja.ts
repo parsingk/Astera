@@ -3316,6 +3316,7 @@ export const ja: Catalog = {
   'jobs.held.why.disk': 'ディスクが足りないため',
   'jobs.held.why.memory': 'メモリが足りないため',
   'jobs.held.why.update': '新しいバージョンに切り替わると始まります',
+  'jobs.held.why.away': '割り当て元のコンピューターの接続を待っています',
   'jobs.held.why.limit': '同時に {n} 個まで動きます',
   // 8 つの状態グリフ(JobIcons.tsx)のツールチップ。サイドバーが状態を言葉で書かなくなったので、
   // これらは常時表示されない — アイコンを初めて見る人が学ぶ場所。pending と blocked は書き分ける:

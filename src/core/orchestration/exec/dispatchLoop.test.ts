@@ -30,6 +30,7 @@ import type { AgentProfile } from '../../agentProfiles/types'
 import { RepairNeeded } from '../../settings/repairNeeded'
 import { ENTER_QUIET_MS } from '../../sessions/sessionDriver'
 import { HOLDS_WORK, type Admission, type Hold } from '../../remote/limits'
+import { askedFor, LEASE_MS } from '../remotePlacement'
 import { holdRefusal } from '../../remote/holdText'
 
 const NOW = '2026-09-24T00:00:00.000Z'
@@ -2431,6 +2432,23 @@ describe('the Runtime’s gate', () => {
     expect(ready(h)).toEqual(['tsk_2'])
     expect(h.state().gates).toEqual([])
     expect(h.logs.filter((m) => m.includes('waits for the Runtime'))).toHaveLength(1)
+  })
+
+  it('starts nothing of what another computer handed over and does not ask for any more, until it asks', async () => {
+    const h = rig({ concurrency: 2 })
+    const s = h.state()
+    const placements = [{ key: 'plc_1', jobId: s.jobs[0].id, at: new Date(h.ctx.nowMs() - LEASE_MS - 1).toISOString() }]
+    h.setState({ ...s, jobs: s.jobs.map((j) => ({ ...j, placed: { key: 'plc_1', from: 'laptop', base: 'c'.repeat(40) } })), placements })
+    for (const admission of [undefined, room(6)]) {
+      h.ctx.admission = admission
+      await h.loop.run()
+      await h.settle()
+      expect(h.startWorker).not.toHaveBeenCalled()
+    }
+    h.setState(askedFor(h.state(), ['plc_1'], new Date(h.ctx.nowMs()).toISOString()))
+    await h.loop.run()
+    await h.settle()
+    expect(h.startWorker).toHaveBeenCalledTimes(2)
   })
 
   it('what waited starts by itself once there is room', async () => {

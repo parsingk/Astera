@@ -166,6 +166,7 @@ describe('holdReason', () => {
   it('says why work waits: the disk, the memory, or how many run at once', () => {
     expect(holdReason({ why: 'disk', free: 3 * GIB, keep: 5 * GIB }, t)).toBe('jobs.held.why.disk')
     expect(holdReason({ why: 'memory', total: 16 * GIB, available: GIB / 2, keepPercent: 5 }, t)).toBe('jobs.held.why.memory')
+    expect(holdReason({ why: 'away' }, t)).toBe('jobs.held.why.away')
     expect(holdReason({ why: 'limit', limit: 6, open: 6 }, t)).toBe('jobs.held.why.limit{"n":6}')
   })
 

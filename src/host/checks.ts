@@ -260,13 +260,14 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
    *  the first session. A second start of the same Dispatch while one is in flight is skipped. */
   const repairing = new Set<string>()
 
-  /** Whether the Runtime is short of disk or memory now (remote short resources design §5.2, 5). The limit is not
-   *  asked: a repair and a reviewer finish a Task that is already counted. A gate that cannot be asked holds nothing. */
-  const shortage = async (): Promise<Hold | null> => {
+  /** Whether the Runtime is short of disk or memory now (remote short resources design §5.2, 5), or the Task is another
+   *  computer's, which went away. The limit is not asked: a repair and a reviewer finish a Task that is already counted. A
+   *  gate that cannot be asked holds nothing. */
+  const shortage = async (taskId: string | undefined): Promise<Hold | null> => {
     const gate = d.admission?.() ?? null
     if (!gate) return null
     try {
-      const answer = await gate.ask({ shortageOnly: true })
+      const answer = await gate.ask({ shortageOnly: true, ...(taskId !== undefined ? { taskId } : {}) })
       return answer.ok ? null : answer.hold
     } catch (err) {
       log(`the Runtime's gate could not be asked, so it holds nothing back: ${String(err)}`)
@@ -310,7 +311,7 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
     }
     repairing.add(a.dispatchId)
     try {
-      const hold = await shortage()
+      const hold = await shortage(d.deps().getState().dispatches.find((x) => x.id === a.dispatchId)?.taskId)
       if (hold) {
         // Held: the Dispatch stays open with nothing running it, and is asked about again before the driver's next
         // pass. Read after the gate answered, so one that was closed meanwhile is not held
@@ -415,7 +416,7 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
   const reviewBody = async (a: { taskId: string }): Promise<void> => {
     reviewStarts.set(a.taskId, (reviewStarts.get(a.taskId) ?? 0) + 1)
     try {
-      const hold = await shortage()
+      const hold = await shortage(a.taskId)
       if (hold) {
         // Held before anything is opened. Only a Task that still waits for a review is kept: the starter itself does
         // nothing for any other

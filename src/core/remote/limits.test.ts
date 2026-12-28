@@ -117,6 +117,7 @@ describe('a hold another computer sent', () => {
     expect(holdOf({ why: 'disk', free: 1, keep: 2, extra: 'x' })).toEqual({ why: 'disk', free: 1, keep: 2 })
   })
   it('anything else is not a hold', () => {
+    expect(holdOf({ why: 'away', since: 1 })).toEqual({ why: 'away' })
     expect(holdOf(null)).toBeNull()
     expect(holdOf({ why: 'disk', free: '3' })).toBeNull()
     expect(holdOf({ why: 'memory', total: 1, available: 1 })).toBeNull()

@@ -3,6 +3,7 @@
 // permission level denies: the MCP gate reads an unknown value as control (mcpAccess.ts), which must not be copied.
 import type { ControllerKind, ControllerPrincipal } from './orchProtocol'
 import type { ClientInfo } from '../remote/frames'
+import { PLACEMENT_CONTROLS, PLACEMENT_READS } from '../remote/placements'
 
 export const CONTROLLER_READ_COMMANDS = [
   'projects-list',
@@ -94,7 +95,9 @@ export const CONTROLLER_READ_COMMANDS = [
   // the Host tells a read-only pairing of no terminal and no way to end anything, and answers only a person (orch.ts).
   'runtime-overview',
   // Remote logs and diagnosis design §5.9: whether the Runtime reaches the addresses its agents need. A person's only
-  'runtime-network'
+  'runtime-network',
+  // Several-remotes design §8: which projects have the commits of a Job there, and what became of the work it handed over
+  ...PLACEMENT_READS
 ] as const
 
 /** Reads that need full control (remote logs and diagnosis design §5.3): the logs name what other people run there. Not on
@@ -103,6 +106,9 @@ export const CONTROLLER_READ_COMMANDS = [
 export const CONTROLLER_FULL_READS = ['runtime-logs', 'runtime-log', 'runtime-diagnose'] as const
 
 export const CONTROLLER_CONTROL_COMMANDS = [
+  // Several-remotes design §8: a Job's task run here for a paired computer. Its Host sends them, for a person's Job and an
+  // agent's alike, and each asked twice does the same once, so none carries a request id
+  ...PLACEMENT_CONTROLS,
   // Remote status design §7.9: every run, session, server run and terminal on the Runtime ended under one request. A
   // person's only (orch.ts)
   'runtime-stop-all',

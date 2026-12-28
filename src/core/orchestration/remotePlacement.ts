@@ -31,11 +31,57 @@ export function stampRemoteWork(prev: OrchState, next: OrchState, now: string, o
   return { ...s, owedStops: [...(s.owedStops ?? []), ...over.map((d) => ({ runtimeId: d.remote!.runtimeId, key: d.remote!.key, at: now }))] }
 }
 
+const HOUR_MS = 3_600_000
+/** The computer that handed work over asks for it all the time (`placements-wait`). When it last did is written this rarely,
+ *  since each write is one of the whole state, and more often while a worker of it waits for an answer. */
+export const ASKED_SAVED_MS = HOUR_MS
+export const ASKED_SAVED_QUESTION_MS = 5 * 60_000
+/** A day without being asked for, past what may not be written yet: no work agent is started for that work any more, until it
+ *  is asked for again (design §12). Whatever runs goes on to its end. */
+export const LEASE_MS = 24 * HOUR_MS + ASKED_SAVED_MS
+/** Ten minutes, in the same way: its worker's question is answered here then, as one nobody will answer (§13). */
+export const UNHEARD_MS = 10 * 60_000 + ASKED_SAVED_QUESTION_MS
+
+const lastAsked = (p: PlacementEntry): number => Date.parse(p.askedAt ?? p.at)
+const entryOf = (s: OrchState, run: JobRun): PlacementEntry | undefined => {
+  const mark = s.jobs.find((j) => j.id === run.jobId)?.placed
+  return mark && placementOf(s, mark.key)
+}
+
+/** `s` with `now` written where the work `keys` name was asked for, as often as it is. The same state back otherwise. */
+export function askedFor(s: OrchState, keys: readonly string[], now: string): OrchState {
+  const at = Date.parse(now)
+  const due = (p: PlacementEntry): boolean => {
+    if (!keys.includes(p.key) || p.stoppedAt !== undefined || p.releasedAt !== undefined) return false
+    const asks = s.messages.some((m) => m.type === 'question' && !m.answered && s.runs.some((r) => r.id === m.runId && r.jobId === p.jobId))
+    return at - lastAsked(p) >= (asks ? ASKED_SAVED_QUESTION_MS : ASKED_SAVED_MS)
+  }
+  return s.placements?.some(due) ? { ...s, placements: s.placements.map((p) => (due(p) ? { ...p, askedAt: now } : p)) } : s
+}
+
+/** The Tasks another computer handed over and has not asked for in a day (LEASE_MS). */
+export function awayTasks(s: OrchState, nowMs: number): Set<string> {
+  if (!s.placements || s.placements.length === 0) return new Set()
+  const isAway = (r: JobRun): boolean => {
+    const entry = entryOf(s, r)
+    return entry !== undefined && nowMs - lastAsked(entry) > LEASE_MS
+  }
+  const away = new Set(s.runs.filter(isAway).map((r) => r.id))
+  return new Set(s.tasks.filter((t) => t.runId !== undefined && away.has(t.runId)).map((t) => t.id))
+}
+
+/** Whether nobody on another computer will answer what a worker of `run` asked at `askedAt`: always for a Run of this
+ *  computer's own. */
+export function unheard(s: OrchState, run: JobRun, askedAt: string, nowMs: number): boolean {
+  if (s.jobs.find((j) => j.id === run.jobId)?.placed === undefined) return true
+  const entry = entryOf(s, run)
+  return nowMs - Math.max(Date.parse(askedAt), entry ? lastAsked(entry) : 0) > UNHEARD_MS
+}
+
 /** When the clean-up may start counting for a finished Run: null while it is another computer's work whose result was not
  *  taken yet, else when it was taken or the work was stopped. `undefined` for every other Run, whose own times decide. */
 export function placedRunSettledAt(s: OrchState, run: JobRun): string | null | undefined {
-  const mark = s.jobs.find((j) => j.id === run.jobId)?.placed
-  const entry = mark && placementOf(s, mark.key)
+  const entry = entryOf(s, run)
   if (!entry) return undefined
   return entry.releasedAt ?? entry.stoppedAt ?? null
 }

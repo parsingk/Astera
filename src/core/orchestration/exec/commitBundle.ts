@@ -6,21 +6,14 @@
 
 import { createHash, randomBytes } from 'node:crypto'
 import { createReadStream, promises as fs } from 'node:fs'
+import { BUNDLE_MAX, CANDIDATES_MAX, isObjectId } from '../../remote/placements'
 import { git as realGit, gitVersionAtLeast, GIT_WRITE_TIMEOUT_MS, type GitResult } from '../../worktrees/git'
 
-/** One piece of a bundle on the wire, before it is encoded: what a frame of the Gateway carries with room to spare. */
-export const PIECE_BYTES = 700 * 1024
-export const BUNDLE_MAX = 512 * 1024 * 1024
-
-const CANDIDATES_MAX = 256
 const IN_TURN = 64
 const WALK_MAX = 20_000
 const TIPS_MAX = 100
 /** How much wider each step back along the history is than the one before: 92 steps reach past WALK_MAX. */
 const WIDER = 1.09
-
-const OBJECT_ID = /^[0-9a-f]{40}([0-9a-f]{24})?$/
-export const isObjectId = (v: unknown): v is string => typeof v === 'string' && OBJECT_ID.test(v)
 
 /** `NO_COMMON_COMMIT`: the two share none, so it is not the same repository. `BUNDLE_TOO_BIG`: more than BUNDLE_MAX.
  *  The other three: what arrived is not what was named, and nothing of it was kept. */

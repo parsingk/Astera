@@ -202,7 +202,7 @@ export function createHostRecovery(d: HostRecoveryDeps): HostRecovery {
       heldTask.set(seed.dispatch.id, seed.taskId)
       d.admission?.()?.note(seed.taskId, 'restart')
     },
-    ...(d.admission ? { admit: async () => (await d.admission?.()?.ask()) ?? { ok: true as const, room: Infinity } } : {})
+    ...(d.admission ? { admit: async (taskId: string) => (await d.admission?.()?.ask({ taskId })) ?? { ok: true as const, room: Infinity } } : {})
   })
 
   return {
