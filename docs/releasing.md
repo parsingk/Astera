@@ -523,7 +523,7 @@ does not do that again, since it is built from what CI passed.
 | Job | What it holds the packages to |
 |---|---|
 | `build` | the packages, their feed and their sums against each other, and the Host package's SBOM against what it ships |
-| `verify` | both debs install in clean containers, the Host package's by the commands docs/remote-runtime.md gives, which refuse one with a byte changed; and every ELF file finds its libraries |
+| `verify` | both debs install in clean containers, the Host package's by the commands docs/remote-runtime.md gives, which refuse one with a byte changed; every ELF file finds its libraries; and the installed app runs what it holds ([packaged-app.mjs](../scripts/packaged-app.mjs), below) |
 | `service` | the Host package under a real systemd, on Ubuntu 22.04 and 24.04: turned on, logged out of, killed, rebooted, changed to a newer version with a Job at work, refused as an older one, gone back from, removed; and the last release's records opened by the next version, and this build's as they will be once it is the last release |
 | `windows-client` | a real Windows pairs over SSH with an Ubuntu in WSL2 and works on it: files, Git, a Job, a lost link, a reboot, a changed host key |
 | `not-x64` | a real ARM computer is told that the package is for x64 |
@@ -532,10 +532,22 @@ The jobs of a release alone ([release.yml](../.github/workflows/release.yml)):
 
 | Job | What it does |
 |---|---|
+| `windows`, `macos` | build and sign the app, then run what was packaged ([packaged-app.mjs](../scripts/packaged-app.mjs), below) |
 | `sign-linux` | signs the Host package's `SHA256SUMS` |
 | `check` | every file there and none beside, each feed against the bytes it names, the sums, and the signature by `docs/keys/astera-linux-signing.asc` alone ([release-assets.mjs](../scripts/release-assets.mjs)); the two jobs below take only the files it names by hash |
 | `attest` | a public statement, signed through GitHub, of which commit and workflow each file came from, and of what is in the Host package |
 | `publish` | makes the draft, compares GitHub's digest of each file with the one that was checked, and only then makes it public |
+
+`packaged-app.mjs` is run by the packaged app's own executable, on all three systems. Every program the build makes must be
+in the app, and on Windows every file the Host runtime lists. Then a Host is started from that app and must run from the
+program it should, a terminal must open, and the ACP adapter must answer. It uses a profile and a home of its own, so it
+can be run on your computer beside your Astera, on a build made with `npm run dist` or on an installed one:
+
+```bash
+ELECTRON_RUN_AS_NODE=1 dist-installer/win-unpacked/Astera.exe scripts/packaged-app.mjs                      # Git Bash
+ELECTRON_RUN_AS_NODE=1 dist-installer/mac-universal/Astera.app/Contents/MacOS/Astera scripts/packaged-app.mjs
+ELECTRON_RUN_AS_NODE=1 /opt/Astera/astera scripts/packaged-app.mjs
+```
 
 To run the Linux ones on a branch before there is a tag:
 

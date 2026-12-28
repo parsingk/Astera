@@ -150,6 +150,7 @@ jobs:
         with:
           sparse-checkout: |
             scripts/host-package-smoke.sh
+            scripts/packaged-app.mjs
             scripts/release-check/page.mjs
             docs/remote-runtime.md
           sparse-checkout-cone-mode: false
@@ -236,6 +237,21 @@ jobs:
               -v "$PWD/dist-installer:/artifacts:ro" \
               -v "$PWD/check-links.sh:/check-links.sh:ro" \
               "$image" bash /check-links.sh
+          done
+
+      # The app itself, run without its window (Electron as node needs no display and no sandbox): every program is in what
+      # the deb installed, and a Host, a terminal and the ACP adapter start from it (scripts/packaged-app.mjs).
+      - name: Run what the app's deb installs, in clean containers
+        run: |
+          for image in ubuntu:22.04 ubuntu:24.04; do
+            echo "=== $image"
+            docker run --rm \
+              -v "$PWD/dist-installer:/artifacts:ro" \
+              -v "$PWD/scripts/packaged-app.mjs:/packaged-app.mjs:ro" \
+              "$image" bash -c 'set -e
+                apt-get update -qq
+                apt-get install -y -qq --no-install-recommends /artifacts/astera-[0-9]*.deb > /dev/null
+                ELECTRON_RUN_AS_NODE=1 /opt/Astera/astera /packaged-app.mjs'
           done
 
       # The Host package as a person on a server installs it: the deb by the page's own commands, which must refuse one with
