@@ -26,6 +26,7 @@ beforeEach(async () => {
   await commit(here, 'shared.txt')
   there = path.join(await tempDir('astera-bundle-there-'), 'clone')
   gitSync(here, ['clone', '-q', here, there])
+  for (const k of ['user.name', 'user.email']) gitSync(there, ['config', k, gitSync(here, ['config', k])])
   out = await tempDir('astera-bundle-out-')
   file = path.join(out, 'commits.bundle')
 })

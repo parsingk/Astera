@@ -223,6 +223,7 @@ describe('one Job on more than one computer', { timeout: 120_000 }, () => {
     const dir = clones['build-box']
     await removeFixture(dir)
     gitSync(repo, ['clone', '-q', '--depth', '1', pathToFileURL(repo).href, dir])
+    for (const k of ['user.name', 'user.email']) gitSync(dir, ['config', k, gitSync(repo, ['config', k])])
     gitSync(dir, ['checkout', '-q', '--detach'])
     await fs.writeFile(path.join(dir, 'shared.txt'), 'mine')
     await fs.writeFile(path.join(dir, 'left.txt'), 'mine')
