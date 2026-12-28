@@ -45,6 +45,7 @@ import {
   deleteRuns,
   deleteJobs,
   startJobRun,
+  pausedForTask,
   releaseJob,
   jobOf,
   jobOfRunId,
@@ -4038,8 +4039,8 @@ export async function handleCommand(
    * state keeps moving under it: the loop places other Runs, workers report. Committing `base` then
    * would erase all of that. A caller whose `base` holds nothing uncommitted passes it: `run-spawn`,
    * which a fire calls every time a schedule is due, and the ▶ on a Run row, and a Job-id `run-start`
-   * that has nothing to release. One that releases a gate or makes the first Run cannot, since those
-   * exist only in `base`, and keeps committing `base` as before.
+   * that has nothing to release. One that releases a gate or makes the first Run cannot claim the start
+   * (below), since those exist only in `base`; they are put on the state as it is then (`withFirstStart`).
    *
    * **A rebased hand-over claims the start first** (fix round 1, I1): it commits the Run's
    * `coordinatorStartingAt` on the current state before it starts anything, unless the Run already
@@ -4166,6 +4167,22 @@ export async function handleCommand(
     return 'retired'
   }
 
+  /** `current` with what a Job's `run-start` holds in `base` and has not committed: the gate it released, and the first Run it
+   *  made. Null when that Run is not to be made any more: the Job is gone, or another start made its first Run meanwhile. */
+  const withFirstStart = (current: OrchState, base: OrchState, target: JobRun): OrchState | null => {
+    const released = releaseJob(current, target.jobId)
+    if (!released.ok) return null
+    const made = !s.runs.some((r) => r.id === target.id)
+    if (!made) return current.runs.some((r) => r.id === target.id) ? released.state : null
+    if (current.runs.some((r) => r.jobId === target.jobId)) return null
+    return {
+      ...released.state,
+      jobs: released.state.jobs.map((j) => (j.id === target.jobId ? { ...j, fireCount: target.ordinal } : j)),
+      runs: [...current.runs, target],
+      tasks: [...current.tasks, ...base.tasks.filter((t) => t.runId === target.id)]
+    }
+  }
+
   /** The body of `handToCoordinator`: the worktree, the session, the attach. */
   const startAndAttach = async (
     base: OrchState,
@@ -4186,7 +4203,6 @@ export async function handleCommand(
     // **워크트리를 먼저 만든다.** 코디네이터를 띄운 뒤에 만들면 그 세션이 첫 명령을 부르는 사이에
     // 워크트리 없는 Run 을 보게 된다. 실패하면 아래 spawn 실패와 같은 처리다 — 아무것도 바꾸지
     // 않고 거절한다(run-start 라면 `pendingStart` 가 남는다).
-    let withWorktree = base
     // **고아가 되지 않는다.** 아래에서 코디네이터가 못 뜨면 상태는 하나도 안 바뀌므로(주석대로),
     // 방금 여기서 만든 폴더만 실제로 남는다 — 그 회차는 그 폴더를 다시 볼 길이 없다. 그래서 기억해
     // 두었다가 코디네이터 실패에서 지운다(Host S3, risk 6).
@@ -4197,9 +4213,8 @@ export async function handleCommand(
           repoPath: job.cwd,
           name: nameForRun({ id: job.id, objective: job.objective })
         })
-        const recorded = setRunWorktree(withWorktree, target.id, created)
+        const recorded = setRunWorktree(base, target.id, created)
         if (!recorded.ok) return bad(recorded.error)
-        withWorktree = recorded.state
         freshWorktree = created
       } catch (e) {
         return bad(`could not create the run worktree: ${String(e)}`)
@@ -4276,34 +4291,35 @@ export async function handleCommand(
     // autoDispatch 는 **지운다** — false 로 두면 JSON 비교에서 "없음" 과 다른 값이 되고, 이
     // 코드베이스는 해당 없는 칸을 두지 않는다(startRun 이 pendingStart 를 지우는 것과 같다). 계획의
     // 칸이므로 Job 에서 지운다. 예약 Job 에는 처음부터 없다(run-create 가 주지 않는다).
-    let onto = withWorktree
-    if (rebase) {
-      onto = deps.getState()
-      // **Another coordinator got the slot meanwhile** (fix round 1, I2): only a start that outlived its
-      // mark's window, or a hand-edited file, gets here. The slot stays as it is, and the session this
-      // call started is stopped, so the Run does not end up with two agents driving it.
-      const current = onto.runs.find((r) => r.id === target.id)
-      if (current?.coordinatorSessionId !== undefined && current.coordinatorSessionId !== sessionId) {
-        deps.log?.(
-          `run ${target.id} already has coordinator ${current.coordinatorSessionId}; ` +
-            `stopping the one this start opened (${sessionId})`
-        )
-        try {
-          if (deps.stopCoordinator) await deps.stopCoordinator(sessionId, 'another coordinator already manages its Run')
-          else deps.log?.(`coordinator ${sessionId} could not be stopped: nothing here can stop a session`)
-        } catch (e) {
-          deps.log?.(`coordinator ${sessionId} could not be stopped: ${String(e)}`)
-        }
-        if (freshWorktree && current.worktree !== freshWorktree && deps.discardRunWorktree)
-          await deps.discardRunWorktree(freshWorktree)
-        await dropStartMark(target.id, now)
-        return okBody(deps.getState().runs.find((r) => r.id === target.id) ?? current)
+    const latest = deps.getState()
+    let onto = rebase ? latest : withFirstStart(latest, base, target)
+    // **Another coordinator got the slot meanwhile** (fix round 1, I2): only a start that outlived its
+    // mark's window, or a hand-edited file, gets here. The slot stays as it is, and the session this
+    // call started is stopped, so the Run does not end up with two agents driving it. A first start whose
+    // Job another start has run, or that is deleted, ends the same way.
+    const current = onto ? onto.runs.find((r) => r.id === target.id) : latest.runs.filter((r) => r.jobId === target.jobId).at(-1)
+    if (onto === null || (current?.coordinatorSessionId !== undefined && current.coordinatorSessionId !== sessionId)) {
+      deps.log?.(
+        current
+          ? `run ${current.id} already has coordinator ${current.coordinatorSessionId ?? '(none)'}; stopping the one this start opened (${sessionId})`
+          : `job ${target.jobId} was deleted while its coordinator came up; stopping ${sessionId}`
+      )
+      try {
+        if (deps.stopCoordinator) await deps.stopCoordinator(sessionId, 'another coordinator already manages its Run')
+        else deps.log?.(`coordinator ${sessionId} could not be stopped: nothing here can stop a session`)
+      } catch (e) {
+        deps.log?.(`coordinator ${sessionId} could not be stopped: ${String(e)}`)
       }
-      if (freshWorktree) {
-        const recorded = setRunWorktree(onto, target.id, freshWorktree)
-        if (recorded.ok) onto = recorded.state
-        else deps.log?.(`run ${target.id}: its fresh run worktree ${freshWorktree} was not recorded: ${recorded.error}`)
-      }
+      if (freshWorktree && current?.worktree !== freshWorktree && deps.discardRunWorktree)
+        await deps.discardRunWorktree(freshWorktree)
+      await dropStartMark(target.id, now)
+      if (!current) return notFound(`unknown job: ${target.jobId}`)
+      return okBody(deps.getState().runs.find((r) => r.id === current.id) ?? current)
+    }
+    if (freshWorktree) {
+      const recorded = setRunWorktree(onto, target.id, freshWorktree)
+      if (recorded.ok) onto = recorded.state
+      else deps.log?.(`run ${target.id}: its fresh run worktree ${freshWorktree} was not recorded: ${recorded.error}`)
     }
     const handed = onto.jobs.map((j) => {
       if (j.id !== job.id) return j
@@ -5667,6 +5683,7 @@ export async function handleCommand(
       if (latest.dispatches.some((d) => d.taskId === id && !d.outcome && !d.endedAt)) return conflict(`task ${id} already has an open Dispatch`)
       const run = latest.runs.find((r) => r.id === task.runId)
       if (!run) return conflict(`task ${id} is not in a run`)
+      if (pausedForTask(latest, task)) return conflict(`run ${run.id} is paused`)
       // An external agent's work is a Job's work agent like any other: it waits at the Runtime's gate
       const waits = heldBack(gateFigures, latest)
       if (waits) return waits
@@ -5699,6 +5716,8 @@ export async function handleCommand(
       const run = latest.runs.find((r) => r.id === task.runId)
       const job = run && jobOf(latest, run)
       if (!run || !job) return conflict(`task ${id} is not in a run`)
+      // The commit was made after the loop chose this Task: a person may have stopped the Run since
+      if (pausedForTask(latest, task)) return conflict(`run ${run.id} is paused`)
       const { runtimeId } = task.placement
       if (!job.computers?.remotes.some((c) => c.runtimeId === runtimeId)) return conflict(`${computer} is not one of the computers of job ${job.id}`)
       const cwd = runRootOf(run, job)

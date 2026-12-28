@@ -4377,6 +4377,56 @@ describe('run-start — 코디네이터 인계', () => {
     expect(job).not.toHaveProperty('pendingStart')
   })
 
+  // The first start holds the released gate and the Run it makes uncommitted while the coordinator comes up, which waits for
+  // the Job's other computers and for the session: what others write meanwhile stays
+  it('a first start keeps what was written while its coordinator came up', async () => {
+    let meanwhile = async (): Promise<void> => {}
+    const deps = coordDeps({ startCoordinator: async () => (await meanwhile(), { sessionId: 'coord-sess' }) })
+    const other = await mkRun(deps)
+    const jobId = await mkRun(deps, { coordinatorAccount: 'cl1' })
+    await call(deps, 'task-create', { account: 'cl1', runId: jobId, spec: 'planned' })
+    meanwhile = async () => void (await call(deps, 'task-create', { account: 'cl1', runId: other, spec: 'meanwhile' }))
+    expect((await call(deps, 'run-start', { run: jobId })).status).toBe(200)
+    const s = deps.getState()
+    expect(s.tasks.filter((t) => t.jobId === other).map((t) => t.spec)).toEqual(['meanwhile'])
+    const run = runOf(deps, jobId)
+    expect(run).toMatchObject({ ordinal: 1, coordinatorSessionId: 'coord-sess', worktree: `D:/wt/${deps.made[0]}` })
+    expect(s.tasks.filter((t) => t.runId === run.id).map((t) => [t.spec, t.status])).toEqual([['planned', 'ready']])
+    expect(s.jobs.find((j) => j.id === jobId)).toMatchObject({ fireCount: 1 })
+    expect(s.jobs.find((j) => j.id === jobId)).not.toHaveProperty('pendingStart')
+  })
+
+  it('a first start whose Job was started, or deleted, meanwhile stops the session it opened and adds no Run', async () => {
+    const stopped: string[] = []
+    const discarded: string[] = []
+    let n = 0
+    let meanwhile: (() => Promise<unknown>) | null = null
+    const deps = coordDeps({
+      startCoordinator: async () => {
+        const id = `coord-${++n}`
+        const then = meanwhile
+        meanwhile = null
+        await then?.()
+        return { sessionId: id }
+      },
+      makeRunWorktree: async () => `D:/wt/${n}`,
+      stopCoordinator: async (id: string) => void stopped.push(id),
+      discardRunWorktree: async (p: string) => (discarded.push(p), { removed: true, inUse: false })
+    } as Partial<OrchServerDeps>)
+    const jobId = await mkRun(deps, { coordinatorAccount: 'cl1' })
+    meanwhile = () => call(deps, 'run-start', { run: jobId })
+    expect((await call(deps, 'run-start', { run: jobId })).status).toBe(200)
+    expect(deps.getState().runs.map((r) => r.coordinatorSessionId)).toEqual(['coord-2'])
+    expect([stopped, discarded]).toEqual([['coord-1'], ['D:/wt/0']])
+
+    const gone = await mkRun(deps, { coordinatorAccount: 'cl1' })
+    meanwhile = () => call(deps, 'run-delete', { id: gone })
+    expect((await call(deps, 'run-start', { run: gone })).status).toBe(404)
+    expect(deps.getState().jobs.map((j) => j.id)).toEqual([jobId])
+    expect(deps.getState().runs).toHaveLength(1)
+    expect(stopped).toEqual(['coord-1', 'coord-3'])
+  })
+
   it('인수 프롬프트에 그 Run 의 한도와 Task 수가 실린다', async () => {
     const deps = coordDeps()
     const runId = await mkRun(deps, { coordinatorAccount: 'cl1', concurrency: 2 })
@@ -12253,6 +12303,15 @@ describe('remote-work-start', () => {
     expect([started, deps.getState().dispatches]).toEqual([[], []])
   })
 
+  it('is refused in a Run a person stopped while the commit was being made', async () => {
+    const { deps, runId, started, start } = await setup()
+    const s = deps.getState()
+    await deps.setState({ ...s, runs: s.runs.map((r) => ({ ...r, paused: true })) })
+    const r = await start()
+    expect([r.status, r.body]).toEqual([409, { error: `run ${runId} is paused` }])
+    expect([started, deps.getState().dispatches]).toEqual([[], []])
+  })
+
   it('is refused twice, and by a process that carries no work to other computers', async () => {
     const { deps, start } = await setup()
     expect((await start()).status).toBe(200)
@@ -12399,6 +12458,15 @@ describe('external-work-start', () => {
     expect(d.sessionId).toMatch(/^acp:work-[0-9a-f]{8}$/)
     expect(deps.getState().tasks.find((x) => x.id === taskId)?.status).toBe('dispatched')
     expect(started).toEqual([dispatchId])
+  })
+
+  it('is refused in a Run a person stopped', async () => {
+    const { deps, taskId, started, runId } = await setup()
+    const s = deps.getState()
+    await deps.setState({ ...s, runs: s.runs.map((r) => ({ ...r, paused: true })) })
+    const r = await call(deps, 'external-work-start', { task: taskId }, HOST_CALLER)
+    expect([r.status, r.body]).toEqual([409, { error: `run ${runId} is paused` }])
+    expect([started, deps.getState().dispatches]).toEqual([[], []])
   })
 
   it('is the loop’s alone, and only for a ready Task an external agent works', async () => {

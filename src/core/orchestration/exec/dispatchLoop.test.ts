@@ -2175,6 +2175,20 @@ describe('a Task an external agent works', () => {
     expect(h.startWorker).not.toHaveBeenCalled()
   })
 
+  it('is not started in a Run that was stopped while the round was under way', async () => {
+    const h = rig()
+    external(h, 'tsk_1')
+    const accounts = h.ctx.accounts
+    h.ctx.accounts = async () => {
+      h.setState({ ...h.state(), runs: h.state().runs.map((r) => ({ ...r, paused: true })) })
+      return accounts()
+    }
+    await h.loop.run()
+    await h.settle()
+    expect(h.handled()).toEqual([])
+    expect(h.state().gates).toEqual([])
+  })
+
   // Final review I4: `tasks dispatch` places it the way the loop does
   it('is placed on request through external-work-start too', async () => {
     const h = rig()
@@ -2587,6 +2601,21 @@ describe('a Task another computer works', () => {
     h.ctx.remotes = undefined
     await run()
     expect(h.handled()).toEqual(['worker-start'])
+  })
+
+  // A round takes a while: a commit is made, folders are, accounts are read. A person may press stop meanwhile
+  it('starts nothing in a Run that was stopped while the round was under way, and asks a person nothing', async () => {
+    const pause = (h: ReturnType<typeof placedRig>['h']): void => h.setState({ ...h.state(), runs: h.state().runs.map((r) => ({ ...r, paused: true })) })
+    const there = placedRig({ concurrency: 2 })
+    there.h.ctx.remotes!.startCommit = async () => (pause(there.h), COMMIT)
+    await there.run()
+    // The Task of this computer, whose turn came after it, no more than the one that was being prepared
+    expect(there.h.handled()).toEqual([])
+    expect(there.h.state().gates).toEqual([])
+    expect(there.h.state().tasks.map((t) => t.status)).toEqual(['ready', 'ready'])
+    const asked = placedRig()
+    asked.h.ctx.remotes!.startCommit = async () => (pause(asked.h), COMMIT)
+    expect(await asked.h.loop.dispatchOne('tsk_1')).toMatchObject({ status: 409, body: { error: expect.stringContaining('was stopped') } })
   })
 
   it('needs no room at this computer’s own gate', async () => {

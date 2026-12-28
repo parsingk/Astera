@@ -44,7 +44,7 @@ import { awayTasks } from '../remotePlacement'
 import { appDriven, lifecycleToStart, slotsToFill, slotsWithin, tasksMissingAccounts, type Slot } from '../schedule'
 import type { Admission, Hold } from '../../remote/limits'
 import { holdFigure, holdRefusal, refusedHold } from '../../remote/holdText'
-import { coordinatorStarting, jobOf, workSandboxed, type OrchState } from '../state'
+import { coordinatorStarting, jobOf, pausedForTask, workSandboxed, type OrchState } from '../state'
 import { DEFAULT_CONCURRENCY, FAILURE_LIMIT, revisionOf, type JobRun, type Message, type Task } from '../types'
 import { tasksOwnedBy } from '../running'
 import { outcomeOf } from '../view'
@@ -785,6 +785,14 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     return null
   }
 
+  /** A slot whose Run a person stopped since it was picked: reading the accounts, making its folder and its commit take a while.
+   *  Null while the Run goes on. Asked right before each start. */
+  const stoppedMeanwhile = (slot: Slot): SlotEnd | null => {
+    if (!pausedForTask(c.getState(), slot)) return null
+    log(`scheduler: task=${slot.taskId} is not started — its Run was stopped meanwhile`)
+    return { kind: 'wait', why: `its run ${slot.runId} was stopped while the start was being prepared` }
+  }
+
   /** A Task an external agent works (Phase 5 A1): no account to pick, and it works in the Run root itself, never in a
    *  worktree of its own, so it shares that folder with nobody (the rule the integration Task keeps, below). The Task's
    *  dependencies that ran in their own worktrees are merged in first, as for any Task; a conflict's integration Task runs on
@@ -819,6 +827,8 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
       log(`scheduler: task=${slot.taskId} waits — a worker is still working in ${runRoot}`)
       return { kind: 'wait', why: `an external agent works in ${runRoot} itself, and a worker is still working there` }
     }
+    const stopped = stoppedMeanwhile(slot)
+    if (stopped) return stopped
     const reply = await c.handle('external-work-start', { task: slot.taskId })
     const hold = refusedHold(reply)
     if (hold) return { kind: 'held', reply, hold }
@@ -867,6 +877,8 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
         await c.handle('send', { type: 'escalation', taskId: task.id, subject: `${task.id} waits for a merge`, body })
       return { kind: 'wait', why: `what it builds on conflicts, and its coordinator was told: ${e.message}` }
     }
+    const stopped = stoppedMeanwhile(slot)
+    if (stopped) return stopped
     const reply = await c.handle('remote-work-start', { task: task.id, base, computer })
     if (reply.status === 409 && typeof (reply.body as { retry?: unknown })?.retry === 'string') return { kind: 'leaving', reply }
     return reply.status >= 400 ? { kind: 'refused', reply } : { kind: 'started', reply }
@@ -1020,6 +1032,8 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     // 채운다. 판정은 candidates 와 같은 규칙(가장 최근 Dispatch 가 잃은 것인가)이고, 사람이 멈춘
     // 시도(closedBy)나 결과를 보고한 시도는 잃은 것이 아니므로 잇지 않는다.
     const lost = lostAttemptOf(c.getState(), slot.taskId)
+    const stopped = stoppedMeanwhile(slot)
+    if (stopped) return stopped
     const reply = await c.handle('worker-start', {
       task: slot.taskId,
       agent: slotProvider,
@@ -1225,7 +1239,7 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
               return
             }
             if (end.kind === 'gate') await gateSlot(slot.taskId, end.reason)
-            else if (end.kind === 'refused')
+            else if (end.kind === 'refused' && !stoppedMeanwhile(slot))
               await gateSlot(slot.taskId, `이 Task 를 시작하지 못했습니다: ${saidBy(end.reply.body)}`)
             // Held by the command layer's gate after this loop's own look let it through (another start took the
             // place, or the disk filled meanwhile): the slot waits, and the others of this round are still tried
