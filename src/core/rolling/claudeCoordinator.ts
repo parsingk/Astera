@@ -317,6 +317,8 @@ interface Chain {
   inPlaceUsed: boolean
   promptTimer: ReturnType<typeof setTimeout> | null
   trustTimer: ReturnType<typeof setTimeout> | null
+  /** Claude's question whose conversation it is stands on the screen (handleOwnerQuestion). */
+  ownerAsked: boolean
   disposed: boolean
   // Per-account block records: index → a record, or none (null). Whenever we get blocked on an account,
   // the latest reset among that account's over-limit windows is kept. Expiry is decided by time — wiping
@@ -529,6 +531,7 @@ export class RollingCoordinator {
       inPlaceUsed: false,
       promptTimer: null,
       trustTimer: null,
+      ownerAsked: false,
       disposed: false,
       recovery: ids.map(() => null),
       loggedOut: new Set(),
@@ -649,6 +652,24 @@ export class RollingCoordinator {
   rename(sessionId: string, title: string): void {
     const chain = this.chains.get(sessionId)
     if (chain) chain.liveInfo = { ...chain.liveInfo, title }
+  }
+
+  /** Claude's question about a conversation another account began came up in this session, or is gone
+   *  (SessionManager.onOwnerQuestion). Every roll meets it from Claude Code 2.1.358 on, and the respawned session answers it
+   *  itself (sessions/ownerAnswer.ts), as in a person's resume. Here it only takes the banner back from 'trust', keeps the
+   *  carry-on prompt out of it, and once it is gone its words stop reading as a dialog. */
+  handleOwnerQuestion(e: { sessionId: string; asked: boolean }): void {
+    const chain = this.chains.get(e.sessionId)
+    if (!chain || chain.disposed || chain.ownerAsked === e.asked || (e.asked && !chain.awaitingReady)) return
+    chain.ownerAsked = e.asked
+    if (!e.asked) {
+      chain.scanner = new OutputScanner()
+      chain.lastScreen = ''
+      return
+    }
+    // No new switch, so Slack stays quiet (reattach)
+    const label = this.deps.getAccount(chain.accountIds[chain.cycle.currentIndex])?.label
+    this.pushState(chain, 'switching', { ...(label !== undefined ? { accountLabel: label } : {}), reattach: true })
   }
 
   handleData(e: { sessionId: string; data: string }): void {
@@ -1860,6 +1881,7 @@ export class RollingCoordinator {
       }
       chain.lastOutputAt = this.now()
       chain.trustSeen = false
+      chain.ownerAsked = false
       chain.awaitingReady = true
       chain.promptKind = smart ? 'briefing' : 'handover'
       chain.briefingPrompt = smart && briefing ? briefing.prompt : null
@@ -2053,7 +2075,7 @@ export class RollingCoordinator {
         // So the screen is asked whether anything is waiting. If something is, we keep waiting and let
         // the 120-second deadline publish 'stalled' — calling a person is the right failure here,
         // because the alternative is sending input we cannot predict the effect of.
-        if (looksLikeChoicePrompt(chain.lastScreen)) {
+        if (chain.ownerAsked || looksLikeChoicePrompt(chain.lastScreen)) {
           this.deps.log(
             foreignLine(`auto-prompt held — unrecognised dialog on screen session=${liveId}; the screen`, maskLimitPhrase(lastWords(chain.lastScreen, 400)))
           )

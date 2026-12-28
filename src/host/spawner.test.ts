@@ -852,6 +852,27 @@ describe('the roll spawn (S6 R5, R6)', () => {
     const pty = h.registry.sessionPty(info.id)!
     expect(h.registry.metaOf(pty)?.restore).toMatchObject({ rolledBy: 'host', rolledFrom: 's0', accountId: account.id })
   })
+  // Claude Code 2.1.358 asks whose conversation it is on every roll. The size is the registry's: the apps and controllers
+  // that show the session set it there, past the SessionManager
+  it('answers Claude’s question about another account’s conversation, at the size the registry gave the pty, and says so', async () => {
+    const h = await spawnerRig()
+    const account = h.accounts[0]
+    await h.spawner.prepareRollSpawn(account, h.cwd)
+    const told: unknown[] = []
+    h.spawner.onOwnerQuestion!((e) => told.push(e))
+    const info = h.spawner.rollSpawn({ account, cwd: h.cwd, rollAccountIds: [account.id], resumeSessionId: 'sess-9' })
+    const pty = h.registry.sessionPty(info.id)!
+    const keys: string[] = []
+    h.spawned[0].pty.write = (d: string) => void keys.push(d)
+    h.registry.resize(pty, 82, 26)
+    const recorded = path.join(__dirname, '../core/sessions/ownerQuestions.recorded.json')
+    const [question, onLogin] = (JSON.parse(await fs.readFile(recorded, 'utf8')) as { organization: string[] }).organization
+    h.spawned[0].pty.emit(question)
+    await vi.waitFor(() => expect(keys).toEqual(['\x1b[B']), 3_000)
+    h.spawned[0].pty.emit(onLogin)
+    await vi.waitFor(() => expect(keys).toEqual(['\x1b[B', '\x1b[B']), 3_000)
+    expect(told).toEqual([{ sessionId: info.id, asked: true }])
+  })
   // An agent-started session's tab closes when it ends (2026-10-20): a roll keeps who started the chain
   it('rollSpawn writes who started the chain into the note', async () => {
     const h = await spawnerRig()

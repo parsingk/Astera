@@ -206,12 +206,12 @@ export function hasWaitChoiceLabel(text: string): boolean {
   return WAIT_LABEL_RE.test(stripAnsi(text))
 }
 
-// The footer a modal draws under its choices — "Enter to confirm · Esc to cancel". Both halves are
+// The footer a modal draws under its choices — "Enter to confirm · Esc to cancel" (or "… · esc to exit"). Both halves are
 // required, which is what separates a dialog from the "esc to interrupt" hint shown while the agent
 // is merely working. Matched on squashed text, since this footer sits inside the panel that renders
 // without spaces.
 const CHOICE_FOOTER_RE = /entertoconfirm/i
-const CHOICE_CANCEL_RE = /esctocancel/i
+const CHOICE_CANCEL_RE = /escto(?:cancel|exit)/i
 // The spaced rendering of the same thing: a cursor sitting on a numbered item. Kept alongside the
 // footer because a dialog that draws its list plainly has real spaces and real lines, and the cursor
 // is what tells it apart from a numbered list in ordinary agent output. Both cursor glyphs are

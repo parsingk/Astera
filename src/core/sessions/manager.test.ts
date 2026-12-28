@@ -45,6 +45,8 @@ class FakePty implements PtyLike {
   typed: boolean[] = []
   write(d: string, by?: { typed: true }) { this.written.push(d); this.typed.push(by?.typed === true) }
   resize(cols: number, rows: number) { this.resized.push({ cols, rows }) }
+  sizeCb?: (size: { cols: number; rows: number }) => void
+  onResize(cb: (size: { cols: number; rows: number }) => void) { this.sizeCb = cb }
   kill() { this.killed = true; this.exitCb({ exitCode: 0 }) }
   pause() { this.paused = true; this.pauseCalls++ }
   resume() { this.paused = false; this.resumeCalls++ }
@@ -3131,6 +3133,49 @@ describe('the sandbox at spawn, for Claude', () => {
       const here = repoIn()
       await p.manager.prepare({ account, cwd: here, sandbox: true, sandboxRequired: true })
       expect(p.manager.spawn({ account, cwd: here, sandbox: true, sandboxRequired: true }).sandboxKind, platform).toBe('sandbox')
+    }
+  })
+})
+
+// Every way a conversation goes on under another account starts here: a roll, the app's or the Host's, and a person's
+// resume. So here is where Claude's question about it is answered
+describe('a resumed conversation another account began', () => {
+  const [question, onLogin] = (JSON.parse(readFileSync(path.join(__dirname, 'ownerQuestions.recorded.json'), 'utf8')) as { organization: string[] }).organization
+
+  const resumed = (a: Account, resumeSessionId?: string, size: { cols?: number; rows?: number } = { cols: 82, rows: 26 }) => {
+    const { manager, spawned } = setup()
+    const asked: unknown[] = []
+    manager.onOwnerQuestion = (e) => asked.push(e)
+    const { id } = manager.spawn({ account: a, cwd: process.cwd(), ...size, ...(resumeSessionId ? { resumeSessionId } : {}) })
+    return { manager, id, asked, pty: spawned[0].pty }
+  }
+
+  it('is answered in a resumed Claude session, and told', async () => {
+    const { pty, asked, id } = resumed(account, 'sess-9')
+    pty.dataCb(question)
+    await vi.waitFor(() => expect(pty.written).toEqual(['\x1b[B']), 3_000)
+    expect(asked).toEqual([{ sessionId: id, asked: true }])
+  })
+
+  it('is answered in no other session, nor in one that ended', async () => {
+    const others = [resumed(account), resumed(codexAccount, 'sess-9'), resumed(account, 'sess-9')]
+    for (const o of others) o.pty.dataCb(question)
+    others[2].pty.emitExit(0)
+    await new Promise((r) => setTimeout(r, 900))
+    expect(others.map((o) => o.pty.written)).toEqual([[], [], []])
+  })
+
+  // The window's size comes after the start, and on a computer with no window from the Host's own terminal (onResize)
+  it('is read at the size the terminal has now, whoever changed it', async () => {
+    const byApp = resumed(account, 'sess-9', {})
+    byApp.manager.resize(byApp.id, 82, 26)
+    const byHost = resumed(account, 'sess-9', {})
+    byHost.pty.sizeCb?.({ cols: 82, rows: 26 })
+    for (const { pty } of [byApp, byHost]) {
+      pty.dataCb(question)
+      await vi.waitFor(() => expect(pty.written).toEqual(['\x1b[B']), 3_000)
+      pty.dataCb(onLogin)
+      await vi.waitFor(() => expect(pty.written).toEqual(['\x1b[B', '\x1b[B']), 3_000)
     }
   })
 })

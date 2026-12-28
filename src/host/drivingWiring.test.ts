@@ -34,7 +34,7 @@ describe('folderGone', () => {
 describe('the Tasks other computers work', () => {
   const compose = (remotes?: RemoteLinks): ReturnType<typeof composeHostDriving> => {
     const none = {} as never
-    const registry = { onData: () => {}, onExit: () => {} } as never
+    const registry = { onData: () => {}, onExit: () => {}, onSize: () => {} } as never
     return composeHostDriving({
       profileDir: dir, launch: none, platform: process.platform, env: {}, registry, spawner: none, worktrees: none,
       orch: () => none, server: () => none, log: () => {}, now: () => '', nowMs: () => 0, every: () => () => {}, after: () => () => {},

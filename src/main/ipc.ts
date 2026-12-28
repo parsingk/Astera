@@ -1886,6 +1886,7 @@ export function registerIpc(
 
   // Events: core to renderer (session:data is batched at 16ms)
   const batcher = new DataBatcher(16, (sessionId, data) => send('session:data', { sessionId, data }))
+  core.sessions.onOwnerQuestion = (e) => rolling?.handleOwnerQuestion(e)
   core.sessions.onData = (e) => {
     batcher.push(e.sessionId, e.data)
     rolling?.handleData(e)

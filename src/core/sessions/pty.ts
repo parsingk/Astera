@@ -9,6 +9,9 @@ export interface PtyLike {
    *  controller; either makes an Enter a person's prompt, observe deferred fix round 2); node-pty's ignores them. */
   write(data: string, by?: { typed?: true; person?: true }): void
   resize(cols: number, rows: number): void
+  /** Every size the pty is given, whoever gives it. Only the Host's own handle has it: there an app or a controller sizes
+   *  the pty past the manager that holds this handle. */
+  onResize?(cb: (size: { cols: number; rows: number }) => void): void
   kill(): void
   pause(): void
   resume(): void

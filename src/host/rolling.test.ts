@@ -105,6 +105,7 @@ const rig = async (over: Over = {}) => {
   const events: HostRollEvent[] = []
   const rolled: string[] = []
   let seq = 1
+  let ownerQuestion: (e: { sessionId: string; asked: boolean }) => void = () => {}
   const rolling = createHostRolling({
     profileDir,
     platform: process.platform,
@@ -117,7 +118,8 @@ const rig = async (over: Over = {}) => {
         open(`p${seq}`, id, { accountId: o.account.id, cwd: o.cwd, title: 't', rollAccountIds: o.rollAccountIds, ...(o.restoreExtra ?? {}) })
         return { id, accountId: o.account.id, cwd: o.cwd, status: 'running', title: 't', rollAccountIds: o.rollAccountIds, resumeSessionId: o.resumeSessionId } as SessionInfo
       },
-      statusLinePayload: over.statusLinePayload ?? (async (id) => payloads.get(id) ?? null)
+      statusLinePayload: over.statusLinePayload ?? (async (id) => payloads.get(id) ?? null),
+      onOwnerQuestion: (cb) => { ownerQuestion = cb }
     },
     mayAct: over.mayAct ?? (() => true),
     tap: { onRolled: async (old, info) => { rolled.push(`${old}->${info.id}`) }, onRollState: () => {} },
@@ -135,7 +137,7 @@ const rig = async (over: Over = {}) => {
     watchHooks: false,
     ...(over.hookTap ? { hookTap: over.hookTap } : {})
   })
-  return { profileDir, registry, ptys, open, payloads, spawned, events, rolled, rolling }
+  return { profileDir, registry, ptys, open, payloads, spawned, events, rolled, rolling, ownerQuestion: (e: { sessionId: string; asked: boolean }) => ownerQuestion(e) }
 }
 
 const info = (id: string, accountId = 'a1'): SessionInfo => ({ id, accountId, cwd: os.tmpdir(), status: 'running', title: 't', rollAccountIds: ['a1', 'a2'] })
@@ -209,6 +211,20 @@ describe('createHostRolling (S6 Task 9)', () => {
     expect(r.rolled).toEqual(['s1->s2'])
     expect(r.events.some((e) => e.t === 'session-rolled' && e.oldSessionId === 's1' && e.info.id === 's2')).toBe(true)
     expect(r.events.some((e) => e.t === 'roll-state' && e.event.state === 'switching')).toBe(true)
+    r.rolling.dispose()
+  })
+
+  it('tells the chain that Claude asks whose conversation it is', async () => {
+    const r = await rig()
+    await r.rolling.refresh()
+    r.open('p1', 's1', { accountId: 'a1', cwd: os.tmpdir(), title: 't', rollAccountIds: ['a1', 'a2'] })
+    r.rolling.adoptSpawned(info('s1'), accounts[0])
+    r.payloads.set('s1', payload(100))
+    r.ptys.get('p1')!.emit(LIMIT)
+    await vi.advanceTimersByTimeAsync(100)
+    r.events.length = 0
+    r.ownerQuestion({ sessionId: 's2', asked: true })
+    expect(r.events).toEqual([expect.objectContaining({ t: 'roll-state', event: expect.objectContaining({ sessionId: 's2', state: 'switching' }) })])
     r.rolling.dispose()
   })
 

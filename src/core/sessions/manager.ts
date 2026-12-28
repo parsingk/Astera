@@ -40,6 +40,7 @@ import { startWarningsFor, tellSandboxStart, type SandboxWarnSink } from '../san
 import type { CodexExcludes } from '../sandbox/gitExcludes'
 import type { DenyEntry, LinkLook } from '../sandbox/locations'
 import type { SandboxScope } from './statusline'
+import { OwnerAnswer } from './ownerAnswer'
 
 /** statusLine info injected when a session spawns (provided by main's StatusLineManager,
  *  structurally compatible). */
@@ -198,6 +199,8 @@ interface LiveSession {
   /** When the pty last printed anything (epoch ms): a delivery's Enter waits for the quiet after its text
    *  (core/sessions/sessionDriver.ts). */
   lastOutputAt: number | null
+  /** Answers Claude's question about a conversation another account began: a Claude session started on a resume. */
+  owner: OwnerAnswer | null
 }
 
 export class SessionManager {
@@ -206,6 +209,9 @@ export class SessionManager {
   private exitedOrder = new Set<string>()
   onData?: (e: { sessionId: string; data: string }) => void
   onExit?: (e: { sessionId: string; exitCode: number }) => void
+  /** Claude's question whose conversation it is came up in a resumed session, or is gone (ownerAnswer.ts, which answers it):
+   *  a rolling chain keeps its own prompt out of it. */
+  onOwnerQuestion?: (e: { sessionId: string; asked: boolean }) => void
 
   constructor(
     private ptyFactory: PtyFactory,
@@ -786,10 +792,10 @@ export class SessionManager {
       Object.assign(env, shellRoute.env, claudeShellEnv(wrapFile))
       delete env.CLAUDE_PROJECT_DIR
     }
+    const size = { cols: opts.cols ?? 120, rows: opts.rows ?? 30 }
     const pty = this.ptyFactory(file, args, {
       cwd: opts.cwd,
-      cols: opts.cols ?? 120,
-      rows: opts.rows ?? 30,
+      ...size,
       env,
       meta: {
         kind: 'session',
@@ -840,7 +846,18 @@ export class SessionManager {
       ...(opts.agentProfileId ? { agentProfileId: opts.agentProfileId } : {}),
       ...(sandboxed ? { sandboxed: true as const, sandboxKind, ...warned, ...requiredMark } : {})
     }
-    const tracked = this.track(info, pty)
+    // Whoever moved the conversation here, a roll or a person's resume; a session taken over (`adopt`) was answered by its
+    // starter
+    const owner =
+      opts.resumeSessionId && providerOf(opts.account) === 'claude'
+        ? new OwnerAnswer({
+            ...size,
+            write: (keys) => this.write(id, keys),
+            asked: (asked) => this.onOwnerQuestion?.({ sessionId: id, asked }),
+            log: (line) => this.checks.log(`session ${id}: ${line}`)
+          })
+        : null
+    const tracked = this.track(info, pty, owner)
     // Task E fix round 2: started as it would be anyway, and told once what the sandbox will not do here
     if (sandboxed)
       tellSandboxStart(this.sandboxWarn, info.id, sandboxWarnings, this.checks.log)
@@ -885,7 +902,7 @@ export class SessionManager {
   /** The bookkeeping half of a spawn: the live record, the two callbacks and the backpressure
    *  accounting. `spawn` calls it for a pty it just created; `adopt` calls it for one the Host was
    *  already running. Shared so the two can never drift apart. */
-  private track(info: SessionInfo, pty: PtyLike): SessionInfo {
+  private track(info: SessionInfo, pty: PtyLike, owner: OwnerAnswer | null = null): SessionInfo {
     const live: LiveSession = {
       info,
       pty,
@@ -893,7 +910,8 @@ export class SessionManager {
       paused: false,
       resumeFailsafe: null,
       ackedSincePause: false,
-      lastOutputAt: null
+      lastOutputAt: null,
+      owner
     }
     this.sessions.set(info.id, live)
     pty.onData((data) => {
@@ -905,10 +923,13 @@ export class SessionManager {
         this.armResumeFailsafe(live)
       }
       this.onData?.({ sessionId: info.id, data })
+      live.owner?.push(data)
     })
+    if (owner) pty.onResize?.(({ cols, rows }) => owner.resize(cols, rows))
     pty.onExit(({ exitCode }) => {
       info.status = 'exited'
       info.exitCode = exitCode
+      live.owner?.stop()
       // Do not resume a dead PTY — the child is already reaped so there is nothing to release, and
       // the timer must not be left outliving the session.
       this.clearResumeFailsafe(live)
@@ -1058,6 +1079,7 @@ export class SessionManager {
     const live = this.sessions.get(id)
     if (!live || live.info.status === 'exited') return
     live.pty.resize(cols, rows)
+    live.owner?.resize(cols, rows)
   }
 
   kill(id: string): void {
