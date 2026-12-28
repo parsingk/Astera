@@ -16,6 +16,8 @@ export interface RemoteLinks {
   call(runtimeId: string, cmd: string, args: Record<string, unknown>, o?: { as?: 'person'; timeoutMs?: number }): Promise<RemoteAnswer | RemoteError>
   /** The Astera the computer said it is, when it last said hello; from before this process, if not to it. */
   versionOf(runtimeId: string): string | undefined
+  /** When this profile last reached it, to the minute, from before this process too. Null when it never did, or does not read. */
+  seenAt(runtimeId: string): Promise<string | null>
   /** What the person calls the computer. Its id when the pairing is gone or does not read. */
   nameOf(runtimeId: string): Promise<string>
   /** Every pairing of this profile, with what its computer last said of itself. Asks none of them. */
@@ -128,6 +130,13 @@ export function createRemoteLinks(a: {
       }
     },
     versionOf: (runtimeId) => versions.get(runtimeId),
+    async seenAt(runtimeId) {
+      try {
+        return (await (await reg()).list()).find((p) => p.runtimeId === runtimeId)?.lastSeenAt ?? null
+      } catch {
+        return null
+      }
+    },
     async nameOf(runtimeId) {
       try {
         return (await (await reg()).list()).find((p) => p.runtimeId === runtimeId)?.name ?? runtimeId

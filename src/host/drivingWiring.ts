@@ -224,6 +224,7 @@ export function composeHostDriving(a: {
         handle: (cmd, args) => a.orch().handle(cmd, args),
         call: (runtimeId, cmd, args, o) => links.call(runtimeId, cmd, args, o),
         versionOf: (runtimeId) => links.versionOf(runtimeId),
+        seenAt: (runtimeId) => links.seenAt(runtimeId),
         // Not `placements`, where the work of other computers on this one is kept: one computer may be both
         files: createPlacementFiles(path.join(a.profileDir, 'placed-out')),
         mayWork: () => mayStart(),

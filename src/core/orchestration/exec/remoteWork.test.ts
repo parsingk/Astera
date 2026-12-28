@@ -166,6 +166,8 @@ function computer(clone: string, files: PlacementFiles) {
 
 let here: string, box: ReturnType<typeof computer>, state: OrchState, taskId: string, works: RemoteWorks, files: PlacementFiles
 let logs: string[], answered: number, drives: boolean, room: number
+/** When this computer last reached the remote before this Host started, as the pairing has it. */
+let seen: string | null
 const drivers: RemoteWorks[] = []
 
 const commitState = async (next: OrchState): Promise<void> => void (state = stampRemoteWork(state, next, LATER))
@@ -180,6 +182,7 @@ const driver = (): RemoteWorks => {
     handle: (cmd, args) => handleCommand(deps, { sessionId: HOST_CALLER }, cmd, args),
     call: box.call,
     versionOf: () => '1.5.12',
+    seenAt: async () => seen,
     files,
     mayWork: () => drives,
     fits: async (bytes) => bytes <= room,
@@ -222,6 +225,7 @@ beforeEach(async () => {
   answered = 0
   drives = true
   room = Infinity
+  seen = null
   const job = unwrap(createJob(emptyState(), { objective: 'o', cwd: here, computers: { here: true, remotes: [{ runtimeId: BOX, projectId: 'prj_box' }] } }, NOW))
   const planned = unwrap(createTask(job.state, { jobId: job.value.id, title: 'Fix the parser', spec: 'Mend it.', deps: [], placement: { runtimeId: BOX, accountIds: ['acc_box'], checkIds: ['npm:test'], by: 'agent' } }, NOW))
   const run = unwrap(startJobRun(planned.state, job.value.id, NOW))
@@ -686,6 +690,14 @@ describe('whether a remote answers', () => {
     box.down = null
     await until(() => expect(state.silentRemotes ?? []).toEqual([]))
     expect(works.answers(BOX)).toBe(true)
+  })
+
+  it('was last heard when the pairing says, by a Host that has not reached it since it started', async () => {
+    waiting()
+    seen = NOW
+    box.down = 'RUNTIME_OFFLINE'
+    expect(works.answers(BOX)).toBe(false)
+    await until(() => expect(state.silentRemotes).toEqual([{ runtimeId: BOX, at: NOW }]))
   })
 
   it('is asked on by the next Host, and no more once no Task waits for it', async () => {

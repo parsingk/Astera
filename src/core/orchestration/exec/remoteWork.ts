@@ -54,6 +54,8 @@ export interface RemoteWorksDeps {
   call(runtimeId: string, cmd: string, args: Record<string, unknown>, o?: { as?: 'person'; timeoutMs?: number }): Promise<Reply | RemoteError>
   /** The Astera a remote said it is when it last answered. */
   versionOf(runtimeId: string): string | undefined
+  /** When this computer last reached it, from before this process too; null when that is not known. */
+  seenAt(runtimeId: string): Promise<string | null>
   files: RemoteWorkFiles
   /** Whether this process drives the Jobs now: one that does not sends nothing and writes nothing. */
   mayWork(): boolean
@@ -241,7 +243,7 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
       if (before?.ok !== false) d.log(`remote work: ${runtimeId} does not answer (${r.code}): ${r.message}`)
       // What a wait will not mend is named; the rest is a link that is down
       const why = r.code === 'RUNTIME_OFFLINE' || r.code === 'RUNTIME_OUTCOME_UNKNOWN' ? undefined : r.code
-      const since = before?.iso ?? d.now()
+      const since = before?.iso ?? (await d.seenAt(runtimeId)) ?? d.now()
       await write(
         (x) => x.remote.runtimeId === runtimeId && (x.remote.lostAt === undefined || x.remote.lostWhy !== why),
         ({ lostWhy: _was, ...rest }) => ({

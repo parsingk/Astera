@@ -62,6 +62,13 @@ describe('the Host’s links to paired computers', () => {
     expect(opened.map((o) => o.client.surface)).toEqual(['mcp', 'desktop'])
   })
 
+  it('knows when it last reached a computer, before this Host started too', async () => {
+    await registry.add(box(), 'tok')
+    await registry.touch('rt_box', '2026-12-28T01:00:00.000Z')
+    expect([await links.seenAt('rt_box'), await links.seenAt('rt_gone')]).toEqual(['2026-12-28T01:00:00.000Z', null])
+    expect(opened).toEqual([])
+  })
+
   it('knows a computer by the name the person gave it, dialling nothing for that', async () => {
     await registry.add(box(), 'tok')
     expect([await links.nameOf('rt_box'), await links.nameOf('rt_gone')]).toEqual(['build-box', 'rt_gone'])
