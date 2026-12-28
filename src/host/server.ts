@@ -106,7 +106,8 @@ export interface HostServerDeps {
    *  separate `holdsWork` that counted only terminals, and a Host `astera host start` had started
    *  left after `idleMs` with a run in flight while `host stop` would have refused to stop it
    *  (conformance audit #100). A Host holding nothing still leaves. */
-  /** `remote`: Remote is on, so the Host waits for controllers rather than leave idle (remote runtime N3). */
+  /** `remote`: the Host waits for other computers rather than leave idle: Remote is on (remote runtime N3), or a Job here
+   *  goes on when one of them answers. */
   liveCounts?(): { sessions: number; runs: number; remote?: boolean }
   /** Answers `orch-call` (design §5). Optional here only so a caller that never sends `orch-call`
    *  does not have to supply one; `host/index.ts` always does, because it always advertises

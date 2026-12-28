@@ -142,6 +142,7 @@ import { createHostUnderstanding } from './hostUnderstanding'
 import { createHostWorkUnits, readWorkUnitTracking, wireSessionExits, workUnitSessionsOf, type HostWorkUnits } from './hostWorkUnits'
 import { readHostMerges, hostMergesPathIn } from '../core/git/hostMerges'
 import { readFileRetrying } from '../core/renameRetry'
+import { waitsOnRemotes } from '../core/orchestration/remotePlacement'
 import { outcomeOf } from '../core/orchestration/running'
 import { makeDescriptors } from '../core/providers/descriptor'
 import { readRange } from '../core/git/range'
@@ -2452,8 +2453,9 @@ async function main(): Promise<void> {
         // A server shell or a server run does not hold the Host: it ends with it (registry.holdingCount)
         sessions: registry.holdingCount() + procs.liveCount(),
         runs: orch.runningRuns(),
-        // Remote on: the Host waits for controllers instead of leaving idle (remote runtime N3).
-        remote: remoteEnabled
+        // Remote on: the Host waits for controllers instead of leaving idle (remote runtime N3). A Job that waits for another
+        // computer needs it the other way round.
+        remote: remoteEnabled || waitsOnRemotes(orch.state(), Date.now())
       }),
       orch,
       // Announced only when there is a spawner, so an app can tell a Host that starts sessions itself,

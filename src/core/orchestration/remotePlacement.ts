@@ -1,5 +1,6 @@
 // What the state remembers of work on another computer (several-remotes design §7, §12): here, the remotes that are still to be
 // told that an attempt is over; on the remote, the work orders it was handed. Pure, like every rule of this folder.
+import { appDriven } from './schedule'
 import { pausedForTask, type OrchState } from './state'
 import { newId, type Dispatch, type Gate, type Job, type JobRun, type Message, type PlacementEvidence, type PlacementState, type Task } from './types'
 
@@ -137,6 +138,14 @@ export const ASKED_SAVED_QUESTION_MS = 5 * 60_000
 /** A day without being asked for, past what may not be written yet: no work agent is started for that work any more, until it
  *  is asked for again (design §12). Whatever runs goes on to its end. */
 export const LEASE_MS = 24 * HOUR_MS + ASKED_SAVED_MS
+
+/** Whether something goes on by itself here once another computer answers: a Task that starts there, in a Run this Host drives,
+ *  or a stop it was not told yet. A Host with nothing else to do stays for it: with no app there is nobody else to go on. No
+ *  work in flight, which `running.ts` counts, so it stops no person from stopping the Host. After LEASE_MS the other computer
+ *  has ended by itself what it was to be told to stop. */
+export const waitsOnRemotes = (s: OrchState, nowMs: number): boolean =>
+  s.tasks.some((t) => t.status === 'ready' && t.placement !== undefined && s.runs.some((r) => r.id === t.runId && appDriven(s, r))) ||
+  s.owedStops?.some((o) => nowMs - Date.parse(o.at) < LEASE_MS) === true
 /** Ten minutes, in the same way: its worker's question is answered here then, as one nobody will answer (§13). */
 export const UNHEARD_MS = 10 * 60_000 + ASKED_SAVED_QUESTION_MS
 

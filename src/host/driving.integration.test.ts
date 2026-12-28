@@ -1087,6 +1087,12 @@ describe('the Host drives with no app (§9.3)', { timeout: 40_000 }, () => {
     expect(leave.indexOf('wiring?.dispose()')).toBeLessThan(leave.indexOf('server.stopAccepting()'))
   })
 
+  // host/server.ts armIdle reads `remote`; what counts is remotePlacement.test.ts's
+  it('index.ts keeps the Host for a Task that waits for another computer, as it does while Remote is on', () => {
+    const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'index.ts'), 'utf8')
+    expect(src).toMatch(/remote: remoteEnabled \|\| waitsOnRemotes\(orch\.state\(\), Date\.now\(\)\)/)
+  })
+
   it('announces dispatch and rolling exactly when it announces spawn, and index.ts builds the driving and the rolling through their compositions (R7, N11, S6 R17)', () => {
     const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'index.ts'), 'utf8')
     // One expression for what the hello announces, also handed to a plugin's client (plugin runtime design P10).

@@ -7,7 +7,7 @@ import { stateFromLegacy } from './legacyState'
 import { openWorkCount, roomIn, slotsToFill, slotsWithin, tasksMissingAccounts } from './schedule'
 import { createJob, createTask, deleteJobs, deleteRuns, startJobRun, type OrchState } from './state'
 import { OrchestrationStore, RUN_TTL_MS } from './store'
-import { askedFor, ASKED_SAVED_MS, ASKED_SAVED_QUESTION_MS, awayTasks, LEASE_MS, stampRemoteWork, unheard, UNHEARD_MS } from './remotePlacement'
+import { askedFor, ASKED_SAVED_MS, ASKED_SAVED_QUESTION_MS, awayTasks, LEASE_MS, stampRemoteWork, unheard, UNHEARD_MS, waitsOnRemotes } from './remotePlacement'
 import type { Dispatch, RemoteWork, Task, TaskPlacement } from './types'
 
 const PROJECT = '/p'
@@ -170,6 +170,27 @@ describe('the records a Job and a Task are made with', () => {
     const s = state()
     for (const also of [{ accountIds: ['a'] }, { externalAgentId: 'ext_1' }, { validateConfigIds: ['c'] }, { reviewRequested: true }])
       expect(createTask(s, { runId: 'run_1', title: 't', spec: 's', deps: [], placement, ...also }, NOW)).toMatchObject({ ok: false })
+  })
+})
+
+// A Host with no app and nothing running leaves (host/server.ts armIdle). With one of these it would leave the Job where it is
+// for good: nobody else goes on when the other computer answers again.
+describe('what another computer still has to do with this one', () => {
+  const at = Date.parse(LATER)
+  it('is a Task that starts there by itself once it answers', () => {
+    const waiting = state({ tasks: [placedTask('t1')] })
+    expect(waitsOnRemotes(waiting, at)).toBe(true)
+    // Nothing goes on by itself: stopped, started by a coordinator, on this computer, or after another that is not done
+    expect(waitsOnRemotes({ ...waiting, runs: waiting.runs.map((r) => ({ ...r, paused: true })) }, at)).toBe(false)
+    expect(waitsOnRemotes({ ...waiting, jobs: waiting.jobs.map((j) => ({ ...j, autoDispatch: false })), runs: waiting.runs.map((r) => ({ ...r, autoDispatch: false })) }, at)).toBe(false)
+    expect(waitsOnRemotes(state({ tasks: [task('t1')] }), at)).toBe(false)
+    expect(waitsOnRemotes(state({ tasks: [placedTask('t1', { status: 'pending' }), placedTask('t2', { status: 'completed' })] }), at)).toBe(false)
+  })
+  it('is a stop it was not told yet, for as long as it would work on without it', () => {
+    const owed = state({ owedStops: [{ runtimeId: 'rt_1', key: KEY, at: NOW }] })
+    expect(waitsOnRemotes(owed, at)).toBe(true)
+    expect(waitsOnRemotes(owed, Date.parse(NOW) + LEASE_MS + 1000)).toBe(false)
+    expect(waitsOnRemotes(state({ owedStops: [] }), at)).toBe(false)
   })
 })
 
