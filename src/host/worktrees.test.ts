@@ -359,13 +359,18 @@ describe('createHostWorktrees', () => {
   })
   // Binding 5 and 4: nothing the reap reads may throw, since its callers rely on it never throwing.
   it('never throws on a live entry with no folder, or on a state it cannot read', async () => {
-    const h = rig({ state: () => { throw new Error('state gone') } })
+    let gone = false
+    const h = rig({ state: () => { if (gone) throw new Error('state gone'); return emptyState() } })
     const p = await h.wt.fork({ repoPath: repo, name: 'a' })
+    gone = true
     h.ptys.open({ id: 'pty_nocwd', file: 'x', args: [], opts: { cols: 80, rows: 24, env: {} } as never, meta: { kind: 'session', id: 's0', restore: {} } })
     expect(h.wt.isPathInUse(p)).toBeNull()
     expect(await h.wt.removeWorktrees([p])).toEqual({ failed: [p], uncommitted: 0 })
     await fs.stat(p)
     expect(h.logs.some((l) => /state gone/.test(l))).toBe(true)
+    // A name is given only when it is known whose folders are spoken for
+    await expect(h.wt.fork({ repoPath: repo, name: 'b' })).rejects.toThrow('state gone')
+    gone = false
     const q = await h.wt.fork({ repoPath: repo, name: 'b' })
     const fine = rig()
     fine.ptys.open({ id: 'pty_nocwd', file: 'x', args: [], opts: { cols: 80, rows: 24, env: {} } as never, meta: { kind: 'session', id: 's0', restore: {} } })
