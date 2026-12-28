@@ -2,7 +2,7 @@
   "name": "astera",
   "version": "1.5.11",
   "private": true,
-  "description": "Desktop app for running and orchestrating many Claude Code and Codex sessions — account rolling on usage limits, git worktree isolation, and Slack remote control.",
+  "description": "Keep your coding agents working while you are away: many sessions side by side, a switch to your next account at a usage limit, and multi-step Jobs checked until they pass. Desktop app for Windows, macOS and Linux.",
   "homepage": "https://github.com/parsingk/Astera",
   "repository": {
     "type": "git",
