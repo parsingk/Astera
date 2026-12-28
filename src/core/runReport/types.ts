@@ -92,5 +92,7 @@ export interface RunReport {
   interruptions: { limitWaits: number; waitedMs: number; switches: number; restarts: number }
   interventions: { answers: Record<ActorGroup, number>; forced: { task: string; by: ActorGroup }[]; noPersonSteppedIn: boolean }
   caveats: RunReportCaveat[]
-  cost?: { tokens?: TokenTotals; coordinatorTokens?: TokenTotals; accountIds: string[] }
+  /** `remoteAccounts`: of Tasks that ran on another computer, each already named, `work (build-box)`: no account of this computer
+   *  has their ids. */
+  cost?: { tokens?: TokenTotals; coordinatorTokens?: TokenTotals; accountIds: string[]; remoteAccounts?: string[] }
 }

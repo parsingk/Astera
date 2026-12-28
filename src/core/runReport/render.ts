@@ -293,7 +293,7 @@ export function costLine(r: RunReport, accounts: ReadonlyMap<string, string>, la
   } else if (cost.coordinatorTokens) {
     parts.push(t(lang, 'runReport.cost.coordinatorOnly', { coordinator: number.format(cost.coordinatorTokens.total) }))
   }
-  const names = cost.accountIds.map((id) => accounts.get(id)).filter((n): n is string => !!n)
+  const names = [...cost.accountIds.map((id) => accounts.get(id)).filter((n): n is string => !!n), ...(cost.remoteAccounts ?? [])]
   if (names.length > 0) parts.push(t(lang, 'runReport.cost.accounts', { names: names.map(oneLine).join(SEP[lang]) }))
   return parts.join(' ')
 }

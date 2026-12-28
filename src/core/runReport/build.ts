@@ -192,12 +192,21 @@ export function buildRunReport(s: OrchState, runId: string, o: { spent?: readonl
   caveats.sort((a, b) => caveatRank(a) - caveatRank(b))
 
   const accountIds: string[] = []
+  const remoteAccounts: string[] = []
   const see = (id: string | undefined): void => {
     if (id !== undefined && !accountIds.includes(id)) accountIds.push(id)
   }
   for (const d of [...all].sort((a, b) => a.startedAt.localeCompare(b.startedAt))) {
     // An external review's account id is the empty placeholder, and an external agent's work's (Phase 5 A1)
     if (d.externalReviewer || d.externalAgent) continue
+    if (d.remote) {
+      // The one it starts with there. A Task that was moved keeps only the accounts of where it is now
+      const placement = tasks.find((t) => t.id === d.taskId)?.placement
+      const id = placement?.runtimeId === d.remote.runtimeId ? placement.accountIds[0] : undefined
+      const name = id !== undefined ? `${placement?.names?.[id] ?? id} (${d.remote.computer})` : undefined
+      if (name !== undefined && !remoteAccounts.includes(name)) remoteAccounts.push(name)
+      continue
+    }
     see(d.accountId)
     for (const r of d.resumes ?? []) see(r.toAccountId)
   }
@@ -205,7 +214,10 @@ export function buildRunReport(s: OrchState, runId: string, o: { spent?: readonl
   const coordinator = appCoordinatorOf(job)
   if (coordinator?.kind === 'account') see(coordinator.id)
   const tokens = o.spent ? runTokensOf(s, runId, o.spent) : {}
-  const cost = tokens.tokens || tokens.coordinatorTokens || accountIds.length > 0 ? { ...tokens, accountIds } : undefined
+  const cost =
+    tokens.tokens || tokens.coordinatorTokens || accountIds.length + remoteAccounts.length > 0
+      ? { ...tokens, accountIds, ...(remoteAccounts.length > 0 ? { remoteAccounts } : {}) }
+      : undefined
 
   return {
     version: RUN_REPORT_VERSION,

@@ -25,7 +25,7 @@ export function RunReportCard(p: {
   const labels = new Map((p.accounts ?? []).map((a) => [a.id, a.label]))
   const github = githubLine(report, lang)
   const people = interventionsLine(report, lang)
-  const accountNames = (report.cost?.accountIds ?? []).map((id) => labels.get(id) ?? id)
+  const accountNames = [...(report.cost?.accountIds ?? []).map((id) => labels.get(id) ?? id), ...(report.cost?.remoteAccounts ?? [])]
   return (
     <section className="run-report">
       <div className="run-report-head">

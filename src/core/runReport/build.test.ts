@@ -298,6 +298,17 @@ describe('buildRunReport: who reviewed', () => {
     const s = world({ tasks: [task('t1', { reviewRequested: true })], dispatches: [dispatch('d0', 't1'), rev('d1', 3, ext('Gemini CLI'))] })
     expect(report(s).cost?.accountIds).toEqual(['acc_a'])
   })
+  it('names an account of another computer by what it is called there, with that computer', () => {
+    const placement = { runtimeId: 'rt_box', accountIds: ['x1', 'x2'], names: { x1: 'work', x2: 'spare' }, by: 'agent' as const }
+    const on = (runtimeId: string, computer: string) => ({ accountId: '', remote: { runtimeId, computer } as unknown as Dispatch['remote'] })
+    const s = world({
+      tasks: [task('t1', { placement }), task('t2', { placement }), task('t3', {})],
+      // The first attempt was on a computer the Task was moved from: which account that was is not known any more
+      dispatches: [dispatch('d0', 't1', on('rt_mac', 'mac-mini')), dispatch('d1', 't1', on('rt_box', 'build-box')), dispatch('d2', 't2', on('rt_box', 'build-box')), dispatch('d3', 't3')]
+    })
+    expect(report(s).cost).toEqual({ accountIds: ['acc_a'], remoteAccounts: ['work (build-box)'] })
+    expect(report(world({ tasks: [task('t1', { placement })], dispatches: [dispatch('d1', 't1', on('rt_box', 'build-box'))] })).cost).toEqual({ accountIds: [], remoteAccounts: ['work (build-box)'] })
+  })
 })
 
 // PE-B part 2: the report keeps that a check could not tell
