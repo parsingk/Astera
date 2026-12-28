@@ -64,6 +64,8 @@ function computer(clone: string, files: PlacementFiles) {
     say: {} as Record<string, Reply[]>,
     work: null as { order: PlacementOrder; state: PlacementState; news: PlacementNews[]; result?: { bundle: Buffer; sha256: string } } | null,
     jobs: 0,
+    /** What its clock says, with an answer to a wait. */
+    clock: undefined as string | undefined,
     stopped: false,
     released: false,
     answers: [] as [questionId: string, answer: string, as: string | undefined][],
@@ -121,7 +123,7 @@ function computer(clone: string, files: PlacementFiles) {
           const [ask] = args.keys as { key: string; seen?: string; after?: string }[]
           const news = w.news.slice(w.news.findIndex((n) => n.id === ask.after) + 1)
           const digest = JSON.stringify(w.state)
-          if (digest !== ask.seen || news.length > 0) return ok({ changed: [{ key: ask.key, digest, state: w.state, jobId: 'job_box', runId: 'run_box', taskId: 'tsk_box', sessionId: 'ses_box', news }] })
+          if (digest !== ask.seen || news.length > 0) return ok({ changed: [{ key: ask.key, digest, state: w.state, jobId: 'job_box', runId: 'run_box', taskId: 'tsk_box', sessionId: 'ses_box', news }], now: box.clock ?? LATER })
           await sleep(5)
         }
       }
@@ -417,6 +419,43 @@ describe('a task’s work on another computer', { timeout: 60_000 }, () => {
     expect(box.calls.filter((c) => c.cmd === 'placements-fetch').map((c) => c.args.index)).toEqual([0, 0, 1])
   })
 
+  it('is given up only after three failures with nothing brought in between', async () => {
+    works.start({ dispatchId: dispatch().id })
+    await begun()
+    const failed = new Set<number>()
+    const real = box.call
+    // Each piece fails once before it comes
+    const flaky: typeof real = async (id, cmd, args, o) => {
+      const index = args.index as number
+      if (cmd !== 'placements-fetch' || index === 0 || failed.has(index)) return await real(id, cmd, args, o)
+      failed.add(index)
+      return { status: 500, body: { error: 'the disk was busy' } }
+    }
+    works.dispose()
+    box.call = flaky
+    works = driver()
+    works.resume()
+    const made = await box.does('noise.bin', 'succeeded', randomBytes(PIECE_BYTES * 5))
+    await settled()
+    expect(failed.size).toBeGreaterThan(3)
+    expect(gate()).toBeUndefined()
+    expect(head(here, remote().branch)).toBe(made)
+  })
+
+  it('has what its worker said at the time it was here, whatever the clock there says', async () => {
+    works.start({ dispatchId: dispatch().id })
+    await begun()
+    const ago = (ms: number): string => new Date(Date.parse(LATER) - ms).toISOString()
+    // Its clock is a day behind; it said this a minute ago
+    box.clock = ago(86_400_000)
+    box.work!.news.push({ id: 'msg_slow', at: ago(86_460_000), type: 'status', subject: 'halfway', body: '' })
+    await until(() => expect(state.messages.find((m) => m.id === 'msg_slow')?.createdAt).toBe(ago(60_000)))
+    // Nothing is said later than now, whatever it says
+    box.clock = LATER
+    box.work!.news.push({ id: 'msg_ahead', at: ago(-60_000), type: 'status', subject: 'nearly', body: '' })
+    await until(() => expect(state.messages.find((m) => m.id === 'msg_ahead')?.createdAt).toBe(LATER))
+  })
+
   it.each<[string, number, number, string]>([
     ['does not check twice', 2, Infinity, 'the bytes that arrived are not the ones that were sent'],
     ['finds no room here', 0, 10, '디스크 공간이 부족합니다.']
@@ -581,6 +620,24 @@ describe('a task’s work on another computer', { timeout: 60_000 }, () => {
     await until(() => expect(state.owedStops).toEqual([]))
   })
 
+  it('asks one that cannot end it yet less and less often, says so once, and says what stays there', async () => {
+    works.start({ dispatchId: dispatch().id })
+    await begun()
+    const busy = { status: 409, body: { error: 'its folder is still in use', code: 'PLACEMENT_BUSY' } }
+    box.say['placements-release'] = Array.from({ length: 100 }, () => busy)
+    await commitState({ ...state, dispatches: state.dispatches.map((d) => ({ ...d, endedAt: LATER, closedBy: 'stop' as const })) })
+    works.resume()
+    // Other work of the same remote goes on meanwhile, and asks nothing of this one before its time
+    for (let i = 0; i < 25; i++) (works.resume(), await sleep(20))
+    const asked = box.names().filter((c) => c === 'placements-release').length
+    expect(asked).toBeGreaterThan(2)
+    expect(asked).toBeLessThan(8)
+    expect(logs.filter((l) => l.includes('its folder is still in use'))).toHaveLength(1)
+    box.say['placements-release'] = [{ status: 200, body: { released: true, kept: 'dirty' } }]
+    await until(() => expect(state.owedStops).toEqual([]))
+    expect(logs.some((l) => l.includes('build-box') && l.includes('was not removed: dirty'))).toBe(true)
+  })
+
   it('does nothing while another process drives', async () => {
     drives = false
     works.start({ dispatchId: dispatch().id })
@@ -611,5 +668,46 @@ describe('whether a remote answers', () => {
     expect(w.answers(BOX)).toBe(false)
     await until(() => w.answers(BOX))
     expect(box.calls).toHaveLength(3)
+  })
+
+  /** The Task ready to start, with no attempt yet. */
+  const waiting = (): void => {
+    state = { ...state, dispatches: [], tasks: state.tasks.map((t) => (t.id === taskId ? { ...t, status: 'ready' as const } : t)) }
+  }
+
+  it('is written down while a Task that is ready waits for it, and it is asked until it answers', async () => {
+    waiting()
+    box.down = 'RUNTIME_OFFLINE'
+    expect(works.answers(BOX)).toBe(false)
+    await until(() => expect(state.silentRemotes).toEqual([{ runtimeId: BOX, at: LATER }]))
+    // Nothing else asks: the Task may have lost its place meanwhile
+    box.down = 'RUNTIME_AUTH_FAILED'
+    await until(() => expect(state.silentRemotes).toEqual([{ runtimeId: BOX, at: LATER, why: 'RUNTIME_AUTH_FAILED' }]))
+    box.down = null
+    await until(() => expect(state.silentRemotes ?? []).toEqual([]))
+    expect(works.answers(BOX)).toBe(true)
+  })
+
+  it('is asked on by the next Host, and no more once no Task waits for it', async () => {
+    waiting()
+    box.down = 'RUNTIME_OFFLINE'
+    state = { ...state, silentRemotes: [{ runtimeId: BOX, at: NOW }] }
+    works.resume()
+    await until(() => expect(box.calls.length).toBeGreaterThan(1))
+    expect(state.silentRemotes).toEqual([{ runtimeId: BOX, at: NOW }])
+    state = { ...state, runs: state.runs.map((r) => ({ ...r, paused: true })) }
+    await until(() => expect(state.silentRemotes ?? []).toEqual([]))
+    const asked = box.calls.length
+    await sleep(60)
+    expect(box.calls).toHaveLength(asked)
+  })
+
+  it('is not written down when no Task waits for it', async () => {
+    waiting()
+    state = { ...state, runs: state.runs.map((r) => ({ ...r, paused: true })) }
+    box.down = 'RUNTIME_OFFLINE'
+    expect(works.answers(BOX)).toBe(false)
+    await until(() => expect(logs.some((l) => l.includes('does not answer'))).toBe(true))
+    expect(state).not.toHaveProperty('silentRemotes')
   })
 })

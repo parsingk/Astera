@@ -102,7 +102,8 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
 
   const logs: string[] = []
   const log = (m: string): void => void logs.push(m)
-  const short = { disk: false }
+  /** `folders`: something holds them, and none can be removed. */
+  const short = { disk: false, folders: false }
   let busy = 0
   const track =
     <A extends unknown[], R>(fn: (...args: A) => Promise<R>) =>
@@ -191,7 +192,7 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
     readReviewFile: async (p) => await fs.readFile(p, 'utf8').catch(() => null),
     makeRunWorktree: (a) => worktrees.makeRunWorktree(a),
     mergeWorktrees: (runCwd, paths) => worktrees.mergeWorktrees(runCwd, paths),
-    removeWorktrees: (paths, results) => worktrees.removeWorktrees(paths, results)
+    removeWorktrees: async (paths, results) => (short.folders ? { ...(await worktrees.removeWorktrees([], results)), failed: paths } : await worktrees.removeWorktrees(paths, results))
   }
   const notHere = (): never => {
     throw new Error('not in this rig')

@@ -2,9 +2,10 @@
 // choice, for a Task whose computer was lost, is not there yet, or stopped working on it: only they know what the lost one may
 // still be doing outside the repository.
 //
-// Nothing an earlier attempt made is taken any more, whichever computer made it and whenever it comes: every attempt is marked
-// `superseded`, so no start is built on its commits and no merge takes them. They stay on their branches. The attempt that is
-// open is closed with its end unknown, and the commit that says so owes its computer a stop (remotePlacement.ts).
+// Nothing an earlier attempt at the Task's revision made is taken any more, whichever computer made it and whenever it comes:
+// each is marked `superseded`, so no start is built on its commits and no merge takes them. They stay on their branches. What an
+// earlier revision completed is part of the Run and stays so. The attempt that is open is closed with its end unknown, and the
+// commit that says so owes its computer a stop (remotePlacement.ts).
 import { computerNamed, notReady, placeOn, type ComputersPort } from './computers'
 import { checkConfigIdsOf } from './convergence'
 import { isIntegrationTask } from './integrate'
@@ -13,7 +14,7 @@ import { parseCheckIds } from './pluginChecks'
 import { jobHasComputer } from './remotePlacement'
 import { ROUND_FIELDS } from './revise'
 import { jobOf, leavingFailed, placedByApp, settlePendingQuestions, workSandboxed, type OrchState } from './state'
-import type { Job, JobRun, Task, TaskPlacement } from './types'
+import { revisionOf, type Job, type JobRun, type Task, type TaskPlacement } from './types'
 
 /** Where it goes: a paired computer, or `null` for this one. The accounts and the checks are that computer's own ids. */
 export type MoveTo = Pick<TaskPlacement, 'accountIds' | 'checkIds' | 'provider' | 'names'> & { runtimeId: string | null }
@@ -85,7 +86,7 @@ export function planMove(s: OrchState, taskId: string, to: MoveTo, now: string):
       messages: open ? settlePendingQuestions(s.messages, open.id) : s.messages,
       tasks: s.tasks.map((t) => (t.id === taskId ? { ...kept, ...who, status: depsDone ? 'ready' : 'pending', consecutiveFailures: 0, updatedAt: now } : t)),
       dispatches: s.dispatches.map((d) =>
-        d.taskId !== taskId ? d : { ...d, superseded: true as const, ...(d.id === open?.id ? { workerState: 'outcome_unknown' as const, endedAt: now, closedBy: 'abandon' as const } : {}) }
+        d.taskId !== taskId || (d.revision ?? 1) !== revisionOf(task) ? d : { ...d, superseded: true as const, ...(d.id === open?.id ? { workerState: 'outcome_unknown' as const, endedAt: now, closedBy: 'abandon' as const } : {}) }
       ),
       gates: s.gates.map((g) => (g.taskId === taskId && g.status === 'open' ? { ...g, status: 'resolved' as const, resolution: 'superseded: started over on another computer', resolvedAt: now } : g))
     }

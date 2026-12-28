@@ -271,7 +271,8 @@ export function eventCountFor(state: OrchState, runId: string): number {
  *  attempt before it, that computer stopped answering and answered again, and its commits came back. */
 function remoteLines(d: Dispatch, before: Dispatch | undefined): JobEvent[] {
   const lines: JobEvent[] = []
-  if (!d.review && before?.superseded && before.remote?.runtimeId !== d.remote?.runtimeId)
+  // Only a move changes the computer; a later revision's first attempt follows one that is not superseded
+  if (!d.review && before && before.remote?.runtimeId !== d.remote?.runtimeId)
     lines.push({
       at: d.startedAt,
       kind: 'remote-moved',

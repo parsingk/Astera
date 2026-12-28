@@ -332,6 +332,7 @@ export function migrateLoadedState(st: OrchState): OrchState {
   if (!Array.isArray((st as unknown as Record<string, unknown>).projects)) st.projects = []
   if (st.placements !== undefined && !Array.isArray(st.placements)) delete st.placements
   if (st.owedStops !== undefined && !Array.isArray(st.owedStops)) delete st.owedStops
+  if (st.silentRemotes !== undefined && !Array.isArray(st.silentRemotes)) delete st.silentRemotes
   return st
 }
 
@@ -566,8 +567,10 @@ export class OrchestrationStore {
       swept = detached.state
       coordinatorsLost++
     }
-    // A placed Job is its one Run: with that gone, its plan is nobody's, and then its order can be forgotten too
-    const doneOrders = new Set(st.jobs.filter((j) => j.placed && st.runs.some((r) => r.jobId === j.id && doomed.has(r.id))).map((j) => j.id))
+    // A placed Job is its one Run: with that gone, its plan is nobody's, and then its order can be forgotten too. A person there
+    // may have run it again, and then it stays as long as that Run does
+    const runsOf = (jobId: string): OrchState['runs'] => st.runs.filter((r) => r.jobId === jobId)
+    const doneOrders = new Set(st.jobs.filter((j) => j.placed && runsOf(j.id).length > 0 && runsOf(j.id).every((r) => doomed.has(r.id))).map((j) => j.id))
     const kept = deleteJobs(deleteRuns({ ...swept, dispatches }, doomed), doneOrders)
     const cleaned = pruneOrders(kept, cutoff)
     // **A delegated Task's outcome the cleanup made is told here, as a commit tells one** (universal agents Task 15, fix

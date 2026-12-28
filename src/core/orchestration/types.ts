@@ -330,7 +330,8 @@ export interface PlacementEvidence {
 }
 
 /** On a Dispatch: this attempt runs on a remote. Its `cwd` is the Run's root and nobody works there for it; its `sessionId` is
- *  `remote:<key>`. The phase is written before the first call it needs, so a Host that comes back goes on from it. */
+ *  `remote:` and random digits, not the key. The phase is written before the first call it needs, so a Host that comes back goes
+ *  on from it. */
 export interface RemoteWork {
   /** `plc_` and 32 hex: the remote's name for this work, and what makes a result this attempt's and no other's. */
   key: string

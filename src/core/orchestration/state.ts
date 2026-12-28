@@ -79,6 +79,15 @@ export interface OrchState {
   placements?: { key: string; jobId?: string; at: string; stoppedAt?: string; releasedAt?: string; askedAt?: string }[]
   /** Remotes that are still to be told that an attempt is over (remotePlacement.ts stampRemoteWork). The Host's own record. */
   owedStops?: { runtimeId: string; key: string; at: string }[]
+  /** The remotes that a Task ready to start waits for and that do not answer. The Host's own record, for the screens. */
+  silentRemotes?: SilentRemote[]
+}
+
+/** `at`: when it was last heard of. `why`: the code of a cause that a wait does not mend. */
+export interface SilentRemote {
+  runtimeId: string
+  at: string
+  why?: string
 }
 
 export const emptyState = (): OrchState => ({
@@ -2680,7 +2689,8 @@ export function deleteRuns(s: OrchState, runIds: ReadonlySet<string>): OrchState
     projects: s.projects,
     // Both outlive the Runs they came from: an order must not be carried out again, and a remote must still be told to stop
     ...(s.placements ? { placements: s.placements } : {}),
-    ...(s.owedStops ? { owedStops: s.owedStops } : {})
+    ...(s.owedStops ? { owedStops: s.owedStops } : {}),
+    ...(s.silentRemotes ? { silentRemotes: s.silentRemotes } : {})
   }
 }
 

@@ -74,6 +74,8 @@ describe('which computer a Task of a Job runs on', () => {
     expect(at('dispatched', { remote: remote({ lostAt: T1 }) })).toBe(true)
     expect(at('blocked', { remote: remote({ lostAt: T1 }) })).toBe(true)
     expect(at('blocked', { endedAt: T1, closedBy: 'stop' })).toBe(true)
+    // What the window's own stop leaves (`worker-stop`)
+    expect(at('dispatched', { endedAt: T1, workerState: 'stopped', closedBy: 'stop' })).toBe(true)
     expect(at('failed', { endedAt: T1, outcome: 'failed' })).toBe(true)
     expect(at('dispatched', {})).toBeUndefined()
     expect(at('blocked', {})).toBeUndefined()
@@ -89,10 +91,26 @@ describe('which computer a Task of a Job runs on', () => {
     }
     expect(at('failed', { endedAt: T1, outcome: 'failed' })).toEqual({ movable: true })
     expect(at('blocked', { endedAt: T1, closedBy: 'stop' })).toEqual({ movable: true })
+    expect(at('dispatched', { endedAt: T1, closedBy: 'stop' })).toEqual({ movable: true })
+    expect(at('dispatched', {})).toEqual({})
     expect(at('blocked', {})).toEqual({})
     expect(at('ready')).toEqual({})
     // Astera's own work on the folders of this computer
     expect(at('failed', { endedAt: T1, outcome: 'failed' }, { parentId: 't0' })).toEqual({})
+  })
+
+  // Design §14, first row: a computer that cannot be reached before the start
+  it('does not answer while its Task waits to start: since when, why, and the way to another one', () => {
+    const at = (t: Partial<Task>, over: Partial<OrchState> = {}, why?: string) =>
+      only(stateOf({ tasks: [placed('t1', t)], silentRemotes: [{ runtimeId: BOX, at: T1, ...(why ? { why } : {}) }], ...over })).computer
+    expect(at({})).toMatchObject({ name: 'build-box', lost: { at: T1, unsent: true }, movable: true })
+    expect(at({}, {}, 'RUNTIME_DISCONNECTED')?.lost).toEqual({ at: T1, unsent: true, why: 'disconnected' })
+    // After an attempt that is over, too
+    expect(at({}, { dispatches: [attempt('d1', 't1', { endedAt: T1, outcome: 'failed', remote: remote() })] })?.lost).toEqual({ at: T1, unsent: true })
+    // Not one that waits for something else, nor one of a Run a person stopped
+    expect(at({ status: 'pending' })).not.toHaveProperty('lost')
+    expect(at({}, { runs: [{ ...run, paused: true }] })).not.toHaveProperty('lost')
+    expect(at({}, { silentRemotes: [{ runtimeId: 'rt_other', at: T1 }] })).not.toHaveProperty('lost')
   })
 
   it('is the name it had when the work went there, else its id', () => {
@@ -148,6 +166,8 @@ describe('what its computer does with it', () => {
     expect(open({ phase: 'sending', lostAt: T1 }).computer?.lost).toEqual({ at: T1, unsent: true })
     expect(open({ lostAt: T1, lostWhy: 'RUNTIME_AUTH_FAILED' }).computer?.lost).toEqual({ at: T1, why: 'unpaired' })
     expect(open({ lostAt: T1, lostWhy: 'RUNTIME_DISCONNECTED' }).computer?.lost).toEqual({ at: T1, why: 'disconnected' })
+    // The pairing was removed on this computer: no wait mends that either
+    expect(open({ lostAt: T1, lostWhy: 'RUNTIME_NOT_FOUND' }).computer?.lost).toEqual({ at: T1, why: 'unpaired' })
     expect(open({ lostAt: T1, lostWhy: 'REMOTE_TIMEOUT' }).computer?.lost).toEqual({ at: T1 })
     expect(nodeMetaOf(open({ lostAt: T1 }))).toEqual({ kind: 'remote-lost', at: T1 })
   })
@@ -195,6 +215,14 @@ describe('the timeline of a Task on another computer', () => {
     })
     expect(linesOf(s).map((e) => [e.kind, e.at])).toEqual([['dispatch-started', NOW], ['remote-moved', T2], ['dispatch-started', T2], ['dispatch-started', T4]])
     expect(linesOf(s)[1].moved).toEqual({ from: 'build-box' })
+  })
+
+  it('says a move of a Task whose revision had no attempt yet', () => {
+    const s = stateOf({
+      tasks: [placed('t1', { status: 'dispatched', revision: 2 })],
+      dispatches: [attempt('d1', 't1', { endedAt: T1, outcome: 'succeeded', remote: remote() }), attempt('d2', 't1', { startedAt: T2, revision: 2, remote: remote({ runtimeId: 'rt_mac', computer: 'studio' }) })]
+    })
+    expect(linesOf(s).find((e) => e.kind === 'remote-moved')?.moved).toEqual({ from: 'build-box', to: 'studio' })
   })
 
   it('a Task here says nothing of computers', () => {

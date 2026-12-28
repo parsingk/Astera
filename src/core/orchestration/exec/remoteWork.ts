@@ -12,7 +12,7 @@
 import { candidateCommits, BundleRefused, countCommits, makeBundle, takeBundle } from './commitBundle'
 import { revisionSection } from './coordinator'
 import { observeStopEnd } from '../cancelTask'
-import { answerFor, askedAgain, withAsk, withEvidence } from '../remotePlacement'
+import { answerFor, askedAgain, waitsFor, withAsk, withEvidence } from '../remotePlacement'
 import { dropStart, holdStart, startRef, START_REFS } from './startCommit'
 import { revisionSectionOf } from '../revise'
 import { endedUnproven, gateOrFail, jobOf, type OrchState } from '../state'
@@ -88,6 +88,13 @@ const WAIT_CALL_MS = PLACEMENT_WAIT_MAX + 15_000
  *  often before a person is. */
 const TRIES = 3
 const SUBJECT_MAX = 120
+/** A remote that cannot end an attempt yet is asked again after this long, and each time after twice as long, up to the last;
+ *  after a day of that it is asked no more. */
+const TELL_AGAIN_MS = 5_000
+const TELL_AGAIN_MAX = 10 * 60_000
+const TELL_FOR_MS = 24 * 3_600_000
+/** Two clocks that are this near are the same. */
+const CLOCKS_APART_MS = 5_000
 
 const BASE_REF = 'refs/astera/placed'
 const takenRef = (dispatchId: string): string => `${BASE_REF}/${dispatchId}`
@@ -131,7 +138,8 @@ const REFUSALS: Partial<Record<string, MessageOf>> = {
   PLACEMENT_DISK: WHY.disk,
   PLACEMENT_TOO_BIG: WHY.tooBig,
   BUNDLE_TOO_BIG: WHY.tooBig,
-  NO_COMMON_COMMIT: WHY.project
+  NO_COMMON_COMMIT: WHY.project,
+  NO_ROOM: WHY.disk
 }
 
 /** What was packed for one order, kept beside the bundle so that a restart sends the same one on. */
@@ -167,12 +175,20 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
   const watches = new Map<string, { keys: string }>()
   const loops = new Set<Promise<void>>()
   const telling = new Map<string, Promise<boolean>>()
+  /** Remotes that will be told again once it is time. */
+  const waking = new Set<string>()
+  /** What a remote does not end yet, by key: since when, how often it said so, the last words, and when it is asked again. */
+  const refused = new Map<string, { since: number; times: number; words: string; next: number }>()
+  /** Attempts of which a piece went or came that was not there before. */
+  const moved = new Set<string>()
   /** Remotes that did not answer when they were to be told, left for a while. */
   const untold = new Set<string>()
   /** The attempts whose answer is on its way, and the last question each had answered. */
   const answering = new Set<string>()
   const taken = new Map<string, string>()
   const looking = new Set<string>()
+  /** The remotes asked on because a Task that is ready waits for them. */
+  const listening = new Set<string>()
   /** Attempts this process works on, for what is to be cleared once they are over. */
   const known = new Map<string, { root: string; key: string }>()
   let swept = false
@@ -235,6 +251,7 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
           ...(rest.lostAt === undefined ? withBreak(rest, since) : {})
         })
       )
+      await silence(runtimeId, { at: since, ...(why !== undefined ? { why } : {}) })
       throw new NoAnswer(r.code)
     }
     heard.set(runtimeId, { at: Date.now(), ok: true, iso: d.now() })
@@ -245,8 +262,40 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
         ...(rest.breaks ? { breaks: rest.breaks.map((b) => (b.backAt === undefined ? { ...b, backAt: d.now() } : b)) } : {})
       })
     )
+    await silence(runtimeId, null)
     if (before?.ok !== true) d.onAnswer()
     return r
+  }
+
+  /** A Task that is ready has no attempt to be marked on: the remote it waits for is written down by itself, or taken off
+   *  again once it answers or none waits for it. */
+  const silence = async (runtimeId: string, mark: { at: string; why?: string } | null): Promise<void> => {
+    const s = d.getState()
+    const marks = s.silentRemotes ?? []
+    const was = marks.find((x) => x.runtimeId === runtimeId)
+    const is = mark && waitsFor(s, runtimeId) ? { runtimeId, ...mark, at: was?.at ?? mark.at } : undefined
+    if (was === undefined ? is === undefined : is !== undefined && was.why === is.why) return
+    const { silentRemotes: _was, ...rest } = s
+    const next = [...marks.filter((x) => x !== was), ...(is ? [is] : [])]
+    await d.setState(next.length > 0 ? { ...rest, silentRemotes: next } : rest)
+    resume()
+  }
+
+  /** Asks a remote that was written down until it answers, or until no Task waits for it. The loop's own question ends once the
+   *  Task has no place to start in, and the mark would stay. */
+  const untilHeard = async (runtimeId: string): Promise<void> => {
+    const marked = (): boolean => !stopped() && d.getState().silentRemotes?.some((x) => x.runtimeId === runtimeId) === true
+    while (marked()) {
+      await pause(runtimeId)
+      if (!marked()) return
+      if (!waitsFor(d.getState(), runtimeId)) return await silence(runtimeId, null)
+      if (Date.now() - (heard.get(runtimeId)?.at ?? 0) < retryMs) continue
+      try {
+        await ask(runtimeId, 'projects-list', {})
+      } catch (e) {
+        if (!(e instanceof NoAnswer)) throw e
+      }
+    }
   }
 
   /** What a refusal means for the attempt: thrown, unless it is one to be asked again. */
@@ -315,7 +364,7 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
     if (!found || typeof found.projectId !== 'string' || has.length === 0) throw new Ended('notStarted', WHY.project)
     let bundle: Parcel['bundle']
     try {
-      bundle = await makeBundle({ root: x.cwd, commit: base, known: has, file: await files.bundleFile(key) })
+      bundle = await makeBundle({ root: x.cwd, commit: base, known: has, file: await files.bundleFile(key), ...(d.fits ? { fits: d.fits } : {}) })
     } catch (e) {
       throw e instanceof BundleRefused ? new Ended('notStarted', REFUSALS[e.code] ?? e.message) : e
     }
@@ -338,6 +387,7 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
       }
       const r = await ask(runtimeId, 'placements-upload', { key, sha256: bundle.sha256, index, total, data: data.toString('base64') })
       if (r.status !== 200) throw refusal('notStarted', runtimeId, r, false)
+      moved.add(x.id)
       if (isRecord(r.body) && r.body.started === true) return
     }
   }
@@ -407,6 +457,7 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
       const next = await piece(index)
       if (next?.sha256 !== sha256) throw new BundleRefused('BUNDLE_DAMAGED', 'the result changed while it was fetched')
       await files.put(key, sha256, index, next.data)
+      moved.add(x.id)
     }
     const file = await files.join(key, sha256, total)
     if (file === null) throw new BundleRefused('BUNDLE_DAMAGED', 'pieces of the result are not on this disk')
@@ -522,6 +573,8 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
         if (e instanceof Ended) return await giveUp(dispatchId, e)
         if (!(e instanceof NoAnswer)) {
           d.log(`remote work: dispatch=${dispatchId} (${phase}) failed: ${message(e)}`)
+          // Only failures with nothing brought in between count: a long transfer may meet a busy disk more than once
+          if (moved.delete(dispatchId)) failed = 0
           if (++failed >= TRIES) return await giveUp(dispatchId, new Ended(phase === 'sending' ? 'notStarted' : 'notFetched', message(e)))
         }
         await pause(runtimeId)
@@ -531,7 +584,15 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
 
   // Watching
 
-  const read = async (r: PlacementReport): Promise<void> => {
+  /** When something was said there, by the clock here: `ahead` is how far the one there is ahead. */
+  const hereAt = (at: string, ahead: number): string => {
+    const then = Date.parse(at)
+    if (Number.isNaN(then)) return d.now()
+    const by = Math.abs(ahead) < CLOCKS_APART_MS ? then : then - ahead
+    return new Date(Math.min(by, Date.parse(d.now()))).toISOString()
+  }
+
+  const read = async (r: PlacementReport, ahead: number): Promise<void> => {
     const s = d.getState()
     const x = s.dispatches.find((y): y is Open => isOpen(y) && y.remote.key === r.key && y.remote.phase === 'placed')
     if (!x) return
@@ -550,7 +611,7 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
         subject: String(n.subject),
         body: String(n.body),
         answered: false,
-        createdAt: n.at
+        createdAt: hereAt(n.at, ahead)
       }))
     const over = r.state.at === 'stopped' || r.state.at === 'gone'
     // The last session it named stays: a finished one can still be opened there
@@ -609,7 +670,10 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
         const r = await ask(runtimeId, 'placements-wait', { keys, timeoutMs }, { timeoutMs: WAIT_CALL_MS })
         if (r.status !== 200) throw new Error(saidBy(r))
         const changed = isRecord(r.body) && Array.isArray(r.body.changed) ? (r.body.changed as PlacementReport[]) : []
-        for (const c of changed) if (!stopped()) await read(c)
+        // An Astera there that does not say its time has none that is known to differ
+        const there = isRecord(r.body) && typeof r.body.now === 'string' ? Date.parse(r.body.now) : NaN
+        const ahead = Number.isNaN(there) ? 0 : there - Date.parse(d.now())
+        for (const c of changed) if (!stopped()) await read(c, ahead)
       } catch (e) {
         if (!(e instanceof NoAnswer)) d.log(`remote work: ${runtimeId} could not say how its work goes: ${message(e)}`)
         if (stopped()) break
@@ -621,13 +685,29 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
 
   // Stopping
 
+  /** A remote that is not ready to end `key`: whether it is still to be asked, later. */
+  const notYet = (key: string, runtimeId: string, words: string): boolean => {
+    const now = Date.now()
+    const was = refused.get(key)
+    const times = (was?.times ?? 0) + 1
+    const since = was?.since ?? now
+    if (now - since > TELL_FOR_MS) {
+      refused.delete(key)
+      d.log(`remote work: ${runtimeId} did not end ${key} for a day and is not asked any more: ${words}`)
+      return false
+    }
+    if (was?.words !== words) d.log(`remote work: ${runtimeId} does not end ${key} yet: ${words}`)
+    refused.set(key, { since, times, words, next: now + Math.min(Math.min(retryMs, TELL_AGAIN_MS) * 2 ** (times - 1), TELL_AGAIN_MAX) })
+    return true
+  }
+
   /** What the remote is still to be told of attempts that are over. False when it did not answer, and then nothing else is
-   *  asked of it. What it is not ready for stays owed. */
+   *  asked of it. What it is not ready for stays owed, and is asked again ever less often. */
   const tell = (runtimeId: string): Promise<boolean> => {
     const now = telling.get(runtimeId)
     if (now) return now
     const p = (async () => {
-      const left = new Set<string>()
+      const left = new Set([...refused].filter(([, r]) => r.next > Date.now()).map(([key]) => key))
       for (;;) {
         if (stopped()) return true
         const s = d.getState()
@@ -648,7 +728,9 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
           over = release.status === 200 || codeOf(release) === 'PLACEMENT_UNKNOWN' || deaf(release)
           // A session a person there keeps open is not over, and nobody here sees its end
           ended = done || (stop?.status === 200 && (stop.body as { sessionLeft?: unknown } | null)?.sessionLeft !== true)
-          if (!over) d.log(`remote work: ${runtimeId} does not end ${key} yet: ${saidBy(release)}`)
+          if (!over) over = !notYet(key, runtimeId, saidBy(release))
+          const stays = isRecord(release.body) ? release.body.kept : undefined
+          if (typeof stays === 'string') d.log(`remote work: the folder of ${key} on ${mine?.remote?.computer ?? runtimeId} was not removed: ${stays}`)
         } catch (e) {
           if (!(e instanceof NoAnswer)) throw e
           // A pairing that was removed leaves nobody to tell
@@ -659,12 +741,20 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
           left.add(key)
           continue
         }
+        refused.delete(key)
         const now = d.getState()
         const next = { ...now, owedStops: now.owedStops?.filter((o) => o.key !== key) }
         // What `tasks cancel` waits for (cancelTask.ts): the end of the work there, seen
         await d.setState((ended && observeStopEnd(next, (x) => x.id === mine?.id)) || next)
       }
-      if (left.size > 0) void pause(runtimeId, Math.min(retryMs, 5000)).then(() => resume())
+      const again = d.getState().owedStops?.flatMap((o) => (o.runtimeId === runtimeId && refused.has(o.key) ? [refused.get(o.key)!.next] : [])) ?? []
+      if (again.length > 0 && !waking.has(runtimeId)) {
+        waking.add(runtimeId)
+        void pause(runtimeId, Math.max(Math.min(...again) - Date.now(), 0)).then(() => {
+          waking.delete(runtimeId)
+          resume()
+        })
+      }
       return true
     })().finally(() => telling.delete(runtimeId))
     telling.set(runtimeId, p)
@@ -705,6 +795,11 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
     if (!swept) {
       swept = true
       track(sweep(s), 'clearing what an earlier Host left')
+    }
+    for (const { runtimeId } of s.silentRemotes ?? []) {
+      if (listening.has(runtimeId)) continue
+      listening.add(runtimeId)
+      track(untilHeard(runtimeId).finally(() => listening.delete(runtimeId)), `waiting for ${runtimeId}`)
     }
     if (open.length === 0 && owed.size === 0 && known.size === 0) return
     for (const [id, k] of [...known])

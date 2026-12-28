@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { Computer } from './computers'
 import { moveTask, planMove, type MovePorts, type MoveTo } from './moveTask'
 import { stampRemoteWork } from './remotePlacement'
-import { overtaken, startEnds } from './integrate'
+import { mergedEnds, overtaken, startEnds } from './integrate'
 import { slotsToFill } from './schedule'
 import { emptyState, type OrchState } from './state'
 import type { Dispatch, Job, JobRun, Task } from './types'
@@ -46,6 +46,16 @@ describe('moving a task to another computer', () => {
     expect(startEnds(s, 'tsk_1')).toEqual([])
     expect(stampRemoteWork(before, s, NOW).owedStops).toEqual([{ runtimeId: 'rt_box', key: lost.key, at: NOW }])
     expect(slotsToFill(s)).toMatchObject([{ taskId: 'tsk_1', placement: { runtimeId: 'rt_mac' } }])
+  })
+
+  // What a revision before this one finished is part of the Run: only what the attempts at this one did is left behind
+  it('keeps what an earlier revision completed, which it starts from and the merge takes', () => {
+    const done = dispatch({ id: 'dsp_0', outcome: 'succeeded', endedAt: AT, remote: { ...lost, key: `plc_${'0'.repeat(32)}`, branch: 'fix-it', result: { head: 'c'.repeat(40) } as never } })
+    const again = task({ revision: 2, revisionRequests: [{ revision: 2, instruction: 'rename it', at: AT }] as never })
+    const s = moved(state({ tasks: [again], dispatches: [done, dispatch({ revision: 2 })] }), TO_MAC)
+    expect(s.dispatches.map((d) => d.superseded)).toEqual([undefined, true])
+    expect(startEnds(s, 'tsk_1')).toEqual([{ branch: 'fix-it', commit: 'c'.repeat(40) }])
+    expect(mergedEnds(s, 'run_1')).toContainEqual({ branch: 'fix-it', commit: 'c'.repeat(40) })
   })
 
   it('comes back to this computer with accounts and checks of this one, and is Astera’s to start whoever drives the Run', () => {

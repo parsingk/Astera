@@ -14,7 +14,7 @@ import { findProjectByPath } from './projects'
 import { runsWorkingIn, runWorktreesFrom } from './integrate'
 import type { JobRow, JobTask, NeedsPersonKind, OrchSnapshot, WorktreeInfo } from '../types'
 import { repoPathOf } from '../worktrees/repo'
-import { coordinatorStarting, type OrchState } from './state'
+import { coordinatorStarting, type OrchState, type SilentRemote } from './state'
 import { eventCountsOf } from './timeline'
 import { isTerminal, outcomeOf, outcomeOfTasks, tasksOwnedBy, withoutSupersededLifecycle } from './running'
 import { checkConfigIdsOf, ofCurrentRevision, policyOfJob, repairCountIn, reviewRoundIn } from './convergence'
@@ -178,7 +178,8 @@ function jobTaskOf(
   // "켜진 것" 으로 읽히면 안 된다. 기본값이 채워진 정책이라 화면이 3/2 를 지어내지 않는다.
   const job = task.runId === undefined ? ix.jobById.get(task.jobId ?? '') : ix.jobOfRun(task.runId)
   const policy = policyOfJob(task.runId === undefined ? undefined : job)
-  const computer = computerOf(job, task, latestAttempt)
+  const silent = task.runId !== undefined && !ix.pausedRuns.has(task.runId) ? ix.silent.get(task.placement?.runtimeId ?? '') : undefined
+  const computer = computerOf(job, task, latestAttempt, silent)
   return {
     // The lifecycle Task, and what its round waits on (G7b)
     ...(isLifecycleTask(task)
@@ -313,6 +314,9 @@ interface FoldIndex {
   jobById: Map<string, Job>
   /** jobOfRunId: the first Run under that id, then its Job */
   jobOfRun: (runId: string) => Job | undefined
+  pausedRuns: Set<string>
+  /** The remotes that do not answer and that a Task waits for, by id */
+  silent: Map<string, SilentRemote>
   eventCounts: Map<string, number>
 }
 
@@ -374,6 +378,8 @@ function foldIndex(state: OrchState): FoldIndex {
       const run = runById.get(runId)
       return run ? jobById.get(run.jobId) : undefined
     },
+    pausedRuns: new Set(state.runs.filter((r) => r.paused || jobById.get(r.jobId)?.paused).map((r) => r.id)),
+    silent: new Map((state.silentRemotes ?? []).map((x) => [x.runtimeId, x])),
     eventCounts: eventCountsOf(state)
   }
 }

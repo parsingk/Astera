@@ -15,7 +15,7 @@ export interface TaskAttempt {
   review?: true
   /** The external reviewer that made this review attempt; `provider` and `accountId` above are then placeholders */
   externalReviewer?: { id: string; name: string }
-  /** The other computer this attempt ran on, by name; `accountId` is an account there */
+  /** The other computer this attempt ran on, by name. `accountId` is then empty: its accounts are not this one's */
   computer?: string
   /** The external agent that worked this attempt (Phase 5 A1); `provider` and `accountId` are then placeholders */
   externalAgent?: { id: string; name: string }

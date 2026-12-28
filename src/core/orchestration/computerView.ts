@@ -4,7 +4,7 @@ import type { JobComputer } from '../types'
 import { holdOf } from '../remote/limits'
 import { isIntegrationTask } from './integrate'
 import { isLifecycleTask } from './lifecycleTask'
-import type { OrchState } from './state'
+import type { OrchState, SilentRemote } from './state'
 import type { Dispatch, Job, RemoteWork, Task } from './types'
 
 /** What the computer is called: as it was when the work went there, else as it was chosen, else by its id. */
@@ -31,14 +31,20 @@ const stepOf = (r: RemoteWork): JobComputer['step'] => {
 }
 
 /** The causes a wait does not mend, each with its own words on the screen. */
-const LOST_WHY: Record<string, 'unpaired' | 'disconnected'> = { RUNTIME_AUTH_FAILED: 'unpaired', RUNTIME_DISCONNECTED: 'disconnected' }
+const LOST_WHY: Record<string, 'unpaired' | 'disconnected'> = {
+  RUNTIME_AUTH_FAILED: 'unpaired',
+  RUNTIME_NOT_FOUND: 'unpaired',
+  RUNTIME_DISCONNECTED: 'disconnected'
+}
 
-/** `latest`: the Task's last attempt. Undefined for a Task of a Job that runs on this computer alone. */
-export function computerOf(job: Job | undefined, task: Task, latest: Dispatch | undefined): JobComputer | undefined {
+/** `latest`: the Task's last attempt. `silent`: its computer, when that does not answer and the Task's Run goes on. Undefined
+ *  for a Task of a Job that runs on this computer alone. */
+export function computerOf(job: Job | undefined, task: Task, latest: Dispatch | undefined, silent?: SilentRemote): JobComputer | undefined {
   if (!job?.computers && !task.placement) return undefined
   const over = !latest || latest.outcome !== undefined || latest.endedAt !== undefined
   /** Stopped, and nothing works on it: a person may start it over on another of the Job's computers. */
-  const stopped = over && (task.status === 'blocked' || task.status === 'failed') && !isLifecycleTask(task) && !isIntegrationTask(task)
+  const halted = task.status === 'blocked' || task.status === 'failed' || (task.status === 'dispatched' && latest !== undefined)
+  const stopped = over && halted && !isLifecycleTask(task) && !isIntegrationTask(task)
   if (!task.placement) return stopped ? { movable: true } : {}
   const { runtimeId, provider, accountIds, checkIds = [], names } = task.placement
   const remote = latest?.remote
@@ -51,14 +57,16 @@ export function computerOf(job: Job | undefined, task: Task, latest: Dispatch | 
     ...(checkIds.length > 0 ? { checks: checkIds.map((id) => names?.[id] ?? id) } : {}),
     ...(sessionId !== undefined ? { sessionId } : {})
   }
-  if (over || !remote) return { ...at, ...(stopped ? { movable: true as const } : {}) }
+  const lost = (since: string, unsent: boolean, code: string | undefined): Pick<JobComputer, 'lost' | 'movable'> => {
+    const why = code !== undefined ? LOST_WHY[code] : undefined
+    return { lost: { at: since, ...(unsent ? { unsent: true as const } : {}), ...(why ? { why } : {}) }, movable: true }
+  }
+  if (over || !remote)
+    return { ...at, ...(over && silent && task.status === 'ready' ? lost(silent.at, true, silent.why) : stopped ? { movable: true as const } : {}) }
   const step = stepOf(remote)
-  const why = remote.lostWhy !== undefined ? LOST_WHY[remote.lostWhy] : undefined
   return {
     ...at,
-    ...(remote.lostAt !== undefined
-      ? { lost: { at: remote.lostAt, ...(remote.phase === 'sending' ? { unsent: true as const } : {}), ...(why ? { why } : {}) }, movable: true as const }
-      : {}),
+    ...(remote.lostAt !== undefined ? lost(remote.lostAt, remote.phase === 'sending', remote.lostWhy) : {}),
     ...(step ? { step } : {})
   }
 }

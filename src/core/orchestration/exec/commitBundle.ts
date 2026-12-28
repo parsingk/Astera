@@ -16,8 +16,8 @@ const TIPS_MAX = 100
 const WIDER = 1.09
 
 /** `NO_COMMON_COMMIT`: the two share none, so it is not the same repository. `BUNDLE_TOO_BIG`: more than BUNDLE_MAX.
- *  The other three: what arrived is not what was named, and nothing of it was kept. */
-export type BundleRefusal = 'NO_COMMON_COMMIT' | 'BUNDLE_TOO_BIG' | 'BUNDLE_DAMAGED' | 'HEAD_MISMATCH' | 'BASE_MISMATCH'
+ *  `NO_ROOM`: this computer's disk does not take it beside what it keeps free. The other three: what arrived is not what was named, and nothing of it was kept. */
+export type BundleRefusal = 'NO_COMMON_COMMIT' | 'BUNDLE_TOO_BIG' | 'NO_ROOM' | 'BUNDLE_DAMAGED' | 'HEAD_MISMATCH' | 'BASE_MISMATCH'
 export class BundleRefused extends Error {
   constructor(readonly code: BundleRefusal, message: string) {
     super(message)
@@ -78,22 +78,60 @@ export async function countCommits(root: string, commit: string, known: readonly
   return Number(r.stdout)
 }
 
+/** How often the file is looked at while git writes it. */
+const LOOK_MS = 100
+
 /** Writes `commit` less what `known` holds to `file`, and answers its digest, its size and how many commits it has; null, and no file, when `known` has
- *  the commit itself. A bundle names a ref, so one is made for as long as that takes. */
-export async function makeBundle(a: { root: string; commit: string; known: readonly string[]; file: string }): Promise<{ sha256: string; bytes: number; commits: number } | null> {
+ *  the commit itself. A bundle names a ref, so one is made for as long as that takes.
+ *
+ *  `fits`: whether this disk takes that many more bytes. Git is stopped as soon as it does not, or once more than `max` is
+ *  written: a repository with large files would fill the disk before its size were known. */
+export async function makeBundle(a: {
+  root: string
+  commit: string
+  known: readonly string[]
+  file: string
+  max?: number
+  fits?(bytes: number): Promise<boolean>
+}): Promise<{ sha256: string; bytes: number; commits: number } | null> {
   if (a.known.includes(a.commit)) return null
   if (a.known.length === 0) throw new BundleRefused('NO_COMMON_COMMIT', `no commit before ${a.commit} is on the other side`)
   const ref = `refs/astera/bundle/${randomBytes(8).toString('hex')}`
   const held = await realGit(['update-ref', ref, a.commit], { cwd: a.root })
   if (!held.ok) throw new Error(`git could not name ${a.commit}: ${said(held)}`)
+  const max = a.max ?? BUNDLE_MAX
+  // Git writes it beside its name until it is whole
+  const lock = `${a.file}.lock`
+  const wrong = async (size: number): Promise<BundleRefused | null> => {
+    if (size > max) return new BundleRefused('BUNDLE_TOO_BIG', `the commits are more than ${max} bytes`)
+    return a.fits && !(await a.fits(0)) ? new BundleRefused('NO_ROOM', 'this computer’s disk has no room for the commits') : null
+  }
   try {
-    const made = await realGit(['bundle', 'create', '--quiet', a.file, ref, ...a.known.map((c) => `^${c}`)], { cwd: a.root, timeoutMs: GIT_WRITE_TIMEOUT_MS })
+    const before = await wrong(0)
+    if (before) throw before
+    const cut = new AbortController()
+    let over = false
+    const looking = (async (): Promise<BundleRefused | null> => {
+      for (;;) {
+        await new Promise((r) => setTimeout(r, LOOK_MS))
+        if (over) return null
+        const refused = await wrong((await fs.stat(lock).catch(() => null))?.size ?? 0)
+        if (refused) {
+          cut.abort()
+          return refused
+        }
+      }
+    })()
+    const made = await realGit(['bundle', 'create', '--quiet', a.file, ref, ...a.known.map((c) => `^${c}`)], { cwd: a.root, timeoutMs: GIT_WRITE_TIMEOUT_MS, signal: cut.signal })
+    over = true
+    const refused = await looking
+    if (refused) throw refused
     if (!made.ok) throw new Error(`git could not pack the commits: ${said(made)}`)
     const { size } = await fs.stat(a.file)
-    if (size > BUNDLE_MAX) throw new BundleRefused('BUNDLE_TOO_BIG', `the commits are ${size} bytes, more than ${BUNDLE_MAX}`)
+    if (size > max) throw new BundleRefused('BUNDLE_TOO_BIG', `the commits are ${size} bytes, more than ${max}`)
     return { sha256: await sha256Of(a.file), bytes: size, commits: await countCommits(a.root, a.commit, a.known) }
   } catch (e) {
-    await fs.rm(a.file, { force: true })
+    for (const f of [a.file, lock]) await fs.rm(f, { force: true, maxRetries: 5, retryDelay: 100 })
     throw e
   } finally {
     await realGit(['update-ref', '-d', ref], { cwd: a.root })

@@ -199,11 +199,12 @@ describe('stampRemoteWork', () => {
   })
 
   it('keeps what is owed and what was placed over a copy the app sent, which knows of neither or an older one', () => {
-    const has: OrchState = { ...open, owedStops: [{ runtimeId: 'rt_2', key: 'plc_x', at: NOW }], placements: [{ key: 'plc_y', at: NOW }] }
-    const { owedStops: _a, placements: _b, ...bare } = has
+    const has: OrchState = { ...open, owedStops: [{ runtimeId: 'rt_2', key: 'plc_x', at: NOW }], placements: [{ key: 'plc_y', at: NOW }], silentRemotes: [{ runtimeId: 'rt_3', at: NOW }] }
+    const { owedStops: _a, placements: _b, silentRemotes: _c, ...bare } = has
     const next = stampRemoteWork(has, bare as OrchState, LATER, { fromApp: true })
     expect(next.owedStops).toEqual(has.owedStops)
     expect(next.placements).toEqual(has.placements)
+    expect(next.silentRemotes).toEqual(has.silentRemotes)
     // The Host's own commands do take entries away
     expect(stampRemoteWork(has, { ...has, owedStops: [] }, LATER).owedStops).toEqual([])
   })
@@ -304,6 +305,20 @@ describe('what outlives a restart', () => {
     // Its one Run gone, the plan is nobody's either, and its key can come no more
     expect(gone.jobs).toEqual([])
     expect(gone.placements).toEqual([])
+  })
+
+  it('and leaves its plan while a later Run of it, which a person there started, is kept', async () => {
+    const s = placedJob({ releasedAt: NOW })
+    const at = new Date(old + RUN_TTL_MS).toISOString()
+    const again: OrchState = {
+      ...s,
+      runs: [...s.runs, { ...s.runs[0], id: 'run_2', ordinal: 2, createdAt: at }],
+      tasks: [...s.tasks, { ...s.tasks[0], id: 't2', runId: 'run_2', createdAt: at, updatedAt: at }]
+    }
+    const kept = await load(again, old + RUN_TTL_MS + 1000)
+    expect([kept.runs.map((r) => r.id), kept.jobs.length]).toEqual([['run_2'], 1])
+    const gone = await load(again, old + 2 * RUN_TTL_MS + 1000)
+    expect([gone.runs, gone.jobs, gone.placements]).toEqual([[], [], []])
   })
 
   it('a key stopped before it was placed is forgotten after as long', async () => {

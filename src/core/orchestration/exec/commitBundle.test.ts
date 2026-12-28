@@ -1,12 +1,13 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { execFileSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { gitSync, makeRepo, tempDir } from '../../worktrees/testRepo'
 import { BundleRefused, candidateCommits, makeBundle, reachableOf, sha256Of, takeBundle } from './commitBundle'
 
 const head = (dir: string, ref = 'HEAD'): string => gitSync(dir, ['rev-parse', ref])
-const commit = async (dir: string, file: string, body = file): Promise<string> => {
+const commit = async (dir: string, file: string, body: string | Buffer = file): Promise<string> => {
   await fs.writeFile(path.join(dir, file), body)
   gitSync(dir, ['add', file])
   gitSync(dir, ['commit', '-m', file])
@@ -78,6 +79,21 @@ describe('commits carried in a bundle', { timeout: 60_000 }, () => {
     const made = await makeBundle({ root: here, commit: start, known, file })
     await takeBundle({ root: shallow, file, sha256: made!.sha256, ref: REF, head: start })
     expect(head(shallow, REF)).toBe(start)
+  })
+
+  it('is not written past the size that may be sent, nor past the room there is, and leaves no file', async () => {
+    const known = [head(there)]
+    const start = await commit(here, 'noise.bin', randomBytes(40 * 1024 * 1024))
+    const left = async (): Promise<string[]> => await fs.readdir(out)
+    expect(await code(makeBundle({ root: here, commit: start, known, file, max: 1024 * 1024 }))).toBe('BUNDLE_TOO_BIG')
+    expect(await left()).toEqual([])
+    // Asked while it is written, not only before
+    let asked = 0
+    expect(await code(makeBundle({ root: here, commit: start, known, file, fits: async () => ++asked < 3 }))).toBe('NO_ROOM')
+    expect(asked).toBe(3)
+    expect(await left()).toEqual([])
+    expect(refs(here)).toBe('')
+    expect(await makeBundle({ root: here, commit: start, known, file, fits: async () => true })).toMatchObject({ commits: 1 })
   })
 
   it('does not count on a commit no ref reaches, which can be pruned before it is built on', async () => {

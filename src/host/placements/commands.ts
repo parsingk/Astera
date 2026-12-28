@@ -129,6 +129,12 @@ export function createPlacements(d: {
     return true
   }
 
+  /** Written down so that a Host that starts again says the same; it is known here meanwhile, so a disk that fails costs that
+   *  much and not the answer, which carries the other work of the same call too. */
+  const saveResult = async (key: string, result: Kept): Promise<void> => {
+    await files.saveResult(key, result).catch((e: unknown) => d.log(`placements: the result of ${key} was not written: ${message(e)}`))
+  }
+
   const kept = new Map<string, Kept>()
   /** What came of finished work, found once and kept. Found again when it was opened again there and finished anew. */
   const resultOf = async (key: string, w: Whole): Promise<Kept> => {
@@ -164,7 +170,7 @@ export function createPlacements(d: {
       evidence: { ...evidence, checks: evidence.checks.map((c) => (c.outputTail !== undefined ? { ...c, outputTail: c.outputTail.slice(-OUTPUT_TAIL_MAX) } : c)) }
     }
     kept.set(key, found)
-    await files.saveResult(key, found)
+    await saveResult(key, found)
     return found
   }
   const isDone = (s: OrchState, w: PlacedWork | null): w is Whole =>
@@ -254,12 +260,18 @@ export function createPlacements(d: {
           size += JSON.stringify(r).length
           if (size > ANSWER_MAX) break
         }
-        if (changed.length > 0) return ok({ changed })
+        if (changed.length > 0) return ok({ changed, now: d.now() })
       }
       const left = end - Date.now()
-      if (left <= 0) return ok({ changed: [] })
+      if (left <= 0) return ok({ changed: [], now: d.now() })
       await new Promise((r) => setTimeout(r, Math.min(left, d.pollMs ?? POLL_MS)))
     }
+  }
+
+  /** Whether this disk takes that many bytes beside what the person has it keep free. */
+  const fits = async (deps: OrchServerDeps, bytes: number): Promise<boolean> => {
+    const f = (await deps.gateFigures?.()) ?? null
+    return !f?.disk || f.limits.freeDiskGb <= 0 || f.disk.free - bytes >= f.limits.freeDiskGb * GIB
   }
 
   const upload = async (key: string, args: Record<string, unknown>, deps: OrchServerDeps): Promise<Reply> => {
@@ -271,9 +283,8 @@ export function createPlacements(d: {
     if (entry?.stoppedAt !== undefined) return refuse('PLACEMENT_STOPPED', 'this work was told to stop')
     if (entry) return ok({ started: true, held: [] })
     const held = await files.held(key, sha256)
-    const figures = (await deps.gateFigures?.()) ?? null
-    if (figures?.disk && figures.limits.freeDiskGb > 0 && figures.disk.free - (total - held.length) * PIECE_BYTES < figures.limits.freeDiskGb * GIB)
-      return refuse('PLACEMENT_DISK', `the commits do not fit on this computer’s disk beside the ${figures.limits.freeDiskGb} GB it keeps free`)
+    if (!(await fits(deps, (total - held.length) * PIECE_BYTES)))
+      return refuse('PLACEMENT_DISK', 'the commits do not fit on this computer’s disk beside what it keeps free')
     return ok({ held: await files.put(key, sha256, index, Buffer.from(data, 'base64')) })
   }
 
@@ -403,7 +414,7 @@ export function createPlacements(d: {
     return ok({ stopped: true, sessionLeft: true })
   }
 
-  const fetch = async (key: string, args: Record<string, unknown>): Promise<Reply> => {
+  const fetch = async (key: string, args: Record<string, unknown>, deps: OrchServerDeps): Promise<Reply> => {
     const { index } = args
     if (typeof index !== 'number' || !Number.isInteger(index) || index < 0) return bad('placements-fetch needs which piece')
     const s = d.state()
@@ -415,11 +426,12 @@ export function createPlacements(d: {
     const { base, head } = result.evidence
     if (result.bundle === undefined) {
       try {
-        const bundle = head === base ? null : await makeBundle({ root: w.job.cwd, commit: head, known: [base], file: await files.bundleFile(key) })
+        const bundle = head === base ? null : await makeBundle({ root: w.job.cwd, commit: head, known: [base], file: await files.bundleFile(key), fits: (bytes) => fits(deps, bytes) })
         result.bundle = bundle
-        await files.saveResult(key, result)
+        await saveResult(key, result)
       } catch (e) {
         if (e instanceof BundleRefused && e.code === 'BUNDLE_TOO_BIG') return refuse('PLACEMENT_TOO_BIG', e.message)
+        if (e instanceof BundleRefused && e.code === 'NO_ROOM') return refuse('PLACEMENT_DISK', e.message)
         throw e
       }
     }
@@ -446,7 +458,9 @@ export function createPlacements(d: {
       const folder = w.run?.worktree
       if (folder !== undefined && deps.removeWorktrees) {
         const r = await deps.removeWorktrees([folder])
-        stays = r.dirty?.includes(folder) ? 'dirty' : r.unchecked?.includes(folder) ? 'unchecked' : r.failed.includes(folder) ? 'failed' : undefined
+        // Uncommitted changes are left to the person here. What holds the folder, or kept git from looking, passes
+        if (r.dirty?.includes(folder)) stays = 'dirty'
+        else if (r.unchecked?.includes(folder) || r.failed.includes(folder)) return refuse('PLACEMENT_BUSY', 'its folder could not be removed yet')
       }
       await mark(deps, key, { releasedAt: d.now() })
     }
@@ -484,7 +498,7 @@ export function createPlacements(d: {
           case 'placements-stop':
             return await stop(key, call)
           case 'placements-fetch':
-            return await fetch(key, args)
+            return await fetch(key, args, call.deps)
           case 'placements-release':
             return await release(key, call)
           case 'placements-answer':

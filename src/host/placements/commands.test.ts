@@ -274,13 +274,13 @@ describe('what became of work that was handed over', { timeout: 60_000 }, () => 
     await until(() => expect(host.starts).toHaveLength(1))
     const first = await reportOf(key)
     const quiet = await laptop('placements-wait', { keys: [{ key, seen: first.digest }], timeoutMs: 60 })
-    expect(quiet).toEqual({ status: 200, body: { changed: [] } })
+    expect(quiet).toEqual({ status: 200, body: { changed: [], now: expect.any(String) } })
     const next = reportOf(key, first.digest)
     await host.says(host.starts[0], { type: 'status', subject: 'reading', body: 'the grammar' })
     const told = await next
     expect(told).toMatchObject({ state: { at: 'working' }, news: [{ type: 'status', subject: 'reading', body: 'the grammar' }] })
     // Heard once
-    expect((await laptop('placements-wait', { keys: [{ key, seen: told.digest, after: told.news[0].id }], timeoutMs: 60 })).body).toEqual({ changed: [] })
+    expect((await laptop('placements-wait', { keys: [{ key, seen: told.digest, after: told.news[0].id }], timeoutMs: 60 })).body.changed).toEqual([])
     host.blocked.add(host.starts[0].sessionId)
     expect((await reportOf(key, told.digest, told.news[0].id)).state).toEqual({ at: 'working', blocked: true })
     for (const wrong of [{ keys: [] }, { keys: [{ key: 'x' }] }, { keys: 'x' }, { keys: [{ key }], timeoutMs: 'soon' }]) expect((await laptop('placements-wait', wrong)).status).toBe(400)
@@ -337,6 +337,39 @@ describe('what became of work that was handed over', { timeout: 60_000 }, () => 
     expect(head(there, branch)).toBe(result)
     expect(await laptop('placements-release', { key })).toEqual({ status: 200, body: { released: true } })
     expect((await reportOf(key)).state).toEqual({ at: 'gone' })
+  })
+
+  it('is not cleared away while something holds its folder, and is once nothing does', async () => {
+    const key = newKey()
+    await hand(key)
+    await until(() => expect(host.starts).toHaveLength(1))
+    const [s] = host.starts
+    await commitFile(s.cwd, 'made-there.txt')
+    await host.reports(s)
+    await until(async () => expect((await reportOf(key)).state.at).toBe('done'))
+    host.short.folders = true
+    expect(code(await laptop('placements-release', { key }))).toEqual([409, 'PLACEMENT_BUSY'])
+    // Nothing of it is let go: the result can still be asked for
+    expect((await laptop('placements-fetch', { key, index: 0 })).status).toBe(200)
+    host.short.folders = false
+    expect(await laptop('placements-release', { key })).toEqual({ status: 200, body: { released: true } })
+    await expect(fs.stat(s.cwd)).rejects.toThrow()
+  })
+
+  it('is told though it could not be written down here, and with what the clock here says', async () => {
+    const key = newKey()
+    await hand(key)
+    await until(() => expect(host.starts).toHaveLength(1))
+    // Its file cannot be replaced: a folder is in its place
+    const at = path.join(host.folders.profileDir, 'placements', key, 'result.json')
+    await fs.mkdir(path.join(at, 'x'), { recursive: true })
+    await commitFile(host.starts[0].cwd, 'made-there.txt')
+    await host.reports(host.starts[0])
+    await until(async () => expect((await reportOf(key)).state.at).toBe('done'))
+    expect((await laptop('placements-fetch', { key, index: 0 })).status).toBe(200)
+    expect(host.logs.some((l) => l.includes(key.slice(0, 12)) && l.includes('was not written'))).toBe(true)
+    const waited = await laptop('placements-wait', { keys: [{ key }], timeoutMs: 0 })
+    expect(Math.abs(Date.parse(waited.body.now as string) - Date.now())).toBeLessThan(60_000)
   })
 
   it('of a failed task comes back the same way, and one that made no commit has no bundle', async () => {

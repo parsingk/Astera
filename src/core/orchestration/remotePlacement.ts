@@ -1,6 +1,6 @@
 // What the state remembers of work on another computer (several-remotes design §7, §12): here, the remotes that are still to be
 // told that an attempt is over; on the remote, the work orders it was handed. Pure, like every rule of this folder.
-import type { OrchState } from './state'
+import { pausedForTask, type OrchState } from './state'
 import { newId, type Dispatch, type Gate, type Job, type JobRun, type Message, type PlacementEvidence, type PlacementState, type Task } from './types'
 
 const isOpen = (d: Dispatch | undefined): boolean => d !== undefined && !d.outcome && !d.endedAt
@@ -15,6 +15,13 @@ export const jobHasComputer = (job: Job, runtimeId: string | null): boolean =>
 
 export const placementOf = (s: OrchState, key: string): PlacementEntry | undefined => s.placements?.find((p) => p.key === key)
 
+/** Whether a Task waits to start on that computer, in a Run nobody stopped. */
+export const waitsFor = (s: OrchState, runtimeId: string): boolean =>
+  s.tasks.some((t) => t.status === 'ready' && t.placement?.runtimeId === runtimeId && s.runs.some((r) => r.id === t.runId) && !pausedForTask(s, t))
+
+/** What only the Host writes. */
+const HOST_RECORDS = ['owedStops', 'placements', 'silentRemotes'] as const satisfies readonly (keyof OrchState)[]
+
 /** `next` with a stop owed to its remote for each attempt this commit closed or deleted, whoever closed it: the remote may
  *  still be working on it, or holds its worktree and its result until it is told. Every commit goes through here, so no way of
  *  closing an attempt can forget it. The driver (exec/remoteWork.ts) tells the remote and takes the entry away.
@@ -23,9 +30,12 @@ export const placementOf = (s: OrchState, key: string): PlacementEntry | undefin
  *  the Host's, so the ones before are kept. The same state back when nothing moved. */
 export function stampRemoteWork(prev: OrchState, next: OrchState, now: string, o: { fromApp?: boolean } = {}): OrchState {
   let s = next
-  if (o.fromApp && (next.owedStops !== prev.owedStops || next.placements !== prev.placements)) {
-    const { owedStops: _owed, placements: _placed, ...rest } = next
-    s = { ...rest, ...(prev.owedStops ? { owedStops: prev.owedStops } : {}), ...(prev.placements ? { placements: prev.placements } : {}) }
+  if (o.fromApp && HOST_RECORDS.some((k) => next[k] !== prev[k])) {
+    s = { ...next }
+    for (const k of HOST_RECORDS) {
+      delete s[k]
+      if (prev[k]) Object.assign(s, { [k]: prev[k] })
+    }
   }
   if (prev.dispatches === next.dispatches) return s
   const over = prev.dispatches.filter((d) => d.remote !== undefined && isOpen(d) && !isOpen(next.dispatches.find((x) => x.id === d.id)))
