@@ -7,6 +7,7 @@
 import { promises as nodeFs } from 'node:fs'
 import path from 'node:path'
 import { redactAgentText, TURN_TEXT_MAX } from '../acp/shared'
+import { redactCutOff, unfinishedSecretAt } from '../remote/redact'
 import { ENVELOPE_SCHEMA_VERSION, type EnvelopeDraft, type MessageDelta, type ProviderEventEnvelope } from './envelope'
 
 export const JOURNAL_SEGMENT_MAX_BYTES = 4 * 1024 * 1024
@@ -17,15 +18,17 @@ export type JournalFs = Pick<typeof import('node:fs').promises, 'appendFile' | '
 export interface SessionJournal {
   /** `d`'s written envelope: the line it went out in. null while a delta is held for merging, and for a delta whose text
    *  is still held after the lines this call wrote. A held delta's line is written later (by the timer, the next other
-   *  kind, flush or close), and `version()` changes then. Every line, those included, reaches the `onWrite` option. */
+   *  kind, flush or close), and `version()` changes then. Every line, those included, reaches the `onWrite` option.
+   *  A message's end that may be the first half of a secret stays held until more of it comes or it is over. */
   append(d: EnvelopeDraft): ProviderEventEnvelope | null
   /** Writes what is held under the old generation first; the sequence restarts at 1. */
   setGeneration(g: number): void
   /** `${generation}:${lastSequence}`, changes on every write. */
   version(): string
-  /** Writes what is held, then waits for every line already given to the disk. Never rejects. */
+  /** Writes what is held (but for what may be half a secret), then waits for every line already given to the disk. Never
+   *  rejects. */
   flush(): Promise<void>
-  /** flush; deltas appended after close are written at once, never held. */
+  /** Writes all that is held and waits as flush does; deltas appended after close are written at once, never held. */
   close(): Promise<void>
   /** An append failed since open: a write threw, or an event could not be written as it was. */
   readonly incomplete: boolean
@@ -75,6 +78,10 @@ async function readText(fs: Pick<JournalFs, 'readFile'>, file: string): Promise<
 
 /** How much of a message's last written text the next line of the same message is redacted with. */
 const REDACT_OVERLAP_CHARS = 256
+const MARKER = '[redacted]'
+/** The kinds that come while a message is still being said: a held end stays held over them. Any other ends the message,
+ *  so that its last words are not shown after the tool or the question they led to. */
+const WITHIN_MESSAGE: ReadonlySet<string> = new Set(['tool.updated', 'tool.result', 'usage.updated', 'config.updated', 'plan.updated', 'notice'])
 
 /** The last `n` characters of `s`, never starting inside a surrogate pair. */
 function lastChars(s: string, n: number): string {
@@ -248,28 +255,38 @@ export async function openSessionJournal(
     return e
   }
 
-  // The last REDACT_OVERLAP_CHARS of the text this journal wrote for the message it wrote last
+  // The last REDACT_OVERLAP_CHARS of the message this journal wrote last: in memory only
   let lastText: { key: string; tail: string } | null = null
   const keyOf = (h: Held): string => JSON.stringify([h.messageId ?? null, h.role, h.turnId ?? null, h.replayed])
 
-  /** A held message's text as one line. Redacted again as a whole: a secret split across the chunks it was merged from
-   *  is caught here, where each chunk alone passed the normalizer. A secret split across two lines of the same message
-   *  (a 100 ms window or a DELTA_MERGE_MAX_CHARS piece between them) is caught by redacting this piece behind the last
-   *  line's tail and writing only what follows that tail's own redaction; when the two do not line up, the piece is
-   *  redacted alone. Known gap (controller ruling): a quoted value (`password: 'hun` | `ter2'`) split across two lines
-   *  stays on the disk in two halves, since the first half carries no closing quote for any rule to match and went out
-   *  as it was; conversationOf, which redacts the joined message, still hides it. */
-  const writeDelta = (h: Held, piece: string): ProviderEventEnvelope => {
+  const priorOf = (h: Held): string => (lastText !== null && lastText.key === keyOf(h) ? lastText.tail : '')
+
+  /** How much of `piece` can be written: up to where a secret may begin that `piece` does not end. */
+  const writable = (h: Held, piece: string): number => {
+    const prior = priorOf(h)
+    return Math.max(0, unfinishedSecretAt(prior + piece) - prior.length)
+  }
+
+  /** A held message's text as one line, redacted behind the last line's tail, so that a name on that line
+   *  (`password: `) hides the value on this one: what is written is what follows that tail's own redaction. Where a secret
+   *  began in the tail itself, its first letters too few to tell, the line goes on from the marker that hides the rest.
+   *  `over`: nothing more of the message comes, so a secret it ends inside of is hidden as well. */
+  const writeDelta = (h: Held, piece: string, over = false): ProviderEventEnvelope => {
     const key = keyOf(h)
-    const prior = lastText !== null && lastText.key === key ? lastText.tail : ''
+    const prior = priorOf(h)
+    const redacted = (s: string): string => redactAgentText(over ? redactCutOff(s) : s, TURN_TEXT_MAX)
     let text: string | null = null
     if (prior !== '') {
       const before = redactAgentText(prior, TURN_TEXT_MAX)
-      const joined = redactAgentText(prior + piece, TURN_TEXT_MAX)
-      if (joined.startsWith(before)) text = joined.slice(before.length)
+      const joined = redacted(prior + piece)
+      let same = 0
+      while (same < before.length && before[same] === joined[same]) same++
+      const marker = joined.lastIndexOf(MARKER, same)
+      if (same === before.length || (marker !== -1 && same < marker + MARKER.length)) text = joined.slice(same)
     }
-    if (text === null) text = redactAgentText(piece, TURN_TEXT_MAX)
-    lastText = { key, tail: lastChars(prior + text, REDACT_OVERLAP_CHARS) }
+    if (text === null) text = redacted(piece)
+    // As it was said when the message seemed over: should it go on after all, its next words may end a secret cut off here
+    lastText = { key, tail: lastChars(prior + (over ? piece : text), REDACT_OVERLAP_CHARS) }
     const payload: MessageDelta = { ...(h.messageId !== undefined ? { messageId: h.messageId } : {}), role: h.role, text }
     return write('message.delta', payload, h.turnId, h.replayed, h.occurredAt)
   }
@@ -279,39 +296,46 @@ export async function openSessionJournal(
     timer = null
   }
 
-  /** Writes what is held, all of it. */
-  const release = (): void => {
+  /** Writes what is held: all of it when the message is `over`, else up to what may be half a secret. */
+  const release = (over: boolean): void => {
     stopTimer()
     const h = held
-    held = null
-    if (h !== null && h.text !== '') writeDelta(h, h.text)
+    if (h === null) return
+    const n = over ? h.text.length : writable(h, h.text)
+    const piece = h.text.slice(0, n)
+    h.text = h.text.slice(n)
+    if (h.text === '') held = null
+    if (piece !== '') writeDelta(h, piece, over)
   }
 
   function hold(d: EnvelopeDraft, p: MessageDelta, occurredAt: string): ProviderEventEnvelope | null {
     const replayed = d.replayed === true
-    if (held !== null && !(held.messageId === p.messageId && held.role === p.role && held.turnId === d.turnId && held.replayed === replayed)) release()
-    if (held === null) {
-      held = { ...(p.messageId !== undefined ? { messageId: p.messageId } : {}), role: p.role, ...(d.turnId !== undefined ? { turnId: d.turnId } : {}), replayed, text: '', occurredAt }
+    if (held !== null && !(held.messageId === p.messageId && held.role === p.role && held.turnId === d.turnId && held.replayed === replayed)) release(true)
+    held ??= { ...(p.messageId !== undefined ? { messageId: p.messageId } : {}), role: p.role, ...(d.turnId !== undefined ? { turnId: d.turnId } : {}), replayed, text: '', occurredAt }
+    const h = held
+    if (timer === null) {
+      h.occurredAt = occurredAt
       if (!closed) {
         timer = setTimeout(() => {
           timer = null
-          release()
+          release(false)
         }, DELTA_FLUSH_MS)
         timer.unref?.()
       }
     }
-    const h = held
     h.text += p.text
     let out: ProviderEventEnvelope | null = null
     while (h.text.length >= DELTA_MERGE_MAX_CHARS) {
-      const n = cutAt(h.text, DELTA_MERGE_MAX_CHARS)
+      const max = cutAt(h.text, DELTA_MERGE_MAX_CHARS)
+      // A secret that stands across the cut goes whole to the next line
+      const n = writable(h, h.text.slice(0, max)) || max
       out = writeDelta(h, h.text.slice(0, n))
       h.text = h.text.slice(n)
     }
     if (h.text === '' || closed) {
       stopTimer()
       held = null
-      if (h.text !== '') out = writeDelta(h, h.text)
+      if (h.text !== '') out = writeDelta(h, h.text, true)
     }
     return out
   }
@@ -321,7 +345,7 @@ export async function openSessionJournal(
       try {
         const occurredAt = now().toISOString()
         if (d.kind === 'message.delta' && isDelta(d.payload)) return hold(d, d.payload, occurredAt)
-        release()
+        release(!WITHIN_MESSAGE.has(d.kind))
         return write(d.kind, d.payload, d.turnId, d.replayed === true, occurredAt)
       } catch (err) {
         fail(causeOf(err), `journaling a ${String(d?.kind)} event`, err)
@@ -329,19 +353,19 @@ export async function openSessionJournal(
       }
     },
     setGeneration(g) {
-      release()
+      release(true)
       generation = g
       sequence = 0
       lastText = null
     },
     version: () => `${generation}:${sequence}`,
     async flush() {
-      release()
+      release(false)
       await chain
     },
     async close() {
       closed = true
-      release()
+      release(true)
       await chain
     },
     get incomplete() {

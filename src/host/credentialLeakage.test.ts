@@ -578,12 +578,11 @@ describe('UA-48: no secret leaves the places it belongs', () => {
     for (const s of seen) search(s.where, s.text)
     const leaks = hits.filter((h) => h.allowed === undefined).map((h) => `${h.secret} (${h.form}) in ${h.where}: …${h.near}`)
     expect([...new Set(leaks)]).toEqual([])
-    // Known (journal.ts writeDelta, "known gap (controller ruling)"): a value said in two chunks that land on two journal
-    // lines is on the disk in two halves, the first written before the second arrived. Each half alone is no secret the
-    // sweep above looks for, so the halves are looked for here, and must still be found: a fix asks for this check to go
+    // A value said in two chunks that land on two journal lines is on the disk in no half either. Each half alone is no
+    // secret the sweep above looks for, so the halves are looked for here
     const halves = [C.CUSTOM, ...minted].flatMap((v) => [v.slice(0, Math.floor(v.length / 2)), v.slice(Math.floor(v.length / 2))])
-    const splitOnDisk = journalOf(first).deltas.filter((d) => halves.some((h) => d.text.includes(h)))
-    expect(splitOnDisk.length, 'the halves of a split value are no longer on the disk: this check can go').toBeGreaterThanOrEqual(2)
+    expect(journalOf(first).deltas.filter((d) => halves.some((h) => d.text.includes(h)))).toEqual([])
+    expect(journalOf(first).text).toContain('and that is all')
     // The sweep sees what it looks for: each stored value is found in its store, the sign-in file in its place
     const found = (secret: string): boolean => hits.some((h) => h.secret === secret && h.allowed !== undefined)
     expect([found('CUSTOM'), found('DECLARED'), found('SETTING'), found('ACCOUNT')]).toEqual([true, true, true, true])

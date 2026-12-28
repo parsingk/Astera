@@ -42,6 +42,10 @@ describe('normalizeUpdate', () => {
     expect(normalizeUpdate(input, T)).toEqual(expected)
   })
 
+  it("a message's chunk is left as it was said: the journal, which joins them, hides what is a secret", () => {
+    const [d] = normalizeUpdate(up({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'the password=hun' } }), T)
+    expect(d.payload).toEqual({ role: 'assistant', text: 'the password=hun' })
+  })
   it('a thought chunk produces nothing', () => {
     expect(normalizeUpdate(up({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'secret thinking' } }), T)).toEqual([])
   })

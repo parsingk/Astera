@@ -185,3 +185,84 @@ export function redactShapes(s: string): string {
   for (const [re, to] of AGENT_RULES) out = out.replace(re, to)
   return redactJsonValues(out).replace(GLUED_TOKEN, '[redacted]')
 }
+
+// ---- a text that goes on: where a secret may have begun that has not ended ----
+
+/** How far back from a text's end an unfinished secret is looked for. A longer one is no longer waited for. */
+const UNFINISHED_MAX = 4096
+/** Fewer characters than this of a remembered value are any word's: `Zx9` alone says nothing. */
+const BEGUN_MIN = REDACT_MIN
+/** This many are a value that was cut off, when nothing follows them. */
+const CUT_OFF_MIN = 8
+/** What a rule above reads in front of a value, as [pattern, flags]: the rules' own keys. */
+const KEYS: ReadonlyArray<[string, string]> = [
+  [`(?<![A-Za-z0-9])(?:${SECRET_KEYS})\\s*[:=]\\s*`, 'i'],
+  ['(?<=[_-])token\\s*[:=]\\s*', 'i'],
+  ['(?<=[a-z0-9])(?:Secret|Password|ApiKey|AccessToken|RefreshToken)\\s*[:=]\\s*', '']
+]
+const INSPECT_KEY = '\\b(?:token|tokenHash|code)\\s*:\\s*'
+/** A value in `'` with no closing one. */
+const OPEN_QUOTED = [...KEYS, [INSPECT_KEY, ''] as const].map(([key, flags]) => new RegExp(`(${key})'[^']*$`, flags))
+/** The other values that reach the text's end, so that what follows may still be theirs. Group 1 is what is in front. */
+const OPEN_BARE = [
+  ...KEYS.map(([key, flags]) => new RegExp(`(${key})[^\\s"',;&}]+$`, flags)),
+  /(--(?:token|code)(?:=|\s+))\S+$/,
+  /()astera-pair:v1:\S*$/,
+  /(token\W{1,3})[A-Za-z0-9_-]{8,}$/i,
+  /(\bBearer\s+)\S+$/,
+  /(\bauthorization\s*[:=]\s*)(?:[a-z0-9-]+\s+)?[^\s"',;]*$/i,
+  /(:\/\/)[^\s/@:"']{1,256}:[^\s/@"']{0,512}$/,
+  new RegExp(`()${CUT_SHAPE.source}`)
+]
+/** A credential's beginning at a text's end that no word is: letters of both cases and a digit after it, or an AWS key's. */
+const CUT_OFF_SHAPE = new RegExp(
+  `${START}(?:(?:${SHAPES.map(([start]) => start).join('|')})(?=[A-Za-z0-9_.-]*[a-z])(?=[A-Za-z0-9_.-]*[A-Z])(?=[A-Za-z0-9_.-]*[0-9])[A-Za-z0-9_.-]{${CUT_OFF_MIN},}|(?:AKIA|ASIA)[A-Z0-9]{4,})$`
+)
+
+/** Where a remembered value begins that `s` ends inside of, with at least `min` characters of it there; else the end. */
+function rememberedBegunAt(s: string, min: number): number {
+  let at = s.length
+  for (const term of remembered.size ? rememberedTerms() : []) {
+    if (term.length <= min) continue
+    const head = term.slice(0, min)
+    for (let i = s.indexOf(head, Math.max(0, s.length - term.length + 1)); i !== -1 && i < at; i = s.indexOf(head, i + 1)) if (term.startsWith(s.slice(i))) at = i
+  }
+  return at
+}
+
+/** Where the value of a JSON secret begins that `s` ends inside of; else the end. */
+function jsonValueOpenAt(s: string): number {
+  const field = new RegExp(JSON_STRING_FIELD)
+  for (let m = field.exec(s); m !== null; m = field.exec(s)) {
+    const content = m.index + m[0].length
+    const close = closingQuote(s, content)
+    if (close === -1) return SECRET_NAME.test(m[1]) || SECRET_NAME_CAMEL.test(m[1]) || /^(?:token|tokenHash|code)$/.test(m[1]) ? content : s.length
+    field.lastIndex = close + 1
+  }
+  return s.length
+}
+
+/** Where a secret may begin that has not ended at the end of `s`, or `s.length`: what is in front of it reads the same
+ *  whatever follows, what is after it does not yet. For a text that arrives in pieces: a piece written up to here never
+ *  holds the first half of a secret whose second half is in the next one. */
+export function unfinishedSecretAt(s: string): number {
+  const from = Math.max(0, s.length - UNFINISHED_MAX)
+  const end = s.slice(from)
+  let at = Math.min(rememberedBegunAt(s, BEGUN_MIN), from + jsonValueOpenAt(end))
+  for (const re of [...OPEN_QUOTED, ...OPEN_BARE]) {
+    const m = re.exec(end)
+    if (m !== null) at = Math.min(at, from + m.index + m[1].length)
+  }
+  return at
+}
+
+/** The text without a secret it ends inside of, for one that will not go on (a turn stopped, an agent that died). Only
+ *  what no word is: `use sk-learn` stays. */
+export function redactCutOff(s: string): string {
+  const from = Math.max(0, s.length - UNFINISHED_MAX)
+  const begun = rememberedBegunAt(s, CUT_OFF_MIN)
+  if (begun < s.length) return `${s.slice(0, begun)}[redacted]`
+  let end = s.slice(from)
+  for (const re of OPEN_QUOTED) end = end.replace(re, '$1[redacted]')
+  return s.slice(0, from) + end.replace(CUT_OFF_SHAPE, '[redacted]')
+}

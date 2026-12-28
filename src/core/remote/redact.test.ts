@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { redactSecrets, redactShapes, redactTerms, redactionTerms, rememberSecretValues } from './redact'
+import { redactCutOff, redactSecrets, redactShapes, redactTerms, redactionTerms, rememberSecretValues, unfinishedSecretAt } from './redact'
 import { redactAgentText } from '../acp/shared'
 
 const TOKEN = 'q5c2X0p9-wVz8JkR7aLmN1oPqRsTuVwXyZ0123456_A'
@@ -136,5 +136,41 @@ describe('redactShapes', () => {
   it('leaves words that only look like one', () => {
     for (const line of ['const next_token = readToken(input)', 'max_tokens: 4096', 'the token: none', 'tokens = 12345678901', 'authorization: required', 'no Authorization header', '{"token_type":"bearer","tokens":"12"}'])
       expect(redactShapes(line)).toBe(line)
+  })
+})
+
+describe('a text that goes on', () => {
+  it('unfinishedSecretAt is where a secret may have begun, or the end', () => {
+    const at = (front: string, open: string): void => expect([front, unfinishedSecretAt(front + open)]).toEqual([front, front.length])
+    at('the password: ', "'hun")
+    at('the password=', 'hun')
+    at('GITLAB_TOKEN=', 'abc')
+    at('use ', 'ghp_A1b2')
+    at('at https://', 'bob:s3')
+    at('{"client_secret": "', 'q\\')
+    at("the password: 'hunter2' ok", '')
+    at('It is a secret, isn\'t it? See https://example.com/a', '')
+  })
+  it('waits no longer than 4,096 characters for an end', () => {
+    expect(unfinishedSecretAt(`the password: '${'a '.repeat(1_000)}`)).toBe('the password: '.length)
+    const long = `the password: '${'a '.repeat(3_000)}`
+    expect(unfinishedSecretAt(long)).toBe(long.length)
+  })
+  it('redactCutOff hides what no word is, and leaves words that begin as a secret does', () => {
+    rememberSecretValues(['Kt7!wq#Zp4mX'])
+    expect(redactCutOff('the key is Kt7!wq#Z')).toBe('the key is [redacted]')
+    expect(redactCutOff("password: 'hun")).toBe('password: [redacted]')
+    expect(redactCutOff('use ghp_A1b2C3d4')).toBe('use [redacted]')
+    expect(redactCutOff('use AKIAIOSF')).toBe('use [redacted]')
+    for (const said of ['use sk-learn', 'npm_config_registry', 'the key is Kt7', 'an AKIA', "it's the password"]) expect(redactCutOff(said)).toBe(said)
+  })
+  it('both stay quick on a long text of near misses', () => {
+    const started = Date.now()
+    for (const unit of ['eyJ.', 'sk-', "password: '", '"a":"', '://a:', 'token ', "code: '", '"secret":']) {
+      const long = unit.repeat(500_000)
+      unfinishedSecretAt(long)
+      redactCutOff(long)
+    }
+    expect(Date.now() - started).toBeLessThan(2_000)
   })
 })
