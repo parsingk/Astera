@@ -14,9 +14,16 @@ interface Offered {
   projects: { projectId: string; name: string; commits: string[]; checks: Computer['checks'] }[]
 }
 
-export function createRemoteComputers(d: { links: Pick<RemoteLinks, 'call' | 'paired'>; log(m: string): void; answerMs?: number }): ComputersPort {
+export function createRemoteComputers(d: {
+  links: Pick<RemoteLinks, 'call' | 'paired'>
+  /** Whether an app places the Tasks now instead of this Host. */
+  keptByApp(): boolean
+  log(m: string): void
+  answerMs?: number
+}): ComputersPort {
   const { links } = d
   return {
+    keptByApp: () => d.keptByApp(),
     paired: async () => (await links.paired()).map(({ runtimeId, name }) => ({ runtimeId, name })),
     async read(root, runtimeId, projectId) {
       const find = async () => (await links.paired()).find((p) => p.runtimeId === runtimeId)

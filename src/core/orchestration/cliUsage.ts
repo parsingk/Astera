@@ -133,7 +133,8 @@ const JOB_MAKING_FLAGS: readonly UsageFlag[] = [
   },
   { name: 'max-total-minutes', value: '<n>', about: 'time budget per task; needs --convergence' },
   { name: 'github-lifecycle', about: 'carry the work through a pull request and GitHub CI (origin must be GitHub, and yours to push)' },
-  { name: 'github-checks', value: '<name,...>', about: 'CI checks that decide beside the ones the repository requires; needs --github-lifecycle' }
+  { name: 'github-checks', value: '<name,...>', about: 'CI checks that decide beside the ones the repository requires; needs --github-lifecycle' },
+  { name: 'computers', value: '<here,name,…>', about: 'the computers its tasks may run on, `here` for this one (from `computers list`); default: this one alone. A person’s choice' }
 ]
 
 /** `agent-profiles create`'s flags, and `update`'s, where none is required. */
@@ -1027,6 +1028,25 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       }
     ]
   },
+  'jobs-computers': {
+    summary: 'the computers the tasks of a Job may run on',
+    detail:
+      "Each with its system, its project of the same repository, its accounts and its run configurations, asked now; `state` says why one can be given no task (`offline`, `read-only`, `old`, `no-repo`). With --set those are the job's from then on: a computer without the same repository is refused, and so is leaving out one that still has tasks of the job to run. Choosing them is a person's: from inside an agent session --set is refused (5).",
+    flags: [
+      { name: 'job', value: '<jobId>', required: true, about: 'the Job (from `jobs list`)' },
+      { name: 'set', value: '<here,name,…>', about: 'the computers in their place, `here` for this one, others by name or Runtime id' }
+    ]
+  },
+  'computers-list': {
+    summary: 'the paired computers, with what each offers a Job of this project',
+    detail:
+      'Each paired computer is asked now for a project that holds the same repository, its accounts and its run configurations: the ids `tasks add --on` takes. `state` is `ready`, or why the computer can be given no task. Pair one in Settings, Remote Runtime.',
+    flags: [
+      { name: 'cwd', value: '<path>', about: 'the repository to look for (default: here)' },
+      { name: 'job', value: '<jobId>', about: 'the repository of this Job, its own computers marked `chosen`' },
+      { name: 'computer', value: '<name|id>', about: 'only this one' }
+    ]
+  },
   'jobs-create-from-source': {
     summary: "create a Job in a project from a source's item: the item quoted as its objective, and kept as its source",
     detail:
@@ -1138,6 +1158,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
         about:
           "an external agent registered in Settings, Agents (an ACP agent such as OpenCode) that works it in the run folder instead of accounts; give it or --account and --agent-profile, not both. Its permission requests follow Astera's permission mode"
       },
+      { name: 'on', value: '<computer|here>', about: "the computer of the job it runs on (from `jobs computers`; default: this one). --account and --validate are then that computer's own, and Astera starts it" },
       { name: 'title', value: '<text>', about: "a short name (default: the spec's first line)" },
       { name: 'deps', value: '<json array>', about: 'the task ids this one waits for' },
       { name: 'parent', value: '<taskId>', about: 'the waiting task this one merges the work for, when starting it answered START_CONFLICT; for nothing else' },

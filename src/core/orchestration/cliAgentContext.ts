@@ -108,7 +108,8 @@ const SESSION = {
       { name: 'max-total-minutes', value: '<n>', about: 'time budget per Task; needs --convergence' },
       { name: 'github-lifecycle', about: 'carry the work through a pull request and GitHub CI (origin must be GitHub, and yours to push)' },
       { name: 'github-checks', value: '<name,...>', about: 'CI checks that decide beside the ones the repository requires; needs --github-lifecycle' },
-      { name: 'auto', about: "this Job's workers are placed for you, and it holds until `run-start`" }
+      { name: 'auto', about: "this Job's workers are placed for you, and it holds until `run-start`" },
+      { name: 'computers', value: '<here,name,…>', about: 'the computers its Tasks may run on; a person’s choice, refused from an agent session' }
     ]
   },
   'run-configs': {
@@ -305,6 +306,7 @@ const SESSION = {
       { name: 'title', value: '<text>', about: "a short name (default: the spec's first line)" },
       { name: 'deps', value: '<json array>', about: 'the Task ids this one waits for' },
       { name: 'validate', value: '<configId,…>', about: 'run configurations that must pass' },
+      { name: 'on', value: '<computer|here>', about: 'the computer of the Job it runs on (from `jobs computers`; default: this one); --account and --validate are then that computer’s own, and Astera starts it' },
       { name: 'parent', value: '<taskId>', about: 'the waiting Task this one merges the work for, when starting it answered START_CONFLICT; for nothing else' },
       { name: 'review', about: 'have the result reviewed before it counts as done' }
     ]

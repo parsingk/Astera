@@ -282,6 +282,9 @@ const LISTING: Record<string, readonly string[]> = {
   // `--account` 의 계정. task-create 와 달리 `jobs list` 를 권해도 된다 — 이 명령은 플래그가 종류를
   // 정하므로 `--run` 에 넣은 계획 id 는 정의 Task 가 되지 않고 404 로 돌아온다(command.ts).
   'tasks-add': ['astera jobs list', 'astera runs list', 'astera tasks list', 'astera accounts list'],
+  // The Job, or the computer `--set` names (several-remotes design §16)
+  'jobs-computers': ['astera jobs list', 'astera computers list'],
+  'computers-list': ['astera jobs list', 'astera computers list'],
   // `--run` 의 회차, `--deps` 의 Task, `--agent`·`--reviewer` 의 계정이나 외부 에이전트: 그 둘의 id 는 `agents eligible`
   // 의 `ref` 다 (universal agents Task 10).
   // The Task `--task` names (universal agents Task 11)

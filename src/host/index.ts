@@ -132,7 +132,7 @@ import { createBlockedSessions } from './blockedSessions'
 import { ProcRegistry } from './procRegistry'
 import { createProcHolders, procHeldBy } from './procHolders'
 import { nodeProcSpawn } from './nodeProc'
-import { HOST_FEATURE_ORCH, HOST_FEATURE_REQUESTS, HOST_FEATURE_REQUEST_RETRY, HOST_PROTOCOL, HOST_YIELD_JOURNAL, HOST_YIELD_PERSON_WRITES, HOST_YIELD_UNDERSTANDING, HOST_YIELD_WORK_UNITS, HOST_YIELD_WORKSPACE, HOST_YIELD_WORKTREES } from '../core/host/protocol'
+import { HOST_FEATURE_ORCH, HOST_FEATURE_REQUESTS, HOST_FEATURE_REQUEST_RETRY, HOST_PROTOCOL, HOST_YIELD_DISPATCH, HOST_YIELD_JOURNAL, HOST_YIELD_PERSON_WRITES, HOST_YIELD_UNDERSTANDING, HOST_YIELD_WORK_UNITS, HOST_YIELD_WORKSPACE, HOST_YIELD_WORKTREES } from '../core/host/protocol'
 import { createHostJournal } from './hostJournal'
 import { createHostEventLog } from './eventLog'
 import { hostNotifier } from './pluginNotify'
@@ -1908,7 +1908,11 @@ async function main(): Promise<void> {
     // `runtime-status`
     holdNow: () => hostAdmission.now(),
     placements: { runtimeId: () => remoteIdentity?.runtimeId },
-    computers: createRemoteComputers({ links: remoteLinks, log: (m) => log.write(m) }),
+    computers: createRemoteComputers({
+      links: remoteLinks,
+      keptByApp: () => server !== undefined && server.appsKeep(HOST_YIELD_DISPATCH),
+      log: (m) => log.write(m)
+    }),
     runtimeLimits: () => hostAdmission.limits(),
     // A change of the limits from a paired computer (design §5.5): the file, then in force at once, without waiting
     // for the supervisor's next read, then the loop is woken, since work that waited for the old limits may start now

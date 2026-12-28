@@ -1140,8 +1140,9 @@ astera jobs    list   [--status <pending|paused|scheduled|waiting|running|comple
 astera jobs    get    --id <jobId | runId>
 astera jobs    run    --id <jobId>
 astera jobs    wait   --id <jobId>  [--timeout-ms <n>]
-astera jobs    create --objective <text> [--cwd <path>] [--concurrency <n>] [--coordinator-account <accountId>] [--coordinator-provider <claude|codex>] [--coordinator-agent <agentId> [--coordinator-kind <chat|terminal>] [--worker-account <accountId>]] [--convergence [--max-fix-attempts <n>] [--max-review-rounds <n>] [--blocking-severity <high|medium>] [--max-total-minutes <n>]] [--github-lifecycle [--github-checks <name,...>]] [--agent-profile <id|name>] [--model-profile <id|name>]
-astera jobs    create-from-source --source <sourceId> --item <itemId> --project <projectId> [--concurrency <n>] [--coordinator-account <accountId>] [--coordinator-provider <claude|codex>] [--coordinator-agent <agentId> [--coordinator-kind <chat|terminal>] [--worker-account <accountId>]] [--convergence [--max-fix-attempts <n>] [--max-review-rounds <n>] [--blocking-severity <high|medium>] [--max-total-minutes <n>]] [--github-lifecycle [--github-checks <name,...>]]
+astera jobs    create --objective <text> [--cwd <path>] [--concurrency <n>] [--coordinator-account <accountId>] [--coordinator-provider <claude|codex>] [--coordinator-agent <agentId> [--coordinator-kind <chat|terminal>] [--worker-account <accountId>]] [--convergence [--max-fix-attempts <n>] [--max-review-rounds <n>] [--blocking-severity <high|medium>] [--max-total-minutes <n>]] [--github-lifecycle [--github-checks <name,...>]] [--computers <here,name,…>] [--agent-profile <id|name>] [--model-profile <id|name>]
+astera jobs    create-from-source --source <sourceId> --item <itemId> --project <projectId> [--concurrency <n>] [--coordinator-account <accountId>] [--coordinator-provider <claude|codex>] [--coordinator-agent <agentId> [--coordinator-kind <chat|terminal>] [--worker-account <accountId>]] [--convergence [--max-fix-attempts <n>] [--max-review-rounds <n>] [--blocking-severity <high|medium>] [--max-total-minutes <n>]] [--github-lifecycle [--github-checks <name,...>]] [--computers <here,name,…>]
+astera jobs    computers --job <jobId> [--set <here,name,…>]
 
 astera runs    list   [--job <jobId>] [--project <path>]
 astera runs    get    --id <runId>
@@ -1154,7 +1155,7 @@ astera runs    reconverge --id <runId>
 astera runs    delete --id <jobId|runId> [--merge] [--keep-folders]
 
 astera tasks   list   [--run <runId>] [--status <s>] [--ready] [--brief]
-astera tasks   add    [--job <jobId> | --run <runId>] --spec <text|-> [--account <id,…>] [--agent-profile <id|name>] [--external-agent <ext_id>] [--title <text>] [--deps <json array>] [--parent <taskId>] [--validate <configId,…>] [--review] [--reviewer <accountId|ext_id>] [--model-profile <id|name>] [--reviewer-model-profile <id|name>] [--require-different-model]
+astera tasks   add    [--job <jobId> | --run <runId>] --spec <text|-> [--account <id,…>] [--agent-profile <id|name>] [--external-agent <ext_id>] [--on <computer|here>] [--title <text>] [--deps <json array>] [--parent <taskId>] [--validate <configId,…>] [--review] [--reviewer <accountId|ext_id>] [--model-profile <id|name>] [--reviewer-model-profile <id|name>] [--require-different-model]
 astera tasks   delegate --run <runId> --objective <text|-> --agent <accountId,…|ext_id> [--acceptance <text>] [--validate <configId,…>] [--title <text>] [--deps <json array>] [--review] [--reviewer <accountId,…|ext_id>] [--model-profile <id|name>] [--reviewer-model-profile <id|name>] [--require-different-model] [--key <text>]
 astera tasks   result --task <taskId> [--revision <n>]
 astera tasks   revise --task <taskId> --instruction <text|-> [--key <text>]
@@ -1166,6 +1167,8 @@ astera tasks   repair --task <taskId> [--finding <ref>] [--dry-run]
 astera tasks   findings --task <taskId>
 astera tasks   dismiss --task <taskId> --finding <ref> --note <text>
 astera tasks   undismiss --task <taskId> --finding <ref>
+
+astera computers list [--cwd <path>] [--job <jobId>] [--computer <name|id>]
 
 astera accounts list  [--agent <claude|codex>]
 astera accounts add    --provider <claude|codex> --label <name> [--config-dir <dir>]
@@ -1531,6 +1534,35 @@ which asks the Host about the folder before the Job is made and holds **Create**
 window) until it can carry it. The rerun and
 CI-wait policy a Job takes comes from **Settings › GitHub** (reruns of a CI failure outside the code, 1 to 10; the wait
 for CI, 10 to 1440 minutes), read by the Host when the Job is made and kept by the Job.
+
+**A Job's tasks can run on more than one computer.** `--computers here,build-box` names the ones a Job may use: `here`
+for this one, the others paired in Settings, Remote Runtime, by name or Runtime id. Without it a Job runs here alone.
+Leave `here` out and every task needs another computer, though its coordinator still runs on this one. Each computer must
+have the same repository, cloned and added as a project: one without it is a 6 that says so, and so is one that does not
+answer, one paired read-only, and one whose Astera is older. Nothing uncommitted is sent, only commits, and not what git
+keeps outside them (LFS files, the contents of submodules).
+
+`computers list` asks each paired computer what it offers a Job of this folder, and `jobs computers --job <jobId>` asks the
+ones a Job has:
+
+```json
+{"ok":true,"data":{"here":true,"remotes":[{"runtimeId":"rt_4c1d","name":"build-box","os":"linux","state":"ready","version":"1.5.12","project":{"id":"prj_2","name":"app"},"accounts":[{"id":"acc_9","label":"Work","provider":"claude","signedIn":true}],"checks":[{"id":"chk_1","name":"test","type":"npm"}]}]}}
+```
+
+`state` is `ready`, or why the computer can be given no task: `offline`, `read-only`, `old` or `no-repo`. `jobs computers
+--set` puts others in their place. A computer that still has tasks of the job to run stays (6, with their ids in
+`tasks`). Choosing the computers is a person's: `--computers` and `--set` from inside an agent session are a 5, while the
+coordinator of a run places its tasks within them. While an Astera app older than this is open and places the tasks
+itself, a Job with other computers is not made or started (6).
+
+**`tasks add --on <computer>` runs the task there.** `--account` and `--validate` are then ids of that computer, as
+`jobs computers` lists them, and one it does not have is refused with what it has; `--review` has it reviewed there, as
+that computer's settings say. An agent profile, a model profile, an external agent and a reviewer are this computer's and
+go with no such task (2). Astera starts it itself once it is ready, whoever drives the run: it sends the commits the task
+builds on, follows the work, asks here what the worker or its checks ask there, and brings the result back as commits on a
+branch of this repository. A computer that stops answering keeps working, and its result is taken once it is back;
+`tasks move` starts the task over elsewhere. The worker is told not to push, and what it did outside the repository is not
+undone. A sandboxed Job places nothing on another computer.
 
 **`tasks add` takes exactly one of `--job` or `--run`**, and there is no default. `--job` adds a task
 to the plan, and `jobs run` copies it, with its `--deps` pointing at the copies, into every run it

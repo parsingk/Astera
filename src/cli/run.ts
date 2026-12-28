@@ -352,7 +352,8 @@ export function argsForCall(a: {
   if (a.cmd === 'sessions-create')
     return given !== null && !path.isAbsolute(given) ? { ...a.args, cwd: path.resolve(a.cwd, given) } : a.args
   // `jobs create` is run-create under its public name (command.ts), so it needs the same default.
-  if (a.cmd !== 'run-create' && a.cmd !== 'jobs-create') return a.args
+  // `computers list` looks for the repository of this folder, unless a Job names one
+  if (a.cmd !== 'run-create' && a.cmd !== 'jobs-create' && !(a.cmd === 'computers-list' && a.args.job === undefined)) return a.args
   if (given === null) return { ...a.args, cwd: a.cwd }
   // **An explicit relative path is resolved here too, for the same reason.** Sent as typed, `--cwd .`
   // is resolved against whichever process answers it, and the Job's workers start there.

@@ -676,6 +676,15 @@ describe('the MCP server', () => {
   })
 
   // Universal agents Task 18: a Task names its own reviewer when it is made, as `tasks add --reviewer` takes it
+  it('create_task names the computer it runs on, and defaults no account of this one there', async () => {
+    const { link, calls } = answering({ 'tasks-add': { status: 200, body: { id: 'tsk_1' } } })
+    await (await connected(link)).callTool({ name: 'create_task', arguments: { runId: 'run_1', spec: 'Fix', on: 'build-box' } })
+    expect(calls.some((c) => c.cmd === 'jobs-get')).toBe(false)
+    const { args } = calls.find((c) => c.cmd === 'tasks-add')!
+    expect(args).toMatchObject({ on: 'build-box' })
+    expect(args).not.toHaveProperty('account')
+  })
+
   it('create_task passes its reviewer as tasks add takes it, and sends none when none is given', async () => {
     const { link, calls } = answering({ 'tasks-add': { status: 200, body: { id: 'tsk_1' } } })
     const client = await connected(link)

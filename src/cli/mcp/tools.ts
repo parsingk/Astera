@@ -564,6 +564,12 @@ const LISTED_TOOLS: ToolDef[] = [
       title: z.string().min(1).max(MCP_LIMITS.title).optional().describe("A short name (default: the spec's first line)."),
       deps: z.array(id).optional().describe('The ids of the Tasks this one waits for.'),
       accountId: id.optional().describe("The account its worker runs on, from list_accounts (default: the Job's coordinator account, or its worker account)."),
+      on: z
+        .string()
+        .min(1)
+        .max(MCP_LIMITS.title)
+        .optional()
+        .describe('The computer it runs on, by name, when a person gave the Job more than this one (default: this one). accountId, then required, and validate are ids of that computer, and Astera starts the Task itself.'),
       validate: z
         .array(id)
         .min(1)
@@ -593,6 +599,7 @@ const LISTED_TOOLS: ToolDef[] = [
       ...(i.title !== undefined ? { title: i.title } : {}),
       ...(Array.isArray(i.deps) && i.deps.length > 0 ? { deps: i.deps } : {}),
       ...(i.accountId !== undefined ? { account: i.accountId } : {}),
+      ...(i.on !== undefined ? { on: i.on } : {}),
       ...(Array.isArray(i.validate) ? { validate: i.validate.join(',') } : {}),
       ...(i.review === true ? { review: true } : {}),
       ...(i.externalAgentId !== undefined ? { externalAgent: i.externalAgentId } : {}),

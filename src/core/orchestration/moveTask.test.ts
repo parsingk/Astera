@@ -105,7 +105,8 @@ describe('the command that moves a task', () => {
           box.asked.push(a)
           over.asked?.()
           return over.mac === undefined ? MAC : over.mac
-        }
+        },
+        keptByApp: () => false
       },
       here: {
         accounts: async (raw) => (raw === 'acc1' ? { ok: true, ids: ['acc1'] } : { ok: false, reply: { status: 404, body: { error: `unknown account: ${raw}` } } }),

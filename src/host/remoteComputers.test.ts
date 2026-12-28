@@ -29,6 +29,7 @@ const computers = () =>
         return (await answer) as RemoteError
       }
     },
+    keptByApp: () => false,
     log: (m) => void logs.push(m),
     answerMs: 50
   })

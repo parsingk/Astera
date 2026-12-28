@@ -31,6 +31,8 @@ export interface ComputersPort {
   /** What one offers a Job in the project folder `root`; of the project `projectId` there when the Job has chosen one. Null for
    *  a pairing that is gone. Throws when `root` has no commit to compare. */
   read(root: string, runtimeId: string, projectId?: string): Promise<Computer | null>
+  /** Whether an app from before several remotes keeps the placing of Tasks to itself now. */
+  keptByApp(): boolean
 }
 
 const refuse = (status: 400 | 404 | 409, error: string, more: Record<string, unknown> = {}): { ok: false; reply: Reply } => ({ ok: false, reply: { status, body: { error, ...more } } })

@@ -1209,6 +1209,16 @@ export function humanFor(
       return columns(
         asList(data, 'accounts').map((a) => [str(a.id), str(a.provider), str(a.label)])
       )
+    // Several-remotes design §16: each computer, whether it can be given a task, and the ids it is given one with
+    case 'computers-list':
+    case 'jobs-computers': {
+      const remotes = asList(data, 'remotes')
+      const idsOf = (v: unknown): string => (Array.isArray(v) ? v.map((x) => str((x as { id?: unknown } | null)?.id)).join(',') : '')
+      return columns([
+        ...(data.here === true ? [['here', 'ready', '', '', '']] : []),
+        ...remotes.map((c) => [str(c.name), str(c.state), str(c.os), idsOf(c.accounts), idsOf(c.checks)])
+      ])
+    }
     case 'run-configs-list':
       return columns(
         asList(data, 'runConfigs').map((c) => [str(c.id), str(c.type), str(c.name)])
@@ -1563,6 +1573,10 @@ export function quietFor(data: Record<string, unknown>, cmd?: string): string {
   if (cmd === 'agents-list')
     return asList(data, 'agents')
       .flatMap((a) => (typeof a.agentId === 'string' ? [a.agentId] : []))
+      .join('\n')
+  if (cmd === 'computers-list' || cmd === 'jobs-computers')
+    return asList(data, 'remotes')
+      .flatMap((c) => (typeof c.runtimeId === 'string' ? [c.runtimeId] : []))
       .join('\n')
   const ids: string[] = []
   const take = (v: unknown): void => {

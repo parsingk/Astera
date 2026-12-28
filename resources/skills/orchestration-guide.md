@@ -404,6 +404,13 @@ accounts [--agent <claude|codex>] [--json]
   folder — they overwrite each other, and neither the commit obligation nor the merge step notices.
   Nothing rejects the wrong combination at the moment (resolving the intended folder happens after
   this command), so this one is on you.
+- **A Job whose person chose other computers** says so in your brief, and `astera jobs computers --job <job> --json` lists
+  them with their accounts and run configurations. `task-create --on <name> --account <its account>` puts a Task on one;
+  its `--validate` ids are that computer's too. Place by what a Task needs, a system, a tool or a free machine, and leave
+  it here when nothing speaks for another one. Astera starts such a Task itself once it is ready and merges what comes back:
+  `worker-start` refuses it, and its report and its questions reach your inbox like any other. When its computer stops
+  answering, the work there goes on and its result is taken once it is back. Moving it is the person's decision: never
+  make the same Task again elsewhere.
 - **A worker starts with the work its Task depends on.** `--worktree new` forks the new worktree from the Run's folder
   with the commits of every Task in its `--deps`, and of the ones those depend on, merged in. In the Run's own worktree
   they are merged in before the worker starts. When that cannot be done, the answer is a 409, no worker is started and

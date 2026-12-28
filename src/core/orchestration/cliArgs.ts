@@ -152,9 +152,12 @@ export const NOUNS = {
   // `jobs create` 와 `tasks add` 는 phase C 다 — 앞의 것은 run-create 를 `--auto` 로, 뒤의 것은
   // task-create 를 부른다(command.ts). 코디네이터가 쓰는 두 이름은 그대로 남는다.
   // `create-from-source` (plugin Phase 4 J21) is answered before handleCommand's switch, with the `sources` commands.
-  jobs: ['list', 'get', 'wait', 'run', 'create', 'create-from-source'],
+  // `computers` (several-remotes design §16): which computers its tasks may run on, read, or changed by a person with --set
+  jobs: ['list', 'get', 'wait', 'run', 'create', 'create-from-source', 'computers'],
   runs: ['list', 'get', 'wait', 'follow', 'stop', 'resume', 'checks', 'reconverge', 'delete'],
   tasks: ['list', 'add', 'delegate', 'result', 'revise', 'move', 'review', 'cancel', 'dispatch', 'repair', 'findings', 'dismiss', 'undismiss'],
+  // The paired computers with what each offers a Job of this project (several-remotes design §16)
+  computers: ['list'],
   questions: ['list', 'get', 'answer'],
   // `jobs create --coordinator-account` 와 `tasks add --account` 에 넣을 id 가 여기서 나온다.
   // 동사 없는 `accounts` 는 가이드가 가르치는 세션 명령 그대로다(BARE_NOUNS).

@@ -212,7 +212,8 @@ import { collaborationMatrix, matrixEntries } from '../agents/matrix'
 import { EVIDENCE } from '../agents/evidence'
 import { delegateTask } from './delegate'
 import { planRevision, reviseTask, revisionSectionOf, type RevisionSection } from './revise'
-import type { ComputersPort } from './computers'
+import { HERE, type ComputersPort } from './computers'
+import { briefComputers, computersOfNewJob, jobComputers, listComputers, NO_COMPUTERS, notHere, OLDER_APP, placeNewTask } from './jobComputers'
 import { askedBy } from './remotePlacement'
 import { moveTask } from './moveTask'
 import { eligibleReviewer, requestReview, reviewerNamed } from './reviewRequest'
@@ -1645,7 +1646,6 @@ const SESSION_TASK_CMDS = new Set(['session-task-start', 'session-task-complete'
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 ? v : null)
 
-const NO_COMPUTERS = 'the paired computers are read by the Astera Host, and this process is not it'
 
 /** 1 이상의 정수만 통과. CLI 는 숫자를 문자열로 넘길 수도 있으므로 둘 다 받는다. */
 const posInt = (v: unknown): number | null => {
@@ -3201,6 +3201,9 @@ function agentCoordinatorJobOfCaller(s: OrchState, caller: { sessionId: string }
   return undefined
 }
 
+/** Whether a Job with Tasks for other computers would have them placed by an app that does not know of those. */
+const heldByOlderApp = (deps: OrchServerDeps, job: Job | undefined): boolean => job?.computers !== undefined && deps.computers?.keptByApp() === true
+
 /** The same rule asked of the caller alone: any account it names (a reviewer, a session, a coordinator) is its Job's
  *  worker account. Null for anyone who is not an agent coordinator. */
 function agentCoordinatorCallerRefusal(s: OrchState, caller: { sessionId: string }, accountIds: readonly string[]): Reply | null {
@@ -4200,7 +4203,7 @@ export async function handleCommand(
       const briefOf = chatCoordinator ? buildChatHandoverPrompt : buildHandoverPrompt
       // 같은 이유로 `s` 가 아니라 `base` 다 — '실행' 이 방금 베껴 넣은 Task 들과 방금 만든 회차가 그 스냅샷에는 없다
       // (Task 수도, policyOf 가 회차를 찾는 일도 그렇다). 입력은 coordinatorBriefInput 한 곳이 만든다.
-      const brief = briefOf(coordinatorBriefInput(base, job, target.id, coord))
+      const brief = briefOf(coordinatorBriefInput(base, job, target.id, coord, await briefComputers(deps.computers, job)))
       const spawned = await deps.startCoordinator(
         coord.kind === 'account'
           ? {
@@ -4526,6 +4529,8 @@ export async function handleCommand(
           github = { ...github, ...defaults }
         }
       }
+      const onComputers = await computersOfNewJob(deps.computers, agentCaller(caller) ? 'agent' : caller.role === 'controller' ? 'paired' : 'person', cwd, args.computers)
+      if (!onComputers.ok) return onComputers.reply
       const latest = deps.getState()
       // **등록되어 있으면 그 프로젝트에 매단다.** 등록은 여기서 하지 않는다 — 프로젝트 목록을
       // 채우는 것은 사람이 프로젝트를 여는 일이고(ipc.ts 의 orch.list), 이 명령은 CLI 로도
@@ -4576,7 +4581,8 @@ export async function handleCommand(
             ...(args.auto === true ? { pendingStart: true } : {}),
             ...(convergence ? { convergence } : {}),
             ...(jobSourceOf(args) ? { source: jobSourceOf(args) } : {}),
-            ...(github ? { github } : {})
+            ...(github ? { github } : {}),
+            ...(onComputers.computers ? { computers: onComputers.computers } : {})
           },
         now
       )
@@ -4810,7 +4816,8 @@ export async function handleCommand(
       if (args.run !== undefined && run === null) return bad('--run needs a value: the run id')
       if (job !== null && !s.jobs.some((j) => j.id === job)) return notFound(`unknown job: ${job}`)
       if (run !== null && !s.runs.some((r) => r.id === run)) return notFound(`unknown run: ${run}`)
-      if (args.validate !== undefined) {
+      // The checks of a Task on another computer are that computer's, and task-create asks it
+      if (args.validate !== undefined && (args.on === undefined || args.on === HERE)) {
         const parsed = parseCheckIds(args.validate)
         if (!parsed.ok) return bad(parsed.error)
         const ids = parsed.ids
@@ -4824,6 +4831,12 @@ export async function handleCommand(
       const { job: _job, ...rest } = profiled.args
       return handleCommand(deps, caller, 'task-create', { ...rest, run: job ?? run })
     }
+    case 'computers-list':
+      return deps.computers ? listComputers(deps.computers, s, args) : conflict(NO_COMPUTERS)
+    case 'jobs-computers':
+      return deps.computers
+        ? jobComputers({ state: () => deps.getState(), commit: (n) => deps.setState(n), computers: deps.computers, agent: agentCaller(caller) }, args)
+        : conflict(NO_COMPUTERS)
     case 'jobs-wait':
     case 'runs-wait': {
       const id = str(args.id)
@@ -5414,6 +5427,7 @@ export async function handleCommand(
       // "이 회차에 관리자가 있게 하라" 하나이고, 계획의 게이트는 건드리지 않는다. 한때 이 명령은
       // Job id 만 받아 그 줄의 ▶ 가 언제나 404 로 끝났다.
       const namedRun = s.runs.find((r) => r.id === id)
+      if (heldByOlderApp(deps, namedRun ? jobOf(s, namedRun) : s.jobs.find((j) => j.id === id))) return conflict(OLDER_APP)
       if (namedRun) {
         const runJob = jobOf(s, namedRun)
         if (!runJob) return notFound(`unknown job for run: ${id}`)
@@ -5842,6 +5856,7 @@ export async function handleCommand(
     case 'run-spawn': {
       const id = str(args.run)
       if (!id) return bad('--run is required')
+      if (heldByOlderApp(deps, s.jobs.find((j) => j.id === id))) return conflict(OLDER_APP)
       // **`--unless-running` is the fire's** (the user's ruling of 2026-09-25): a fire behaves like
       // `jobs run`, which refuses while the Job's latest Run still runs, so the fire is skipped then.
       // Answered 409 with `running`, the Run it was skipped for. The fire does not retry it: its arming
@@ -6077,6 +6092,49 @@ export async function handleCommand(
       // **쉼표인 이유**: parseArgs 는 같은 플래그를 두 번 주면 뒤가 앞을 덮고, 배열은 JSON_ARRAY 로만
       // 받는다. `ask --options` 가 이미 CSV 이므로 그 관례를 쓴다 — 계정 하나만 주는 기존 호출은
       // 쉼표가 없으므로 그대로 흐른다.
+      // `--validate` 는 쉼표 목록이다(설계 D8) — `--account` 와 같은 규약. 옛 단일 값도 한 칸짜리
+      // 목록으로 저장한다; validateConfigId 는 더 쓰지 않는다(읽기는 checkConfigIdsOf 가 합친다).
+      const validateArg = str(args.validate)
+      let validateIds: string[] | undefined
+      if (validateArg !== null) {
+        const parsed = parseCheckIds(validateArg)
+        if (!parsed.ok) return bad(parsed.error)
+        validateIds = parsed.ids
+      }
+      // A Task on another computer (several-remotes design §16): its accounts and checks are that computer's, so none of
+      // what follows about this one's applies to it
+      const placed = await placeNewTask(
+        {
+          state: () => deps.getState(),
+          ...(deps.computers ? { computers: deps.computers } : {}),
+          agent: agentCaller(caller),
+          sandboxed: callerBoxed,
+          drives: (id) => drivesRun(deps.getState(), caller, id)
+        },
+        runId,
+        args,
+        { accounts: (str(args.account) ?? '').split(',').map((x) => x.trim()).filter((x) => x !== ''), checks: validateIds ?? [] }
+      )
+      if (!placed.ok) return placed.reply
+      if (placed.placement) {
+        const latest = deps.getState()
+        const carried = carriedRefusal(latest, caller, runId, str(args.parent))
+        if (carried) return carried
+        return commit(
+          createTask(
+            latest,
+            {
+              ...(latest.jobs.some((j) => j.id === runId) ? { jobId: runId } : { runId }),
+              title: str(args.title) ?? spec.split('\n')[0].slice(0, DEFAULT_TITLE_MAX),
+              spec,
+              deps: Array.isArray(args.deps) ? (args.deps as string[]) : [],
+              parentId: str(args.parent) ?? undefined,
+              placement: placed.placement
+            },
+            now
+          )
+        )
+      }
       const target = await newTaskTarget(deps, caller, s, {
         runId,
         externalAgent: str(args.externalAgent),
@@ -6106,15 +6164,6 @@ export async function handleCommand(
       const reviewerOn = await reviewerOnModelProfile(deps, caller, reviewer, reviewerModel.named)
       if (!reviewerOn.ok) return reviewerOn.reply
       reviewer = reviewerOn.reviewer
-      // `--validate` 는 쉼표 목록이다(설계 D8) — `--account` 와 같은 규약. 옛 단일 값도 한 칸짜리
-      // 목록으로 저장한다; validateConfigId 는 더 쓰지 않는다(읽기는 checkConfigIdsOf 가 합친다).
-      const validateArg = str(args.validate)
-      let validateIds: string[] | undefined
-      if (validateArg !== null) {
-        const parsed = parseCheckIds(validateArg)
-        if (!parsed.ok) return bad(parsed.error)
-        validateIds = parsed.ids
-      }
       // **getState is read again here, not the entry snapshot `s`.** `listAccounts` above is now
       // awaited (it may be answered across a socket), and this command commits after it — building
       // from `s` would overwrite whatever landed during that await. Exactly the inversion
@@ -6164,8 +6213,10 @@ export async function handleCommand(
           now,
           caller: { sessionId: caller.sessionId, agent: agentCaller(caller) },
           callerBoxed,
-          target: (runId, t, modelProfile) =>
-            newTaskTarget(deps, caller, deps.getState(), {
+          target: async (runId, t, modelProfile) => {
+            const away = await notHere(deps.computers, deps.getState(), runId)
+            if (away) return { ok: false, reply: conflict(away.error) }
+            return newTaskTarget(deps, caller, deps.getState(), {
               runId,
               externalAgent: 'externalAgentId' in t ? t.externalAgentId : null,
               account: 'accounts' in t ? t.accounts : null,
@@ -6174,7 +6225,8 @@ export async function handleCommand(
               callerBoxed,
               hostPlaced: true,
               flags: { externalAgent: '--agent', account: '--agent' }
-            }),
+            })
+          },
           checks: async (runId, ids) => {
             const run = deps.getState().runs.find((r) => r.id === runId)
             const owner = run && jobOf(deps.getState(), run)

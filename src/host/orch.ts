@@ -30,6 +30,7 @@ import { applyPendingReports, readPendingReports, type QueuedReport } from '../c
 import { dispatchesHeldOnlyByReport, pendingReportsDirIn, reportedDispatchIdsOf } from '../core/orchestration/pendingReports'
 import { markCoordinatorNoTools, rekeyCoordinator, rekeyExternalCoordinator, writeOffDispatch, type OrchState } from '../core/orchestration/state'
 import { chatCoordinatorBriefOf } from '../core/orchestration/chatBrief'
+import { briefComputers } from '../core/orchestration/jobComputers'
 import { runningRunCount } from '../core/orchestration/running'
 import { isAcpSessionId } from '../core/acpSessions/ids'
 import { CHECK_TIMEOUT_MS, isExternalReviewSessionId, isPlaceholderSessionId } from '../core/orchestration/types'
@@ -2125,7 +2126,7 @@ export function createHostOrch(a: {
     },
     coordinatorBriefOf: async (sessionId) => {
       await ready()
-      return chatCoordinatorBriefOf(store.get(), sessionId)
+      return chatCoordinatorBriefOf(store.get(), sessionId, (job) => briefComputers(a.computers, job))
     },
     rekeyCoordinatorSession: async (r) => {
       await ready()

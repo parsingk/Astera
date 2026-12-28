@@ -1,5 +1,6 @@
 // 사이드바로 만든 Run 을 코디네이터 세션에 인계하는 프롬프트. 순수 함수다 — 문구가 곧 계약이고,
 // 계약은 기계가 검사할 수 있어야 한다(schedule.ts 머리말과 같은 이유).
+import type { Computer } from './computers'
 
 /** 코디네이터 세션의 첫 입력. **영어인 이유**: 에이전트가 읽는 문구다 — spec 파일
  *  (coordinator.ts 의 buildSpecFile)과 재개 지시문(resumeSection.ts)이 영어인 것과 같은 자리이고,
@@ -80,6 +81,45 @@ export interface HandoverInput {
    *  `'agent'`. Without one (an empty one is none, as appCoordinatorOf reads an empty id) the agent hands every Task to a
    *  registered agent. */
   workerAccountId?: string
+  /** The computers the Job's Tasks may run on, as they are now (jobComputers.ts briefComputers). Absent for a Job on this
+   *  computer alone, whose brief says nothing of others. */
+  computers?: BriefComputers
+}
+
+export interface BriefComputers {
+  here: boolean
+  remotes: Pick<Computer, 'name' | 'os' | 'state' | 'accounts' | 'checks'>[]
+}
+
+/** The section on a Job's computers, shared with the chat brief. `place`: how a Task is put on one, for a coordinator that
+ *  plans; null for one that runs a plan already made. `again`: how the list is read again, when there is a way. */
+export function computersSection(c: BriefComputers, place: string[] | null, start: string, again?: string): string[] {
+  const row = (r: BriefComputers['remotes'][number]): string => {
+    const name = `- ${r.name}${r.os !== undefined ? ` (${r.os})` : ''}`
+    if (r.state !== 'ready') return `${name}: ${r.state === 'offline' ? 'does not answer now' : 'can be given no Task now'}`
+    const accounts = r.accounts.filter((a) => a.signedIn).map((a) => `${a.id} (${a.label}, ${a.provider})`)
+    const checks = r.checks.map((x) => `${x.id} (${x.name})`)
+    return `${name}: ${accounts.length > 0 ? `accounts ${accounts.join(', ')}` : 'no account signed in'}; ${checks.length > 0 ? `run configurations ${checks.join(', ')}` : 'no run configurations'}`
+  }
+  return [
+    '',
+    'THE COMPUTERS OF THIS JOB',
+    'A person chose where the Tasks of this Job may run:',
+    c.here ? '- this computer' : '- This computer is not one of them: every Task runs on another one.',
+    ...c.remotes.map(row),
+    ...(place
+      ? [
+          ...place,
+          '- Place by what a Task needs: a system, a tool, a machine that is free. Leave it on this computer when nothing',
+          '  speaks for another one.'
+        ]
+      : []),
+    `- Astera starts a Task on another computer by itself once it is ready, and merges what comes back: ${start} refuses it.`,
+    '  Its report and its questions reach you like any other.',
+    '- When a computer stops answering, the work there goes on and its result is taken once it is back. Moving the Task is',
+    '  the decision of a person: never make the same Task again elsewhere.',
+    ...(again !== undefined ? [again] : [])
+  ]
 }
 
 export function buildHandoverPrompt(a: HandoverInput): string {
@@ -206,6 +246,19 @@ export function buildHandoverPrompt(a: HandoverInput): string {
           '  Task that merges them. Make that Task, even when the Tasks were laid out before you, and start the waiting Task',
           '  again once it is completed.'
         ]),
+    ...(a.computers
+      ? computersSection(
+          a.computers,
+          planning
+            ? [
+                `- Put a Task on one with \`astera task-create --run ${a.runId} --spec - --on <name> --account <id>\`: \`--on <name>\` with`,
+                '  accounts and `--validate` run configurations of that computer, from this list. `--review` has it reviewed there.'
+              ]
+            : null,
+          '`worker-start`',
+          `- \`astera jobs computers --job ${a.jobId ?? '<jobId>'} --json\` says how they are now.`
+        )
+      : []),
     ...(a.convergence
       ? [
           '',

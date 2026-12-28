@@ -26,6 +26,9 @@ export const RUN_ID_ARG: Record<string, string> = {
   'run-resume': 'run',
   'run-delete': 'id',
   // Phase 10: the renderer names the Run as `runId`; a file of another project's Run is not read through this door.
+  // Several-remotes design §15: the computers of a Job, read and chosen in its window
+  'jobs-computers': 'job',
+  'computers-list': 'job',
   'runs-changed-files': 'runId',
   'runs-diff': 'runId',
   // G7a final review M3: carrying a Run through GitHub again pushes its branch

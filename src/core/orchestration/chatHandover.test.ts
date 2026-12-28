@@ -47,6 +47,14 @@ describe('buildChatHandoverPrompt', () => {
     expect(buildChatHandoverPrompt({ ...base, githubLifecycle: true })).toContain('GITHUB LIFECYCLE IS ON')
   })
 
+  it('says which computers the Tasks may run on, in the words of its own tools', () => {
+    const t = buildChatHandoverPrompt({ ...base, taskCount: 0, computers: { here: true, remotes: [{ name: 'build-box', state: 'ready', accounts: [{ id: 'acc_9', label: 'Work', provider: 'claude', signedIn: true }], checks: [] }] } })
+    expect(t).toContain('- build-box: accounts acc_9 (Work, claude); no run configurations')
+    expect(t).toContain('`on=<name>`')
+    expect(t).not.toContain('astera jobs computers')
+    expect(buildChatHandoverPrompt(base)).not.toContain('COMPUTERS')
+  })
+
   it('an agent with a worker account may use that one account; without one it delegates only', () => {
     const withAcc = buildChatHandoverPrompt(base)
     expect(withAcc).toContain('accountId=acc_w')

@@ -131,6 +131,39 @@ describe('buildHandoverPrompt', () => {
     }
   })
 
+  // Several-remotes design §16: only a Job whose Tasks may run elsewhere says so, and every other brief stays as it was
+  describe('with other computers', () => {
+    const computers = {
+      here: true,
+      remotes: [
+        { runtimeId: 'rt_box', name: 'build-box', os: 'linux', state: 'ready' as const, accounts: [{ id: 'acc_9', label: 'Work', provider: 'claude' as const, signedIn: true }, { id: 'acc_8', label: 'Old', provider: 'codex' as const, signedIn: false }], checks: [{ id: 'chk_9', name: 'test', type: 'npm' }] },
+        { runtimeId: 'rt_mac', name: 'mac-mini', state: 'offline' as const, accounts: [], checks: [] }
+      ]
+    }
+    it('names each with what it offers, and says how a Task is put on one', () => {
+      const p = prompt({ taskCount: 0, jobId: 'job_1', computers })
+      expect(p).toContain('THE COMPUTERS OF THIS JOB')
+      expect(p).toContain('- build-box (linux): accounts acc_9 (Work, claude); run configurations chk_9 (test)')
+      expect(p).not.toContain('acc_8')
+      expect(p).toContain('- mac-mini: does not answer now')
+      expect(p).toContain('`--on <name>`')
+      expect(p).toContain('astera jobs computers --job job_1 --json')
+      expect(p).toContain('never make the same Task again elsewhere')
+    })
+
+    it('does not teach placing where the plan is already made, and says when this computer is not one', () => {
+      const p = prompt({ taskCount: 2, computers: { ...computers, here: false } })
+      expect(p).toContain('THE COMPUTERS OF THIS JOB')
+      expect(p).not.toContain('--on')
+      expect(p).toContain('Astera starts a Task')
+      expect(prompt({ taskCount: 0, computers: { ...computers, here: false } })).toContain('This computer is not one of them')
+    })
+
+    it('says nothing of them for a Job on this computer alone', () => {
+      expect(prompt()).not.toContain('COMPUTERS')
+    })
+  })
+
   it('네가 받은편지함이고, 턴을 끝내면 아무것도 안 온다고 말한다', () => {
     const p = prompt()
     expect(p).toContain('check --wait')
