@@ -243,6 +243,30 @@ describe('slotsToFill', () => {
 // 그것들을 따로 내고 배선이 Gate 를 연다(ipc.ts 의 자동 디스패치 루프)
 // GitHub lifecycle G3a (design §3.3, Review Focus 3): the lifecycle Task has no account and no worker; Astera places it
 // in every Run, coordinator-driven ones included
+describe('slotsToFill: a Task that waits for its integration Task', () => {
+  const busy = { id: 'dsp_1', taskId: 't0', seq: 1, provider: 'claude' as const, accountId: 'acc_1', sessionId: 's', cwd: '/w', startedAt: 't', notified: false, interrupted: false, retained: false, specPath: '/s', workerState: 'running' as const }
+
+  // It comes first in the list, being the older of the two, and used to take the one place its integration Task needed
+  it('leaves the last place to the one it waits for', () => {
+    const s = state({
+      runs: [run({ concurrency: 2 })],
+      tasks: [task('t0', { status: 'dispatched' }), task('t1'), task('t2', { parentId: 't1' })],
+      dispatches: [busy]
+    })
+    expect(slotsToFill(s).map((x) => x.taskId)).toEqual(['t2'])
+  })
+
+  it('comes after every other ready Task, and is still handed over when there is room', () => {
+    const s = state({ runs: [run({ concurrency: 3 })], tasks: [task('t1'), task('t2', { parentId: 't1' }), task('t3')] })
+    expect(slotsToFill(s).map((x) => x.taskId)).toEqual(['t2', 't3', 't1'])
+  })
+
+  it('keeps its place once that one is completed', () => {
+    const s = state({ runs: [run({ concurrency: 1 })], tasks: [task('t1'), task('t2', { parentId: 't1', status: 'completed' }), task('t3')] })
+    expect(slotsToFill(s).map((x) => x.taskId)).toEqual(['t1'])
+  })
+})
+
 describe('lifecycleToStart', () => {
   const lifecycle = (over: Partial<Task> = {}): Task => task('tsk_l', { kind: 'lifecycle', accountIds: undefined, deps: ['t1'], ...over })
   const done = task('t1', { status: 'completed' })

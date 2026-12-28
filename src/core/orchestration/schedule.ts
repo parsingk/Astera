@@ -103,7 +103,11 @@ export function slotsToFill(s: OrchState): Slot[] {
         // the lifecycle's integration Task is: the coordinator that delegated it was told Astera places it
         (driven || isLifecycleIntegration(s, t) || t.hostPlaced === true)
     )
-    for (const t of candidates.slice(0, room)) {
+    // A Task that waits for its integration Task (integrate.ts) comes last: it is the older of the two, so in the list's own
+    // order it would take the one place the Task it waits for needs, and neither would start
+    const waits = (t: Task): boolean => s.tasks.some((x) => x.parentId === t.id && x.status !== 'completed')
+    const inTurn = [...candidates.filter((t) => !waits(t)), ...candidates.filter(waits)]
+    for (const t of inTurn.slice(0, room)) {
       // accountIds 는 위 필터가 비어 있지 않음을 보장한다(Slot.accountIds 의 주석)
       slots.push(
         t.externalAgentId !== undefined
