@@ -3418,6 +3418,7 @@ export const es: Catalog = {
   'jobs.run.mergeUncommitted': 'Los cambios sin confirmar ({count}) no se fusionaron: siguen en el árbol de trabajo y se pierden si se elimina la carpeta',
   'jobs.run.mergeUncommittedUnknown': 'No se pudieron comprobar los cambios sin confirmar en {count} árbol(es) de trabajo: revísalos antes de eliminar las carpetas',
   'jobs.run.mergeFailed': 'No se pudo fusionar: {reason}',
+  'jobs.run.mergeConflict': 'No se pudo fusionar el resultado de {name}. Estos archivos tienen conflictos:',
   'jobs.run.notStarted': 'Sin iniciar',
   'jobs.run.notStartedHint': 'Aún no se ha iniciado. Pulsa Ejecutar en la ventana de detalle para empezar',
   'jobs.run.deleteMerge': 'Fusionar en la carpeta del proyecto',

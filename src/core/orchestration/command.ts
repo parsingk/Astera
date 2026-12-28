@@ -719,7 +719,8 @@ export interface OrchServerDeps {
          *  drive). Their work stays on their branch; `run-delete` keeps these folders too. */
         notMerged?: string[]
       }
-    | { ok: false; reason: string }
+    /** `conflict`: the branch that does not merge and the files it conflicts in, when that is why. */
+    | { ok: false; reason: string; conflict?: { branch: string; files: string[] } }
   >
   /** 이 경로들의 워크트리를 폴더째 지운다 — `run-delete --remove-worktrees` 가 부른다. 그 안에서
    *  도는 세션을 닫는 일까지 배선이 한다(removeWorktree 의 isPathInUse 가 그러지 않으면 거절한다).
@@ -1271,6 +1272,12 @@ const coded = (status: number, msg: string, code: string, details?: Record<strin
   status,
   body: { error: msg, code, ...(details ? { details } : {}) }
 })
+/** A Run's work that was not merged: with the files it conflicts in and, when what does not merge is the result of another
+ *  computer, that computer's name (several-remotes design §17). */
+const mergeRefused = (s: OrchState, r: { reason: string; conflict?: { branch: string; files: string[] } }): Reply => {
+  const computer = r.conflict && s.dispatches.find((d) => d.remote?.branch === r.conflict!.branch)?.remote?.computer
+  return coded(409, r.reason, 'MERGE_FAILED', r.conflict && { files: r.conflict.files, ...(computer !== undefined ? { computer } : {}) })
+}
 
 /** A start refused over the work its Task builds on (exec/startCommit.ts): what stands in the way, and for a conflict what
  *  settles it. An integration Task (`parent`) starts without that work, since merging it is its own; it merges in the Run's
@@ -5331,7 +5338,7 @@ export async function handleCommand(
         if (!deps.mergeWorktrees) return bad('merging is not available in this build')
         if (cwd === undefined) return bad(`no project folder for ${String(id)}`)
         const merged = await deps.mergeWorktrees(cwd, merging)
-        if (!merged.ok) return conflict(merged.reason)
+        if (!merged.ok) return mergeRefused(s, merged)
         mergeFacts = {
           uncommitted: merged.uncommitted ?? 0,
           unchecked: merged.unchecked ?? [],
@@ -5809,7 +5816,7 @@ export async function handleCommand(
       const mergeCwd = jobOf(s, run)?.cwd
       if (mergeCwd === undefined) return bad(`no project folder for ${id}`)
       const merged = await deps.mergeWorktrees(mergeCwd, worktrees)
-      if (!merged.ok) return conflict(merged.reason)
+      if (!merged.ok) return mergeRefused(s, merged)
       // Its work has moved on into the project folder: a completed Task of it is not revised (universal agents Task 12,
       // revise.ts). Stamped on the state as it is after the merge's await, and only when something was merged
       // **Best effort** (fix round 1, Minor 4): the merge is done in git whatever happens here, so a stamp that cannot

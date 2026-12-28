@@ -65,6 +65,20 @@ export function replyNote(r: CommandReply, t: T, fallback: string, o: { reason?:
   return fallback
 }
 
+/** The conflicted files a notice names before it counts the rest. */
+const FILES_SHOWN = 20
+
+/** Why a Run's work was not merged into the project folder: the computer whose result conflicts and the files, one a line
+ *  (several-remotes design §17), or the reason the command gives. */
+export function mergeFailure(r: CommandReply, t: T): string {
+  const { error, details } = (r.body ?? {}) as { error?: unknown; details?: { files?: string[]; computer?: string } }
+  if (details?.files && details.computer !== undefined) {
+    const more = details.files.length - FILES_SHOWN
+    return [t('jobs.run.mergeConflict', { name: details.computer }), ...details.files.slice(0, FILES_SHOWN), ...(more > 0 ? [`… ${more}`] : [])].join('\n')
+  }
+  return replyNote(r, t, t('jobs.run.mergeFailed', { reason: typeof error === 'string' ? error : String(r.status) }))
+}
+
 /** The enabled plugins that make completion checks, from the Host's plugins list (C6), each by its display name (its id
  *  when it has none). A list that could not be read offers none: the window still offers the run configurations. */
 export function checkPluginsOf(a: PluginsCallAnswer): CheckPluginRow[] {

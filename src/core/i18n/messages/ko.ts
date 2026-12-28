@@ -3577,6 +3577,7 @@ export const ko = {
   'jobs.run.mergeUncommitted': '커밋되지 않은 변경 {count}개는 합쳐지지 않았습니다. 워크트리에 그대로 있고 폴더를 지우면 사라집니다',
   'jobs.run.mergeUncommittedUnknown': '워크트리 {count}개의 커밋되지 않은 변경을 확인하지 못했습니다. 폴더를 지우기 전에 직접 확인하세요',
   'jobs.run.mergeFailed': '합치지 못했습니다: {reason}',
+  'jobs.run.mergeConflict': '{name}의 작업 결과를 병합하지 못했습니다. 다음 파일에 충돌이 있습니다.',
   'jobs.run.notStarted': '실행 대기',
   'jobs.run.notStartedHint': '아직 실행하지 않았습니다. 상세 창에서 실행을 누르면 시작합니다',
   'jobs.run.deleteMerge': '프로젝트 폴더에 병합하기',

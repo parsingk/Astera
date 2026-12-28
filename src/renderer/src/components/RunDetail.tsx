@@ -24,7 +24,7 @@ import type { DiffFinding } from '../../../core/review/types'
 import { runningCount } from '../../../core/orchestration/running'
 import { runIdToMerge } from '../../../core/orchestration/snapshot'
 import { useI18n } from '../i18n/I18nProvider'
-import { replyNote, type CheckPluginRow, type OrchDoor } from '../lib/orchDoor'
+import { mergeFailure, replyNote, type CheckPluginRow, type OrchDoor } from '../lib/orchDoor'
 import { confirmModal } from '../lib/confirm'
 import { ChangedFilesBlock } from './ChangedFilesBlock'
 import { CompletionBlock } from './CompletionBlock'
@@ -768,11 +768,7 @@ export function RunDetail({
       // A Job row's id is the Job's; run-merge needs the Run whose worktrees the button counted.
       const reply = await door.command('run-merge', { run: runIdToMerge(run, runId) })
       if (reply.status >= 400) {
-        const reason =
-          typeof reply.body === 'object' && reply.body !== null && 'error' in reply.body
-            ? String((reply.body as { error: unknown }).error)
-            : String(reply.status)
-        toast.error(replyNote(reply, t as never, t('jobs.run.mergeFailed', { reason })))
+        toast.error(mergeFailure(reply, t as never))
         return
       }
       const merged =

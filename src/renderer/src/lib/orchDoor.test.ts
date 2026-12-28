@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { formFailure, isOutcomeUnknown, localDoor, remoteDoor, replyNote, type DoorApi } from './orchDoor'
+import { formFailure, isOutcomeUnknown, mergeFailure, localDoor, remoteDoor, replyNote, type DoorApi } from './orchDoor'
 import type { Account, PluginsCallAnswer } from '../../../core/types'
 
 const acc = (id: string): Account => ({ id, label: id, configDir: `C:/${id}`, color: '#123456', createdAt: 'x', provider: 'claude' })
@@ -179,6 +179,22 @@ describe('replyNote for commands sent to the Host', () => {
     expect(replyNote(refused, t, 'generic')).toBe('generic')
     expect(formFailure(refused, t, 'jobs.new.failed', { reason: true })).toEqual({ message: 'jobs.new.failed: the GitHub lifecycle defaults in Settings could not be read: broken', lock: false })
     expect(replyNote({ status: 409, body: {} }, t, 'generic', { reason: true })).toBe('generic')
+  })
+})
+
+describe('mergeFailure', () => {
+  const t = (key: string, p?: Record<string, string | number>): string => (p ? `${key}${JSON.stringify(p)}` : key)
+  const refused = (details?: object) => ({ status: 409, body: { error: 'why', code: 'MERGE_FAILED', ...(details ? { details } : {}) } })
+  it('names the computer whose result conflicts and the files, a long list cut', () => {
+    expect(mergeFailure(refused({ files: ['a.ts', '자막.txt'], computer: 'build-box' }), t)).toBe('jobs.run.mergeConflict{"name":"build-box"}\na.ts\n자막.txt')
+    const files = Array.from({ length: 25 }, (_, i) => `f${i}`)
+    expect(mergeFailure(refused({ files, computer: 'build-box' }), t).split('\n').slice(-2)).toEqual(['f19', '… 5'])
+  })
+  it('gives the reason of any other, and a lost answer its own words', () => {
+    expect(mergeFailure(refused({ files: ['a.ts'] }), t)).toBe('jobs.run.mergeFailed{"reason":"why"}')
+    expect(mergeFailure(refused(), t)).toBe('jobs.run.mergeFailed{"reason":"why"}')
+    expect(mergeFailure({ status: 500, body: null }, t)).toBe('jobs.run.mergeFailed{"reason":"500"}')
+    expect(mergeFailure({ status: 502, body: { code: 'HOST_LOST' } }, t)).toBe('jobs.runtime.outcomeUnknown')
   })
 })
 

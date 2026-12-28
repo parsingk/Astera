@@ -3361,6 +3361,7 @@ export const en: Record<keyof typeof ko, string> = {
   'jobs.run.mergeUncommitted': '{count} uncommitted change(s) were not merged. They stay in the worktree and are lost if the folder is deleted',
   'jobs.run.mergeUncommittedUnknown': 'Could not check uncommitted changes in {count} worktree(s). Check them yourself before deleting the folders',
   'jobs.run.mergeFailed': 'Could not merge: {reason}',
+  'jobs.run.mergeConflict': 'Could not merge the result from {name}. These files conflict:',
   'jobs.run.notStarted': 'Not started',
   'jobs.run.notStartedHint': 'Not started yet. Press Run in the detail window to start it',
   'jobs.run.deleteMerge': 'Merge into the project folder',

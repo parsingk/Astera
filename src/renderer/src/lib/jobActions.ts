@@ -3,7 +3,7 @@
 // The bodies are the App's own, moved: the same confirmations, counts, choices and failure sentences.
 import type { OrchSnapshot } from '../../../core/types'
 import { findRun } from '../../../core/orchestration/snapshot'
-import { isOutcomeUnknown, replyNote, type CommandReply, type OrchDoor } from './orchDoor'
+import { isOutcomeUnknown, mergeFailure, replyNote, type CommandReply, type OrchDoor } from './orchDoor'
 import { jobName } from './jobName'
 
 export interface ActionUi {
@@ -106,9 +106,11 @@ export async function deleteRun(door: OrchDoor, snapshot: OrchSnapshot | null, r
   // Hiding is the renderer's own list, and only after the delete went through: a refused delete (a running worker
   // answers 409, a common path) must not leave the history hidden with nothing deleted.
   if (reply.status < 400 && answer.checked.includes('hide')) ui.hide?.(wt)
-  // The two 409s are told apart by our own server's sentences: a held session is released, not stopped.
+  // A merge that failed names itself; the two other 409s are told apart by our own server's sentences: a held session is
+  // released, not stopped.
   // A lost answer is neither: the delete may have gone through (checked before the 409 split).
-  if (reply.status === 409 && !isOutcomeUnknown(reply))
+  if ((reply.body as { code?: unknown } | null)?.code === 'MERGE_FAILED') ui.error(mergeFailure(reply, ui.t))
+  else if (reply.status === 409 && !isOutcomeUnknown(reply))
     ui.error(JSON.stringify(reply.body).includes('worker-retain') ? ui.t('jobs.run.deleteRetained') : ui.t('jobs.run.deleteBusy'))
   else if (reply.status >= 400) failure(reply, ui, ui.t('jobs.run.deleteFailed'))
   else {

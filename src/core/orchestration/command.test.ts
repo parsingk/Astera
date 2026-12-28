@@ -5313,6 +5313,23 @@ describe('run-merge', () => {
     expect(r.body).not.toHaveProperty('uncommittedUnchecked')
   })
 
+  // Several-remotes design §17: whose work it is that conflicts, and where, for the windows to say
+  it('names the files that conflict, and the computer whose result they came with', async () => {
+    const REMOTE = { key: `plc_${'a'.repeat(32)}`, runtimeId: 'rt_1', computer: 'build-box', base: 'c'.repeat(40), phase: 'fetching' as const, branch: 'me/part' }
+    for (const [cmd, more] of [['run-merge', {}], ['run-delete', { merge: true }]] as const) {
+      const { deps, runId } = await withFinishedWorktree()
+      await deps.setState({ ...deps.getState(), dispatches: [...deps.getState().dispatches, { ...deps.getState().dispatches[0], id: 'dsp_r', remote: REMOTE }] })
+      let branch = 'me/part'
+      Object.assign(deps, { mergeWorktrees: async () => ({ ok: false as const, reason: 'no', conflict: { branch, files: ['a.ts'] } }) })
+      const ask = () => call(deps, cmd, { ...(cmd === 'run-merge' ? { run: runId } : { id: runId }), ...more })
+      expect(await ask()).toEqual({ status: 409, body: { error: 'no', code: 'MERGE_FAILED', details: { files: ['a.ts'], computer: 'build-box' } } })
+      branch = 'me/local'
+      expect((await ask()).body).toEqual({ error: 'no', code: 'MERGE_FAILED', details: { files: ['a.ts'] } })
+      Object.assign(deps, { mergeWorktrees: async () => ({ ok: false as const, reason: 'dirty' }) })
+      expect((await ask()).body).toEqual({ error: 'dirty', code: 'MERGE_FAILED' })
+    }
+  })
+
   // Several-remotes design §9: what a failed attempt left is not the Task's work once another attempt did it
   it('leaves out the worktree of an attempt that was done again elsewhere, and says so', async () => {
     for (const [cmd, more] of [['run-merge', {}], ['run-delete', { merge: true, removeWorktrees: true }]] as const) {

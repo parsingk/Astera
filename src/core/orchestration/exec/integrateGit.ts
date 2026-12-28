@@ -156,7 +156,8 @@ export type Integration =
    *  answer. `moved`: the folder is not as it was, since worktrees before the one that stopped were merged into it, or the
    *  one that failed could not be taken back whole. */
   | { kind: 'human'; reason: string; why: string; moved?: true }
-  | { kind: 'agent'; reason: string; worktrees: MergeSource[]; moved?: true }
+  /** `conflict`: the branch git says does not merge, and the files it conflicts in. Absent when git could not tell. */
+  | { kind: 'agent'; reason: string; worktrees: MergeSource[]; moved?: true; conflict?: { branch: string; files: string[] } }
 
 /** One thing to merge, as it is handed to an agent. `path` is absent for a branch no folder has, which is merged by its `commit`. */
 export interface MergeSource {
@@ -465,11 +466,14 @@ export async function integrateWorktrees(
     const ref = target.ref
     // merge-tree --write-tree writes tree objects and on a big repository can run long; the long write
     // ceiling keeps a slow probe from being killed and misreported as "could not test".
-    const probe = await (ctx.git ?? realGit)(['merge-tree', '--write-tree', 'HEAD', ref], {
+    const probe = await (ctx.git ?? realGit)(['merge-tree', '--write-tree', '--name-only', '-z', 'HEAD', ref], {
       cwd: mergeInto,
       timeoutMs: GIT_WRITE_TIMEOUT_MS
     })
-    if (!probe.ok)
+    if (!probe.ok) {
+      // The tree, the files it conflicts in, then an empty name before what git says of each
+      const named = probe.stderr ? [] : probe.stdout.split('\0').slice(1)
+      const files = named.slice(0, named.includes('') ? named.indexOf('') : named.length)
       return {
         kind: 'agent',
         // **0 이 아닌 것에는 두 가지가 섞여 있다** — 충돌과 "명령이 아예 못 돌았다"(없는 ref,
@@ -484,10 +488,12 @@ export async function integrateWorktrees(
         // `git merge` 를 돌려 진짜 오류를 다시 발견해야 한다. 앱이 아는 것을 그대로 넘긴다.
         reason: probe.stderr
           ? `the app could not test whether ${target.branch} merges into the branch this folder is on, because git merge-tree failed: ${probe.stderr}`
-          : `git merge-tree says ${target.branch} does not merge cleanly into the branch this folder is on`,
+          : `git merge-tree says ${target.branch} does not merge cleanly into the branch this folder is on${files.length > 0 ? `: ${files.join(', ')}` : ''}`,
         worktrees: sources(),
+        ...(files.length > 0 && target.branch !== null ? { conflict: { branch: target.branch, files } } : {}),
         ...(moved ? { moved: true as const } : {})
       }
+    }
     // `--no-edit` 는 편집기를 막는 것이다. 이 자리에는 사람이 없고, 편집기가 뜨면 그 git 프로세스는
     // timeout 까지 서 있다가 죽는다 — 그때 남는 저장소가 곧 병합 중간 상태다.
     //
@@ -730,7 +736,7 @@ export function worktreeDeps(ctx: {
       // 손쓸 수 없는 이유로 병합 버튼과 삭제가 막힌다.
       if (alive.length === 0) return { ok: true, merged: [], uncommitted: 0, ...unreached }
       const r = await ctx.integrate(runCwd, alive, { reap: false })
-      if (r.kind !== 'merged') return { ok: false, reason: r.reason }
+      if (r.kind !== 'merged') return { ok: false, reason: r.reason, ...(r.kind === 'agent' && r.conflict ? { conflict: r.conflict } : {}) }
       return {
         ok: true,
         merged: alive.map(endName),

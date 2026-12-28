@@ -289,10 +289,18 @@ describe('integrateWorktrees — the rules of the one automatic writer into a re
   it('probes then merges one at a time, and stops at a conflict with the folder clean', async () => {
     const a = await worked('a', 'same.txt', 'from a'); const b = await worked('b', 'same.txt', 'from b')
     const r = await integrateWorktrees(repo, [a, b], {}, ctx())
-    expect(r).toMatchObject({ kind: 'agent' }); expect((r as { reason: string }).reason).toMatch(/does not merge cleanly/)
+    expect(r).toMatchObject({ kind: 'agent', conflict: { files: ['same.txt'] } }); expect((r as { reason: string }).reason).toMatch(/does not merge cleanly.*: same\.txt$/)
+    expect((r as { conflict: { branch: string } }).conflict.branch).toMatch(/b$/)
     expect(await fs.readFile(path.join(repo, 'same.txt'), 'utf8')).toBe('from a')
     expect(status()).toBe('')
     await expect(fs.stat(path.join(repo, '.git', 'MERGE_HEAD'))).rejects.toThrow()
+  })
+  // The names go to a person: git would write one that is not ASCII as octal, and a name may hold a space
+  it('names the files that conflict as they are named, and none when git could not even try', async () => {
+    const a = await worked('a', '자막 파일.txt', 'from a'); const b = await worked('b', '자막 파일.txt', 'from b')
+    expect(await integrateWorktrees(repo, [a, b], {}, ctx())).toMatchObject({ conflict: { files: ['자막 파일.txt'] } })
+    const broken: typeof git = (args, opts) => (args[0] === 'merge-tree' ? Promise.resolve({ ok: false, stdout: '', stderr: 'not something we can merge' }) : git(args, opts))
+    expect(await integrateWorktrees(repo, [b], {}, ctx({ git: broken }))).not.toHaveProperty('conflict')
   })
   // A conflict between two of them that a third one settled is not met again: the one that holds the others goes first
   it('merges the worktree that contains others before them, so a settled conflict is not met again', async () => {
