@@ -286,7 +286,7 @@ export type PlacementState =
   | { at: 'repairing'; n: number; of: number }
   | { at: 'reviewing' }
   | { at: 'limit'; until?: string }
-  | { at: 'question'; questionId: string; text: string; options?: string[]; who: 'person' | 'coordinator' }
+  | { at: 'question'; questionId: string; text: string; options?: string[]; kind?: GateKind; who: 'person' | 'coordinator' }
   | { at: 'done'; outcome: Outcome; evidence: PlacementEvidence }
   | { at: 'stopped'; by: string }
   | { at: 'gone' }

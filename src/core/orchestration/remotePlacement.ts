@@ -1,7 +1,7 @@
 // What the state remembers of work on another computer (several-remotes design §7, §12): here, the remotes that are still to be
 // told that an attempt is over; on the remote, the work orders it was handed. Pure, like every rule of this folder.
 import type { OrchState } from './state'
-import type { Dispatch, Job, JobRun, PlacementEvidence, Task } from './types'
+import { newId, type Dispatch, type Gate, type Job, type JobRun, type Message, type PlacementEvidence, type PlacementState, type Task } from './types'
 
 const isOpen = (d: Dispatch | undefined): boolean => d !== undefined && !d.outcome && !d.endedAt
 
@@ -28,12 +28,81 @@ export function stampRemoteWork(prev: OrchState, next: OrchState, now: string, o
     s = { ...rest, ...(prev.owedStops ? { owedStops: prev.owedStops } : {}), ...(prev.placements ? { placements: prev.placements } : {}) }
   }
   if (prev.dispatches === next.dispatches) return s
-  const over = prev.dispatches.filter(
-    (d) => d.remote !== undefined && isOpen(d) && !isOpen(next.dispatches.find((x) => x.id === d.id)) && !s.owedStops?.some((o2) => o2.key === d.remote?.key)
-  )
+  const over = prev.dispatches.filter((d) => d.remote !== undefined && isOpen(d) && !isOpen(next.dispatches.find((x) => x.id === d.id)))
   if (over.length === 0) return s
-  return { ...s, owedStops: [...(s.owedStops ?? []), ...over.map((d) => ({ runtimeId: d.remote!.runtimeId, key: d.remote!.key, at: now }))] }
+  const owed = over.filter((d) => !s.owedStops?.some((o2) => o2.key === d.remote?.key))
+  const asked = new Set(over.flatMap((d) => (d.remote?.state?.at === 'question' ? [d.remote.state.questionId] : [])))
+  return {
+    ...s,
+    gates: withoutAsk(s.gates, (g) => asked.has(g.id), now),
+    ...(owed.length > 0 ? { owedStops: [...(s.owedStops ?? []), ...owed.map((d) => ({ runtimeId: d.remote!.runtimeId, key: d.remote!.key, at: now }))] } : {})
+  }
 }
+
+/** The questions `which` names, closed with no answer: nobody waits for one any more. */
+const withoutAsk = (gates: Gate[], which: (g: Gate) => boolean, now: string): Gate[] =>
+  gates.some((g) => g.status === 'open' && which(g))
+    ? gates.map((g) => (g.status === 'open' && which(g) ? { ...g, status: 'resolved' as const, resolution: 'superseded', resolvedAt: now } : g))
+    : gates
+
+/** The open attempt whose remote waits for the answer to `questionId`. */
+export const askedBy = (s: Pick<OrchState, 'dispatches'>, questionId: string): Dispatch | undefined =>
+  s.dispatches.find((d) => isOpen(d) && d.remote?.state?.at === 'question' && d.remote.state.questionId === questionId)
+
+/** `s` with what the remote of the open attempt `d` asks now among this computer's own questions, under the id it has there,
+ *  so that whoever answers those answers it: its worker's question is a message to the coordinator, one for a person a Gate.
+ *  The Task goes on as it was, since its work there is not over. What it asked before and asks no more was answered there. */
+export function withAsk(s: OrchState, d: Dispatch, state: PlacementState, now: string): OrchState {
+  const ask = state.at === 'question' ? state : undefined
+  const task = s.tasks.find((t) => t.id === d.taskId)
+  if (task?.runId === undefined) return s
+  // A Task with an open attempt has no Gate of its own (state.ts createGate)
+  const gates = withoutAsk(s.gates, (g) => g.taskId === d.taskId && g.id !== ask?.questionId, now)
+  const stale = (m: Message): boolean => m.type === 'question' && m.dispatchId === d.id && !m.answered && m.id !== ask?.questionId
+  const messages = s.messages.some(stale) ? s.messages.map((m) => (stale(m) ? { ...m, answered: true, answerBody: '' } : m)) : s.messages
+  if (!ask || gates.some((g) => g.id === ask.questionId) || messages.some((m) => m.id === ask.questionId)) return { ...s, gates, messages }
+  const { questionId: id, text, options, kind } = ask
+  const said = (type: 'question' | 'decision_gate', messageId: string): Message => ({
+    id: messageId,
+    runId: task.runId!,
+    type,
+    taskId: d.taskId,
+    dispatchId: d.id,
+    subject: text.split('\n')[0].slice(0, 120),
+    body: text,
+    ...(options ? { options } : {}),
+    answered: false,
+    createdAt: now
+  })
+  if (ask.who === 'coordinator') return { ...s, gates, messages: [...messages, said('question', id)] }
+  const gate: Gate = { id, runId: task.runId, taskId: d.taskId, question: text, ...(options ? { options } : {}), ...(kind ? { kind } : {}), status: 'open', createdAt: now }
+  return { ...s, gates: [...gates, gate], messages: [...messages, said('decision_gate', newId('msg'))] }
+}
+
+/** An answer given here that the remote of the open attempt `d` still waits for. */
+export function answerFor(s: Pick<OrchState, 'gates' | 'messages'>, d: Dispatch): { questionId: string; answer: string; person: boolean } | undefined {
+  const ask = d.remote?.state
+  if (!isOpen(d) || ask?.at !== 'question') return undefined
+  const { questionId } = ask
+  const person = ask.who === 'person'
+  const answer = person ? s.gates.find((g) => g.id === questionId && g.status === 'resolved')?.resolution : s.messages.find((m) => m.id === questionId && m.answered)?.answerBody
+  return answer === undefined || answer === '' ? undefined : { questionId, answer, person }
+}
+
+/** `s` with the answer to `questionId` taken back: the remote did not take it, and the question stands. */
+export const askedAgain = (s: OrchState, questionId: string): OrchState => ({
+  ...s,
+  gates: s.gates.map((g) => {
+    if (g.id !== questionId) return g
+    const { resolution: _said, resolvedAt: _at, resolvedBy: _by, ...open } = g
+    return { ...open, status: 'open' }
+  }),
+  messages: s.messages.map((m) => {
+    if (m.id !== questionId) return m
+    const { answerBody: _said, ...open } = m
+    return { ...open, answered: false }
+  })
+})
 
 /** What the last attempt of a Task that ran on another computer came back with; undefined until one did. */
 export const evidenceFor = (s: Pick<OrchState, 'dispatches'>, taskId: string): PlacementEvidence | undefined =>

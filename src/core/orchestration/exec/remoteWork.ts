@@ -12,7 +12,7 @@
 import { candidateCommits, BundleRefused, makeBundle, takeBundle } from './commitBundle'
 import { revisionSection } from './coordinator'
 import { observeStopEnd } from '../cancelTask'
-import { withEvidence } from '../remotePlacement'
+import { answerFor, askedAgain, withAsk, withEvidence } from '../remotePlacement'
 import { dropStart, holdStart, startRef, START_REFS } from './startCommit'
 import { revisionSectionOf } from '../revise'
 import { endedUnproven, gateOrFail, jobOf, type OrchState } from '../state'
@@ -162,6 +162,9 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
   const telling = new Map<string, Promise<boolean>>()
   /** Remotes that did not answer when they were to be told, left for a while. */
   const untold = new Set<string>()
+  /** The attempts whose answer is on its way, and the last question each had answered. */
+  const answering = new Set<string>()
+  const taken = new Map<string, string>()
   const looking = new Set<string>()
   /** Attempts this process works on, for what is to be cleared once they are over. */
   const known = new Map<string, { root: string; key: string }>()
@@ -206,7 +209,7 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
   }
 
   /** One call, with what it says of the link written down. Throws NoAnswer when the remote was not reached. */
-  const ask = async (runtimeId: string, cmd: string, args: Record<string, unknown>, o?: { timeoutMs?: number }): Promise<Reply> => {
+  const ask = async (runtimeId: string, cmd: string, args: Record<string, unknown>, o?: { as?: 'person'; timeoutMs?: number }): Promise<Reply> => {
     const r = await d.call(runtimeId, cmd, args, o)
     if (stopped()) throw new NoAnswer()
     const before = heard.get(runtimeId)
@@ -536,10 +539,35 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
       ...(r.taskId !== undefined ? { taskId: r.taskId } : {}),
       ...(r.sessionId !== undefined ? { sessionId: r.sessionId } : {})
     }
-    await d.setState({ ...s, messages: said.length > 0 ? [...s.messages, ...said] : s.messages, dispatches: s.dispatches.map((y) => (y.id === x.id ? { ...y, remote } : y)) })
+    const told = { ...s, messages: said.length > 0 ? [...s.messages, ...said] : s.messages, dispatches: s.dispatches.map((y) => (y.id === x.id ? { ...y, remote } : y)) }
+    await d.setState(withAsk(told, x, r.state, d.now()))
     seen.set(r.key, { digest: r.digest, after: news.at(-1)?.id ?? seen.get(r.key)?.after })
     if (over) await giveUp(x.id, new Ended('stopped'))
     else if (r.state.at === 'done') resume()
+  }
+
+  /** Takes an answer given here to the remote that waits for it. */
+  const answer = async (dispatchId: string): Promise<void> => {
+    for (;;) {
+      const x = openAt(dispatchId)
+      const given = x && answerFor(d.getState(), x)
+      if (stopped() || !x || !given) return
+      const { questionId } = given
+      try {
+        const r = await ask(x.remote.runtimeId, 'placements-answer', { key: x.remote.key, questionId, answer: given.answer }, given.person ? { as: 'person' } : {})
+        // Answered there in the meantime, or not asked any more, is as good as taken: what it goes on with says so
+        if (r.status === 200 || codeOf(r) === 'PLACEMENT_ANSWERED' || codeOf(r) === 'PLACEMENT_UNKNOWN') {
+          taken.set(dispatchId, questionId)
+          return
+        }
+        d.log(`remote work: ${x.remote.runtimeId} did not take the answer to ${questionId}: ${saidBy(r)}`)
+        // Not an answer to it: whoever gave it is asked again. The rest is a remote that cannot take one now
+        if (r.status === 400 || r.status === 409) return await d.setState(askedAgain(d.getState(), questionId))
+      } catch (e) {
+        if (!(e instanceof NoAnswer)) throw e
+      }
+      await pause(x.remote.runtimeId)
+    }
   }
 
   const watch = async (runtimeId: string, me: { keys: string }): Promise<void> => {
@@ -619,6 +647,7 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
   /** Everything this repository kept for an attempt that is over but the branch. */
   const clear = async (dispatchId: string, { root, key }: { root: string; key: string }): Promise<void> => {
     seen.delete(key)
+    taken.delete(dispatchId)
     await dropStart(root, dispatchId)
     await git(['update-ref', '-d', takenRef(dispatchId)], { cwd: root })
     await files.drop(key)
@@ -668,6 +697,12 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
             resume()
           })
       )
+    }
+    for (const x of open) {
+      const given = answerFor(d.getState(), x)
+      if (!given || answering.has(x.id) || taken.get(x.id) === given.questionId) continue
+      answering.add(x.id)
+      track(answer(x.id).finally(() => answering.delete(x.id)), `answering ${x.id}`)
     }
     for (const runtimeId of new Set(open.filter((x) => x.remote.phase === 'placed').map((x) => x.remote.runtimeId))) {
       const keys = open.flatMap((x) => (x.remote.runtimeId === runtimeId && x.remote.phase === 'placed' ? [x.remote.key] : [])).sort().join()

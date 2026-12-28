@@ -108,6 +108,8 @@ describe('what a remote says of one work order', () => {
     expect(at(gate(placed({ status: 'blocked' }), { options: ['a', 'b'] }))).toEqual({
       at: 'question', questionId: 'gat_1', text: 'Which one?', options: ['a', 'b'], who: 'person'
     })
+    // Its kind goes with it: the windows here put its options in the app's words
+    expect(at(gate(placed({ status: 'blocked' }), { kind: 'convergence-exhausted' }))).toMatchObject({ kind: 'convergence-exhausted' })
     expect(at(gate(placed({ status: 'ready' }), { status: 'resolved' }))).toEqual({ at: 'working' })
     const asked = message(withDispatch(placed({ status: 'dispatched' })), { type: 'question', subject: 'Which?', body: 'Which one?', options: ['a'] })
     expect(at(asked)).toEqual({ at: 'question', questionId: 'msg_1', text: 'Which one?', options: ['a'], who: 'coordinator' })

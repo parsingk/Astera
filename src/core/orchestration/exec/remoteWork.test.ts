@@ -8,6 +8,7 @@ import { createRemoteWorks, type RemoteWorks } from './remoteWork'
 import { makeBundle, reachableOf, sha256Of, takeBundle } from './commitBundle'
 import { planCancel } from '../cancelTask'
 import { handleCommand, type OrchServerDeps } from '../command'
+import { NO_COORDINATOR_ANSWER, unattendedQuestions } from '../inbox'
 import { stampRemoteWork } from '../remotePlacement'
 import { createJob, createTask, emptyState, openDispatch, startJobRun, type OrchState } from '../state'
 import type { Outcome, PlacementEvidence, PlacementState, RemoteWork } from '../types'
@@ -65,6 +66,7 @@ function computer(clone: string, files: PlacementFiles) {
     jobs: 0,
     stopped: false,
     released: false,
+    answers: [] as [questionId: string, answer: string, as: string | undefined][],
     names: (): string[] => box.calls.map((c) => c.cmd),
     async does(file: string | null, outcome: Outcome = 'succeeded', body: string | Buffer = 'work'): Promise<string> {
       const base = box.work!.order.base
@@ -84,7 +86,7 @@ function computer(clone: string, files: PlacementFiles) {
       return at
     }
   }
-  const answer = async (cmd: string, args: Record<string, unknown>): Promise<Reply> => {
+  const answer = async (cmd: string, args: Record<string, unknown>, as?: string): Promise<Reply> => {
     const ok = (body: unknown): Reply => ({ status: 200, body })
     const said = box.say[cmd]?.shift()
     if (said) return said
@@ -130,6 +132,10 @@ function computer(clone: string, files: PlacementFiles) {
         const total = Math.ceil(r.bundle.length / PIECE_BYTES)
         return ok({ total, sha256: r.sha256, bytes: r.bundle.length, index, data: r.bundle.subarray(index * PIECE_BYTES, (index + 1) * PIECE_BYTES).toString('base64') })
       }
+      case 'placements-answer':
+        box.answers.push([args.questionId as string, args.answer as string, as])
+        box.work!.state = { at: 'working' }
+        return ok({ answered: true })
       case 'placements-stop':
         box.stopped = true
         return ok({ stopped: true })
@@ -140,7 +146,7 @@ function computer(clone: string, files: PlacementFiles) {
         throw new Error(`the other computer knows no ${cmd}`)
     }
   }
-  const call = async (_runtimeId: string, cmd: string, args: Record<string, unknown>): Promise<Reply | RemoteError> => {
+  const call = async (_runtimeId: string, cmd: string, args: Record<string, unknown>, o?: { as?: 'person' }): Promise<Reply | RemoteError> => {
     box.calls.push({ cmd, args })
     const gone = (code = box.down ?? 'RUNTIME_OFFLINE'): RemoteError => new RemoteError(code, `no answer: ${code}`)
     if (box.down !== null) return gone()
@@ -150,7 +156,7 @@ function computer(clone: string, files: PlacementFiles) {
       if (cut.after) await answer(cmd, args)
       return gone('RUNTIME_OFFLINE')
     }
-    const r = await answer(cmd, args)
+    const r = await answer(cmd, args, o?.as)
     return box.down !== null ? gone() : r
   }
   return Object.assign(box, { call })
@@ -420,6 +426,100 @@ describe('a task’s work on another computer', { timeout: 60_000 }, () => {
     expect(box.names()).not.toContain('placements-fetch')
     expect(branches()).toEqual([])
     expect([gate(), dispatch().outcome]).toEqual([undefined, undefined])
+  })
+
+  const asks = (who: 'person' | 'coordinator', id: string, more: object = {}): PlacementState => ({ at: 'question', questionId: id, text: 'Which parser?', who, ...more })
+  const asked = (id: string) => until(() => expect(remote().state).toMatchObject({ questionId: id }))
+  const say = (cmd: string, args: Record<string, unknown>, sessionId = '', role?: 'app' | 'cli') =>
+    handleCommand({ getState: () => state, setState: commitState, now: () => LATER, lang: () => 'en' } as unknown as OrchServerDeps, { sessionId, ...(role ? { role } : {}) }, cmd, args)
+  const question = (id: string) => state.messages.find((m) => m.id === id)
+  const alone = () => unattendedQuestions(state, () => false, Date.parse(LATER))
+
+  it('puts what its worker asks before the coordinator, and takes the answer back', async () => {
+    works.start({ dispatchId: dispatch().id })
+    await begun()
+    await commitState({ ...state, runs: state.runs.map((r) => ({ ...r, coordinatorSessionId: 'coord' })) })
+    box.work!.state = asks('coordinator', 'msg_q1', { options: ['old', 'new'] })
+    await asked('msg_q1')
+    expect(question('msg_q1')).toMatchObject({ type: 'question', runId: task().runId, taskId, dispatchId: dispatch().id, body: 'Which parser?', options: ['old', 'new'], answered: false })
+    expect(alone()).toEqual([])
+    expect((await say('reply', { id: 'msg_q1', body: 'new' }, 'coord')).status).toBe(200)
+    works.resume()
+    await until(() => expect(remote().state).toEqual({ at: 'working' }))
+    expect(box.answers).toEqual([['msg_q1', 'new', undefined]])
+    expect(state.gates).toEqual([])
+  })
+
+  it('has the answer every such question gets where a Run has no coordinator', async () => {
+    works.start({ dispatchId: dispatch().id })
+    await begun()
+    box.work!.state = asks('coordinator', 'msg_q1')
+    await until(() => expect(alone()).toEqual(['msg_q1']))
+    await say('reply', { id: 'msg_q1', body: NO_COORDINATOR_ANSWER }, HOST_CALLER)
+    works.resume()
+    await until(() => expect(box.answers).toEqual([['msg_q1', NO_COORDINATOR_ANSWER, undefined]]))
+  })
+
+  it('puts a question for a person on the list of questions, which no agent answers', async () => {
+    works.start({ dispatchId: dispatch().id })
+    await begun()
+    box.work!.state = asks('person', 'gat_far', { options: ['retry-once', 'mark-failed'], kind: 'convergence-exhausted' })
+    await asked('gat_far')
+    expect(state.gates).toMatchObject([{ id: 'gat_far', runId: task().runId, taskId, question: 'Which parser?', options: ['retry-once', 'mark-failed'], kind: 'convergence-exhausted', status: 'open' }])
+    // Its worker is still that computer's: the Task goes on, and nothing answers for the person
+    expect(task().status).toBe('dispatched')
+    expect(alone()).toEqual([])
+    const answer = { id: 'gat_far', answer: 'retry-once' }
+    expect((await say('questions-answer', answer, 'coord', 'cli')).status).toBe(403)
+    expect(await say('questions-answer', answer)).toMatchObject({ status: 200, body: { id: 'gat_far', status: 'resolved', resolution: 'retry-once' } })
+    expect(task().status).toBe('dispatched')
+    works.resume()
+    await until(() => expect(remote().state).toEqual({ at: 'working' }))
+    expect(box.answers).toEqual([['gat_far', 'retry-once', 'person']])
+    expect(state.dispatches).toHaveLength(1)
+  })
+
+  it('has nothing more to ask here once it was answered there, or once the attempt is over', async () => {
+    works.start({ dispatchId: dispatch().id })
+    await begun()
+    box.work!.state = asks('coordinator', 'msg_q1')
+    await asked('msg_q1')
+    box.work!.state = asks('person', 'gat_far')
+    await asked('gat_far')
+    expect(question('msg_q1')).toMatchObject({ answered: true, answerBody: '' })
+    box.work!.state = { at: 'working' }
+    await until(() => expect(state.gates).toMatchObject([{ id: 'gat_far', status: 'resolved', resolution: 'superseded' }]))
+    box.work!.state = asks('person', 'gat_two')
+    await asked('gat_two')
+    await commitState({ ...state, dispatches: state.dispatches.map((d) => ({ ...d, endedAt: LATER, closedBy: 'stop' as const })) })
+    expect(state.gates.map((g) => g.status)).toEqual(['resolved', 'resolved'])
+    works.resume()
+    await settled()
+    expect(box.answers).toEqual([])
+  })
+
+  it('keeps an answer given while the remote is away, and asks again for one it does not take', async () => {
+    works.start({ dispatchId: dispatch().id })
+    await begun()
+    box.work!.state = asks('person', 'gat_far', { options: ['skip', 'mark-failed'], kind: 'check-unavailable' })
+    await asked('gat_far')
+    expect((await say('questions-answer', { id: 'gat_far', answer: 'maybe' })).status).toBe(400)
+    box.down = 'RUNTIME_OFFLINE'
+    await say('questions-answer', { id: 'gat_far', answer: 'skip' })
+    works.resume()
+    await until(() => expect(remote().lostAt).toBeDefined())
+    works.dispose()
+    await works.idle()
+    box.down = null
+    box.say['placements-answer'] = [{ status: 409, body: { error: 'the checks cannot be run here' } }]
+    works = driver()
+    works.resume()
+    await until(() => expect(state.gates).toMatchObject([{ status: 'open' }]))
+    expect(state.gates[0]).not.toHaveProperty('resolution')
+    expect(logs.join()).toContain('the checks cannot be run here')
+    await say('questions-answer', { id: 'gat_far', answer: 'mark-failed' })
+    works.resume()
+    await until(() => expect(box.answers).toEqual([['gat_far', 'mark-failed', 'person']]))
   })
 
   it('has its cancel confirmed once the remote says it stopped, and not when a person there kept its session', async () => {

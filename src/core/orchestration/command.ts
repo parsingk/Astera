@@ -129,6 +129,7 @@ import {
   recomputeReady,
   type AskedFinding,
   type CheckResult,
+  type Gate,
   type ConvergencePolicy,
   type Dispatch,
   type FindingAnchor,
@@ -212,6 +213,7 @@ import { EVIDENCE } from '../agents/evidence'
 import { delegateTask } from './delegate'
 import { planRevision, reviseTask, revisionSectionOf, type RevisionSection } from './revise'
 import type { ComputersPort } from './computers'
+import { askedBy } from './remotePlacement'
 import { moveTask } from './moveTask'
 import { eligibleReviewer, requestReview, reviewerNamed } from './reviewRequest'
 import { cancelSeen, cancelTask, observeStopEnd } from './cancelTask'
@@ -7421,6 +7423,17 @@ export async function handleCommand(
       if (!gateId) return bad('--id is required')
       if (!resolution) return bad('--resolution is required')
       const gate = s.gates.find((g) => g.id === gateId)
+      // **What a Task on another computer asks is only answered here** (several-remotes design §13): the driver takes the
+      // answer there, and what it does to the Task is that computer's to do. A person's, as it is there
+      const far = gate?.status === 'open' ? askedBy(s, gateId) : undefined
+      if (gate && far) {
+        if (agentCaller(caller))
+          return denied(withUnsaidNote(caller, `a person answers what a task on another computer asks: in the app, or with \`astera questions answer\` from their own shell`))
+        if (gate.kind === 'check-unavailable' && gate.options && !gate.options.includes(resolution)) return bad(`answer one of ${gate.options.join(', ')}`)
+        const answered: Gate = { ...gate, status: 'resolved', resolution, resolvedAt: now }
+        await deps.setState({ ...s, gates: s.gates.map((g) => (g.id === gateId ? answered : g)) })
+        return okBody(answered satisfies AnsweredQuestion)
+      }
       // **A GitHub question takes only the answers it offers, and acts on its round** (GitHub lifecycle G3b2): the plain
       // resolve below would start a fresh round and lose the wait a person chose to keep
       if (gate && isGitHubGateKind(gate.kind) && gate.status === 'open') {

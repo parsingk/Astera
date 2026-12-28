@@ -55,7 +55,7 @@ export function placementStateOf(s: OrchState, key: string, look: Look): Placeme
   if (isOver(task)) return { at: 'done', outcome: task.status === 'completed' ? 'succeeded' : 'failed', evidence: look.evidence() }
   if (run.paused === true) return { at: 'stopped', by: 'runtime' }
   const gate = s.gates.find((g) => g.runId === run.id && g.status === 'open')
-  if (gate) return { at: 'question', questionId: gate.id, text: gate.question, ...(gate.options ? { options: gate.options } : {}), who: 'person' }
+  if (gate) return { at: 'question', questionId: gate.id, text: gate.question, ...(gate.options ? { options: gate.options } : {}), ...(gate.kind ? { kind: gate.kind } : {}), who: 'person' }
   const open = openAttempt(s, task)
   if (!open && task.status === 'dispatched' && s.dispatches.filter((d) => d.taskId === task.id).at(-1)?.closedBy !== undefined) return { at: 'stopped', by: 'runtime' }
   if (task.status === 'validating') return { at: 'checking', done: liveCheckResume(s, task)?.done.length ?? 0, of: checkConfigIdsOf(task).length }
