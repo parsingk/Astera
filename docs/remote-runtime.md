@@ -446,6 +446,10 @@ never read from an argument or an environment variable.
   timeline, completion checks and questions show as they are on the Runtime; with a full-control pairing you create,
   run, pause, resume, merge and delete them there. A read-only pairing shows the same screens with the controls off
   and says why.
+  A Job of this computer can also give its Tasks to its paired computers, one Job across several of them: choose them in
+  **Computers to run on** when you make it. Each needs a full-control pairing and the same repository as a project there.
+  A Runtime shows what it was given as a small Job of one Task. [Jobs](jobs.md) says how it runs and what happens when one of
+  them is lost.
 - **Changed files.** A Run's detail lists the files it changed, from git on the Runtime, beside what its workers
   reported, and opens a file's diff.
 - **Sessions.** In the new session dialog, choose where it runs. On a Runtime you open one of its running sessions or

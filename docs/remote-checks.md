@@ -59,8 +59,8 @@ In all of them an agent that stands in for Claude does the Jobs' work.
 | RW-42 | A remote short of disk or memory waits, and calls nothing done that is not | held | `src/host/driving.integration.test.ts` "on a remote whose disk fills during the check, the repair waits with its Dispatch open and nothing fails; it starts at the tick after space is freed"<br>`src/core/files/remoteFiles.test.ts` "a save the full disk refuses leaves the file as it was, and no temporary file" |
 | RW-43 | A plugin that does not work with remotes says so, and does not run here instead | held | `src/renderer/src/lib/pluginRemote.test.ts` "is none while a remote project is in view, whatever this computer had"<br>`src/core/host/controllerGate.test.ts` "refuses every plugins command at full control" |
 | RW-44 | A remote is changed to a newer version and back with its records | held | L6, L7, L8, L9, M1, M2, M3, N1, N2, N3 |
-| RW-45 | One Job’s Tasks run on more than one remote | not built | Not built: a Job’s Tasks all run where the Job is |
-| RW-46 | One of those remotes is lost in the middle | not built | Not built: as above |
+| RW-45 | One Job’s Tasks run on more than one remote | held | `src/host/severalRemotes.integration.test.ts` "RW-45: a task here and one on each of two others start from the same commit and end in one result"<br>`src/host/severalRemotes.integration.test.ts` "starts there whatever state its folder is in: a shallow clone, on no branch, with changes nobody committed" |
+| RW-46 | One of those remotes is lost in the middle | held | `src/host/severalRemotes.integration.test.ts` "RW-46: a computer lost in the middle keeps nothing else waiting, and its result is taken once when it is back"<br>`src/host/severalRemotes.integration.test.ts` "RW-46: a task moved while its computer is away is done elsewhere, and what that computer made is not taken"<br>`src/host/severalRemotes.integration.test.ts` "goes on after that computer’s Astera ended between two pieces, and right after it took the work: one Job there"<br>`src/host/severalRemotes.integration.test.ts` "goes on after this computer’s Astera ended while it sent, waited or fetched: one Job there, one result here" |
 | RW-47 | What a Job made is kept from other Jobs, and for a time | not built | Not built: there is no store of such files. What a run made stays in its project, where the person’s own rights hold |
 | RW-48 | From Windows to Ubuntu, all of it in one go: edit, preview, render, play, reconnect | held | A1, A2, A3, A4, A5, A6, A7, A8<br>By hand, 2026-12-27: the same with a real Claude and Remotion Studio |
 
@@ -94,4 +94,4 @@ silence the app was connected again by itself, with what was typed still there a
   itself.
 - The app's own computer asleep and awake again. A link that goes silent for as long was looked at instead.
 - A remote on macOS or Windows under load, and any remote with an ARM processor under Linux: the Host package is for x64.
-- Remote work on more than one remote in one Job, which is not built.
+- One Job on several computers where one of them is a Mac.

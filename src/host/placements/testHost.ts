@@ -1,8 +1,10 @@
 // A Host for the tests of work between computers (several-remotes design §18): a real orch, store, dispatch loop, checks and
 // worktrees over a profile and a repository of its own, as index.ts builds them. Faked is only what starts a process: the
-// spawner's worker, whose starts are written down, and the pty spawn. Two of these beside each other are two computers.
+// spawner's worker, whose starts are written down, and the pty spawn. Two of these beside each other are two computers; with
+// `gateway` and `remotes` they are paired and speak over a real Gateway on this machine's loopback.
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { PassThrough } from 'node:stream'
 import { expect, vi } from 'vitest'
 import type { Provider } from '../../core/types'
 import type { ControllerPrincipal, OrchCaller } from '../../core/host/orchProtocol'
@@ -10,15 +12,27 @@ import { HostRetiring } from '../../core/host/hostRetiring'
 import { readDispatchGate } from '../../core/host/driver'
 import { refusedBeforeActing } from '../../core/host/orchProtocol'
 import { bringWork } from '../../core/orchestration/exec/startCommit'
+import { startGateway, type GatewayHandle } from '../../cli/runtime/gateway'
+import { controllerRegistry, runRuntimesCommand } from '../../cli/runtimes'
+import { connectRuntime } from '../../core/remote/client'
+import { loadOrCreateIdentity } from '../../core/remote/identity'
 import { LIMIT_DEFAULTS } from '../../core/remote/limits'
+import { openRemoteLink } from '../../core/remote/link'
 import { GIB } from '../../core/remote/overview'
+import { formatPairing } from '../../core/remote/pairing'
+import { PLACEMENTS_CAPABILITY } from '../../core/remote/placements'
+import { openSecretStore } from '../../core/secrets/secretStore'
 import { removeFixture } from '../../core/testFixtures'
 import { gitSync, tempDir } from '../../core/worktrees/testRepo'
 import { createHostAdmission } from '../admission'
+import { controllerRecordsFile, createControllerRegistry } from '../controllers'
 import { composeHostDriving } from '../drivingWiring'
+import { attachGatewayLink, type GatewayLinkHandle } from '../gatewayLink'
 import { createHostOrch, type HostOrch } from '../orch'
 import { ProcRegistry } from '../procRegistry'
 import { PtyRegistry, type RegistryPty } from '../registry'
+import { createRemoteComputers } from '../remoteComputers'
+import { createRemoteLinks } from '../remoteLinks'
 import { createRunGitRecorder } from '../runGitRecorder'
 import type { HostLocal, HostSpawner } from '../spawner'
 import { createHostWorktrees } from '../worktrees'
@@ -41,6 +55,12 @@ export interface TestHostFolders {
   home: string
 }
 export type TestHost = Awaited<ReturnType<typeof startTestHost>>
+interface Paired {
+  name: string
+  port?: number
+  fingerprint?: string
+  ok(cmd: string, args: Record<string, unknown>): Promise<Record<string, unknown>>
+}
 
 /** A commit of one file in `dir`; answers its id. */
 export async function commitFile(dir: string, file: string, body = file): Promise<string> {
@@ -50,8 +70,19 @@ export async function commitFile(dir: string, file: string, body = file): Promis
   return gitSync(dir, ['rev-parse', 'HEAD'])
 }
 
-/** `cleanups` run last in, first out, after the test. `at`: the folders of a Host that ran before, which this one goes on with. */
-export async function startTestHost(o: { name: string; accounts?: Provider[]; at?: TestHostFolders }, cleanups: Array<() => Promise<void> | void>) {
+export interface TestHostOptions {
+  name: string
+  accounts?: Provider[]
+  /** The folders of a Host that ran before, which this one goes on with. */
+  at?: TestHostFolders
+  /** Other computers may be paired with it and reach it, at `port` when it ran there before. */
+  gateway?: { port?: number }
+  /** It hands work to the computers it was paired with, and asks one that does not answer again soon. */
+  remotes?: true
+}
+
+/** `cleanups` run last in, first out, after the test. */
+export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Promise<void> | void>) {
   const accounts = (o.accounts ?? ['claude', 'codex']).map((provider) => ({ id: `acc_${provider}`, label: provider, configDir: '', color: '#888', createdAt: NOW, provider }))
   const at = o.at ?? { profileDir: await tempDir(`astera-${o.name}-profile-`), home: await tempDir(`astera-${o.name}-home-`) }
   if (!o.at) {
@@ -185,6 +216,14 @@ export async function startTestHost(o: { name: string; accounts?: Provider[]; at
     linkLook: null
   } satisfies HostSpawner
 
+  const store = openSecretStore({ dir: path.join(profileDir, 'remote'), profileDir })
+  const identity = o.gateway ? await loadOrCreateIdentity(store, { displayName: o.name }) : null
+  const runtimeId = identity?.runtimeId ?? `rt_${o.name}`
+  const controllers = o.gateway ? createControllerRegistry({ records: controllerRecordsFile(store) }) : null
+  await controllers?.load()
+  let link: GatewayLinkHandle | null = null
+  const links = o.remotes ? createRemoteLinks({ profileDir, version: '9.9.9', open: (a) => openRemoteLink({ ...a, reconnectForMs: 200 }) }) : null
+
   const admission = createHostAdmission({
     remote: async () => ({ open: true, limits: LIMIT_DEFAULTS }),
     disk: async () => ({ free: short.disk ? GIB : 100 * GIB }),
@@ -213,7 +252,8 @@ export async function startTestHost(o: { name: string; accounts?: Provider[]; at
       const p = ptys.get(Number(cmd.args[cmd.args.indexOf('/pid') + 1]))
       if (p) setTimeout(() => p.exit(1), 5)
     },
-    admission: () => admission
+    admission: () => admission,
+    ...(links ? { remotes: links, remoteRetryMs: 100 } : {})
   })
   const gitOf = async (cwd: string, args: string[]): Promise<string | null> => {
     try {
@@ -251,7 +291,9 @@ export async function startTestHost(o: { name: string; accounts?: Provider[]; at
     worktrees,
     holdNow: () => admission.now(),
     blockedSessions: () => new Map([...blocked].map((id) => [id, { reason: 'consent' as const, since: NOW }])),
-    placements: { runtimeId: () => `rt_${o.name}`, pollMs: 10 },
+    placements: { runtimeId: () => runtimeId, pollMs: 10 },
+    ...(controllers ? { controllers, closeControllerConns: (conns) => link?.closeConns(conns) } : {}),
+    ...(links ? { computers: createRemoteComputers({ links, keptByApp: () => false, log }) } : {}),
     ...wiring.orchHooks
   })
   box.orch = orch
@@ -277,11 +319,39 @@ export async function startTestHost(o: { name: string; accounts?: Provider[]; at
       expect(still).toBeGreaterThanOrEqual(8)
     })
   }
+  let port = o.gateway?.port
+  let gateway: GatewayHandle | null = null
+  /** The network to it is there, on the port it had before. */
+  const plug = async (): Promise<void> => {
+    if (!identity || gateway) return
+    const [toHost, fromHost] = [new PassThrough(), new PassThrough()]
+    link = attachGatewayLink({
+      linkGen: 1, input: toHost, output: fromHost, controllers: controllers!, orch, log,
+      hello: () => ({
+        runtimeId, displayName: o.name, asteraVersion: '9.9.9', hostProtocol: 4, gatewayProtocol: 1, bootId: 'b', platform: process.platform,
+        pathStyle: process.platform === 'win32' ? 'windows' : 'posix', capabilities: ['remote.jobs', PLACEMENTS_CAPABILITY]
+      }),
+      onReady: () => {}, onFailed: () => {}, onHardCap: () => {}
+    })
+    const started = await startGateway({ identity, listen: '127.0.0.1', port: port ?? 0, link: { input: fromHost, output: toHost } })
+    if ('error' in started) throw new Error(`${o.name}: ${started.error.message}`)
+    gateway = started
+    port = started.port
+  }
+  /** The network to it goes, whatever it does meanwhile. */
+  const unplug = async (): Promise<void> => {
+    link?.detach()
+    await gateway?.close()
+    gateway = null
+  }
+  await plug()
+
   let stopped = false
   /** The Host ends, with every session it owns. */
   const stop = async (): Promise<void> => {
     if (stopped) return
     stopped = true
+    await unplug()
     wiring.dispose()
     await spawner.closeAndSettle()
     registry.killAll()
@@ -292,6 +362,22 @@ export async function startTestHost(o: { name: string; accounts?: Provider[]; at
   return {
     orch, wiring, registry, worktrees, logs, short, blocked, starts, settle, stop, cli, ok,
     folders: at,
+    runtimeId,
+    port,
+    plug,
+    unplug,
+    /** Pairs with `box`, as `astera runtimes add` does there and here. */
+    pair: async (box: Paired, permission: 'read-only' | 'full-control' = 'full-control'): Promise<void> => {
+      const { code } = (await box.ok('pair-create', { permission })) as { code: string }
+      const paired = await runRuntimesCommand(
+        'runtimes-add',
+        { pair: formatPairing({ address: '127.0.0.1', port: box.port!, code, fingerprint: box.fingerprint! }), name: box.name },
+        { registry: () => controllerRegistry(profileDir), profileDir, connect: (x) => connectRuntime(x), hostname: () => o.name, now: () => NOW, version: '9.9.9', agent: false }
+      )
+      if (!paired.ok) throw new Error(JSON.stringify(paired))
+    },
+    name: o.name,
+    fingerprint: identity?.spkiSha256,
     state: () => orch.state(),
     /** Registers a repository; answers its project's id. */
     addProject: async (dir: string): Promise<string> => {

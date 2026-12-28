@@ -128,6 +128,8 @@ export function composeHostDriving(a: {
   every?(ms: number, fn: () => void): () => void
   after?(ms: number, fn: () => void): () => void
   readGate?(settingsPath: string): Promise<DispatchGate>
+  /** Test seam: how soon a computer that does not answer is asked again (exec/remoteWork.ts REMOTE_RETRY_MS). */
+  remoteRetryMs?: number
   /** Test seam, passed through to createHostChecks: the tree kill of a foreign validation run. */
   killRunner?: (cmd: { file: string; args: string[] }) => void
   /** The server user's login shell PATH (server runs design §5.12), passed through to createHostChecks. */
@@ -225,6 +227,7 @@ export function composeHostDriving(a: {
         // Not `placements`, where the work of other computers on this one is kept: one computer may be both
         files: createPlacementFiles(path.join(a.profileDir, 'placed-out')),
         mayWork: () => mayStart(),
+        ...(a.remoteRetryMs !== undefined ? { retryMs: a.remoteRetryMs } : {}),
         fits: async (bytes) => {
           const f = (await a.admission?.()?.figures()) ?? null
           return !f?.disk || f.disk.free - bytes >= f.limits.freeDiskGb * 1024 ** 3
