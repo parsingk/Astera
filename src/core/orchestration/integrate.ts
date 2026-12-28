@@ -23,6 +23,8 @@ interface WorktreeDep {
  *  Task made is that later one's. The commits `d` left are another go at the same thing, so merging both is a conflict
  *  nobody needs to settle; they stay on its branch. A review is no attempt at the work, and says nothing about one. */
 export function overtaken(s: OrchState, d: Dispatch): boolean {
+  // Moved to another computer: what it did is not taken, whether or not the one after it succeeded
+  if (d.superseded === true) return true
   const again = new Set([d.id])
   for (const x of s.dispatches.slice(s.dispatches.indexOf(d) + 1)) {
     if (x.taskId !== d.taskId || x.review === true || (x.revision ?? 1) !== (d.revision ?? 1)) continue
@@ -70,7 +72,8 @@ function worktreeDeps(s: OrchState, taskId: string): WorktreeDep[] {
       // "아직 열려 있다"의 판정은 이 저장소의 것을 그대로 쓴다(schedule.ts 의 slotsToFill,
       // server.ts 의 worker-start). 두 번째 정의를 만들면 둘이 갈라진다.
       if (!d.outcome && !d.endedAt) continue
-      if (overtaken(s, d)) continue
+      // On another computer: no folder of this one holds its work (RemoteWork)
+      if (d.remote !== undefined || overtaken(s, d)) continue
       if (isSamePath(d.cwd, runRootOf(run, jobOf(s, run)))) continue
       found.push({ taskId: depId, cwd: d.cwd })
     }
@@ -128,7 +131,7 @@ export function runWorktrees(s: OrchState, runId: string): string[] {
  *  overtaken is left out, and with it work the Run did again elsewhere. Deleting the Run still removes it. */
 export function mergedWorktrees(s: OrchState, runId: string): string[] {
   const own = new Set(s.tasks.filter((t) => t.runId === runId).map((t) => t.id))
-  const kept = s.dispatches.filter((d) => own.has(d.taskId) && !overtaken(s, d))
+  const kept = s.dispatches.filter((d) => own.has(d.taskId) && d.remote === undefined && !overtaken(s, d))
   const root = s.runs.find((r) => r.id === runId)?.worktree
   return runWorktrees(s, runId).filter((p) => (root !== undefined && isSamePath(p, root)) || kept.some((d) => isSamePath(d.cwd, p)))
 }
@@ -141,6 +144,7 @@ export function runWorktreesFrom(run: JobRun, jobCwd: string | undefined, dispat
   // 이 목록에서 빠진다.
   const out: string[] = []
   for (const d of dispatches) {
+    if (d.remote !== undefined) continue
     if (jobCwd !== undefined && isSamePath(d.cwd, jobCwd)) continue
     if (!out.some((p) => isSamePath(p, d.cwd))) out.push(d.cwd)
   }
@@ -169,7 +173,10 @@ export function runWorktreesFrom(run: JobRun, jobCwd: string | undefined, dispat
  *  alone, long after the folder was merged and removed, so a new worktree never takes one of these names
  *  (worktrees/create.ts `taken`): the work in it would be merged, started from and deleted as that attempt's. */
 export function rememberedFolders(s: OrchState): string[] {
-  return [...s.runs.flatMap((r) => (r.worktree !== undefined ? [r.worktree] : [])), ...s.dispatches.map((d) => d.cwd)]
+  return [
+    ...s.runs.flatMap((r) => (r.worktree !== undefined ? [r.worktree] : [])),
+    ...s.dispatches.flatMap((d) => (d.remote === undefined ? [d.cwd] : []))
+  ]
 }
 
 /** 이 Task 를 띄우기 전에 이 Run 의 뿌리로 합쳐야 하는 워크트리들. 비어 있으면 그대로 띄운다.
@@ -204,7 +211,7 @@ export function startEnds(s: OrchState, taskId: string): string[] {
   const out: string[] = []
   const take = (id: string, before = Infinity): void => {
     for (const d of s.dispatches) {
-      if (d.taskId !== id || (!d.outcome && !d.endedAt) || (d.revision ?? 1) >= before || overtaken(s, d)) continue
+      if (d.taskId !== id || d.remote !== undefined || (!d.outcome && !d.endedAt) || (d.revision ?? 1) >= before || overtaken(s, d)) continue
       if (!out.some((p) => isSamePath(p, d.cwd))) out.push(d.cwd)
     }
   }
@@ -267,12 +274,13 @@ export function isIntegrationTask(t: Task): boolean {
   return !!t.parentId
 }
 
-/** The open Dispatches in folder `cwd`, of any Task and any Run: the one reading of "who works in this folder". Used by
+/** The open Dispatches in folder `cwd`, of any Task and any Run: the one reading of "who works in this folder". An attempt on
+ *  another computer works in no folder of this one. Used by
  *  runsWorkingIn below, by taskRepair.ts's folder-in-use refusal, and by an external agent's repair, which waits for its
  *  folder (exec/externalWork.ts folderTakenFor). Each caller asks its own question of this list; none keeps its own copy
  *  of the test. */
 export function dispatchesWorkingIn(s: OrchState, cwd: string): Dispatch[] {
-  return s.dispatches.filter((d) => !d.outcome && !d.endedAt && isSamePath(d.cwd, cwd))
+  return s.dispatches.filter((d) => !d.outcome && !d.endedAt && d.remote === undefined && isSamePath(d.cwd, cwd))
 }
 
 /** 지금 그 폴더에서 일하고 있는 워커들의 Run id.

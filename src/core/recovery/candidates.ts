@@ -42,7 +42,8 @@ export function candidates(state: OrchState): LostAttemptSeed[] {
     const lost = lostAttemptOf(state, task.id)
     // An external agent's work (Phase 5 A1) never resumes: the orphan close ends it and puts its Task to a person
     // (closeOrphanedExternalReviews), and a re-dispatch here would start an account worker on an empty account
-    if (!lost || lost.externalAgent) continue
+    // One on another computer is that computer's to recover, and this Host's driver's to put to a person (exec/remoteWork.ts)
+    if (!lost || lost.externalAgent || lost.remote) continue
     out.push({ runId: runIdOf(task), taskId: task.id, dispatch: lost })
   }
   return out

@@ -10,6 +10,7 @@ import type { AgentLimitChoice } from '../agentTerminals/limitChoice'
 import type { RunReport } from '../runReport/types'
 import type { ModelBinding } from '../modelProfiles/types'
 import type { ModelUsageTotal } from '../modelProfiles/usage'
+import type { Hold } from '../remote/limits'
 
 export type TaskStatus = 'pending' | 'ready' | 'dispatched' | 'validating' | 'reviewing' | 'completed' | 'failed' | 'blocked'
 export type Outcome = 'succeeded' | 'failed'
@@ -250,6 +251,92 @@ export interface Project {
   addedAt: string
 }
 
+/** The computers a Job's Tasks may run on (several-remotes design §7): this one, and paired remotes with the project each has
+ *  for the same repository. Absent on a Job: this computer alone. A person chooses them; the coordinator places within. */
+export interface JobComputers {
+  here: boolean
+  remotes: { runtimeId: string; projectId: string }[]
+}
+
+/** Where a Task runs when it is not here: a remote, with that remote's own accounts and run configurations. A kind of
+ *  placing of its own, as `externalAgentId` is, so that nothing here looks up an id only the remote knows. */
+export interface TaskPlacement {
+  runtimeId: string
+  accountIds: string[]
+  checkIds?: string[]
+  review?: true
+  by: 'person' | 'agent'
+}
+
+/** On the small Job another computer had made here: its work order's key, that computer's name, the commit it starts from. */
+export interface PlacedMark {
+  key: string
+  from: string
+  base: string
+}
+
+/** What a remote says of one work order. `blocked`: its worker's screen waits for a person. */
+export type PlacementState =
+  | { at: 'held'; hold: Hold }
+  | { at: 'working'; blocked?: true }
+  | { at: 'checking'; done: number; of: number }
+  | { at: 'repairing'; n: number; of: number }
+  | { at: 'reviewing' }
+  | { at: 'limit'; until?: string }
+  | { at: 'question'; questionId: string; text: string; options?: string[]; who: 'person' | 'coordinator' }
+  | { at: 'done'; outcome: Outcome; evidence: PlacementEvidence }
+  | { at: 'stopped'; by: string }
+  | { at: 'gone' }
+
+/** What a remote answers of finished work, kept with the attempt here (RemoteWork has the computer's name). The ids are the
+ *  remote's. `sharedCommit`: one both repositories had before anything was sent, which is what makes them the same one. */
+export interface PlacementEvidence {
+  runtimeId: string
+  projectId: string
+  jobId: string
+  runId: string
+  taskId: string
+  revision: number
+  sharedCommit?: string
+  base: string
+  head: string
+  /** Of the bundle its new commits came in; absent when it made none. */
+  bundleSha256?: string
+  /** The worker's own words. */
+  report?: string
+  changedPaths: string[]
+  checks: Pick<CheckResult, 'configId' | 'name' | 'status' | 'exitCode' | 'outputTail'>[]
+  review?: { reviewer: string; verdict: 'accepted' | 'rejected'; blocking: number }
+  startedAt: string
+  finishedAt: string
+  limitations: string[]
+}
+
+/** On a Dispatch: this attempt runs on a remote. Its `cwd` is the Run's root and nobody works there for it; its `sessionId` is
+ *  `remote:<key>`. The phase is written before the first call it needs, so a Host that comes back goes on from it. */
+export interface RemoteWork {
+  /** `plc_` and 32 hex: the remote's name for this work, and what makes a result this attempt's and no other's. */
+  key: string
+  runtimeId: string
+  /** The remote's name when it was placed, for a record that outlives the pairing. */
+  computer: string
+  base: string
+  phase: 'sending' | 'placed' | 'fetching'
+  jobId?: string
+  runId?: string
+  taskId?: string
+  /** The remote session that works on it, to open. Not this Dispatch's own `sessionId`. */
+  sessionId?: string
+  state?: PlacementState
+  /** Set while the remote does not answer: when it last did. `lostWhy` for a cause that will not mend itself. */
+  lostAt?: string
+  lostWhy?: string
+  result?: PlacementEvidence
+  /** The branch of this repository its result is on. */
+  branch?: string
+}
+export const REMOTE_SESSION_PREFIX = 'remote:'
+
 /** 계획. **무엇을 시킬 것인가이고, 그것이 실제로 돈 기록은 JobRun 이다**
  *  (docs/2026-09-21-job-run-split-and-projects-design.md §4).
  *
@@ -359,6 +446,10 @@ export interface Job {
   /** The GitHub lifecycle (design 2026-10-17 L2, L10): present = the Job's consent to push, open a PR and rerun CI on
    *  its Runs' branches, with the policy written once when the Job was made. */
   github?: GitHubLifecyclePolicy
+  /** Where its Tasks may run; absent: on this computer alone. */
+  computers?: JobComputers
+  /** Another computer handed it here, as the one Task it is made of. */
+  placed?: PlacedMark
 }
 
 /** A job source's item a Job was made from: the source (a plugin's id, or `github`), the item's id there, how a person
@@ -550,6 +641,8 @@ export interface Task {
   /** Phase 5 A1: the external agent (an ACP agent registered in Settings, Agents, `ext_<8 hex>`) that works this Task
    *  instead of accounts. A Task names one or the other; it is placed by the dispatch loop like any Task. */
   externalAgentId?: string
+  /** It runs on a remote; `accountIds`, `externalAgentId`, the checks and `reviewRequested` are then absent. */
+  placement?: TaskPlacement
   /** What a person or agent asked this Task to satisfy: at most 20 criteria of at most 500 characters. */
   acceptanceCriteria?: string[]
   /** Who handed this Task to its agent: `by` is the caller's session id or `'person'`; `key` is the caller's
@@ -840,6 +933,10 @@ export interface Dispatch {
   /** A repair a person asked for (`tasks-repair`, Phase 3 Part 1), with the findings they chose: the worker reads them
    *  first, and the repair is outside the automatic budget (repairCountIn skips it). */
   askedFindings?: AskedFinding[]
+  /** The remote this attempt runs on. */
+  remote?: RemoteWork
+  /** The Task was moved to another computer after this attempt: what it did, or still does there, is not taken. */
+  superseded?: true
 }
 
 export interface Message {

@@ -43,5 +43,8 @@ describe('candidates (core)', () => {
 describe('candidates and an external agent (Phase 5 A1)', () => {
   it('never names a lost external agent attempt: the orphan close puts it to a person instead', () => {
     expect(candidates(state([dispatch({ accountId: '', sessionId: 'acp:work-0a0b0c0d', externalAgent: { id: 'ext_1', name: 'O' } })]))).toEqual([])
+    // Nor does one on another computer: a worker started here would do it a second time
+    const remote = { key: 'plc_1', runtimeId: 'rt_1', computer: 'build-box', base: 'b', phase: 'placed' as const }
+    expect(candidates(state([dispatch({ accountId: '', sessionId: 'remote:plc_1', remote })]))).toEqual([])
   })
 })

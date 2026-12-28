@@ -12,6 +12,7 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { renameRetrying } from '../renameRetry'
 import {
+  deleteJobs,
   deleteRuns,
   detachCoordinator,
   emptyState,
@@ -26,6 +27,7 @@ import { modelBindingOf } from '../modelProfiles/store'
 import { latestImplDispatch } from './convergence'
 import { stampResultMessages } from './inbox'
 import { isLifecycleTask } from './lifecycleTask'
+import { placedRunSettledAt, pruneOrders } from './remotePlacement'
 import { ACCEPTANCE_ITEM_MAX, ACCEPTANCE_MAX, DELEGATION_KEY_MAX, MODEL_INDEPENDENCE, REVIEW_INDEPENDENCE, capReport, isResultKey } from './types'
 import { splitLegacyRuns, type LegacyRun } from './legacy'
 
@@ -328,6 +330,8 @@ export function migrateLoadedState(st: OrchState): OrchState {
   // (view.ts 의 repoPathOf) 그것은 이 층이 모르는 것이다. 빈 채로 두면 옛 Run 은 경로 유도로
   // 그대로 보이고(Run.projectId 의 주석), 목록은 사람이 프로젝트를 열 때 ipc.ts 가 채운다.
   if (!Array.isArray((st as unknown as Record<string, unknown>).projects)) st.projects = []
+  if (st.placements !== undefined && !Array.isArray(st.placements)) delete st.placements
+  if (st.owedStops !== undefined && !Array.isArray(st.owedStops)) delete st.owedStops
   return st
 }
 
@@ -424,6 +428,8 @@ export class OrchestrationStore {
     let unknownOutcomes = 0
     const dispatches = st.dispatches.map((d) => {
       if (d.endedAt) return d
+      // Works on another computer, whose own Host kept it: nothing of it died with this one (exec/remoteWork.ts goes on)
+      if (d.remote) return d
       if (alive === 'unknown') return d
       if (alive?.has(d.sessionId)) return d
       // A report for this Dispatch is waiting on disk, so its worker did not die unreported — see
@@ -502,13 +508,19 @@ export class OrchestrationStore {
           // the Messages' createdAt, and fall back to Run.createdAt when there is neither.
           // Why: it keeps a Run that took more than 30 days from being deleted right after it ends.
           const ownMessages = st.messages.filter((m) => m.runId === r.id)
+          // Another computer's work waits for that computer to take its result, however long it was off, and the days count
+          // from there. Stopped by it, the Task is in no terminal status and will reach none.
+          const settled = placedRunSettledAt(st, r)
+          if (settled === null) return false
           const terminalTimes = [
             Date.parse(r.createdAt),
+            ...(settled !== undefined ? [Date.parse(settled)] : []),
             ...own.map((t) => Date.parse(t.updatedAt)),
             ...ownMessages.map((m) => Date.parse(m.createdAt))
           ]
           const endTime = Math.max(...terminalTimes)
           if (endTime > cutoff) return false
+          if (settled !== undefined) return !dispatches.some((d) => !d.endedAt && own.some((t) => t.id === d.taskId))
           return own.length > 0 && own.every((t) => terminal.has(t.status))
         })
         .map((r) => r.id)
@@ -554,7 +566,10 @@ export class OrchestrationStore {
       swept = detached.state
       coordinatorsLost++
     }
-    const cleaned = deleteRuns({ ...swept, dispatches }, doomed)
+    // A placed Job is its one Run: with that gone, its plan is nobody's, and then its order can be forgotten too
+    const doneOrders = new Set(st.jobs.filter((j) => j.placed && st.runs.some((r) => r.jobId === j.id && doomed.has(r.id))).map((j) => j.id))
+    const kept = deleteJobs(deleteRuns({ ...swept, dispatches }, doomed), doneOrders)
+    const cleaned = pruneOrders(kept, cutoff)
     // **A delegated Task's outcome the cleanup made is told here, as a commit tells one** (universal agents Task 15, fix
     // round 1): the same stamp the Host runs on every commit (inbox.ts stampResultMessages), from the file to what the
     // cleanup made of it, so a coordinator does not wait for the next commit to hear that its Task was blocked here (an
@@ -570,6 +585,7 @@ export class OrchestrationStore {
       staleValidations > 0 ||
       staleReviews > 0 ||
       coordinatorsLost > 0 ||
+      cleaned !== kept ||
       told
     ) {
       if (doomed.size > 0) await fs.copyFile(this.filePath, this.filePath + '.bak').catch(() => {})

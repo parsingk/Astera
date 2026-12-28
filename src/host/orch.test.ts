@@ -654,6 +654,47 @@ describe('createHostOrch', () => {
     expect(r.body).toMatchObject({ version: '9.9.9', sessionsRunning: 2, jobs: 1 })
   })
 
+  // Several-remotes design §12: whichever way an attempt on a remote is closed, that remote is told
+  describe('an attempt on another computer that is over', () => {
+    const KEY = `plc_${'a'.repeat(32)}`
+    const seedRemote = async (): Promise<{ state: OrchState; runId: string }> => {
+      const { taskId } = await seed()
+      const file = path.join(dir, 'orchestration.json')
+      const s = JSON.parse(await fs.readFile(file, 'utf8')) as OrchState
+      const state: OrchState = {
+        ...s,
+        tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, status: 'dispatched' } : t)),
+        dispatches: [{
+          id: 'dsp_r', taskId, provider: 'claude', accountId: '', sessionId: `remote:${KEY}`, cwd: 'D:/p', specPath: '', startedAt: NOW, workerState: 'ready',
+          retained: false, remote: { key: KEY, runtimeId: 'rt_1', computer: 'build-box', base: 'b'.repeat(40), phase: 'placed' }
+        }]
+      }
+      await fs.writeFile(file, JSON.stringify(state), 'utf8')
+      return { state, runId: s.runs[0].id }
+    }
+    const saved = async (): Promise<OrchState> => JSON.parse(await fs.readFile(path.join(dir, 'orchestration.json'), 'utf8')) as OrchState
+    const owed = [{ runtimeId: 'rt_1', key: KEY, at: NOW }]
+
+    it('leaves the stop owed when a command closes it', async () => {
+      const { runId } = await seedRemote()
+      const r = await orchOver().call({ cmd: 'runs-stop', args: { id: runId }, sessionId: '' })
+      expect(r.status, JSON.stringify(r.body)).toBe(200)
+      expect((await saved()).owedStops).toEqual(owed)
+    })
+
+    it('and when the app’s own write does, which then cannot take it away', async () => {
+      const { state } = await seedRemote()
+      const from: OrchCaller = { role: 'app', toOthers: () => {} }
+      const orch = orchOver()
+      await orch.call({ cmd: 'state-get', args: {}, sessionId: '', from })
+      const closed: OrchState = { ...state, dispatches: state.dispatches.map((d) => ({ ...d, endedAt: NOW, closedBy: 'stop' as const })) }
+      expect((await orch.call({ cmd: 'state-put', args: { state: closed, version: 0 }, sessionId: '', from })).status).toBe(200)
+      expect((await saved()).owedStops).toEqual(owed)
+      expect((await orch.call({ cmd: 'state-put', args: { state: closed, version: 1 }, sessionId: '', from })).status).toBe(200)
+      expect((await saved()).owedStops).toEqual(owed)
+    })
+  })
+
   describe('state-put', () => {
     const appCaller = (): OrchCaller & { pushed: HostMessage[] } => {
       const pushed: HostMessage[] = []

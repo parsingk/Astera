@@ -96,6 +96,15 @@ describe('createRunGitRecorder', () => {
     expect(r.records.slice(1)).toEqual([{ dispatchId: 'd1', base: 'merged' }])
   })
 
+  it('reads nothing for an attempt on another computer, whose folder here is only the Run’s root', async () => {
+    const r = rig({ heads: { R: 'r0' }, dirs: ['R'] })
+    const run = { id: 'run1', jobId: 'job1', git: { base: 'b' } }
+    const remote = { key: 'plc_1', runtimeId: 'rt_1', computer: 'build-box', base: 'b', phase: 'placed' }
+    r.rec.onState(state({ runs: [run], dispatches: [{ id: 'd1', taskId: 't1', cwd: 'R', specPath: 'x', remote }] }))
+    await settle()
+    expect(r.records).toEqual([])
+  })
+
   it('reads each thing once, even when the state moves again before the answer', async () => {
     const r = rig({ heads: { D: 'd0' }, dirs: ['D'] })
     const s = state({ runs: [{ id: 'run1', jobId: 'job1', git: { base: 'b' } }], dispatches: [{ id: 'd1', taskId: 't1', cwd: 'D' }] })

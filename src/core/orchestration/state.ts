@@ -31,8 +31,11 @@ import {
   type ModelIndependence,
   type ReviewIndependence,
   type Job,
+  type JobComputers,
   type JobRun,
-  type Task
+  type PlacedMark,
+  type Task,
+  type TaskPlacement
 } from './types'
 import type { Provider } from '../providers/meta'
 import type { ScheduleRule } from '../scheduler/rule'
@@ -70,6 +73,12 @@ export interface OrchState {
    *  them together and must not see them disagree. Operations on it live in ./projects.ts, which
    *  compares paths and so cannot be in this web-safe module. */
   projects: Project[]
+  /** The work orders paired computers handed this one (several-remotes design §7), written in the commit that makes the Job.
+   *  This list, and no receipt, is why one order is never carried out twice: it outlives a restart and its Job. `client`:
+   *  whose order it is, the pairing's id. An entry without a Job was stopped before it came. The Host's own record. */
+  placements?: { key: string; client?: string; jobId?: string; at: string; stoppedAt?: string; releasedAt?: string; askedAt?: string }[]
+  /** Remotes that are still to be told that an attempt is over (remotePlacement.ts stampRemoteWork). The Host's own record. */
+  owedStops?: { runtimeId: string; key: string; at: string }[]
 }
 
 export const emptyState = (): OrchState => ({
@@ -315,6 +324,10 @@ export function createJob(
     sandboxed?: boolean
     /** Who made it (Job.createdBy); the caller (run-create) read it from the principal, or gives `{ here: true }`. */
     createdBy?: Job['createdBy']
+    /** Where its Tasks may run (Job.computers); the caller has checked that a person chose them. */
+    computers?: JobComputers
+    /** Another computer's work order (Job.placed). */
+    placed?: PlacedMark
   },
   now: string
 ): Res<Job> {
@@ -348,7 +361,9 @@ export function createJob(
     ...(a.pendingStart ? { pendingStart: true } : {}),
     ...(a.convergence ? { convergence: a.convergence } : {}),
     ...(a.source ? { source: a.source } : {}),
-    ...(a.github ? { github: a.github } : {})
+    ...(a.github ? { github: a.github } : {}),
+    ...(a.computers ? { computers: a.computers } : {}),
+    ...(a.placed ? { placed: a.placed } : {})
   }
   return ok({ ...s, jobs: [...s.jobs, job] }, job)
 }
@@ -449,6 +464,7 @@ export function startJobRun(s: OrchState, jobId: string, now: string): Res<JobRu
     ...(t.agentProfileId !== undefined ? { agentProfileId: t.agentProfileId } : {}),
     // Phase 5 A1: the external agent a planned Task names works every Run's copy of it, on the model profile it names
     ...(t.externalAgentId !== undefined ? { externalAgentId: t.externalAgentId } : {}),
+    ...(t.placement !== undefined ? { placement: structuredClone(t.placement) } : {}),
     ...(t.modelProfileId !== undefined ? { modelProfileId: t.modelProfileId } : {}),
     ...(t.sandboxed ? { sandboxed: true as const } : {}),
     ...(t.validateConfigId !== undefined ? { validateConfigId: t.validateConfigId } : {}),
@@ -742,6 +758,8 @@ export function createTask(
     accountIds?: string[]
     /** Phase 5 A1: an external agent works it instead of accounts. */
     externalAgentId?: string
+    /** It runs on a remote (Task.placement); the caller has checked the computer, its accounts and its checks. */
+    placement?: TaskPlacement
     /** The agent profile's real id (Agent Profiles design §6); the caller (task-create) has resolved it. */
     agentProfileId?: string
     /** The model profile's id its OpenCode agent runs on (model profiles design 3.7); the caller (task-create) has
@@ -776,6 +794,9 @@ export function createTask(
   const missing = a.deps.filter((d) => !known.has(d))
   if (missing.length) return gone(`unknown deps: ${missing.join(',')}`)
   if (a.parentId && !known.has(a.parentId)) return gone(`unknown parent: ${a.parentId}`)
+  // What works and checks it is the remote's: an id of this computer beside it would be looked up in the wrong place
+  if (a.placement && (a.accountIds?.length || a.externalAgentId || a.validateConfigId || a.validateConfigIds?.length || a.reviewRequested))
+    return err('a Task on another computer names that computer’s accounts and checks, not ones here')
   const task: Task = {
     id: newId('tsk'),
     // 없는 칸은 싣지 않는다 — 소유가 둘 중 하나라는 것이 값으로도 보여야 한다
@@ -789,6 +810,7 @@ export function createTask(
     // Task 와 갈라진다(조건부 전개를 쓰는 이유 그대로).
     ...(a.accountIds?.length ? { accountIds: a.accountIds } : {}),
     ...(a.externalAgentId ? { externalAgentId: a.externalAgentId } : {}),
+    ...(a.placement ? { placement: a.placement } : {}),
     ...(a.agentProfileId ? { agentProfileId: a.agentProfileId } : {}),
     ...(a.modelProfileId ? { modelProfileId: a.modelProfileId } : {}),
     ...(a.sandboxed ? { sandboxed: true as const } : {}),
@@ -2655,7 +2677,10 @@ export function deleteRuns(s: OrchState, runIds: ReadonlySet<string>): OrchState
     // 프로젝트는 Run 을 지워도 남는다 — Job 이 하나도 없는 저장소도 프로젝트다. 칸을 열거하는
     // 이 모양을 유지하는 것은 위 주석의 이유와 같다: 새 칸이 생기면 타입이 여기서 걸려, 지울지
     // 남길지 사람이 정하게 된다(스프레드로 덮으면 조용히 남는다).
-    projects: s.projects
+    projects: s.projects,
+    // Both outlive the Runs they came from: an order must not be carried out again, and a remote must still be told to stop
+    ...(s.placements ? { placements: s.placements } : {}),
+    ...(s.owedStops ? { owedStops: s.owedStops } : {})
   }
 }
 
