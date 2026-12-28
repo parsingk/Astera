@@ -643,6 +643,28 @@ export interface JobConvergence {
 /** What a worker waiting on a person waits for (R3 gap 1). */
 export type NeedsPersonKind = 'permission' | 'question' | 'input'
 
+/** Where a Task of a Job with other computers runs (several-remotes design §17). No `name`: on this computer. */
+export interface JobComputer {
+  name?: string
+  runtimeId?: string
+  /** The agent there: its provider, and what that computer calls the accounts, in the order they are changed to. */
+  provider?: Provider
+  accounts?: string[]
+  /** The session there that works on it, or did last, to open in a tab of that Runtime. */
+  sessionId?: string
+  /** What is done with it there, while its attempt is open and it is not simply being worked on. */
+  step?:
+    | { at: 'sending' | 'fetching' | 'reviewing' }
+    /** No `hold`: a reason this version does not know. */
+    | { at: 'held'; hold?: Hold }
+    | { at: 'checking'; done: number; of: number }
+    | { at: 'repairing'; n: number; of: number }
+    | { at: 'limit'; until?: string }
+  /** The computer has not answered since `at`. `unsent`: before the work ever reached it. `why`: one that does not mend
+   *  itself, that it takes this computer's pairing no more, or that a person disconnected it. */
+  lost?: { at: string; unsent?: true; why?: 'unpaired' | 'disconnected' }
+}
+
 export interface JobTask {
   id: string
   title: string
@@ -724,6 +746,8 @@ export interface JobTask {
    *  갖는다 — 검토만 걸린 Task 의 라운드를 그리기 위해서다. 없는 Run 에 실으면 의미 없는 3/2 가 모든 카드를
    *  따라다닌다. */
   convergence?: JobConvergence
+  /** Which computer it runs on, on every Task of a Job that has others. */
+  computer?: JobComputer
 }
 
 /** A Run's timeline kinds; the `github-*` ones are a lifecycle Run's GitHub steps (GitHub lifecycle design §5.5, G7b),
@@ -741,6 +765,14 @@ export type JobEventKind =
   | 'runtime-lost'
   /** Job Continuity: recovery strategy decision (journal RECOVERY_STRATEGY_SELECTED). */
   | 'recovery'
+  /** A Task on another computer (several-remotes design §17): that computer stopped answering, */
+  | 'remote-lost'
+  /** answered again, */
+  | 'remote-back'
+  /** its result came, */
+  | 'remote-fetched'
+  /** and the Task was started over on another one. */
+  | 'remote-moved'
   | 'github-pr-bound'
   | 'github-pr-created'
   | 'github-pushed'
@@ -780,6 +812,12 @@ export interface JobEvent {
   externalAgent?: { id: string; name: string }
   /** 재시도로 뜬 워커인가 (Dispatch.retryOf) */
   retry?: boolean
+  /** Which other computer the line is about (`remote-*`, and `dispatch-started` of a worker there), and how many commits
+   *  went there with it or came back. */
+  computer?: string
+  commits?: number
+  /** `remote-moved`: from which computer to which; a side left out is this one. */
+  moved?: { from?: string; to?: string }
   /** 검토 Dispatch 인가 (Dispatch.review). 한 Task 에 구현과 검토의 dispatch-started 가 둘 나오므로,
    *  구별하지 않으면 같은 Task 를 두 번 시작한 것처럼 보인다 */
   review?: boolean
@@ -946,6 +984,10 @@ export interface JobRow {
   /** A lifecycle Run with ordinary Tasks of which none names a local check (design §7.2 S16): every repair goes to
    *  GitHub CI unchecked locally, which the Run's GitHub block says. */
   githubNoLocalCheck?: true
+  /** How many computers its Tasks may run on; absent for this one alone (several-remotes design §17). */
+  computers?: number
+  /** Another computer handed this Job over (Job.placed). */
+  placed?: true
   tasks: JobTask[]
 }
 /** Why the Jobs view has nothing to draw, when the reason is the Host rather than the state.
@@ -994,6 +1036,9 @@ export interface OrchSnapshot {
   /** How many work agents wait to start, by Run id, for the Runs this snapshot shows. A row's Run is its
    *  `foldedRunId`, else its own id. Absent when none waits. */
   held?: Record<string, number>
+  /** Of those Runs, the ones another computer handed over that would go on, and wait for it: it has not asked for them
+   *  for a day (several-remotes design §12). Absent when none does. */
+  away?: string[]
 }
 
 /** A paired Runtime as Settings › Remote Runtimes lists it (remote runtime design Phase 6): never its token. */
@@ -1452,6 +1497,8 @@ export interface HostDriverReport {
    *  §5.9), as `OrchSnapshot.hold` and `held` say it of a paired Runtime; `held` here is of every Run. Absent: nothing. */
   hold?: Hold
   held?: Record<string, number>
+  /** The Runs that would go on and wait for the computer that handed them over (several-remotes design §12). */
+  away?: string[]
 }
 
 /** How much of this app's work the Host is holding right now — the fact that makes the Info tab's

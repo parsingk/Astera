@@ -9,18 +9,19 @@ import type { JobEvent } from '../../../core/types'
 import type { ModelProfile } from '../../../core/modelProfiles/types'
 
 const source = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'RunDetail.tsx'), 'utf8')
+const t = ((key: string) => key) as never
 const started = (over: Partial<JobEvent> = {}): JobEvent => ({ at: '2026-12-13T00:00:00.000Z', kind: 'dispatch-started', sourceId: 'dsp_1', summary: 'OpenCode', ...over })
 
 describe("Run detail: an attempt's model", () => {
   it("is the dispatch-started line's summary, and nothing without one (the agent's name is the chip already)", () => {
-    expect(startedSummary(started({ model: 'Ollama · gpt-oss:20b' }))).toBe('Ollama · gpt-oss:20b')
-    expect(startedSummary(started())).toBe('')
+    expect(startedSummary(started({ model: 'Ollama · gpt-oss:20b' }), t)).toBe('Ollama · gpt-oss:20b')
+    expect(startedSummary(started(), t)).toBe('')
   })
 
   it('is what the event list draws for a dispatch-started line', () => {
     const at = source.indexOf('const summary =')
     const expr = source.slice(at, source.indexOf('return (', at))
-    expect(expr).toMatch(/e\.kind === 'dispatch-started'\s*\?\s*startedSummary\(e\)/)
+    expect(expr).toMatch(/e\.kind === 'dispatch-started'\s*\?\s*startedSummary\(e, t as Translate\)/)
   })
 })
 

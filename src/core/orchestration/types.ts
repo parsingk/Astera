@@ -265,7 +265,7 @@ export interface TaskPlacement {
   accountIds: string[]
   checkIds?: string[]
   review?: true
-  /** The accounts' provider, and what the remote calls each account and check, by id: shown while it does not answer. */
+  /** The accounts' provider, and what the remote, its accounts and its checks are called, by id: shown while it does not answer. */
   provider?: 'claude' | 'codex'
   names?: Record<string, string>
   by: 'person' | 'agent'
@@ -304,14 +304,24 @@ export interface PlacementEvidence {
   sharedCommit?: string
   base: string
   head: string
-  /** Of the bundle its new commits came in; absent when it made none. */
+  /** Of the bundle its new commits came in, and how many they were, counted here; absent when it made none. */
   bundleSha256?: string
+  commits?: number
   /** The worker's own words. */
   report?: string
   changedPaths: string[]
   checks: Pick<CheckResult, 'configId' | 'name' | 'status' | 'exitCode' | 'outputTail' | 'unstable'>[]
   /** `issues`: what the last review found, at most EVIDENCE_ISSUES_MAX. `rounds`: how many reviews it took. */
-  review?: { reviewer: string; verdict: 'accepted' | 'rejected'; blocking: number; rounds?: number; issues?: ReviewIssue[] }
+  review?: {
+    reviewer: string
+    verdict: 'accepted' | 'rejected'
+    blocking: number
+    rounds?: number
+    issues?: ReviewIssue[]
+    /** As the review Dispatch there has them: whether the reviewer was the worker's own agent, and how independent it was. */
+    sameAgent?: boolean
+    independence?: ReviewIndependence
+  }
   /** How often the work was repaired there, by what asked for it; absent when it never was. */
   repairs?: { check: number; review: number }
   startedAt: string
@@ -340,12 +350,19 @@ export interface RemoteWork {
   lostWhy?: string
   /** One commit the remote had before anything was sent, for the evidence. */
   sharedCommit?: string
+  /** How many commits were sent; absent when it had them all. */
+  sentCommits?: number
+  /** Each time it stopped answering and when it did again, the last BREAKS_KEPT, for the timeline. */
+  breaks?: { at: string; backAt?: string }[]
+  /** How many older ones it no longer keeps. */
+  breaksDropped?: number
   result?: PlacementEvidence
   /** What the remote said came of it, kept with `result` until the attempt's own outcome says it. */
   outcome?: Outcome
   /** The branch of this repository its result is on. */
   branch?: string
 }
+export const BREAKS_KEPT = 20
 export const REMOTE_SESSION_PREFIX = 'remote:'
 
 /** 계획. **무엇을 시킬 것인가이고, 그것이 실제로 돈 기록은 JobRun 이다**

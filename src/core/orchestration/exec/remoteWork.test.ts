@@ -4,14 +4,14 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { randomBytes } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { createRemoteWorks, type RemoteWorks } from './remoteWork'
+import { createRemoteWorks, withBreak, type RemoteWorks } from './remoteWork'
 import { makeBundle, reachableOf, sha256Of, takeBundle } from './commitBundle'
 import { planCancel } from '../cancelTask'
 import { handleCommand, type OrchServerDeps } from '../command'
 import { NO_COORDINATOR_ANSWER, unattendedQuestions } from '../inbox'
 import { stampRemoteWork } from '../remotePlacement'
 import { createJob, createTask, emptyState, openDispatch, startJobRun, type OrchState } from '../state'
-import type { Outcome, PlacementEvidence, PlacementState, RemoteWork } from '../types'
+import { BREAKS_KEPT, type Outcome, type PlacementEvidence, type PlacementState, type RemoteWork } from '../types'
 import { HOST_CALLER } from '../../host/driver'
 import { RemoteError } from '../../remote/client'
 import { PIECE_BYTES, type PlacementNews, type PlacementOrder } from '../../remote/placements'
@@ -265,7 +265,10 @@ describe('a task’s work on another computer', { timeout: 60_000 }, () => {
     const { branch, result } = remote()
     expect(head(here, branch)).toBe(made)
     expect(gitSync(here, ['config', `branch.${branch}.base`])).toBe('main')
-    expect(result).toMatchObject({ head: made, base, sharedCommit: head(here, 'main'), bundleSha256: box.work!.result!.sha256, changedPaths: ['parser.txt'] })
+    expect(result).toMatchObject({ head: made, base, sharedCommit: head(here, 'main'), bundleSha256: box.work!.result!.sha256, commits: 1, changedPaths: ['parser.txt'] })
+    // The Run's own commit went there with it
+    expect(remote()).toMatchObject({ sentCommits: 1 })
+    expect(remote()).not.toHaveProperty('breaks')
     expect(remote()).not.toHaveProperty('state')
     expect(state.messages.filter((m) => m.type === 'worker_done')).toMatchObject([{ subject: 'It works.', body: 'It works.\nAll of it.' }])
     expect(box.stopped).toBe(false)
@@ -278,6 +281,7 @@ describe('a task’s work on another computer', { timeout: 60_000 }, () => {
     await begun()
     expect(box.work!.order.bundle).toBeNull()
     expect(box.names()).not.toContain('placements-upload')
+    expect(remote()).not.toHaveProperty('sentCommits')
   })
 
   // A call that was lost before it got there is the same call sent for the first time: one of those is enough
@@ -332,9 +336,21 @@ describe('a task’s work on another computer', { timeout: 60_000 }, () => {
     works.lookAgain(BOX)
     await until(() => expect(remote()).not.toHaveProperty('lostAt'))
     expect(remote()).not.toHaveProperty('lostWhy')
+    // One break, from when it was last heard of to when it answered
+    expect(remote().breaks).toEqual([{ at: LATER, backAt: LATER }])
     await box.does('parser.txt')
     await settled()
     expect(box.jobs).toBe(1)
+    expect(remote().breaks).toHaveLength(1)
+  })
+
+  it('keeps the last breaks and counts the ones before', () => {
+    let r = { breaks: undefined as RemoteWork['breaks'], breaksDropped: undefined as number | undefined }
+    for (let n = 0; n < BREAKS_KEPT + 3; n++) r = { ...r, ...withBreak(r, `t${n}`) }
+    expect(r.breaks).toHaveLength(BREAKS_KEPT)
+    expect(r.breaks?.at(-1)).toEqual({ at: `t${BREAKS_KEPT + 2}` })
+    expect(r.breaksDropped).toBe(3)
+    expect(withBreak({}, 't')).toEqual({ breaks: [{ at: 't' }] })
   })
 
   const no = (code: string): Reply => ({ status: 409, body: { error: code, code } })

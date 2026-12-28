@@ -79,6 +79,25 @@ describe('followRun', () => {
     expect(f.calls.every((c) => typeof c.waitMs === 'number' && (c.waitMs as number) <= 40)).toBe(true)
   })
 
+  // The count holds the lines a full log no longer keeps, so it can pass what there is to print
+  it('waits for more than the Host last counted, and does not ask again and again', async () => {
+    const calls: Record<string, unknown>[] = []
+    await followRun({
+      id: 'run_1',
+      mode: 'quiet',
+      timeoutMs: 120,
+      windowMs: 40,
+      write: () => {},
+      call: async (args) => {
+        calls.push(args)
+        if ((args.seen as number) >= 5) await new Promise((r) => setTimeout(r, args.waitMs as number))
+        return { status: 200, body: { runId: 'run_1', count: 5, events: [{ at: '2026-12-28T00:00:00.000Z', kind: 'run-created', sourceId: 'run_1', summary: 'o' }], ending: null } }
+      }
+    })
+    expect(calls.map((c) => c.seen).slice(0, 2)).toEqual([0, 5])
+    expect(calls.length).toBeLessThan(8)
+  })
+
   it('JSON is one envelope per line, each an event with its public fields only', async () => {
     const { deps, runId, taskId } = await seeded()
     await cmd(deps, 'task-update', { id: taskId, status: 'completed' })

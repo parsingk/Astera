@@ -9132,6 +9132,7 @@ export default function App(): React.JSX.Element {
                   // The Runtime holds new work back: its line at the top, each Job's count, and the way to its detail
                   hold={remoteHeld.hold}
                   held={remoteHeld.held}
+                  awayRuns={remoteHeld.away}
                   holdName={runtimeName(jobsRuntime)}
                   onHoldDetails={() => {
                     setRuntimeFocus(jobsRuntime)
@@ -9173,6 +9174,8 @@ export default function App(): React.JSX.Element {
                 // line and counts, as "this computer" and with no way to a detail.
                 hold={hostDriver?.hold ?? null}
                 held={hostDriver?.held}
+                awayRuns={hostDriver?.away}
+                onOpenRemote={(runtimeId, sessionId) => void openRemoteWorker(runtimeId, sessionId)}
                 // 빈 상태의 "+ 새 작업" 버튼을 가리는 신호 — snapshot 만으로는 프로젝트가 없는
                 // 경우와 프로젝트가 있는데 Run 이 없는 경우를 구별할 수 없다(JobsView 의
                 // hasProject 주석). onNewRun 의 가드(아래)와 함께 newRunOpen 이 프로젝트 없이
@@ -10981,6 +10984,14 @@ export default function App(): React.JSX.Element {
             if (openRun.runtimeId) void openRemoteWorker(openRun.runtimeId, sessionId)
             else selectWorkbenchTab(sessionTab(sessionId))
           }}
+          {...(openRun.runtimeId === undefined
+            ? {
+                onOpenRemote: (runtimeId: string, sessionId: string) => {
+                  setOpenRun(null)
+                  void openRemoteWorker(runtimeId, sessionId)
+                }
+              }
+            : {})}
           onShowOlderJournal={() =>
             setJournalPagesFor((prev) => ({
               runId: openRun.runId,

@@ -2584,6 +2584,8 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 /* 부제 — 열린 Gate 의 질문이나 provider. 긴 질문은 잘린다: 무엇인지(제목)가 먼저이므로 잘릴 쪽은
    이 줄이다. 값이 없는 Task 는 이 요소 자체가 없다(RunDetail) */
 .detail-node-meta { grid-column: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 9px; line-height: 1.3; color: var(--text-faint); }
+/* Its computer does not answer: the warning colour of the glyph, on the line that says so */
+.detail-node.is-lost .detail-node-meta { color: var(--warn); }
 /* 검사 칩 줄 — 2열의 셋째 줄. NODE_H(52) 안에 제목(11.5px×1.25)·meta(9px×1.3)·이 줄(9.5px)이 든다; 요소가 없는
    Task 는 지금 그대로 두 줄이다(RunDetail). 색은 노드 배경이 쓰는 같은 토큰 — 상세 창과 사이드바가 같은 색으로 같은
    상태를 부른다. ~ 는 라운드 사이에 판정이 흔들린 검사(unstable) */
@@ -2645,6 +2647,13 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 .detail-events { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 /* 무엇으로 걸러져 있는지. 이 줄과 아래의 .detail-hidden 이 없으면 걸러 놓은 화면이 이벤트가 원래
    적은 Run 과 똑같이 보인다 */
+/* The chosen Task's computer does not answer: what happens by itself, and the way to another computer */
+.detail-lost { flex: none; display: flex; align-items: center; gap: 12px; margin-bottom: 8px; padding: 8px 10px; border: 1px solid var(--warn-line); border-radius: var(--radius-sm); background: var(--warn-bg); color: var(--warn-ink); font-size: 12px; }
+.detail-lost > span { flex: 1; min-width: 0; word-break: keep-all; overflow-wrap: anywhere; }
+.detail-lost-seen { opacity: 0.85; }
+.detail-lost button { flex: none; }
+.detail-computers { flex: none; font-size: 12px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.detail-eh b.is-lost { color: var(--warn); }
 .detail-filter { flex: none; display: flex; align-items: center; gap: 7px; padding: 0 2px 9px; margin-bottom: 6px; border-bottom: 1px solid var(--line-soft); color: var(--text-dim); font-size: 11.5px; }
 .detail-filter b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .detail-clear { margin-left: auto; background: none; border: 0; padding: 0 2px; color: var(--text-faint); font-size: 12px; cursor: pointer; }
@@ -3412,6 +3421,7 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
    인데 가장 긴 문구("claude · 리셋 대기 · 2:14:00 · 2번 이어짐", 스페인어는 더 길다)는 250px 쯤을
    요구해서, 자르지 않으면 둘째 줄로 넘어가며 줄 높이가 늘어난다 */
 .jobs-task-meta { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-faint); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.jobs-task-meta.is-lost { color: var(--warn); }
 .jobs-jump { flex: none; color: var(--text-faint); font-size: 12px; }
 /* 넷째부터를 접은 줄. 여는 곳이 없으므로 눌리지 않는다 */
 .jobs-fold { cursor: default; color: var(--text-dim); font-size: 11px; font-variant-numeric: tabular-nums; }

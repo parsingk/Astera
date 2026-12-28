@@ -33,11 +33,13 @@ function reportOf(m: unknown): HostDriverReport | null {
   // out and the rest kept, since who drives is still true
   const hold = holdOf((m as { hold?: unknown }).hold)
   const held = heldOf((m as { held?: unknown }).held)
+  const away = runIdsOf((m as { away?: unknown }).away)
   return {
     driver: o.driver as HostDriverReport['driver'],
     gate: o.gate as HostDriverReport['gate'],
     ...(hold ? { hold } : {}),
-    ...(held ? { held } : {})
+    ...(held ? { held } : {}),
+    ...(away ? { away } : {})
   }
 }
 
@@ -49,9 +51,15 @@ function heldOf(v: unknown): Record<string, number> | null {
   return Object.keys(out).length > 0 ? out : null
 }
 
+/** The Run ids of a list, or null when it holds none. */
+const runIdsOf = (v: unknown): string[] | null => {
+  const ids = Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
+  return ids.length > 0 ? ids : null
+}
+
 /** One report as a string, for telling a change from the same again; the counts in a fixed order. */
 const keyOf = (r: HostDriverReport | null): string =>
-  r === null ? 'null' : JSON.stringify([r.driver, r.gate, r.hold ?? null, Object.entries(r.held ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
+  r === null ? 'null' : JSON.stringify([r.driver, r.gate, r.hold ?? null, Object.entries(r.held ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)), [...(r.away ?? [])].sort()])
 
 export function createHostDriverView(d: {
   status(): { features: readonly string[] }

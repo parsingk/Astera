@@ -226,6 +226,7 @@ describe('ScheduleCard: a Job that ran more than once, folded', () => {
         heldOf: (r: JobRow) => held[r.id] ?? 0,
         heldWhy: 'why',
         heldShort: false,
+        isAway: () => false,
         ...over
       })
     )

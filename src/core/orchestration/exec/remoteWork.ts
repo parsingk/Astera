@@ -9,14 +9,14 @@
 // - A Dispatch closed here owes its remote a stop (remotePlacement.ts stampRemoteWork), told before anything else is asked of
 //   that remote. Nothing is taken for a Dispatch that is not open: that is what makes a late result nobody's.
 // - The end is the report: `worker_done` through the command a worker uses.
-import { candidateCommits, BundleRefused, makeBundle, takeBundle } from './commitBundle'
+import { candidateCommits, BundleRefused, countCommits, makeBundle, takeBundle } from './commitBundle'
 import { revisionSection } from './coordinator'
 import { observeStopEnd } from '../cancelTask'
 import { answerFor, askedAgain, withAsk, withEvidence } from '../remotePlacement'
 import { dropStart, holdStart, startRef, START_REFS } from './startCommit'
 import { revisionSectionOf } from '../revise'
 import { endedUnproven, gateOrFail, jobOf, type OrchState } from '../state'
-import type { Dispatch, Message, PlacementEvidence, RemoteWork } from '../types'
+import { BREAKS_KEPT, type Dispatch, type Message, type PlacementEvidence, type RemoteWork } from '../types'
 import { t, type Lang } from '../../i18n'
 import type { MessageKey } from '../../i18n'
 import { RemoteError } from '../../remote/client'
@@ -138,15 +138,22 @@ const REFUSALS: Partial<Record<string, MessageOf>> = {
 interface Parcel {
   projectId: string
   shared: string
-  bundle: { sha256: string; bytes: number } | null
+  bundle: { sha256: string; bytes: number; commits: number } | null
 }
 const parcelOf = (v: unknown): Parcel | null =>
   isRecord(v) &&
   typeof v.projectId === 'string' &&
   isObjectId(v.shared) &&
-  (v.bundle === null || (isRecord(v.bundle) && isSha256(v.bundle.sha256) && typeof v.bundle.bytes === 'number'))
+  (v.bundle === null || (isRecord(v.bundle) && isSha256(v.bundle.sha256) && typeof v.bundle.bytes === 'number' && typeof v.bundle.commits === 'number'))
     ? (v as unknown as Parcel)
     : null
+
+/** One more break from `at`, of which the last BREAKS_KEPT are kept and the ones before counted. */
+export function withBreak(r: Pick<RemoteWork, 'breaks' | 'breaksDropped'>, at: string): Pick<RemoteWork, 'breaks' | 'breaksDropped'> {
+  const breaks = [...(r.breaks ?? []), { at }]
+  const dropped = (r.breaksDropped ?? 0) + Math.max(0, breaks.length - BREAKS_KEPT)
+  return { breaks: breaks.slice(-BREAKS_KEPT), ...(dropped > 0 ? { breaksDropped: dropped } : {}) }
+}
 
 export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
   const { files } = d
@@ -221,14 +228,22 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
       const since = before?.iso ?? d.now()
       await write(
         (x) => x.remote.runtimeId === runtimeId && (x.remote.lostAt === undefined || x.remote.lostWhy !== why),
-        ({ lostWhy: _was, ...rest }) => ({ ...rest, lostAt: rest.lostAt ?? since, ...(why !== undefined ? { lostWhy: why } : {}) })
+        ({ lostWhy: _was, ...rest }) => ({
+          ...rest,
+          lostAt: rest.lostAt ?? since,
+          ...(why !== undefined ? { lostWhy: why } : {}),
+          ...(rest.lostAt === undefined ? withBreak(rest, since) : {})
+        })
       )
       throw new NoAnswer(r.code)
     }
     heard.set(runtimeId, { at: Date.now(), ok: true, iso: d.now() })
     await write(
       (x) => x.remote.runtimeId === runtimeId && x.remote.lostAt !== undefined,
-      ({ lostAt: _at, lostWhy: _why, ...rest }) => rest
+      ({ lostAt: _at, lostWhy: _why, ...rest }) => ({
+        ...rest,
+        ...(rest.breaks ? { breaks: rest.breaks.map((b) => (b.backAt === undefined ? { ...b, backAt: d.now() } : b)) } : {})
+      })
     )
     if (before?.ok !== true) d.onAnswer()
     return r
@@ -304,7 +319,7 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
     } catch (e) {
       throw e instanceof BundleRefused ? new Ended('notStarted', REFUSALS[e.code] ?? e.message) : e
     }
-    const parcel: Parcel = { projectId: found.projectId, shared: has[0], bundle: bundle && { sha256: bundle.sha256, bytes: bundle.bytes } }
+    const parcel: Parcel = { projectId: found.projectId, shared: has[0], bundle }
     await files.saveResult(key, parcel)
     return parcel
   }
@@ -341,7 +356,15 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
         const id = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
         await write(
           (y) => y.id === x.id,
-          (y) => ({ ...y, phase: 'placed', sharedCommit: parcel.shared, jobId: id(ids.jobId), runId: id(ids.runId), taskId: id(ids.taskId) })
+          (y) => ({
+            ...y,
+            phase: 'placed',
+            sharedCommit: parcel.shared,
+            ...(parcel.bundle ? { sentCommits: parcel.bundle.commits } : {}),
+            jobId: id(ids.jobId),
+            runId: id(ids.runId),
+            taskId: id(ids.taskId)
+          })
         )
         await files.drop(key)
         return
@@ -390,8 +413,9 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
     return { file, sha256 }
   }
 
-  /** The result's commits under this attempt's own ref, checked. The digest of what they came in, or undefined for none. */
-  const bring = async (x: Open, evidence: PlacementEvidence): Promise<string | undefined> => {
+  /** The result's commits under this attempt's own ref, checked. The digest of what they came in and how many they are, or
+   *  undefined for none. */
+  const bring = async (x: Open, evidence: PlacementEvidence): Promise<{ bundleSha256: string; commits: number } | undefined> => {
     const { base, key } = x.remote
     for (let again = false; ; again = true) {
       try {
@@ -401,7 +425,7 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
         if (stopped() || !openAt(x.id)) return undefined
         if (!got) throw new BundleRefused('BUNDLE_DAMAGED', 'the result names commits and sent none')
         await takeBundle({ root: x.cwd, file: got.file, sha256: got.sha256, ref: takenRef(x.id), head: evidence.head, base })
-        return got.sha256
+        return { bundleSha256: got.sha256, commits: await countCommits(x.cwd, evidence.head, [base]) }
       } catch (e) {
         if (!(e instanceof BundleRefused)) throw e
         d.log(`remote work: the result of dispatch=${x.id} did not check: ${e.message}`)
@@ -430,7 +454,7 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
     if (x.remote.result === undefined || x.remote.branch === undefined) {
       const state = x.remote.state
       if (state?.at !== 'done') throw new Error('the result to fetch is not known')
-      const bundleSha256 = await bring(x, state.evidence)
+      const brought = await bring(x, state.evidence)
       const task = d.getState().tasks.find((y) => y.id === x.taskId)
       if (stopped() || !openAt(x.id) || !task) return
       const branch = await freeName(root, task)
@@ -438,7 +462,7 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
       const result: PlacementEvidence = {
         ...state.evidence,
         ...(sharedCommit !== undefined ? { sharedCommit } : {}),
-        ...(bundleSha256 !== undefined ? { bundleSha256 } : {})
+        ...brought
       }
       // Named before it is made: a restart in between makes that one, and no second
       const s = d.getState()
@@ -529,7 +553,8 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
         createdAt: n.at
       }))
     const over = r.state.at === 'stopped' || r.state.at === 'gone'
-    const { state: _state, sessionId: _session, ...rest } = x.remote
+    // The last session it named stays: a finished one can still be opened there
+    const { state: _state, ...rest } = x.remote
     const remote: RemoteWork = {
       ...rest,
       ...(r.state.at === 'done' ? { phase: 'fetching' as const } : {}),

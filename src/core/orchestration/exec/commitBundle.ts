@@ -71,9 +71,16 @@ export async function sha256Of(file: string): Promise<string> {
   return hash.digest('hex')
 }
 
-/** Writes `commit` less what `known` holds to `file`, and answers its digest and size; null, and no file, when `known` has
+/** How many commits `commit` has that none of `known` has. */
+export async function countCommits(root: string, commit: string, known: readonly string[]): Promise<number> {
+  const r = await realGit(['rev-list', '--count', commit, '--not', ...known], { cwd: root })
+  if (!r.ok) throw new Error(`git could not count the commits: ${said(r)}`)
+  return Number(r.stdout)
+}
+
+/** Writes `commit` less what `known` holds to `file`, and answers its digest, its size and how many commits it has; null, and no file, when `known` has
  *  the commit itself. A bundle names a ref, so one is made for as long as that takes. */
-export async function makeBundle(a: { root: string; commit: string; known: readonly string[]; file: string }): Promise<{ sha256: string; bytes: number } | null> {
+export async function makeBundle(a: { root: string; commit: string; known: readonly string[]; file: string }): Promise<{ sha256: string; bytes: number; commits: number } | null> {
   if (a.known.includes(a.commit)) return null
   if (a.known.length === 0) throw new BundleRefused('NO_COMMON_COMMIT', `no commit before ${a.commit} is on the other side`)
   const ref = `refs/astera/bundle/${randomBytes(8).toString('hex')}`
@@ -84,7 +91,7 @@ export async function makeBundle(a: { root: string; commit: string; known: reado
     if (!made.ok) throw new Error(`git could not pack the commits: ${said(made)}`)
     const { size } = await fs.stat(a.file)
     if (size > BUNDLE_MAX) throw new BundleRefused('BUNDLE_TOO_BIG', `the commits are ${size} bytes, more than ${BUNDLE_MAX}`)
-    return { sha256: await sha256Of(a.file), bytes: size }
+    return { sha256: await sha256Of(a.file), bytes: size, commits: await countCommits(a.root, a.commit, a.known) }
   } catch (e) {
     await fs.rm(a.file, { force: true })
     throw e

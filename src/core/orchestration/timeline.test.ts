@@ -4,7 +4,7 @@ import { GITHUB_LINE_KINDS } from '../github/lifecycle'
 import type { JobEvent } from '../types'
 import { emptyState } from './state'
 import type { OrchState } from './state'
-import type { Dispatch, Gate, Message, ResumeEntry, Task } from './types'
+import type { Dispatch, Gate, Message, RemoteWork, ResumeEntry, Task } from './types'
 import { stateFromLegacy } from './legacyState'
 import type { LegacyRun } from './legacy'
 import { absPath } from '../testPaths'
@@ -345,6 +345,32 @@ describe('the GitHub lines', () => {
     const s = withLog(log)
     const dropped = { ...s, runs: s.runs.map((r) => ({ ...r, githubState: { ...r.githubState!, droppedLines: 3 } })) }
     expect(eventCountsOf(dropped).get('r1')).toBe(timelineFor(dropped, 'r1', anySession).length + 3)
+  })
+})
+
+// Several-remotes design §17: a worker on another computer has lines of its own, and `runs follow` waits for the count to
+// pass what it printed, so they count, the breaks that were dropped too
+describe('eventCountsOf of a Task on another computer', () => {
+  const work = (over: Partial<RemoteWork> = {}): RemoteWork => ({ key: 'plc_1', runtimeId: 'rt', computer: 'box', base: 'a'.repeat(40), phase: 'placed', ...over })
+  const placed = (remote: RemoteWork, more: Partial<Dispatch> = {}): OrchState =>
+    state({ runs: [run('r1')], tasks: [task('t1', 'r1')], dispatches: [{ ...dispatch('d1', 't1'), remote, ...more }] })
+  const countIs = (s: OrchState, dropped = 0): void => expect(eventCountsOf(s).get('r1')).toBe(timelineFor(s, 'r1', anySession).length + dropped)
+
+  it('counts each break, its end, what came back and a move', () => {
+    countIs(placed(work()))
+    countIs(placed(work({ breaks: [{ at: T(3), backAt: T(4) }, { at: T(5) }] })))
+    countIs(placed(work({ result: { commits: 3 } as never }), { endedAt: T(6), outcome: 'succeeded' }))
+    const moved = placed(work(), { superseded: true, endedAt: T(5) })
+    countIs({ ...moved, dispatches: [...moved.dispatches, dispatch('d2', 't1', T(6))] })
+  })
+
+  it('counts the breaks it no longer keeps, and names each of the rest as before', () => {
+    const two = placed(work({ breaks: [{ at: T(3), backAt: T(4) }, { at: T(5), backAt: T(6) }] }))
+    const later = placed(work({ breaks: [{ at: T(5), backAt: T(6) }, { at: T(7) }], breaksDropped: 1 }))
+    countIs(later, 2)
+    const ids = (s: OrchState): string[] => timelineFor(s, 'r1', anySession).filter((e) => e.kind === 'remote-lost').map((e) => e.sourceId)
+    expect(ids(later)[0]).toBe(ids(two)[1])
+    expect(new Set([...ids(two), ...ids(later)]).size).toBe(3)
   })
 })
 

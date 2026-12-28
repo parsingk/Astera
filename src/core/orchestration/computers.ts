@@ -102,7 +102,7 @@ export function placeOn(
   const checks = checksNamed(c.checks, a.checks ?? [])
   if (!checks.ok)
     return refuse(409, `${c.name} has no run configuration ${checks.missing.join(', ')}; it has ${c.checks.map((x) => `${x.id} (${x.name})`).join(', ') || 'none'}`, { missing: checks.missing })
-  const names = Object.fromEntries([...a.accounts.map((id) => [id, c.accounts.find((x) => x.id === id)!.label]), ...checks.checks.map((x) => [x.id, x.name])])
+  const names = Object.fromEntries([[c.runtimeId, c.name], ...a.accounts.map((id) => [id, c.accounts.find((x) => x.id === id)!.label]), ...checks.checks.map((x) => [x.id, x.name])])
   return {
     ok: true,
     placement: {

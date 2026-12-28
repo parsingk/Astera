@@ -24,6 +24,7 @@ import { pendingReportFileName, pendingReportsDirIn, serializePendingReport } fr
 import type { Lang } from '../core/i18n'
 import type { Account } from '../core/types'
 import { ENTER_QUIET_MS } from '../core/sessions/sessionDriver'
+import type { HeldNow } from './admission'
 
 /** Waits for what a pass over the real orch and the disk comes to. `vi.waitFor` gives up after one second, which these
  *  passes outlast on a machine that runs the whole suite at once: two tests of this file failed that way. */
@@ -1754,7 +1755,7 @@ describe('createHostDriving — the driver report (L3)', () => {
   describe('what the Runtime holds back', () => {
     const DISK = { why: 'disk' as const, free: 3, keep: 5 }
     const holding = () => {
-      const box = { now: { hold: DISK as typeof DISK | null, held: { run_1: 2 } as Record<string, number>, n: 2 } }
+      const box = { now: { hold: DISK as typeof DISK | null, held: { run_1: 2 } as Record<string, number>, n: 2 } as HeldNow }
       return { box, holdNow: vi.fn(async () => box.now) }
     }
     /** A Host that already drives, then its own app attaches and is told (the attach asks without waiting for a tick). */
@@ -1787,6 +1788,20 @@ describe('createHostDriving — the driver report (L3)', () => {
       const n = h.reports.length
       await h.tickNow()
       expect(h.reports).toHaveLength(n)
+    })
+
+    it('names the Runs that wait for the computer that handed them over, once per change', async () => {
+      const g = holding()
+      g.box.now = { hold: null, held: {}, n: 0, away: ['run_2', 'run_1'] }
+      const h = await withApp({ readyTasks: 0, holdNow: g.holdNow })
+      expect(h.reports.at(-1)).toEqual({ driver: 'host', gate: 'migrated', away: ['run_2', 'run_1'] })
+      const n = h.reports.length
+      g.box.now = { hold: null, held: {}, n: 0, away: ['run_1', 'run_2'] }
+      await h.tickNow()
+      expect(h.reports).toHaveLength(n)
+      g.box.now = { hold: null, held: {}, n: 0 }
+      await h.tickNow()
+      expect(h.reports.at(-1)).toEqual({ driver: 'host', gate: 'migrated' })
     })
 
     it('is told at once to an app that attaches, without waiting for a tick', async () => {

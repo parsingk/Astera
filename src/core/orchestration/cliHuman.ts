@@ -1170,7 +1170,9 @@ export function humanFor(
         asList(data, 'tasks').map((t) => [
           String(t.status ?? '-').toUpperCase(),
           str(t.id),
-          str(t.title)
+          str(t.title),
+          // Of a Task on another computer
+          ...(typeof t.computer === 'string' ? [`on ${t.computer}`] : [])
         ])
       )
     // One row per Task, and under a row that failed, what failed: that line is what a person reads

@@ -39,6 +39,7 @@ describe('commits carried in a bundle', { timeout: 60_000 }, () => {
     expect(known).toEqual([head(there), head(there, 'HEAD~1')])
     const made = await makeBundle({ root: here, commit: start, known, file })
     expect(made?.bytes).toBe((await fs.stat(file)).size)
+    expect(made?.commits).toBe(Number(gitSync(here, ['rev-list', '--count', start, '--not', ...known])))
     expect(refs(here)).toBe('')
     await takeBundle({ root: there, file, sha256: made!.sha256, ref: REF, head: start })
     expect(head(there, REF)).toBe(start)

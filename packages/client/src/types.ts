@@ -396,6 +396,9 @@ export interface Task {
   readonly agentProfileId?: string
   readonly createdAt: string
   readonly updatedAt: string
+  /** The paired computer the Task runs on, by its name there. Absent for one that runs on this computer, and in the Host's
+   *  events. */
+  readonly computer?: string
   /** `tasks.list({ brief: true })` only: the spec was cut to 160 characters. */
   readonly spec_truncated?: boolean
 }
@@ -422,6 +425,8 @@ export interface CollaborationResult {
   readonly modelProfileId?: string
   readonly modelProfileName?: string
   readonly sessionId?: string
+  /** The paired computer the attempt ran on, by name; there is then no `sessionId`, and its checks ran there. */
+  readonly computer?: string
   /** Astera's reading of the Task, never taken from the report. `unknown` is not a success. */
   readonly status: 'running' | 'succeeded' | 'failed' | 'cancelled' | 'blocked' | 'unknown'
   readonly taskStatus: TaskStatus
@@ -656,6 +661,8 @@ export interface TaskAttempt {
   /** A review attempt made by an external reviewer: its id and name. `provider` and `accountId` are then the
    *  implementer's provider and an empty string, not the reviewer's. */
   readonly externalReviewer?: { readonly id: string; readonly name: string }
+  /** The paired computer this attempt ran on, by name. `accountId` is then an empty string: its account is one there. */
+  readonly computer?: string
   /** The external agent that worked this attempt (Phase 5 A1); `provider` and `accountId` are then placeholders. */
   readonly externalAgent?: { readonly id: string; readonly name: string }
   readonly outcome?: Outcome
@@ -768,6 +775,14 @@ export type RunEventKind =
   | 'resumed'
   | 'runtime-lost'
   | 'recovery'
+  /** A Task on another computer: that computer stopped answering, */
+  | 'remote-lost'
+  /** answered again, */
+  | 'remote-back'
+  /** its result came, */
+  | 'remote-fetched'
+  /** and the Task was started over on another one. */
+  | 'remote-moved'
   | 'github-pr-bound'
   | 'github-pr-created'
   | 'github-pushed'
@@ -794,6 +809,11 @@ export interface RunEvent {
   readonly retry?: boolean
   readonly review?: boolean
   readonly repair?: RepairReason
+  /** The other computer the line is about, and how many commits went there with the work or came back. */
+  readonly computer?: string
+  readonly commits?: number
+  /** `remote-moved`: from which computer to which; a side left out is the Host's own. */
+  readonly moved?: { readonly from?: string; readonly to?: string }
 }
 
 interface WaitBase {

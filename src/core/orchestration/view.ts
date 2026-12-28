@@ -22,6 +22,7 @@ import { githubLifecycleOf } from '../github/view'
 import { isLifecycleTask, lifecycleFactsIn } from './lifecycleTask'
 import type { Dispatch, Gate, Job, JobRun, Message, Task } from './types'
 import { appCoordinatorOf } from './appCoordinator'
+import { computerOf } from './computerView'
 
 /** 한 프로젝트에 속한 Run 들, 최신순.
  *
@@ -175,7 +176,9 @@ function jobTaskOf(
   const done = entries.filter((e) => e.resumedAt !== undefined).length
   // 수렴 판정은 policyOf 다 — `convergence !== undefined` 가 아니다(Plan 1 설계 §18): 손으로 null 을 적어 둔 Run 이
   // "켜진 것" 으로 읽히면 안 된다. 기본값이 채워진 정책이라 화면이 3/2 를 지어내지 않는다.
-  const policy = policyOfJob(task.runId === undefined ? undefined : ix.jobOfRun(task.runId))
+  const job = task.runId === undefined ? ix.jobById.get(task.jobId ?? '') : ix.jobOfRun(task.runId)
+  const policy = policyOfJob(task.runId === undefined ? undefined : job)
+  const computer = computerOf(job, task, latestAttempt)
   return {
     // The lifecycle Task, and what its round waits on (G7b)
     ...(isLifecycleTask(task)
@@ -199,7 +202,12 @@ function jobTaskOf(
     sessionId: latest && isKnownSession(latest.sessionId) ? latest.sessionId : undefined,
     // Only the open attempt can wait on a person: an ended one has nobody at its prompt (R3 gap 1). One stopped by its
     // usage limit waits on the reset, which `waiting` below says (final review)
-    ...(openEntry ? {} : needsPersonFor(running, isKnownSession, needsPersonOf)),
+    // The screen of a worker on another computer waits there; its computer says that it does, not for what
+    ...(running?.remote?.state?.at === 'working' && running.remote.state.blocked && !computer?.lost
+      ? { needsPerson: { kind: 'input' as const } }
+      : openEntry
+        ? {}
+        : needsPersonFor(running, isKnownSession, needsPersonOf)),
     // The oldest open Gate is the one the orchestrator has to answer first, so that is the one the
     // row shows and the one the answer form resolves. openGates carries the rest as a count rather
     // than a second question. id 가 함께 가는 이유는 gate-resolve 가 그것을 요구하기 때문이고,
@@ -281,7 +289,8 @@ function jobTaskOf(
             stopped: task.convergenceOff === true
           }
         }
-      : {})
+      : {}),
+    ...(computer ? { computer } : {})
   }
 }
 
@@ -509,6 +518,8 @@ export function snapshotFor(
         ? { nextFireAt: nextFireOf(job.id) as number }
         : {}),
       ...(archived.length > 0 ? { archivedProfiles: archived } : {}),
+      ...(job.computers ? { computers: job.computers.remotes.length + (job.computers.here ? 1 : 0) } : {}),
+      ...(job.placed ? { placed: true as const } : {}),
       // createdAt ascending — the order the orchestrator declared the Tasks in, which is the order
       // the dependency chain reads in. Task.deps is not a total order, so it cannot sort this.
       tasks: [...((run ? ix.tasksByRun.get(run.id) : ix.tasksByJob.get(job.id)) ?? [])]

@@ -204,8 +204,8 @@ describe('the evidence of finished work', () => {
       const w = work(s)
       return evidenceOf(s, { job: w.job!, run: w.run!, task: w.task! }, facts)
     }
-    expect(reviewed({}, 'succeeded').review).toEqual({ reviewer: 'codex', verdict: 'accepted', blocking: 0, rounds: 1 })
-    expect(reviewed({ reviewIssues: [issue] } as unknown as Partial<Task>, 'succeeded').review).toEqual({ reviewer: 'codex', verdict: 'rejected', blocking: 1, rounds: 1, issues: [issue] })
+    expect(reviewed({}, 'succeeded').review).toEqual({ reviewer: 'codex', verdict: 'accepted', blocking: 0, sameAgent: false, rounds: 1 })
+    expect(reviewed({ reviewIssues: [issue] } as unknown as Partial<Task>, 'succeeded').review).toEqual({ reviewer: 'codex', verdict: 'rejected', blocking: 1, sameAgent: false, rounds: 1, issues: [issue] })
     const none = reviewed({})
     expect(none.review).toBeUndefined()
     expect(none.repairs).toBeUndefined()

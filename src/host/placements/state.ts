@@ -127,7 +127,7 @@ export function evidenceOf(
       ...(c.unstable ? { unstable: true as const } : {})
     })),
     // The account's id means nothing on the other computer
-    ...(review && verdict ? { review: { reviewer: reviewer?.externalReviewer?.name ?? reviewer?.provider ?? '', verdict, blocking: review.blocking, rounds: reviewRoundIn(attempts), ...(issues.length > 0 ? { issues } : {}) } } : {}),
+    ...(review && verdict ? { review: { reviewer: reviewer?.externalReviewer?.name ?? reviewer?.provider ?? '', verdict, blocking: review.blocking, sameAgent: review.sameAgent, ...(review.independence !== undefined ? { independence: review.independence } : {}), rounds: reviewRoundIn(attempts), ...(issues.length > 0 ? { issues } : {}) } } : {}),
     ...(repairs.check + repairs.review > 0 ? { repairs } : {}),
     startedAt: worked[0]?.startedAt ?? w.run.createdAt,
     finishedAt: new Date(runEndOf(s, w.run)).toISOString(),

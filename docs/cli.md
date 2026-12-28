@@ -1562,7 +1562,8 @@ go with no such task (2). Astera starts it itself once it is ready, whoever driv
 builds on, follows the work, asks here what the worker or its checks ask there, and brings the result back as commits on a
 branch of this repository. A computer that stops answering keeps working, and its result is taken once it is back;
 `tasks move` starts the task over elsewhere. The worker is told not to push, and what it did outside the repository is not
-undone. A sandboxed Job places nothing on another computer.
+undone. A sandboxed Job places nothing on another computer. `tasks list`, `tasks get` and `tasks result` name such a
+task's `computer`; a task of this one has none.
 
 **`tasks add` takes exactly one of `--job` or `--run`**, and there is no default. `--job` adds a task
 to the plan, and `jobs run` copies it, with its `--deps` pointing at the copies, into every run it
@@ -3098,8 +3099,9 @@ reviewers and repair workers starting, their reports and status messages, questi
 answered, usage limits hit and resumed, and, with Job Continuity on, the rows of the run's journal: a
 worker lost when the Host restarted, and each recovery decision. For a `--github-lifecycle` run they include its
 GitHub steps: the pull request bound or opened, each push, CI starting, failing, rerun and passing, merge-ready, not
-merge-ready (with the reason), and its issue changing. It prints every event so far first, then each new one as
-it lands, each exactly once.
+merge-ready (with the reason), and its issue changing. A task on another computer adds that computer's name to its
+worker's line, and lines of its own: the connection to it lost and back, its commits fetched, and the task started over
+elsewhere. It prints every event so far first, then each new one as it lands, each exactly once.
 
 With `--human` each event is one line, the local time first:
 
@@ -3114,7 +3116,8 @@ run run_9f8e completed, 1/1 tasks done
 
 **In JSON the output is NDJSON: one envelope per line, never one document.** Each event is a line
 `{"ok":true,"data":{"event":{…}}}` with the event's `at`, `kind`, `sourceId`, `taskId`, `taskTitle`,
-`summary`, and for some kinds `messageType`, `outcome`, `provider`, `retry`, `review` or `repair`.
+`summary`, and for some kinds `messageType`, `outcome`, `provider`, `retry`, `review`, `repair`, `computer`, `commits`
+or `moved`.
 A message's body is not included; `tasks list` carries a task's result. The last line is the ending:
 exactly the envelope `runs wait` prints, `{"ok":true,"data":{"state":"completed",…}}` for a run that
 finished well, and otherwise its error envelope. Read the stream line by line, and tell the last line

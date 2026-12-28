@@ -12190,7 +12190,7 @@ describe('remote-work-start', () => {
     await deps.setState({
       ...s,
       jobs: s.jobs.map((j) => ({ ...j, computers: { here: true, remotes: [{ runtimeId: 'rt_box', projectId: 'prj' }] } })),
-      tasks: s.tasks.map((t) => ({ ...t, accountIds: undefined, placement: { runtimeId: 'rt_box', accountIds: ['acc_box'], by: 'agent' as const }, ...over }))
+      tasks: s.tasks.map((t) => ({ ...t, accountIds: undefined, placement: { runtimeId: 'rt_box', provider: 'codex' as const, accountIds: ['acc_box'], by: 'agent' as const }, ...over }))
     })
     const start = (args: Record<string, unknown> = {}, caller = HOST_CALLER) => call(deps, 'remote-work-start', { task: taskId, base: BASE, computer: 'build-box', ...args }, caller)
     return { deps, taskId, runId, started, released, start }
@@ -12203,11 +12203,24 @@ describe('remote-work-start', () => {
     const { dispatchId } = r.body as { dispatchId: string }
     const d = deps.getState().dispatches.find((x) => x.id === dispatchId)!
     expect(d).toMatchObject({ taskId, accountId: '', cwd: 'D:/p', remote: { runtimeId: 'rt_box', computer: 'build-box', base: BASE, phase: 'sending' } })
+    // The accounts there are of this provider, which is all the screen here says of the agent
+    expect(d.provider).toBe('codex')
     expect(d.remote!.key).toMatch(/^plc_[0-9a-f]{32}$/)
     expect(d.sessionId).toMatch(/^remote:[0-9a-f]{8}$/)
     expect(d.remote!.key).not.toContain(d.sessionId.slice('remote:'.length))
     expect(deps.getState().tasks.find((x) => x.id === taskId)?.status).toBe('dispatched')
     expect(started).toEqual([dispatchId])
+  })
+
+  it('is told of by the computer’s name in the lists', async () => {
+    const { deps, taskId, start } = await setup()
+    const listed = async (args = {}): Promise<unknown> => ((await call(deps, 'tasks-list', args, 'coordinator')).body as { computer?: string }[])[0].computer
+    // Never named and never started: only its id is known
+    expect(await listed()).toBe('rt_box')
+    await start()
+    expect([await listed(), await listed({ brief: true })]).toEqual(['build-box', 'build-box'])
+    expect((await call(deps, 'tasks-get', { id: taskId }, 'coordinator')).body).toMatchObject({ computer: 'build-box', attempts: [{ computer: 'build-box' }] })
+    expect(publicFor('tasks-list', (await call(deps, 'tasks-list', {}, 'coordinator')).body)).toMatchObject([{ computer: 'build-box' }])
   })
 
   it.each([

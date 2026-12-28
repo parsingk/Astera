@@ -124,7 +124,7 @@ describe('the command that moves a task', () => {
     const { box, ports } = io(placed())
     expect(await moveTask(ports, args)).toMatchObject({ status: 200, body: { computer: 'mac', task: { id: 'tsk_1', status: 'ready' } } })
     expect(box.asked).toEqual([['/p', 'rt_mac', 'p2']])
-    expect(box.s.tasks[0].placement).toEqual({ runtimeId: 'rt_mac', provider: 'codex', accountIds: ['acc_mac'], checkIds: ['m1'], names: { acc_mac: 'mac work', m1: 'npm test' }, by: 'person' })
+    expect(box.s.tasks[0].placement).toEqual({ runtimeId: 'rt_mac', provider: 'codex', accountIds: ['acc_mac'], checkIds: ['m1'], names: { rt_mac: 'mac', acc_mac: 'mac work', m1: 'npm test' }, by: 'person' })
   })
 
   it('is refused by the name of a check that is not there, until the person says which to use', async () => {

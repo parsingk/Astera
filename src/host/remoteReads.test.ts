@@ -312,7 +312,7 @@ describe('jobs-view: what the Runtime holds back', () => {
   const LIMIT = { why: 'limit' as const, limit: 6, open: 6 }
   const two = (): OrchState => stateWith([{ id: 'p1', path: '/srv/repo' }], [{ objective: 'in repo', cwd: '/srv/repo' }, { objective: 'elsewhere', cwd: '/srv/other' }])
   const runOf = (s: OrchState, cwd: string): string => s.runs.find((r) => s.jobs.find((j) => j.id === r.jobId)?.cwd === cwd)!.id
-  const snapshotOf = (body: unknown) => (body as { snapshot: { hold?: unknown; held?: Record<string, number> } }).snapshot
+  const snapshotOf = (body: unknown) => (body as { snapshot: { hold?: unknown; held?: Record<string, number>; away?: string[] } }).snapshot
 
   it('carries the reason and, per Run the view shows, how many work agents wait', async () => {
     const s = two()
@@ -325,6 +325,16 @@ describe('jobs-view: what the Runtime holds back', () => {
     const loose = await h.ask('jobs-view', { project: 'unregistered' })
     expect(snapshotOf(loose.body).hold).toEqual(DISK)
     expect(snapshotOf(loose.body).held).toEqual({ [there]: 1 })
+  })
+
+  it('names the Runs it shows that wait for the computer that handed them over', async () => {
+    const s = two()
+    const here = runOf(s, '/srv/repo')
+    const there = runOf(s, '/srv/other')
+    const h = await host(s, { holdNow: async () => ({ hold: null, held: {}, n: 0, away: [there, here] }) })
+    expect(snapshotOf((await h.ask('jobs-view', { project: 'p1' })).body).away).toEqual([here])
+    const none = await host(s, { holdNow: async () => ({ hold: null, held: {}, n: 0, away: ['run_gone'] }) })
+    expect('away' in snapshotOf((await none.ask('jobs-view', { project: 'p1' })).body)).toBe(false)
   })
 
   it('a short disk is said with nothing waiting, and then there is no count', async () => {

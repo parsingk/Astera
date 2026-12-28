@@ -11,6 +11,7 @@
 import { signsInInSession } from '../agents/agentAccount'
 import { isLaunchRefusalCode, LAUNCH_REFUSAL_STATUS } from '../agents/launchGate'
 import { FOLLOW_WINDOW_MS, type AnsweredQuestion, type BlockedMark, type StopResult, type WaitEnding, type WaitTimeout } from '../publicContract'
+import { placedOn } from './computerView'
 import { briefTask, externalUsageOf, jobView, latestRunOf, runTokensOf, runView, taskTokensOf, type SpentTokens } from './publicViews'
 import { lastByState } from './stateMemo'
 import { randomBytes } from 'node:crypto'
@@ -5695,7 +5696,7 @@ export async function handleCommand(
       if (!job.computers?.remotes.some((c) => c.runtimeId === runtimeId)) return conflict(`${computer} is not one of the computers of job ${job.id}`)
       const cwd = runRootOf(run, job)
       const sessionId = `${REMOTE_SESSION_PREFIX}${randomBytes(4).toString('hex')}`
-      const opened = openDispatch(latest, { taskId: id, provider: 'claude', accountId: '', sessionId, cwd, specPath: '' }, now)
+      const opened = openDispatch(latest, { taskId: id, provider: task.placement.provider ?? 'claude', accountId: '', sessionId, cwd, specPath: '' }, now)
       if (!opened.ok) return refused(opened)
       const dispatchId = opened.value.id
       const remote: RemoteWork = { key: `plc_${randomBytes(16).toString('hex')}`, runtimeId, computer, base, phase: 'sending' }
@@ -6387,8 +6388,13 @@ export async function handleCommand(
       if (run) tasks = tasks.filter((t) => t.runId === run)
       if (str(args.status)) tasks = tasks.filter((t) => t.status === args.status)
       if (args.ready === true) tasks = tasks.filter((t) => t.status === 'ready')
-      if (args.brief === true) return okBody(tasks.map(briefTask))
-      return okBody(tasks)
+      const said = args.brief === true ? briefTask : (t: Task): object => t
+      return okBody(
+        tasks.map((t) => {
+          const computer = placedOn(s, t)
+          return computer === undefined ? said(t) : { ...said(t), computer }
+        })
+      )
     }
     case 'task-update': {
       const id = str(args.id)

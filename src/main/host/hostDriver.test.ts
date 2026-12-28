@@ -92,6 +92,17 @@ describe('createHostDriverView: what the Host holds back', () => {
     expect(h.view.current()).toEqual({ driver: 'host', gate: 'migrated' })
   })
 
+  it('keeps the Runs that wait for the computer that handed them over, and tells when they change', () => {
+    const h = harness(NEW_HOST)
+    h.view.pushed(host({ away: ['run_2', 7, 'run_1'] }))
+    expect(h.view.current()).toEqual({ driver: 'host', gate: 'migrated', away: ['run_2', 'run_1'] })
+    h.view.pushed(host({ away: ['run_1', 'run_2'] }))
+    expect(h.told).toHaveLength(1)
+    h.view.pushed(host({ away: 'run_1' }))
+    expect(h.view.current()).toEqual({ driver: 'host', gate: 'migrated' })
+    expect(h.told).toHaveLength(2)
+  })
+
   it('a change of the reason or of a count is a change; the same again is not', () => {
     const h = harness(NEW_HOST)
     h.view.pushed(host({ hold: DISK, held: { run_1: 2 } }))

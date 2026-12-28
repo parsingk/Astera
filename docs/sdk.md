@@ -263,7 +263,9 @@ for await (const item of astera.runs.follow(runId)) {
 ```
 
 An event's `kind` is one of `run-created`, `task-created`, `dispatch-started`, `message`, `gate-opened`,
-`gate-resolved`, `limit-hit`, `resumed`, `runtime-lost` and `recovery`, and for a GitHub lifecycle Run its GitHub steps:
+`gate-resolved`, `limit-hit`, `resumed`, `runtime-lost` and `recovery`, for a Task on another computer (its name in
+`computer`) `remote-lost`, `remote-back`, `remote-fetched` (how many in `commits`) and `remote-moved` (from and to which in
+`moved`, a side left out being this computer), and for a GitHub lifecycle Run its GitHub steps:
 `github-pr-bound`, `github-pr-created`, `github-pushed`, `github-ci-started`, `github-ci-failed`, `github-ci-rerun`,
 `github-ci-passed`, `github-merge-ready`, `github-invalidated` (the reason in `summary`) and `github-source-changed`.
 

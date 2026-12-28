@@ -551,6 +551,9 @@ describe('humanFor', () => {
   it('tasks list 와 questions list 는 상태를 대문자로 앞에 둔다', () => {
     expect(humanFor('tasks-list', { tasks: [{ id: 't1', title: '제목', status: 'ready' }] }))
       .toBe('READY  t1  제목')
+    // 다른 컴퓨터의 Task 가 있으면 그 이름이 줄 끝에 붙는다
+    expect(humanFor('tasks-list', { tasks: [{ id: 't1', title: '제목', status: 'ready', computer: 'build-box' }, { id: 't2', title: 'b', status: 'ready' }] }))
+      .toBe('READY  t1  제목  on build-box\nREADY  t2  b')
     expect(
       humanFor('questions-list', {
         questions: [{ id: 'g1', taskId: 't1', question: '어느 쪽인가', status: 'open' }]

@@ -40,6 +40,8 @@ const GITHUB_WORDS: Partial<Record<JobEvent['kind'], string>> = {
   'github-source-changed': 'source issue changed'
 }
 
+const commitsOf = (n: number): string => (n === 1 ? '1 commit' : `${n} commits`)
+
 function whatHappened(e: JobEvent): string {
   const task = e.taskId ?? ''
   const summary = oneLine(e.summary)
@@ -51,7 +53,8 @@ function whatHappened(e: JobEvent): string {
     case 'dispatch-started': {
       const who = e.review === true ? 'reviewer' : e.repair !== undefined ? 'repair worker' : 'worker'
       const why = e.repair !== undefined ? ` (${e.repair})` : e.retry === true ? ' (retry)' : ''
-      return `${who} started: ${task}${why}`
+      const sent = e.commits === undefined ? '' : `, ${commitsOf(e.commits)} sent`
+      return `${who} started: ${task}${e.computer === undefined ? '' : ` on ${e.computer}${sent}`}${why}`
     }
     case 'limit-hit':
       return `usage limit hit: ${task}`
@@ -65,6 +68,14 @@ function whatHappened(e: JobEvent): string {
     // the body, which the public filter holds back.
     case 'runtime-lost':
       return `worker lost: ${task}`
+    case 'remote-lost':
+      return `connection lost: ${e.computer ?? ''}: ${task}`
+    case 'remote-back':
+      return `connected again: ${e.computer ?? ''}: ${task}`
+    case 'remote-fetched':
+      return `${commitsOf(e.commits ?? 0)} fetched from ${e.computer ?? ''}: ${task}`
+    case 'remote-moved':
+      return `moved from ${e.moved?.from ?? 'this computer'} to ${e.moved?.to ?? 'this computer'}: ${task}`
     case 'recovery':
       return `recovery: ${task}${summary === '' ? '' : `: ${summary}`}`
     case 'message':

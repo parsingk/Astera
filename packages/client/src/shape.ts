@@ -46,8 +46,9 @@ const JOB = [...JOB_FIELDS, ...DERIVED_FIELDS, 'archivedProfiles']
  *  spent. */
 const RUN = [...RUN_FIELDS, ...DERIVED_FIELDS, 'waitingForApproval', 'blocked', 'github', 'tokens', 'coordinatorTokens', 'externalUsage']
 /** `tasks list --brief` adds the mark of where it cut a spec. A Task has no such field, so it is allowed here by
- *  name: left off this list, `--brief` would silently lose the mark. */
-const TASK = [...TASK_FIELDS, 'spec_truncated']
+ *  name: left off this list, `--brief` would silently lose the mark. `computer` is derived the same way, for a Task
+ *  on another computer. */
+const TASK = [...TASK_FIELDS, 'spec_truncated', 'computer']
 /** `sessions read` has two shapes: a terminal (screen, size, scrollback) and a chat (turns and the open card). An OpenCode
  *  session of either kind also carries its usage by model (`modelUsage`, the fields of `runs get`'s `externalUsage`). */
 const SESSION_READ = ['id', 'kind', 'alive', 'model', 'cols', 'rows', 'screen', 'scrollback', 'screenWrapped', 'scrollbackWrapped', 'turns', 'pending', 'modelUsage'] as const

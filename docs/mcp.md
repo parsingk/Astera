@@ -362,12 +362,14 @@ the Run's news as one chat turn that begins `Astera:`. The MCP access settings a
 
 `events` holds the Run's timeline entries the caller has not been sent, in the timeline's order
 (time, then kind): each has `at`, `kind` (`run-created`, `task-created`, `dispatch-started`,
-`message`, `gate-opened`, `gate-resolved`, `limit-hit`, `resumed`, `runtime-lost`, `recovery`, and
+`message`, `gate-opened`, `gate-resolved`, `limit-hit`, `resumed`, `runtime-lost`, `recovery`, for
+a task on another computer `remote-lost`, `remote-back`, `remote-fetched`, `remote-moved`, and
 for a GitHub lifecycle Run `github-pr-bound`, `github-pr-created`, `github-pushed`,
 `github-ci-started`, `github-ci-failed`, `github-ci-rerun`, `github-ci-passed`, `github-merge-ready`,
 `github-invalidated`, `github-source-changed`),
 `sourceId`, and when they apply `taskId`, `taskTitle`, `messageType`, `summary`, `outcome`,
-`provider`, `retry`, `review` and `repair`: the fields `astera runs follow` prints. A new event does
+`provider`, `retry`, `review`, `repair`, `computer`, `commits` and `moved`: the fields
+`astera runs follow` prints. A new event does
 not always sort last: a journal row the Host serves late can carry an earlier time. So, like
 `astera runs follow`, the server remembers which events it sent for each of the last 50 Runs it
 followed, and when `seen` is the count it handed out, `events` is everything not sent yet, wherever

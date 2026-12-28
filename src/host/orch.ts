@@ -358,17 +358,10 @@ export const NOT_WORK_UNITS_WRITER = 'an attached Astera app is tracking session
 /** Of the counts per Run a Runtime holds back, those of the Runs these rows show (a row's Run is its `foldedRunId`, else
  *  its own id; a Job row's Runs are its children), or null when none of them waits. */
 const heldAmong = (rows: readonly JobRow[], held: Record<string, number>): Record<string, number> | null => {
-  const out: Record<string, number> = {}
-  const walk = (list: readonly JobRow[]): void => {
-    for (const row of list) {
-      const runId = row.foldedRunId ?? row.id
-      if (held[runId] > 0) out[runId] = held[runId]
-      if (row.children) walk(row.children)
-    }
-  }
-  walk(rows)
+  const out = Object.fromEntries(runsOf(rows).flatMap((id) => (held[id] > 0 ? [[id, held[id]]] : [])))
   return Object.keys(out).length > 0 ? out : null
 }
+const runsOf = (rows: readonly JobRow[]): string[] => rows.flatMap((row) => [row.foldedRunId ?? row.id, ...runsOf(row.children ?? [])])
 
 /** The left-behind worktrees after one more try at each. A retry that fails costs nothing: the list is read as it is. */
 const leftoverListed = (l: { list(): string[] }): string[] | null => {
@@ -643,7 +636,7 @@ export function createHostOrch(a: {
   }>
   /** What this Runtime holds back now and why (remote short resources design §5.3): per Run, the work agents that wait
    *  to start. `jobs-view` and `runtime-status` carry it. Absent, or a read that fails: neither says anything. */
-  holdNow?(): Promise<{ hold: Hold | null; held: Record<string, number>; n: number }>
+  holdNow?(): Promise<{ hold: Hold | null; held: Record<string, number>; n: number; away?: string[] }>
   /** Work orders of paired computers (several-remotes design §8): this Runtime's id, for the evidence of what came of one.
    *  `pollMs`: how often a waiting read looks, for a test. Absent: the `placements-*` commands answer 501. */
   placements?: { runtimeId(): string | undefined; pollMs?: number }
@@ -2366,7 +2359,13 @@ export function createHostOrch(a: {
           const body = view.body as { snapshot: OrchSnapshot }
           const waits = a.holdNow ? await a.holdNow().catch(() => null) : null
           const held = waits ? heldAmong(body.snapshot.runs, waits.held) : null
-          const snapshot: OrchSnapshot = { ...body.snapshot, ...(waits?.hold ? { hold: waits.hold } : {}), ...(held ? { held } : {}) }
+          const away = waits?.away ? runsOf(body.snapshot.runs).filter((id) => waits.away?.includes(id)) : []
+          const snapshot: OrchSnapshot = {
+            ...body.snapshot,
+            ...(waits?.hold ? { hold: waits.hold } : {}),
+            ...(held ? { held } : {}),
+            ...(away.length > 0 ? { away } : {})
+          }
           // The state version the view was folded from: the controller's view says the Runtime's own (review minor).
           return { status: 200, body: { ...body, snapshot, version } }
         }

@@ -170,7 +170,7 @@ export function createHostDriving(d: {
   remotes?: NonNullable<DispatchLoopContext['remotes']> & { resume(): void }
   /** What the Runtime holds back now and why (design §5.3), for the report to this computer's own app (§5.9). Asked
    *  at each tick and when an app attaches, only while one is attached. Absent: the report says nothing of it. */
-  holdNow?(): Promise<{ hold: Hold | null; held: Record<string, number>; n: number }>
+  holdNow?(): Promise<{ hold: Hold | null; held: Record<string, number>; n: number; away?: string[] }>
   /** True while other computers may connect to this Host (design §5.8): a worktree that will not be removed is then
    *  given up for good and listed, not tried hourly. Absent: the hourly retry. */
   reapGivesUp?(): boolean
@@ -372,15 +372,16 @@ export function createHostDriving(d: {
 
   /** What the Runtime holds back, as last read for this computer's own app (remote short resources design §5.9).
    *  Empty with no app attached: nobody reads it, and what was true then is not told to the next app. */
-  let heldNow: { hold?: Hold; held?: Record<string, number> } = {}
+  let heldNow: { hold?: Hold; held?: Record<string, number>; away?: string[] } = {}
   /** The counts in a fixed order, so the same again reads the same. */
   const heldKey = (h: typeof heldNow): string =>
-    JSON.stringify([h.hold ?? null, Object.entries(h.held ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
+    JSON.stringify([h.hold ?? null, Object.entries(h.held ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)), [...(h.away ?? [])].sort()])
   const reportNow = (): HostDriverReport => ({
     driver: last,
     gate: lastGate,
     ...(heldNow.hold ? { hold: heldNow.hold } : {}),
-    ...(heldNow.held ? { held: { ...heldNow.held } } : {})
+    ...(heldNow.held ? { held: { ...heldNow.held } } : {}),
+    ...(heldNow.away ? { away: [...heldNow.away] } : {})
   })
   /** The report the hook last heard, so an unchanged one is not told again on every tick. */
   let told: HostDriverReport = { driver: last, gate: lastGate }
@@ -412,7 +413,11 @@ export function createHostDriving(d: {
     try {
       const now = await d.holdNow()
       if (!d.server.hasApp()) return
-      heldNow = { ...(now.hold ? { hold: now.hold } : {}), ...(Object.keys(now.held).length > 0 ? { held: { ...now.held } } : {}) }
+      heldNow = {
+        ...(now.hold ? { hold: now.hold } : {}),
+        ...(Object.keys(now.held).length > 0 ? { held: { ...now.held } } : {}),
+        ...(now.away ? { away: [...now.away] } : {})
+      }
       tellReport()
     } catch (err) {
       log(`could not read what the Runtime holds back: ${String(err)}`)

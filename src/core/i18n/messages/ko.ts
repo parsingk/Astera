@@ -3490,6 +3490,27 @@ export const ko = {
   'jobs.held.why.update': '새 버전으로 바뀌면 시작합니다',
   'jobs.held.why.away': '할당한 컴퓨터의 연결 대기 중',
   'jobs.held.why.limit': '동시에 {n}개까지 돕니다',
+  // Several computers in one Job (several-remotes design §17)
+  'jobs.placed': '다른 컴퓨터에서 할당됨',
+  'jobs.computers': '컴퓨터 {n}대',
+  'jobs.remote.lost': '연결 끊김',
+  'jobs.remote.disconnected': '연결 해제됨',
+  'jobs.remote.step.sending': '커밋 전송 중',
+  'jobs.remote.step.fetching': '커밋 가져오는 중',
+  'jobs.remote.step.reviewing': '검토 중',
+  'jobs.remote.step.held': '대기 중 ({reason})',
+  'jobs.remote.step.waiting': '대기 중',
+  'jobs.remote.step.checking': '검사 {done}/{of}',
+  'jobs.remote.notice.lost': '{name} 연결이 끊겼습니다. 다시 연결되면 결과를 자동으로 가져옵니다.',
+  'jobs.remote.notice.unsent': '{name}에 연결할 수 없습니다. 연결되면 Task를 시작합니다.',
+  'jobs.remote.notice.unpaired': '{name}에서 이 컴퓨터의 페어링이 해제되었습니다. 설정 › 원격 Runtime에서 다시 페어링하세요.',
+  'jobs.remote.notice.lastSeen': '마지막 연결: {elapsed} 전',
+  'jobs.remote.move': '다른 컴퓨터에서 다시 시작',
+  'jobs.event.remoteLost': '연결 끊김',
+  'jobs.event.remoteBack': '다시 연결됨',
+  'jobs.event.remoteFetched': '커밋 {count}개 가져옴',
+  'jobs.event.commitsSent': '커밋 {count}개 전송',
+  'jobs.event.remoteMoved': '{from}에서 {to}(으)로 변경',
   // 여덟 상태의 툴팁 — JobIcons.tsx 의 글리프가 달고 다닌다. 사이드바가 상태를 말로 적지 않게 된
   // 뒤로 이 문구들은 상시로 보이지 않는다: 아이콘을 처음 보는 사람이 배우는 자리다.
   // pending 과 blocked 를 다르게 적는 것이 특히 중요하다 — 앞은 의존이, 뒤는 사람이 막고 있다

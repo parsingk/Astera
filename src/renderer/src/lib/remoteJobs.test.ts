@@ -120,6 +120,12 @@ describe('remoteHold: what a paired Runtime says of work it holds back (short re
     expect(remoteHold({ ...base, hold, held: { run_a: 2, run_b: 1 } } as OrchSnapshot)).toEqual({ hold, held: { run_a: 2, run_b: 1 } })
   })
 
+  it('reads the Runs that wait for the computer that handed them over', () => {
+    expect(remoteHold({ ...base, away: ['run_a', 3, 'run_b'] } as unknown as OrchSnapshot).away).toEqual(['run_a', 'run_b'])
+    expect(remoteHold({ ...base, away: 'run_a' } as unknown as OrchSnapshot).away).toBeUndefined()
+    expect(remoteHold({ ...base, away: ['run_a'], runtime: { runtimeId: 'rt_a', version: 3, offline: true } } as unknown as OrchSnapshot).away).toBeUndefined()
+  })
+
   it('an answer with neither says nothing', () => {
     expect(remoteHold(base)).toEqual({ hold: null, held: undefined })
     expect(remoteHold(null)).toEqual({ hold: null, held: undefined })

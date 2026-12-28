@@ -210,6 +210,14 @@ describe('astera.runs', () => {
     return out
   }
 
+  // The count holds the lines a full log no longer keeps, so it can pass what there is to show
+  it('waits for more than the Host last counted, and does not ask again and again', async () => {
+    let n = 0
+    const { host, astera } = await setup({ 'runs-follow': () => ok({ runId: 'run_1', jobId: 'job_1', count: 7, progress: ENDING.progress, events: [ev(1)], ending: ++n > 1 ? ENDING : null }) })
+    await collect(astera.runs.follow('run_1'))
+    expect(host.calls().map((c) => c.args?.seen)).toEqual([0, 7])
+  })
+
   it('follows a Run: each event once though the Host answers the whole timeline, then the ending', async () => {
     const pages = [
       { events: [ev(1), ev(2)], ending: null },
@@ -217,7 +225,12 @@ describe('astera.runs', () => {
       { events: [ev(1), ev(2), ev(3)], ending: ENDING }
     ]
     let n = 0
-    const { host, astera } = await setup({ 'runs-follow': () => ok({ runId: 'run_1', jobId: 'job_1', count: 3, progress: ENDING.progress, ...pages[Math.min(n++, 2)] }) })
+    const { host, astera } = await setup({
+      'runs-follow': () => {
+        const page = pages[Math.min(n++, 2)]
+        return ok({ runId: 'run_1', jobId: 'job_1', count: page.events.length, progress: ENDING.progress, ...page })
+      }
+    })
     expect(await collect(astera.runs.follow('run_1'))).toEqual([{ event: shown(1) }, { event: shown(2) }, { event: shown(3) }, { ending: ENDING }])
     const follows = host.calls().map((c) => c.args)
     expect(follows.map((a) => a.seen)).toEqual([0, 2, 3])

@@ -3318,6 +3318,27 @@ export const ja: Catalog = {
   'jobs.held.why.update': '新しいバージョンに切り替わると始まります',
   'jobs.held.why.away': '割り当て元のコンピューターの接続を待っています',
   'jobs.held.why.limit': '同時に {n} 個まで動きます',
+  // Several computers in one Job (several-remotes design §17)
+  'jobs.placed': '別のコンピューターから割り当て',
+  'jobs.computers': 'コンピューター {n} 台',
+  'jobs.remote.lost': '接続が切れました',
+  'jobs.remote.disconnected': '接続解除済み',
+  'jobs.remote.step.sending': 'コミットを送信中',
+  'jobs.remote.step.fetching': 'コミットを取得中',
+  'jobs.remote.step.reviewing': 'レビュー中',
+  'jobs.remote.step.held': '待機中 ({reason})',
+  'jobs.remote.step.waiting': '待機中',
+  'jobs.remote.step.checking': '検査 {done}/{of}',
+  'jobs.remote.notice.lost': '{name} との接続が切れました。再接続すると結果を自動で取得します。',
+  'jobs.remote.notice.unsent': '{name} に接続できません。接続すると Task を開始します。',
+  'jobs.remote.notice.unpaired': '{name} でこのコンピューターのペアリングが解除されました。設定 › リモート Runtime で再度ペアリングしてください。',
+  'jobs.remote.notice.lastSeen': '最終接続: {elapsed}前',
+  'jobs.remote.move': '別のコンピューターでやり直す',
+  'jobs.event.remoteLost': '接続切断',
+  'jobs.event.remoteBack': '再接続',
+  'jobs.event.remoteFetched': 'コミット {count} 件を取得',
+  'jobs.event.commitsSent': 'コミット {count} 件を送信',
+  'jobs.event.remoteMoved': '{from} から {to} に変更',
   // 8 つの状態グリフ(JobIcons.tsx)のツールチップ。サイドバーが状態を言葉で書かなくなったので、
   // これらは常時表示されない — アイコンを初めて見る人が学ぶ場所。pending と blocked は書き分ける:
   // 前者は依存が、後者は人が止めている

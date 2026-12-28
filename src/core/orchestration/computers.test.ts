@@ -25,9 +25,9 @@ describe('a task’s place on a computer', () => {
   it('has the computer’s own ids, and what it calls them for while it does not answer', () => {
     expect(placeOn(BOX, { accounts: ['a1', 'a2'], checks: ['npm test', 'r1'], review: true, by: 'agent' })).toEqual({
       ok: true,
-      placement: { runtimeId: 'rt_a', provider: 'claude', accountIds: ['a1', 'a2'], checkIds: ['seed:npm:test', 'r1'], review: true, names: { a1: 'work', a2: 'spare', 'seed:npm:test': 'npm test', r1: 'lint' }, by: 'agent' }
+      placement: { runtimeId: 'rt_a', provider: 'claude', accountIds: ['a1', 'a2'], checkIds: ['seed:npm:test', 'r1'], review: true, names: { rt_a: 'box', a1: 'work', a2: 'spare', 'seed:npm:test': 'npm test', r1: 'lint' }, by: 'agent' }
     })
-    expect(placeOn(BOX, { accounts: ['c1'], by: 'person' })).toEqual({ ok: true, placement: { runtimeId: 'rt_a', provider: 'codex', accountIds: ['c1'], names: { c1: 'codex' }, by: 'person' } })
+    expect(placeOn(BOX, { accounts: ['c1'], by: 'person' })).toEqual({ ok: true, placement: { runtimeId: 'rt_a', provider: 'codex', accountIds: ['c1'], names: { rt_a: 'box', c1: 'codex' }, by: 'person' } })
   })
   it.each<[string, Parameters<typeof placeOn>[1], string]>([
     ['no account is named', { accounts: [], by: 'agent' }, '400 --account is required'],

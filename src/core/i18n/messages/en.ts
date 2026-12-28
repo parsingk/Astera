@@ -3282,6 +3282,27 @@ export const en: Record<keyof typeof ko, string> = {
   'jobs.held.why.update': 'Starts on the new version',
   'jobs.held.why.away': 'Waiting for the computer that assigned it to connect',
   'jobs.held.why.limit': 'Runs up to {n} at once',
+  // Several computers in one Job (several-remotes design §17)
+  'jobs.placed': 'Assigned by another computer',
+  'jobs.computers': '{n} computers',
+  'jobs.remote.lost': 'Connection lost',
+  'jobs.remote.disconnected': 'Disconnected',
+  'jobs.remote.step.sending': 'Sending commits',
+  'jobs.remote.step.fetching': 'Fetching commits',
+  'jobs.remote.step.reviewing': 'Reviewing',
+  'jobs.remote.step.held': 'Waiting ({reason})',
+  'jobs.remote.step.waiting': 'Waiting',
+  'jobs.remote.step.checking': 'Check {done}/{of}',
+  'jobs.remote.notice.lost': 'The connection to {name} was lost. Its result is fetched once it connects again.',
+  'jobs.remote.notice.unsent': 'Could not reach {name}. The Task starts once it connects.',
+  'jobs.remote.notice.unpaired': '{name} unpaired this computer. Pair again in Settings › Remote Runtimes.',
+  'jobs.remote.notice.lastSeen': 'Last connected: {elapsed} ago',
+  'jobs.remote.move': 'Start over on another computer',
+  'jobs.event.remoteLost': 'connection lost',
+  'jobs.event.remoteBack': 'connected again',
+  'jobs.event.remoteFetched': '{count} commit(s) fetched',
+  'jobs.event.commitsSent': '{count} commit(s) sent',
+  'jobs.event.remoteMoved': 'moved from {from} to {to}',
   // Tooltips for the eight state glyphs (JobIcons.tsx). The sidebar no longer spells a state out, so
   // these are not on screen all the time — they are where someone meeting the icons learns them.
   // pending and blocked have to read differently: a dependency holds the first, a person the second.

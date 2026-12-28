@@ -89,12 +89,13 @@ export function detailOffScreen(a: { jobsOpen: boolean; sidebarOpen: boolean }):
 /** What a paired Runtime's Jobs answer says of work it holds back (short resources design §6), read as another
  *  computer's words: a hold this version can read, and how many work agents wait per Run, a count that is no count left
  *  out. Nothing from an answer kept from before the Runtime went out of reach, which says nothing of now. */
-export function remoteHold(snapshot: OrchSnapshot | null): { hold: Hold | null; held: Record<string, number> | undefined } {
+export function remoteHold(snapshot: OrchSnapshot | null): { hold: Hold | null; held: Record<string, number> | undefined; away?: string[] } {
   if (snapshot === null || snapshot.runtime?.offline === true) return { hold: null, held: undefined }
   const raw: unknown = snapshot.held
   const counts =
     typeof raw === 'object' && raw !== null && !Array.isArray(raw)
       ? Object.entries(raw as Record<string, unknown>).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isSafeInteger(e[1]) && e[1] > 0)
       : []
-  return { hold: holdOf(snapshot.hold), held: counts.length > 0 ? Object.fromEntries(counts) : undefined }
+  const away = Array.isArray(snapshot.away) ? (snapshot.away as unknown[]).filter((x): x is string => typeof x === 'string') : []
+  return { hold: holdOf(snapshot.hold), held: counts.length > 0 ? Object.fromEntries(counts) : undefined, ...(away.length > 0 ? { away } : {}) }
 }

@@ -225,7 +225,10 @@ export const FOLLOW_EVENT_FIELDS = Object.freeze([
   'provider',
   'retry',
   'review',
-  'repair'
+  'repair',
+  'computer',
+  'commits',
+  'moved'
 ] as const)
 
 /** `runs-completion`: where each Task of a Run stands on its way to done (the completion read model). It publishes a

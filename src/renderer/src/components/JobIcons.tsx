@@ -2,6 +2,9 @@ import type { JobTask, TaskStatus } from '../../../core/types'
 import type { MessageKey } from '../../../core/i18n'
 import { isStoppedWorker } from '../../../core/orchestration/running'
 import { useI18n } from '../i18n/I18nProvider'
+import { canAnswerGate } from '../../../core/orchestration/nodeMeta'
+import type { Translate } from './checkText'
+import { lostText } from './computerText'
 
 /** 여덟 상태의 툴팁 키. 글리프와 **같은 파일에** 있는 이유는 글리프가 여기 있는 이유와 같다 —
  *  아이콘이 말로 풀리는 자리(툴팁, 접근성 이름)가 화면마다 다른 낱말을 쓰면 같은 모양이 두 뜻을
@@ -85,9 +88,11 @@ const glyphOf = (task: JobTask): { key: MessageKey; still: boolean; status: Task
   // A worker waiting on a person (R3 gap 1) is drawn as a Gate is, the shape that calls for a person, and does not spin
   task.needsPerson
     ? { key: `jobs.needsPerson.${task.needsPerson.kind}`, still: true, status: 'blocked' }
-    : isStoppedWorker(task)
-      ? { key: 'jobs.state.dispatchedStopped', still: true, status: task.status }
-      : { key: STATE_KEY[task.status], still: false, status: task.status }
+    : canAnswerGate(task)
+      ? { key: STATE_KEY.blocked, still: false, status: 'blocked' }
+      : isStoppedWorker(task)
+        ? { key: 'jobs.state.dispatchedStopped', still: true, status: task.status }
+        : { key: STATE_KEY[task.status], still: false, status: task.status }
 
 /** 한 Task 의 상태 글리프. **Task 를 그리는 자리는 전부 이것을 쓴다** — 사이드바의 줄, 상세 창의
  *  그래프 노드, 그 아래 칸의 필터 표시. 문구를 여기서 직접 풀기 때문에 호출부가 문구와 회전 중
@@ -96,8 +101,19 @@ const glyphOf = (task: JobTask): { key: MessageKey; still: boolean; status: Task
  *
  *  상태만 있고 Task 가 없는 자리(머리말의 개수 묶음, 이벤트 앞의 표식)는 TaskIcon 을 그대로 쓴다 —
  *  그 자리들은 어느 한 Task 를 가리키지 않으므로 "그 워커가 멈췄는가"라는 질문 자체가 없다. */
-export function TaskGlyph({ task, size }: { task: JobTask; size?: number }): React.JSX.Element {
+export function TaskGlyph({ task, size = 13 }: { task: JobTask; size?: number }): React.JSX.Element {
   const { t } = useI18n()
+  // The computer it runs on does not answer (several-remotes design §17): what goes on there is not known, so nothing spins.
+  // A question already asked from there still calls for a person
+  if (task.computer?.lost && task.gate === undefined)
+    return (
+      <Glyph color="var(--warn)" size={size} label={lostText(task.computer.lost, t as Translate)}>
+        <g fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+          <path d="M2.7 6.3a8 8 0 0 1 10.6 0M5 8.8a4.7 4.7 0 0 1 6 0M2.7 2.7l10.6 10.6" />
+        </g>
+        <circle cx="8" cy="11.8" r="0.9" fill="currentColor" />
+      </Glyph>
+    )
   const g = glyphOf(task)
   return <TaskIcon status={g.status} label={t(g.key)} still={g.still} size={size} />
 }
