@@ -3368,7 +3368,7 @@ export const es: Catalog = {
   'jobs.remote.step.checking': 'Comprobación {done}/{of}',
   'jobs.remote.notice.lost': 'Se perdió la conexión con {name}. El resultado se trae en cuanto vuelva a conectarse.',
   'jobs.remote.notice.unsent': 'No se pudo conectar con {name}. La Task empieza en cuanto se conecte.',
-  'jobs.remote.notice.unpaired': '{name} desvinculó este equipo. Vuelve a vincularlo en Ajustes › Runtimes remotos.',
+  'jobs.remote.notice.unpaired': '{name} anuló el emparejamiento con este equipo. Vuelve a emparejarlo en Ajustes › Runtimes remotos.',
   'jobs.remote.notice.lastSeen': 'Última conexión: hace {elapsed}',
   'jobs.remote.move': 'Volver a empezar en otro equipo',
   'jobs.event.remoteLost': 'conexión perdida',

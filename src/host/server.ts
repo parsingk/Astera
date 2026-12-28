@@ -84,8 +84,8 @@ export interface HostServerDeps {
    *  no role. A throw is caught and logged, as `onAppsChanged`'s is. `yields` is what that app's latest hello yielded,
    *  for a push only an app that yields a duty reads (S5b Task 8: the agent terminals' states). */
   onAppGreeted?(send: (h: HostMessage) => void, yields: ReadonlySet<string>): void
-  /** A client named its ssh-agent's socket in its hello. */
-  onAuthSock?(path: string): void
+  /** A client named its ssh-agent's socket in its hello, and again once it proved it is the app. */
+  onAuthSock?(path: string, byApp: boolean): void
   /** Feature names announced in `hello` after the built-in ones. Given only by a caller that serves
    *  them: advertising a feature and being able to serve it are the same fact, as the `orch`
    *  condition below says. */
@@ -388,7 +388,7 @@ export async function startHostServer(deps: HostServerDeps): Promise<HostServer>
   /** The challenge open on each socket that named the app and has not proved it, with the pid its hello gave
    *  (`lastAppPid` keeps it once proved). Random per connection and taken by the first `app-proof`, whatever it holds,
    *  so an answer is good on the connection it was asked on, once. */
-  const challenges = new Map<net.Socket, { challenge: string; pid: number | null }>()
+  const challenges = new Map<net.Socket, { challenge: string; pid: number | null; authSock?: string }>()
   /** The role the hooks and the command layer hear. */
   const outwardRole = (s: net.Socket): 'app' | 'cli' | 'mcp' => roles.get(s) ?? 'cli'
   /** `lastAppPid`: the pid of the last app hello that carried one, until a probe finds it dead (see
@@ -676,6 +676,7 @@ export async function startHostServer(deps: HostServerDeps): Promise<HostServer>
       if (!appProofMatches(key, open.challenge, proof)) return refuse("the proof does not match this profile's app key")
       roles.set(socket, 'app')
       if (open.pid !== null) lastAppPid = open.pid
+      if (open.authSock !== undefined) deps.onAuthSock?.(open.authSock, true)
       deps.log.write('the app proved it is the app')
       tellAppsChanged()
       send({ t: 'app-proven', ok: true })
@@ -730,12 +731,13 @@ export async function startHostServer(deps: HostServerDeps): Promise<HostServer>
           const remote = roles.get(socket) === 'mcp' ? mcpRemoteOf(m.remote) : undefined
           if (remote) mcpRemotes.set(socket, remote)
           else mcpRemotes.delete(socket)
-          if (typeof m.sshAuthSock === 'string' && path.isAbsolute(m.sshAuthSock)) deps.onAuthSock?.(m.sshAuthSock)
+          const authSock = typeof m.sshAuthSock === 'string' && path.isAbsolute(m.sshAuthSock) ? m.sshAuthSock : undefined
+          if (authSock !== undefined) deps.onAuthSock?.(authSock, isApp(socket))
           const pid = typeof m.pid === 'number' && Number.isSafeInteger(m.pid) && m.pid > 0 ? m.pid : null
           if (isApp(socket) && pid !== null) lastAppPid = pid
           // A fresh one for each hello of an app not yet proved: whatever was open before is taken back.
           const challenge = asked === 'app' && !isApp(socket) ? newHostNonce() : null
-          if (challenge !== null) challenges.set(socket, { challenge, pid })
+          if (challenge !== null) challenges.set(socket, { challenge, pid, ...(authSock !== undefined ? { authSock } : {}) })
           else challenges.delete(socket)
           if (isApp(socket) || wasApp) tellAppsChanged()
           send({ t: 'hello', ...helloBody(m.nonce), ...(challenge !== null ? { challenge } : {}) })

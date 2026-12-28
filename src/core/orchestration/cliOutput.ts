@@ -103,6 +103,13 @@ export function refusalDetailsOf(body: unknown): Record<string, unknown> | undef
     if (Array.isArray(sessions)) out.sessions = sessions
     if (Array.isArray(busy)) out.busy = busy
   }
+  // Several-remotes design §17: a merge that conflicts names the files, and the computer the commits came from
+  if (code === 'MERGE_FAILED') {
+    out.code = code
+    const { files, computer } = ((body as Record<string, unknown>).details ?? {}) as Record<string, unknown>
+    if (Array.isArray(files)) out.files = files
+    if (typeof computer === 'string' && computer !== '') out.computer = computer
+  }
   // Remote short resources design §5.2: a start the Runtime holds back is a wait, not a conflict to resolve. It names
   // its code and the figures, so a script or a coordinator tells the two apart without reading the sentence
   if (code === HOLDS_WORK) {

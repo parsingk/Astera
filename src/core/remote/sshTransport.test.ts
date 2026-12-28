@@ -9,6 +9,7 @@ import { connectRuntime, RemoteError } from './client'
 import { offerAuthSock, openSshForward, openSshPortForward, runOverSsh, scanHostKeys, sshConfigOf, sshEnv, SSH_CONNECT_TIMEOUT_S, type SshRunner } from './sshTransport'
 import { sshForwardOptions, type SshConfig } from './sshRoute'
 import { existsSync, promises as fsp } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import type { SshTarget } from './link'
 
@@ -410,6 +411,26 @@ describe('the environment ssh runs in', () => {
     offerAuthSock('/run/user/1000/agent')
     expect(sshEnv({ A: '1' })).toEqual({ A: '1', SSH_AUTH_SOCK: '/run/user/1000/agent' })
     expect(sshEnv({ SSH_AUTH_SOCK: '/own' })).toEqual({ SSH_AUTH_SOCK: '/own' })
+  })
+  // An agent's own shell runs the CLI too, with whatever its environment names: it fills a gap and replaces nothing that works
+  it('keeps the one the app named, or that still is there, when another client names one', async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'astera-agent-'))
+    try {
+      const [first, other] = [path.join(dir, 'first'), path.join(dir, 'other')]
+      await fsp.writeFile(first, '')
+      const now = (): string | undefined => sshEnv({}).SSH_AUTH_SOCK
+      offerAuthSock(first, true)
+      offerAuthSock(other)
+      expect(now()).toBe(first)
+      await fsp.rm(first)
+      offerAuthSock(other)
+      expect(now()).toBe(other)
+      await fsp.writeFile(other, '')
+      offerAuthSock(first, true)
+      expect(now()).toBe(first)
+    } finally {
+      await fsp.rm(dir, { recursive: true, force: true })
+    }
   })
   it("is this process's own, its locale untouched", async () => {
     const saved = { LANG: process.env.LANG, LC_ALL: process.env.LC_ALL }

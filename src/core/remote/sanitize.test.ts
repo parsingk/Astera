@@ -36,7 +36,13 @@ describe('sanitizeForController (remote runtime design §3.6, D10.2)', () => {
     const remote = { key: 'plc_1', computer: 'build-box', result: { head: 'h', checks: [{ name: 'test', status: 'failed', outputTail: 'boom' }] } }
     const s = { ...emptyState(), dispatches: [{ id: 'd1', remote }, { id: 'd2' }] } as never
     const out = sanitizeForController(s) as unknown as { dispatches: unknown[] }
-    expect(out.dispatches).toEqual([{ id: 'd1', remote: { ...remote, result: { head: 'h', checks: [{ name: 'test', status: 'failed' }] } } }, { id: 'd2' }])
+    expect(out.dispatches).toEqual([{ id: 'd1', remote: { ...remote, key: '', result: { head: 'h', checks: [{ name: 'test', status: 'failed' }] } } }, { id: 'd2' }])
+  })
+  // Whoever has the key may stop and answer that work there: it is between the two computers (several-remotes design §7)
+  it('does not say by which key this computer’s work goes on another', () => {
+    const s = { ...emptyState(), dispatches: [{ id: 'd1', remote: { key: 'plc_1', computer: 'build-box', phase: 'placed' } }] } as never
+    expect((sanitizeForController(s) as unknown as { dispatches: unknown[] }).dispatches).toEqual([{ id: 'd1', remote: { key: '', computer: 'build-box', phase: 'placed' } }])
+    expect((s as { dispatches: { remote: { key: string } }[] }).dispatches[0].remote.key).toBe('plc_1')
   })
   it('leaves a task with no checks untouched', () => {
     const s = { ...emptyState(), tasks: [{ id: 't1' }] } as never

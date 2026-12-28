@@ -56,10 +56,13 @@ const sshError = (reason: SshReason, message: string): RemoteError => new Remote
 const missing = (program: string): RemoteError =>
   sshError('ssh-missing', `OpenSSH (${program}) was not found on this computer; install the OpenSSH client to reach a Runtime over SSH`)
 
-/** The person's ssh-agent as the last app or CLI that attached named it: a Host that a service started has none of its own
- *  (several-remotes design §11). */
+/** The person's ssh-agent as an app or a CLI that attached named it: a Host that a service started has none of its own
+ *  (several-remotes design §11). The app's is taken always. Another client's fills a gap only: an agent's shell runs the CLI
+ *  too, with whatever its environment names. */
 let offeredAuthSock: string | undefined
-export const offerAuthSock = (path: string): void => void (offeredAuthSock = path)
+export const offerAuthSock = (path: string, byApp = false): void => {
+  if (byApp || offeredAuthSock === undefined || !existsSync(offeredAuthSock)) offeredAuthSock = path
+}
 
 /** The environment ssh runs in: this process's own. Not a C locale: ssh sends LANG and LC_* to a server that accepts
  *  them, and a Host `--start` starts there keeps them. classifySsh reads ssh's own English words, never the system's. */

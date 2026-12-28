@@ -275,6 +275,9 @@ reply gains these fields, each present only when it applies:
 
 `run-merge` reports `notMerged` and `redone` the same way.
 
+A merge that fails is refused with the code `MERGE_FAILED`. When it stopped at a conflict, `files` names the conflicting
+files, and `computer` the other computer the commits came from, if they came from one.
+
 **`astera host status` says whether this Host can do this.** `spawn` in `data.features` means it can
 start and stop workers, and `worktrees` in `data.features` means it can make, merge and remove them
 itself. `dispatch` means it also places the workers of a Job with no coordinator and runs their checks

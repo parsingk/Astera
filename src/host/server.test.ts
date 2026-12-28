@@ -1905,7 +1905,22 @@ describe('the ssh-agent a client names in its hello', () => {
       expect(await ch.next()).toMatchObject({ t: 'hello' })
       sock.end()
     }
-    expect(onAuthSock.mock.calls).toEqual([[at]])
+    expect(onAuthSock.mock.calls).toEqual([[at, false]])
+  })
+
+  it('is told as the app’s once the app proved it is the app', async () => {
+    const onAuthSock = vi.fn()
+    const h = await server({ onAuthSock })
+    const at = path.resolve('agent.sock')
+    const sock = net.connect(h.address)
+    await new Promise((r) => sock.once('connect', r))
+    const ch = messageChannel(sock, { prove: false })
+    ch.send({ t: 'hello', protocol: HOST_PROTOCOL, app: '1.0.0', role: 'app', sshAuthSock: at } as ClientMessage)
+    const { challenge } = (await ch.next()) as { challenge?: string }
+    ch.send({ t: 'app-proof', proof: appProof(TEST_APP_KEY, challenge ?? '') } as ClientMessage)
+    expect(await ch.next()).toMatchObject({ t: 'app-proven', ok: true })
+    expect(onAuthSock.mock.calls).toEqual([[at, false], [at, true]])
+    sock.end()
   })
 })
 

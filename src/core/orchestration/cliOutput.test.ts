@@ -768,6 +768,16 @@ describe('refusalDetailsOf: a plugin whose agents are in use', () => {
   })
 })
 
+// Several-remotes design §17: a merge that conflicts names the files, and the computer the commits came from
+describe('refusalDetailsOf: a merge that failed', () => {
+  it('carries the code, the conflicting files and the computer', () => {
+    expect(refusalDetailsOf({ error: 'x', code: 'MERGE_FAILED', details: { files: ['a.ts'], computer: 'build-box' } })).toEqual({ code: 'MERGE_FAILED', files: ['a.ts'], computer: 'build-box' })
+    expect(refusalDetailsOf({ error: 'x', code: 'MERGE_FAILED', details: { files: ['a.ts'] } })).toEqual({ code: 'MERGE_FAILED', files: ['a.ts'] })
+    // One that failed for another reason names none
+    expect(refusalDetailsOf({ error: 'x', code: 'MERGE_FAILED' })).toEqual({ code: 'MERGE_FAILED' })
+  })
+})
+
 // Model profiles (Task 5): every MODEL_PROFILE_* refusal keeps its own code, its reason and its details, so a script
 // tells a missing model from an Ollama it could not reach without reading the sentence
 // Remote files design, Refusals: the file commands' codes, a conflict's current revision and an ambiguous root's ids

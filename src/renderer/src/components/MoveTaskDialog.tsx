@@ -40,24 +40,25 @@ export function MoveTaskDialog({
   const configs = at === HERE ? runConfigs : far?.offers?.state === 'ready' ? checksOn(far.offers) : null
   const name = far?.name ?? t('jobs.runtime.local')
 
-  /** The checks it has, by their names on the computer it is on. Only their ids are known of one that is on this computer. */
-  const [ids, setIds] = useState<string[] | null>(null)
+  /** The checks it has, by their names on the computer it is on. Only their ids are known of one that is on this computer.
+   *  `unread`: they could not be asked for, so they are not shown, and are left to go with it by name. */
+  const [ids, setIds] = useState<string[] | 'unread' | null>(null)
   useEffect(() => {
     if (from !== HERE) return
     let open = true
     void door.command('tasks-get', { id: task.id }).then(
       (r) => {
-        if (open) setIds(r.status === 200 ? ((r.body as Checked).validation?.checks ?? []).map((c) => c.configId) : [])
+        if (open) setIds(r.status === 200 ? ((r.body as Checked).validation?.checks ?? []).map((c) => c.configId) : 'unread')
       },
       () => {
-        if (open) setIds([])
+        if (open) setIds('unread')
       }
     )
     return () => {
       open = false
     }
   }, [from, task.id])
-  const had = from !== HERE ? (task.computer?.checks ?? []) : ids === null || runConfigs === null ? null : ids.map((id) => runConfigs.find((c) => c.id === id)?.name ?? id)
+  const had = from !== HERE ? (task.computer?.checks ?? []) : ids === null || ids === 'unread' || runConfigs === null ? null : ids.map((id) => runConfigs.find((c) => c.id === id)?.name ?? id)
 
   const [accountIds, setAccountIds] = useState<string[]>([])
   /** Null until the person changes them: the ones it had, where this computer has them. */
@@ -68,12 +69,13 @@ export function MoveTaskDialog({
 
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<{ message: string; lock: boolean } | null>(null)
+  const ready = at !== undefined && accountIds.length > 0 && (asked !== undefined || (ids === 'unread' && takes !== null))
   const start = async (): Promise<void> => {
-    if (at === undefined || accountIds.length === 0 || asked === undefined || busy) return
+    if (!ready || busy) return
     setBusy(true)
     setFailure(null)
     try {
-      const reply = await door.command('tasks-move', { task: task.id, on: at, account: accountIds.join(','), validate: asked.length > 0 ? asked.join(',') : 'none' })
+      const reply = await door.command('tasks-move', { task: task.id, on: at, account: accountIds.join(','), ...(asked ? { validate: asked.length > 0 ? asked.join(',') : 'none' } : {}) })
       if (reply.status === 200) return onClose()
       setFailure(formFailure(reply, t as never, 'jobs.node.failed', { reason: true }))
     } catch {
@@ -117,7 +119,7 @@ export function MoveTaskDialog({
           <button type="button" onClick={onClose}>
             {t('common.cancel')}
           </button>
-          <button type="button" className="primary" disabled={busy || failure?.lock === true || at === undefined || accountIds.length === 0 || asked === undefined} onClick={() => void start()}>
+          <button type="button" className="primary" disabled={busy || failure?.lock === true || !ready} onClick={() => void start()}>
             {t('jobs.move.start')}
           </button>
         </div>

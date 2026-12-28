@@ -44,10 +44,11 @@ describe('what a paired computer offers a Job', { timeout: 60_000 }, () => {
     expect(asked).toEqual([{ cmd: 'placements-match', args: { commits: [second, first], choices: true } }])
   })
 
-  it('is the project the Job has chosen there, though another is nearer, and none once that one is gone', async () => {
+  it('is the project the Job has chosen there, though another is nearer, and the nearest once that one is gone', async () => {
     answer = { status: 200, body: { accounts: ACCOUNTS, projects: [project('far', [first]), project('near', [second])] } }
     expect(await computers().read(root, 'rt_box', 'far')).toMatchObject({ state: 'ready', project: { id: 'far' } })
-    expect(await computers().read(root, 'rt_box', 'removed')).toMatchObject({ state: 'no-repo', accounts: [], checks: [] })
+    // Taken out of Astera there and added anew it has another id, and the work goes to it all the same (exec/remoteWork.ts)
+    expect(await computers().read(root, 'rt_box', 'removed')).toMatchObject({ state: 'ready', project: { id: 'near' }, checks: CHECKS })
   })
 
   it.each<[string, () => void, Record<string, unknown>]>([

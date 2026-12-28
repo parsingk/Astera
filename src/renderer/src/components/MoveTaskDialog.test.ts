@@ -109,6 +109,27 @@ describe('MoveTaskDialog', () => {
     expect(JSON.stringify(find(tree, TaskChecksField)!.props.children)).toContain('plugin:x')
   })
 
+  it('leaves the checks out when the ones it had cannot be read, so that they go with it by name', async () => {
+    for (const failing of [{ status: 500, body: { error: 'x' } }, null]) {
+      unmount()
+      command.mockClear()
+      const answer = command.getMockImplementation()!
+      command.mockImplementation(async (cmd, args) => {
+        if (cmd !== 'tasks-get') return await answer(cmd, args)
+        if (!failing) throw new Error('gone')
+        return failing
+      })
+      const f = open({ ...lost, computer: { movable: true } })
+      let tree = await shown(f)
+      expect(find(tree, TaskChecksField)).toBeUndefined()
+      change(find(tree, TaskAccountsField), 'onChange', ['acc_9'])
+      tree = draw(f)
+      expect(primary(tree).props.disabled).toBe(false)
+      await press(tree)
+      expect(command).toHaveBeenLastCalledWith('tasks-move', { task: 'tsk_1', on: 'rt_box', account: 'acc_9' })
+    }
+  })
+
   it('offers nothing to fill in on one that does not answer', async () => {
     const f = open({ ...lost, computer: { movable: true } })
     await shown(f)

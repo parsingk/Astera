@@ -56,7 +56,8 @@ export function createRemoteComputers(d: {
       const { accounts, projects } = r.body as Offered
       // The clone that is nearest to this one's work, or the first registered of two that are as near
       const near = (p: Offered['projects'][number]): number => commits.indexOf(p.commits[0])
-      const project = projectId !== undefined ? projects.find((p) => p.projectId === projectId) : [...projects].sort((a, b) => near(a) - near(b))[0]
+      // Registered anew it has another id, and is the same repository since it has the commits
+      const project = projects.find((p) => p.projectId === projectId) ?? [...projects].sort((a, b) => near(a) - near(b))[0]
       return project ? row(now, 'ready', { project: { id: project.projectId, name: project.name, path: project.path }, accounts, checks: project.checks }) : row(now, 'no-repo')
     }
   }
