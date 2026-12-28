@@ -575,7 +575,7 @@ describe('Host-owned recovery after a restart, with no app (remote runtime desig
   })
 
   it('a lost coordinator: the restarted Host empties its slot, and asks a person about the worker its Run lost', async () => {
-    const { p, server, first, taskId } = await lostWorker({ coordinator: true })
+    const { p, server, first, taskId } = await lostWorker({ coordinator: true, settings: { lang: 'ko' } })
     first.kill()
     const second = await boot(p, '2026-10-08T02:00:00.000Z', server)
     await second.cli('jobs-list', {})
