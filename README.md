@@ -35,9 +35,10 @@
 
 </div>
 
-Astera is a desktop app for your coding agents: Claude Code, Codex, Google Antigravity and OpenCode. It puts many
-sessions side by side, moves a Claude Code or Codex session to your next account when it hits a usage limit, runs
-multi-step Jobs across agents and checks them until they pass, and keeps the work going after you close the window.
+Astera is a desktop app for your coding agents: Claude Code, Codex, Google Antigravity, OpenCode and seven more. It
+puts many sessions side by side, moves a Claude Code or Codex session to your next account when it hits a usage limit,
+runs multi-step Jobs across agents and checks them until they pass, and keeps the work going after you close the window.
+It also opens projects that are on another computer.
 
 ## Install
 
@@ -48,6 +49,7 @@ Download the latest release from **[Releases](https://github.com/parsingk/Astera
 | Windows 10 or 11 | `astera-<version>-setup.exe` |
 | macOS 13 (Ventura) or later | `astera-<version>-universal.dmg` |
 | Ubuntu 22.04 / Debian 12 or later | `astera-<version>-x86_64.AppImage` or `astera-<version>-amd64.deb` |
+| Linux server with no desktop | `astera-host_<version>_amd64.deb` or `astera-host-<version>-linux-x64.tar.gz` ([how to set it up](docs/remote-runtime.md#install-on-a-server-with-no-desktop)) |
 
 Astera runs your coding agents rather than replacing them, so put at least one of them on your `PATH`:
 [Claude Code](https://claude.com/claude-code), the Codex CLI, Google Antigravity, GitHub Copilot, Grok
@@ -92,6 +94,7 @@ Each name links to the page that covers it step by step, most of them in the [gu
 | [Issue to pull request](https://astera.run/guide.html#github-lifecycle) | Start a Job from a GitHub issue and Astera carries it to a pull request whose CI is green and whose review found nothing blocking. Merging stays your call |
 | [Orchestration](https://astera.run/guide.html#orchestration) | Hand an agent the goal with the `astera-orchestration` skill and let it coordinate the workers |
 | [Reviewers and other agents](https://astera.run/guide.html#reviewers) | Choose, for the whole app, which agent reviews the work, and hand a Task to an agent you registered, such as OpenCode ([external workers](https://astera.run/guide.html#acp-workers)) |
+| [Several computers](docs/remote-runtime.md#use-it-from-the-astera-app) | Spread one Job's tasks over this computer and the ones paired with it. Each result comes back as a branch, and when one computer drops off, the tasks on the others go on |
 | [Checks from plugins](https://astera.run/guide.html#completion-plugins) | A plugin checks a Task's changes by your own rules and reports what it found |
 
 <div align="center">
@@ -118,7 +121,7 @@ Each name links to the page that covers it step by step, most of them in the [gu
 | [Search, problems and tests](https://astera.run/guide.html#workspace-search) | A command palette, go to file and find in files, opened from the search box in the title bar; problems from checks, reviews and language servers, and test results, in the bottom panel ([What's new](https://astera.run/guide.html#development-preview)) |
 | [Agent browser](https://astera.run/guide.html#optional) and [agent app workspace](https://astera.run/guide.html#agent-app) | The agent opens your dev server's pages, or runs your desktop app out of your sight, and checks them itself |
 | [Kubernetes](https://astera.run/guide.html#kubernetes) | The live cluster beside your manifests, pod logs, a shell in a container and port forwarding |
-| [Plugins](https://astera.run/guide.html#plugins) | Connect Astera to your tools through notifications, events, Job sources and completion checks, and add panels, sidebar views, status bar items and themes |
+| [Plugins](https://astera.run/guide.html#plugins) | Connect Astera to your tools through notifications, events, Job sources and completion checks, and add agents, panels, tabs, sidebar views, status bar items and themes |
 | [Creative Hub](https://astera.run/guide.html#creative-hub) | Accounts for the creative platforms your agents use, Higgsfield first, kept apart from your Claude Code and Codex accounts |
 | [Security & Access](https://astera.run/guide.html#security-access) | A record of what agents' tool calls did, a [sandbox](https://astera.run/guide.html#sandbox) that keeps a session's work within its folder, and [findings](https://astera.run/guide.html#findings) on what needs your attention. The record and the sandbox are off by default |
 | [Preferences](https://astera.run/guide.html#preferences) | Seven themes, a UI in Korean, English, Japanese and Spanish, shortcuts you can remap, and updates from GitHub Releases |
@@ -141,7 +144,7 @@ behind each step. Start the work with `/astera-task`. Off by default
   files, previews, recovery and settings
 - [How It Works](docs/how-it-works.md): record a task, read its explanation, follow the implementation
 - [Job lifecycle](docs/jobs.md): tasks, worktrees, completion, merging and scheduled runs
-- [Remote Runtime](docs/remote-runtime.md): running sessions and Jobs on another computer
+- [Remote Runtime](docs/remote-runtime.md): projects, sessions and Jobs on another computer
 - [Slack bot setup](docs/slack-bot-setup.md): creating the app, tokens and permissions
 
 **Automating it**

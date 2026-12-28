@@ -36,9 +36,9 @@
 </div>
 
 Astera はコーディングエージェントのためのデスクトップアプリです。Claude Code、Codex、Google Antigravity、OpenCode を
-動かします。複数のセッションを一つのウィンドウに並べ、Claude Code や Codex のセッションが利用量の上限に達すると次の
+はじめ、11 種類のエージェントを動かします。複数のセッションを一つのウィンドウに並べ、Claude Code や Codex のセッションが利用量の上限に達すると次の
 アカウントで続きを進めます。複数のエージェントにまたがる複数段階の Job を走らせて通るまでチェックし、ウィンドウを閉じても
-作業は続きます。
+作業は続きます。別のコンピューターにあるプロジェクトも開けます。
 
 ## インストール
 
@@ -49,6 +49,7 @@ Astera はコーディングエージェントのためのデスクトップア�
 | Windows 10 または 11 | `astera-<version>-setup.exe` |
 | macOS 13 (Ventura) 以降 | `astera-<version>-universal.dmg` |
 | Ubuntu 22.04 / Debian 12 以降 | `astera-<version>-x86_64.AppImage` または `astera-<version>-amd64.deb` |
+| デスクトップのない Linux サーバー | `astera-host_<version>_amd64.deb` または `astera-host-<version>-linux-x64.tar.gz` ([導入方法](docs/remote-runtime.md#install-on-a-server-with-no-desktop)) |
 
 Astera はコーディングエージェントを置き換えず、それらを実行します。[Claude Code](https://claude.com/claude-code)、
 Codex CLI、Google Antigravity、GitHub Copilot、Grok Build、Kimi Code、Qwen Code、Pi、DeepSeek Harness、Hermes Agent、OpenCode のうち少なくとも一つを `PATH` に置いてください。
@@ -93,6 +94,7 @@ Windows は最初から、macOS は 1.5.6 からです。
 | [Issue から Pull Request まで](https://astera.run/guide.html#github-lifecycle) | GitHub の Issue から Job を始めると、CI が通り、レビューでマージを止める指摘がない Pull Request まで Astera が進めます。マージするかどうかは自分で決めます |
 | [オーケストレーション](https://astera.run/guide.html#orchestration) | 目標だけを渡し、`astera-orchestration` スキルでエージェントにワーカーの調整を任せます |
 | [レビュアーとほかのエージェント](https://astera.run/guide.html#reviewers) | どのエージェントがレビューするかをアプリ全体で一つ選び、OpenCode のように自分で登録したエージェントに Task を任せられます ([外部ワーカー](https://astera.run/guide.html#acp-workers)) |
+| [複数のコンピューター](docs/remote-runtime.md#use-it-from-the-astera-app) | 一つの Job の Task を、このコンピューターとペアリングしたコンピューターで分担します。結果はブランチとして戻り、一台との接続が切れてもほかのコンピューターの Task は続きます |
 | [プラグインによるチェック](https://astera.run/guide.html#completion-plugins) | プラグインが Task の変更を自分で決めたルールでチェックし、見つけたことを報告します |
 
 <div align="center">
@@ -119,7 +121,7 @@ Windows は最初から、macOS は 1.5.6 からです。
 | [検索、問題、テスト](https://astera.run/guide.html#workspace-search) | タイトルバーの検索ボックスから開くコマンドパレット、ファイルへ移動、ファイル内を検索。チェック、レビュー、言語サーバーが見つけた問題とテスト結果は下のパネルに集まります ([新機能](https://astera.run/guide.html#development-preview)) |
 | [エージェントブラウザー](https://astera.run/guide.html#optional)と[エージェントアプリ作業スペース](https://astera.run/guide.html#agent-app) | エージェントが開発サーバーのページを開いたり、デスクトップアプリを人の目に入らない場所で動かしたりして、自分で確かめます |
 | [Kubernetes](https://astera.run/guide.html#kubernetes) | マニフェストの横に実際のクラスターを表示し、Pod のログ、コンテナのシェル、ポートフォワードを使えます |
-| [プラグイン](https://astera.run/guide.html#plugins) | 通知、イベント、Job のソース、完了チェックで Astera をほかのツールとつなぎ、パネル、サイドバーのビュー、ステータスバーの項目、テーマを加えます |
+| [プラグイン](https://astera.run/guide.html#plugins) | 通知、イベント、Job のソース、完了チェックで Astera をほかのツールとつなぎ、エージェント、パネル、タブ、サイドバーのビュー、ステータスバーの項目、テーマを加えます |
 | [Creative Hub](https://astera.run/guide.html#creative-hub) | エージェントが使うクリエイティブ系プラットフォームのアカウントを、Claude Code や Codex のアカウントとは別に持ちます。最初の対応先は Higgsfield です |
 | [Security & Access](https://astera.run/guide.html#security-access) | エージェントのツール呼び出しが何をしたかの記録、セッションの作業をそのフォルダーの中にとどめる [Sandbox](https://astera.run/guide.html#sandbox)、確認が必要なことを知らせる [Findings](https://astera.run/guide.html#findings)。記録と Sandbox は既定ではオフです |
 | [設定](https://astera.run/guide.html#preferences) | 七つのテーマ、韓国語・英語・日本語・スペイン語の UI、変更できるショートカット、GitHub Releases からの更新 |
@@ -145,7 +147,7 @@ Windows は最初から、macOS は 1.5.6 からです。
   スケジュール、ファイル、プレビュー、復旧、設定
 - [How It Works](docs/how-it-works.md): 作業の記録、説明の読み方、実装のたどり方
 - [Job のライフサイクル](docs/jobs.md): Task、worktree、完了、マージ、スケジュール実行
-- [リモート Runtime](docs/remote-runtime.md): 別のコンピューターでセッションと Job を動かす
+- [リモート Runtime](docs/remote-runtime.md): 別のコンピューターのプロジェクトを開き、セッションと Job を動かす
 - [Slack ボットのセットアップ](docs/slack-bot-setup.md): アプリの作成、トークン、権限
 
 **自動化する**
