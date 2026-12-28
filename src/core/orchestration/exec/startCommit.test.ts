@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { makeRepo, gitSync, tempDir } from '../../worktrees/testRepo'
 import { git } from '../../worktrees/git'
+import { leftNothingBehind } from '../../host/orchProtocol'
 import { lackingEnds, startCommit, StartRefused, type StartGitContext } from './startCommit'
 
 let repo: string, side: string, logs: string[]
@@ -80,13 +81,29 @@ describe('the commit a task starts from', { timeout: 60_000 }, () => {
     expect(await lackingEnds({ root: repo, paths: [a, again] }, ctx())).toEqual([{ path: a, branch: 'a', commit: head(a) }])
   })
 
-  it('skips a folder that is gone, one of another repository, and one that is no repository', async () => {
+  it('skips a worktree that was removed, a folder of another repository, and one that is no repository', async () => {
     const a = await worked('a')
+    const removed = await worked('removed')
+    gitSync(repo, ['worktree', 'remove', removed])
     const other = await makeRepo('astera-start-other-')
+    await commit(other, 'other.txt', 'other')
     const plain = await tempDir('astera-start-plain-')
-    const gone = path.join(side, 'gone')
-    expect(await startCommit({ root: repo, paths: [gone, other, plain, a] }, ctx())).toBe(head(a))
-    for (const p of [gone, other, plain]) expect(logs.join('\n')).toContain(p)
+    expect(await startCommit({ root: repo, paths: [removed, other, plain, a] }, ctx())).toBe(head(a))
+    for (const p of [removed, other, plain]) expect(logs.join('\n')).toContain(p)
+  })
+
+  it('takes the work of a worktree whose folder was deleted by hand', async () => {
+    const a = await worked('a')
+    const at = head(a)
+    await fs.rm(a, { recursive: true, force: true })
+    expect(await startCommit({ root: repo, paths: [a] }, ctx())).toBe(at)
+  })
+
+  it('takes the work done in a folder below a worktree', async () => {
+    const a = await worked('a')
+    const below = path.join(a, 'packages')
+    await fs.mkdir(below)
+    expect(await lackingEnds({ root: repo, paths: [below] }, ctx())).toEqual([{ path: below, branch: 'a', commit: head(a) }])
   })
 
   it('takes the commits and leaves the uncommitted files', async () => {
@@ -112,6 +129,12 @@ describe('the commit a task starts from', { timeout: 60_000 }, () => {
     expect(e.code).toBe('START_CONFLICT')
     expect(e.message).toContain('same.txt')
     expect(e.message).toMatch(/\ba\b.*\bb\b/)
+    expect(e.ends).toEqual([
+      { path: a, branch: 'a', commit: head(a) },
+      { path: b, branch: 'b', commit: head(b) }
+    ])
+    // Nothing was made, so a caller may take the whole start back
+    expect(leftNothingBehind(e)).toBe(true)
     expect([repo, a, b].map((d) => head(d))).toEqual(before)
     for (const dir of [repo, a, b]) expect(gitSync(dir, ['status', '--porcelain'])).toBe('')
   })
@@ -127,18 +150,26 @@ describe('the commit a task starts from', { timeout: 60_000 }, () => {
     expect(e.message).toContain('2.38')
   })
 
-  it('refuses a folder that does not answer, and runs no git in it', async () => {
+  it('takes the work of a worktree that does not answer from the repository, and runs no git in it', async () => {
     const a = await worked('a')
     const ranIn: (string | undefined)[] = []
+    const at = await startCommit(
+      { root: repo, paths: [a] },
+      ctx({ presence: async (p) => (p === a ? 'unreachable' : 'present'), git: (args, o) => (ranIn.push(o?.cwd), git(args, o)) })
+    )
+    expect(at).toBe(head(a))
+    expect(ranIn).not.toContain(a)
+  })
+
+  it('refuses when the root does not answer, and runs no git in it', async () => {
+    const a = await worked('a')
+    let ran = 0
     const e = await refusal(
-      startCommit(
-        { root: repo, paths: [a] },
-        ctx({ presence: async (p) => (p === a ? 'unreachable' : 'present'), git: (args, o) => (ranIn.push(o?.cwd), git(args, o)) })
-      )
+      startCommit({ root: repo, paths: [a] }, ctx({ presence: async () => 'unreachable', git: (args, o) => (ran++, git(args, o)) }))
     )
     expect(e.code).toBe('START_UNREADABLE')
-    expect(e.message).toContain(a)
-    expect(ranIn).not.toContain(a)
+    expect(e.message).toContain(repo)
+    expect(ran).toBe(0)
   })
 
   it("refuses with git's words when no joining commit can be made", async () => {
@@ -156,7 +187,7 @@ describe('the commit a task starts from', { timeout: 60_000 }, () => {
     expect(e.message).toContain('Author identity unknown')
   })
 
-  it('refuses when git does not say whether one contains the other, rather than taking it for a no', async () => {
+  it('refuses when git does not say what contains what, rather than guessing', async () => {
     const a = await worked('a')
     const e = await refusal(
       startCommit(

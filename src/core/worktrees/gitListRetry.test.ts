@@ -25,7 +25,7 @@ function runner(answers: { ok: boolean; stdout?: string; stderr?: string }[]): {
 describe('listGitWorktrees, another worktree half written', () => {
   it('reads again while git says it could not read a worktree admin file, and returns the listing', async () => {
     const r = runner([{ ok: false, stderr: RACE }, { ok: false, stderr: RACE }, { ok: true, stdout: LISTED }])
-    expect(await listGitWorktrees('/r', r.run)).toEqual([{ path: '/r', branch: 'main' }])
+    expect(await listGitWorktrees('/r', r.run)).toEqual([{ path: '/r', branch: 'main', head: 'abc' }])
     expect(r.calls()).toBe(3)
   })
 
