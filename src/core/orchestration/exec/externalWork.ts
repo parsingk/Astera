@@ -43,12 +43,13 @@ import { declaredAgentOf, declaredStopOf } from '../../agents/declared'
 import type { AgentPermissionMode } from '../../types'
 import { endedUnproven, gateOrFail, workSandboxed, type OrchState } from '../state'
 import type { Dispatch } from '../types'
-import { commitDuty, externalRepairSection, revisionSection, specFileName, type RepairSection } from './coordinator'
+import { commitDuty, externalRepairSection, lackingSection, revisionSection, specFileName, type RepairSection } from './coordinator'
 import { revisionSectionOf, type RevisionSection } from '../revise'
 import { repairSectionOf } from './repair'
 import { mergeUsage, recordExternalUsage } from './externalUsage'
 import { observeStopEnd } from '../cancelTask'
-import { dispatchesWorkingIn } from '../integrate'
+import { dispatchesWorkingIn, startEnds } from '../integrate'
+import { lackingHere, type TaskEnd } from './startCommit'
 import { EXTERNAL_OPEN_POLL_MS, openTranscripts, reviewLogsDir, TRANSCRIPT_MESSAGE_MAX, transcriptFileOf } from './externalReview'
 import { attemptEnv, attemptProfile, withModelBinding } from './externalProfile'
 import type { ExternalReviewDeps } from './review'
@@ -115,7 +116,7 @@ const errorText = (body: unknown): string => {
  *  agents Task 17, the worker brief's own section in this agent's voice: coordinator.ts externalRepairSection), and how
  *  its work ends. In English, as the worker brief is (buildSpecFile): an agent reads it. It has no `astera` command to
  *  report with, so its turn's end is the report. */
-export function buildExternalWorkSpec(a: { title: string; spec: string; committing: boolean; inProjectFolder?: boolean; revision?: RevisionSection; repair?: RepairSection }): string {
+export function buildExternalWorkSpec(a: { title: string; spec: string; committing: boolean; inProjectFolder?: boolean; revision?: RevisionSection; lacking?: TaskEnd[]; repair?: RepairSection }): string {
   const commit = a.committing
     ? a.inProjectFolder
       ? `
@@ -147,7 +148,7 @@ Commit before you end your turn.
   return `# ${a.title}
 
 ${a.spec}
-${a.revision ? revisionSection(a.revision, 'assembled by Astera, do not delete') : ''}${commit}${a.repair ? externalRepairSection(a.repair) : ''}
+${a.revision ? revisionSection(a.revision, 'assembled by Astera, do not delete') : ''}${lackingSection(a.lacking, 'assembled by Astera, do not delete')}${commit}${a.repair ? externalRepairSection(a.repair) : ''}
 ---
 ## How this task ends (assembled by Astera, do not delete)
 
@@ -512,12 +513,16 @@ export function createExternalWorks(c: {
       // A repair is told what failed, read from the same state as an account worker's repair spec is (repairSectionOf)
       const attempt = s0.dispatches.find((x) => x.id === d.id)
       const repair = attempt?.repair !== undefined ? repairSectionOf(s0, task, attempt) : undefined
+      // As for an account's worker (startCommit.ts bringWork), whose repair is told nothing of it either
+      const lacking = d.repair === undefined ? await lackingHere({ cwd: d.cwd, ends: startEnds(s0, taskId) }, { log: c.log }) : []
+      if (dropped()) return
       const duty = commitDuty(task.delegation !== undefined, d.cwd, job?.cwd ?? '')
       const prompt = buildExternalWorkSpec({
         title: task.title,
         spec: task.spec,
         ...duty,
         ...(revision ? { revision } : {}),
+        lacking,
         ...(repair ? { repair } : {})
       })
       await ext.writeFile(specPath, prompt)

@@ -234,6 +234,22 @@ const UNSEEN = /[^\P{Cc}\t]|[\p{Cf}\p{Zl}\p{Zp}]/gu
  *  (acceptance fixes final review M2). */
 const seen = (s: string): string => s.replace(UNSEEN, ' ')
 
+/** The work a Task builds on that is not in the folder it is worked in (startCommit.ts), for the brief of whoever works
+ *  there; empty when there is none. `label` as in revisionSection. */
+export function lackingSection(lacking: readonly TaskEnd[] | undefined, label: string): string {
+  if (!lacking || lacking.length === 0) return ''
+  return `
+---
+## Work that is not in this folder (${label})
+
+This task builds on tasks whose commits are not in the folder you work in:
+
+${lacking.map((e) => `  ${e.branch ?? e.commit}  (${e.path})`).join('\n')}
+
+Read them there when you need them. Merge one only when this task asks for it.
+`
+}
+
 /** A revised Task's "## Revision request" (universal agents Task 12, revise.ts revisionSectionOf): which revision this
  *  is, the instruction that made it, and the previous attempt's report. That report is the agent's own words: quoted line
  *  by line, labelled as data, each line keeping only what a reader sees, as a check's output is (pushTail). Placed after
@@ -595,20 +611,6 @@ ${a.knowledge.paths.map((p) => `  ${p}`).join('\n')}
 ${a.knowledge.more > 0 ? `\n  … and ${a.knowledge.more} more file(s) in the project's knowledge directories.\n` : ''}`
       : ''
 
-  const lackingSection =
-    a.lacking && a.lacking.length > 0
-      ? `
----
-## Work that is not in this folder (assembled by the app, do not delete)
-
-This task builds on tasks whose commits are not in the folder you work in:
-
-${a.lacking.map((e) => `  ${e.branch ?? e.commit}  (${e.path})`).join('\n')}
-
-Read them there when you need them. Merge one only when this task asks for it.
-`
-      : ''
-
   // Inserted before the reporting obligation, not after — a worker that reports first and commits
   // second can still end its turn (the spec never told it not to) between the two, leaving the
   // report and the commit racing each other for no reason. Requiring the commit first removes that
@@ -648,7 +650,7 @@ Commit before you report below.
   return `# ${a.title}
 
 ${a.spec}
-${a.revision ? revisionSection(a.revision, 'assembled by the app, do not delete') : ''}${lackingSection}${knowledgeSection}${commitObligation}${a.repair ? repairSection(a.repair) : ''}
+${a.revision ? revisionSection(a.revision, 'assembled by the app, do not delete') : ''}${lackingSection(a.lacking, 'assembled by the app, do not delete')}${knowledgeSection}${commitObligation}${a.repair ? repairSection(a.repair) : ''}
 ---
 ## Reporting obligation (assembled by the app — do not delete)
 

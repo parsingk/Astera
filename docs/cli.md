@@ -270,8 +270,10 @@ reply gains these fields, each present only when it applies:
   listed in `worktreesFailed`.
 - `notMerged`: with `--merge`, the worktrees that were not merged because their folder could not be
   reached. Their work stays on their branch, and their folders are kept too.
+- `redone`: with `--merge`, the worktrees left out of the merge because the attempt in each was done again elsewhere: it
+  failed, or was retried, and a later attempt at the same task succeeded. What it committed stays on its branch.
 
-`run-merge` reports `notMerged` the same way.
+`run-merge` reports `notMerged` and `redone` the same way.
 
 **`astera host status` says whether this Host can do this.** `spawn` in `data.features` means it can
 start and stop workers, and `worktrees` in `data.features` means it can make, merge and remove them

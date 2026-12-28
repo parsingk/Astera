@@ -4182,6 +4182,19 @@ describe('worker-start, the work a Task builds on', () => {
     expect(h.asked[2].start).toMatchObject({ busy: true })
   })
 
+  it('is opened in the folder it will work in, so that another start there sees it', async () => {
+    const h = await built({ worktree: ROOT })
+    const opened: string[] = []
+    const real = h.deps.startWorker
+    h.deps.startWorker = async (a) => {
+      opened.push(h.deps.getState().dispatches.find((d) => d.id === a.dispatchId)!.cwd)
+      return real(a)
+    }
+    await h.start(h.second)
+    await h.start(await h.add(), { worktree: absPath('elsewhere') })
+    expect(opened).toEqual([ROOT, absPath('elsewhere')])
+  })
+
   it('answers a conflict 409 with the way out, and leaves no dispatch and the Task as it was', async () => {
     const h = await built({ worktree: ROOT })
     const before = h.deps.getState()
@@ -4204,6 +4217,20 @@ describe('worker-start, the work a Task builds on', () => {
     const said = ((await h.start(h.second, { worktree: 'new', name: 'two' })).body as { error: string }).error
     expect(said).toContain(integration)
     expect(said).not.toContain('task-create')
+    expect(said).not.toContain('--retry-of')
+  })
+
+  it('says how to run that integration Task again when it failed, and what it waits for when it asks something', async () => {
+    const h = await built({ worktree: ROOT })
+    const integration = await h.add({ parent: h.second, deps: [h.first] })
+    const began = (await h.start(integration)).body as { dispatchId: string; sessionId: string }
+    await call(h.deps, 'send', { type: 'worker_done', taskId: integration, dispatchId: began.dispatchId, outcome: 'failed', subject: 'd', body: 'd' }, began.sessionId)
+    h.box.fail = new StartRefused('START_CONFLICT', 'they conflict')
+    const said = async (): Promise<string> => ((await h.start(h.second, { worktree: 'new', name: 'two' })).body as { error: string }).error
+    expect(await said()).toContain(`worker-start --task ${integration} --retry-of ${began.dispatchId}`)
+    const asked = await call(h.deps, 'gate-create', { task: integration, question: 'which one?' })
+    expect(asked.status, JSON.stringify(asked.body)).toBe(200)
+    expect(await said()).toContain((asked.body as { id: string }).id)
   })
 
   it('sends the merge of a Run without a worktree to a folder of its own, not to the project folder', async () => {
@@ -5282,6 +5309,19 @@ describe('run-merge', () => {
     expect(r.status).toBe(200)
     expect(r.body).toMatchObject({ merged: [], notMerged: ['D:/wt/a'] })
     expect(r.body).not.toHaveProperty('uncommittedUnchecked')
+  })
+
+  // Several-remotes design §9: what a failed attempt left is not the Task's work once another attempt did it
+  it('leaves out the worktree of an attempt that was done again elsewhere, and says so', async () => {
+    for (const [cmd, more] of [['run-merge', {}], ['run-delete', { merge: true, removeWorktrees: true }]] as const) {
+      const { deps, runId, merged, removed } = await withFinishedWorktree()
+      const [done] = deps.getState().dispatches
+      await deps.setState({ ...deps.getState(), dispatches: [{ ...done, id: 'dsp_v', cwd: 'D:/wt/failed', outcome: 'failed' }, done] })
+      const r = await call(deps, cmd, { ...(cmd === 'run-merge' ? { run: runId } : { id: runId }), ...more })
+      expect(r).toMatchObject({ status: 200, body: { redone: ['D:/wt/failed'] } })
+      expect(merged).toEqual([['D:/wt/a']])
+      if (cmd === 'run-delete') expect(removed).toEqual([['D:/wt/failed', 'D:/wt/a']])
+    }
   })
 
   it('모두 확인했으면 uncommittedUnchecked 는 없다', async () => {

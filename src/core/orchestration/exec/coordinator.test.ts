@@ -1673,7 +1673,7 @@ describe('OrchCoordinator.startWorker, the work a Task builds on', () => {
     expect(merged).toEqual([[end]])
     expect(deps.spawned).toHaveLength(1)
 
-    const refusing = { ...makeDeps(), mergeInto: async () => ({ kind: 'human' as const, reason: 'uncommitted files' }) }
+    const refusing = { ...makeDeps(), mergeInto: async () => ({ kind: 'human' as const, reason: '커밋되지 않은 변경', why: 'uncommitted files' }) }
     await expect(new OrchCoordinator(refusing).startWorker(args)).rejects.toMatchObject({ code: 'START_FOLDER' })
     expect(refusing.spawned).toEqual([])
   }, 30_000)

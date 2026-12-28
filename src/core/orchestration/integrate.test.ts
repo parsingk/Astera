@@ -3,7 +3,10 @@ import {
   buildIntegrationSpec,
   integrationTaskFor,
   isIntegrationTask,
+  mergedWorktrees,
+  overtaken,
   pendingMerges,
+  rememberedFolders,
   runRootOf,
   runsWorkingIn,
   runWorktrees,
@@ -200,8 +203,8 @@ describe('worktreeDepsOf', () => {
       ]
     })
     expect(worktreeDepsOf(s, 't2')).toEqual(['t1'])
-    // 워크트리는 둘 다 합쳐야 한다 — 실패한 시도도 자기 브랜치에 커밋을 남길 수 있다
-    expect(pendingMerges(s, 't2')).toEqual([WT_A, WT_B])
+    // 다시 해서 성공했으므로 그쪽만 합친다. 실패한 시도의 커밋은 자기 브랜치에 남는다
+    expect(pendingMerges(s, 't2')).toEqual([WT_B])
   })
 })
 
@@ -553,6 +556,61 @@ describe('runWorktrees 와 Run 워크트리', () => {
   })
 })
 
+// Several-remotes design §9: which attempt's commits are the Task's
+describe('an attempt that was done again', () => {
+  const ROOT = '/p-worktrees/run'
+  const inRun = (dispatches: Dispatch[]): OrchState =>
+    state({
+      runs: [run({ worktree: ROOT })],
+      tasks: [task('t1', { status: 'completed' }), task('t2', { deps: ['t1'] })],
+      dispatches: dispatches.map((d) => ({ ...d, taskId: 't1' }))
+    })
+  const first = (s: OrchState): boolean => overtaken(s, s.dispatches[0])
+
+  it('is one that did not succeed before one that did', () => {
+    const later = dispatch('dsp_2', { cwd: WT_B })
+    expect(first(inRun([dispatch('dsp_1', { cwd: WT_A, outcome: 'failed' }), later]))).toBe(true)
+    expect(first(inRun([dispatch('dsp_1', { cwd: WT_A, outcome: undefined }), later]))).toBe(true)
+    // Nothing better came of it yet
+    expect(first(inRun([dispatch('dsp_1', { cwd: WT_A, outcome: 'failed' }), { ...later, outcome: 'failed' }]))).toBe(false)
+    expect(first(inRun([dispatch('dsp_1', { cwd: WT_A, outcome: 'failed' }), { ...later, outcome: undefined, endedAt: undefined }]))).toBe(false)
+  })
+
+  it('is one that reported success and was retried, its checks or its review having failed', () => {
+    const done = dispatch('dsp_1', { cwd: WT_A })
+    expect(first(inRun([done, dispatch('dsp_2', { cwd: WT_B, retryOf: 'dsp_1' })]))).toBe(true)
+    expect(first(inRun([done, dispatch('dsp_2', { cwd: WT_B, retryOf: 'dsp_1', outcome: 'failed' }), dispatch('dsp_3', { cwd: WT_B, retryOf: 'dsp_2' })]))).toBe(true)
+    // Two parts of one Task, neither in place of the other
+    expect(first(inRun([done, dispatch('dsp_2', { cwd: WT_B })]))).toBe(false)
+  })
+
+  it('is not one an accepted review followed, nor one of an earlier revision', () => {
+    const failed = dispatch('dsp_1', { cwd: WT_A, outcome: 'failed' })
+    expect(first(inRun([failed, dispatch('dsp_2', { cwd: WT_A, review: true })]))).toBe(false)
+    expect(first(inRun([failed, dispatch('dsp_2', { cwd: WT_B, revision: 2 })]))).toBe(false)
+  })
+
+  it('is merged neither before the next Task nor with the Run, and its folder is still the Run’s to remove', () => {
+    const s = inRun([dispatch('dsp_1', { cwd: WT_A, outcome: 'failed' }), dispatch('dsp_2', { cwd: WT_B })])
+    expect(pendingMerges(s, 't2')).toEqual([WT_B])
+    expect(mergedWorktrees(s, 'run_1')).toEqual([WT_B, ROOT])
+    expect(runWorktrees(s, 'run_1')).toEqual([WT_A, WT_B, ROOT])
+  })
+
+  it('leaves its folder merged when another attempt worked there too', () => {
+    const s = inRun([dispatch('dsp_1', { cwd: WT_A, outcome: 'failed' }), dispatch('dsp_2', { cwd: WT_A })])
+    expect(pendingMerges(s, 't2')).toEqual([WT_A])
+    expect(mergedWorktrees(s, 'run_1')).toEqual([WT_A, ROOT])
+  })
+})
+
+describe('rememberedFolders', () => {
+  it("names every Run's worktree and every attempt's folder", () => {
+    const s = state({ runs: [run({ worktree: '/p-worktrees/run' })], tasks: [task('t1')], dispatches: [dispatch('dsp_1', { cwd: WT_A }), dispatch('dsp_2', { cwd: WT_B, outcome: 'failed' })] })
+    expect(rememberedFolders(s)).toEqual(['/p-worktrees/run', WT_A, WT_B])
+  })
+})
+
 // Several-remotes design §9: what a Task's start is told to have in its folder
 describe('startEnds', () => {
   const ROOT = '/p-worktrees/run'
@@ -565,7 +623,7 @@ describe('startEnds', () => {
 
   it('names the folders of the Tasks it is built on, near and far, each once', () => {
     const s = inRun(chain(), [
-      dispatch('dsp_1', { taskId: 't1', cwd: WT_A, outcome: 'failed' }),
+      dispatch('dsp_1', { taskId: 't1', cwd: WT_A }),
       dispatch('dsp_2', { taskId: 't1', cwd: WT_A }),
       dispatch('dsp_3', { taskId: 't2', cwd: WT_B })
     ])
@@ -580,8 +638,16 @@ describe('startEnds', () => {
     expect(startEnds(s, 't3')).toEqual([WT_A])
   })
 
-  it("leaves out the Run's own root, where the work already is", () => {
-    expect(startEnds(inRun(chain(), [dispatch('dsp_1', { taskId: 't2', cwd: ROOT })]), 't3')).toEqual([])
+  it("names the Run's own root when work was done in it, for a start placed in another folder", () => {
+    expect(startEnds(inRun(chain(), [dispatch('dsp_1', { taskId: 't2', cwd: ROOT })]), 't3')).toEqual([ROOT])
+  })
+
+  it('leaves out an attempt that failed once another one succeeded', () => {
+    const s = inRun(chain(), [
+      dispatch('dsp_1', { taskId: 't1', cwd: WT_A, outcome: 'failed' }),
+      dispatch('dsp_2', { taskId: 't1', cwd: WT_B })
+    ])
+    expect(startEnds(s, 't3')).toEqual([WT_B])
   })
 
   it('names what an earlier revision of the Task itself left, and not an attempt of this one', () => {

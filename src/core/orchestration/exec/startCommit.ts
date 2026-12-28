@@ -17,7 +17,7 @@ import type { Integration } from './integrateGit'
 export interface StartFrom {
   /** The Run's root: its own worktree, or the project folder when it has none. A new worktree is forked from it. */
   root: string
-  /** The folders that hold that work (integrate.ts startEnds). */
+  /** The folders that hold that work (integrate.ts startEnds), the root among them when some of it was done there. */
   ends: string[]
   /** The root is the Run's own worktree, so work it lacks may be merged into it. The project folder is the person's. */
   merge: boolean
@@ -75,7 +75,10 @@ const standsOn = async (root: string, p: string, rows: GitWorktreeRow[], ctx: St
   if ((await askUntilAnswered(ctx.presence ?? defaultActionPresenceCheck, p)) !== 'present') return null
   const at = await git(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { cwd: p })
   if (!at.ok && at.exitCode === undefined) throw refuse('START_UNREADABLE', `git did not answer in ${p}: ${at.stderr}`)
-  if (!at.ok || !(await git(['cat-file', '-e', `${at.stdout}^{commit}`], { cwd: root })).ok) return null
+  if (!at.ok) return null
+  const here = await git(['cat-file', '-e', `${at.stdout}^{commit}`], { cwd: root })
+  if (!here.ok && here.exitCode === undefined) throw refuse('START_UNREADABLE', `git did not answer in ${root}: ${here.stderr}`)
+  if (!here.ok) return null
   const on = await git(['symbolic-ref', '--quiet', '--short', 'HEAD'], { cwd: p })
   return { path: p, branch: on.ok ? on.stdout : null, commit: at.stdout }
 }
@@ -99,6 +102,7 @@ const compare = async (
   if (!head) throw refuse('START_UNREADABLE', `${root} stands on no commit`)
   const ends: TaskEnd[] = []
   for (const p of paths) {
+    if (isSamePath(p, root)) continue
     const end = await standsOn(root, p, rows, ctx)
     if (end) ends.push(end)
     else ctx.log(`start: ${p} holds no commit of this repository now, so nothing is taken from it`)
@@ -115,7 +119,7 @@ const compare = async (
 /** The work in `paths` that the commit `root` stands on does not contain, in order; an end another one contains is left
  *  out. Throws StartRefused when git does not answer. */
 export async function lackingEnds(a: { root: string; paths: string[] }, ctx: StartGitContext): Promise<TaskEnd[]> {
-  return a.paths.length === 0 ? [] : (await compare(a.root, a.paths, ctx)).lacking
+  return a.paths.every((p) => isSamePath(p, a.root)) ? [] : (await compare(a.root, a.paths, ctx)).lacking
 }
 
 /** The full id of a commit that contains what `root` stands on and the work in every one of `paths`. Throws StartRefused,
@@ -133,7 +137,8 @@ export async function startCommit(a: { root: string; paths: string[] }, ctx: Sta
         `the work it builds on is on separate branches (${[...taken, nameOf(end)].join(', ')}), and this git is older than 2.38, which cannot join them without a folder`,
         lacking
       )
-    const joined = await git(['merge-tree', '--write-tree', '--name-only', at, end.commit], { cwd: a.root, timeoutMs: GIT_WRITE_TIMEOUT_MS })
+    // Unquoted: the names go to a person and an agent, and git would write one that is not ASCII as octal
+    const joined = await git(['-c', 'core.quotePath=false', 'merge-tree', '--write-tree', '--name-only', at, end.commit], { cwd: a.root, timeoutMs: GIT_WRITE_TIMEOUT_MS })
     const [tree = '', ...files] = joined.stdout.split('\n')
     if (!joined.ok) {
       // A conflict still writes its tree, first; without one git could not do it at all
@@ -151,6 +156,17 @@ export async function startCommit(a: { root: string; paths: string[] }, ctx: Sta
   return at
 }
 
+/** What a folder somebody else keeps lacks of the work in `ends`, for the brief of whoever works there. It is only told, so
+ *  one that cannot be read is logged and none is told. */
+export async function lackingHere(a: { cwd: string; ends: string[] }, ctx: StartGitContext): Promise<TaskEnd[]> {
+  try {
+    return await lackingEnds({ root: a.cwd, paths: a.ends }, ctx)
+  } catch (e) {
+    ctx.log(`start: what ${a.cwd} lacks could not be read, and the start goes on: ${e instanceof Error ? e.message : String(e)}`)
+    return []
+  }
+}
+
 /** A worker is about to work in `cwd`, a folder that is there already. When it is the Run's own worktree, the work the Task
  *  builds on is merged into it first, and a start that cannot have it throws StartRefused. Any other folder is somebody's
  *  own (the person's project folder, one a coordinator chose): nothing is merged there unasked, and what it lacks is
@@ -160,14 +176,7 @@ export async function bringWork(
   ctx: StartGitContext & { merge(root: string, paths: string[]): Promise<Integration> }
 ): Promise<TaskEnd[]> {
   const { root, ends, merge, busy } = a.start
-  if (!merge || !isSamePath(a.cwd, root)) {
-    try {
-      return await lackingEnds({ root: a.cwd, paths: ends }, ctx)
-    } catch (e) {
-      ctx.log(`start: what ${a.cwd} lacks could not be read, and the start goes on: ${e instanceof Error ? e.message : String(e)}`)
-      return []
-    }
-  }
+  if (!merge || !isSamePath(a.cwd, root)) return lackingHere({ cwd: a.cwd, ends }, ctx)
   const lacking = await lackingEnds({ root, paths: ends }, ctx)
   if (lacking.length === 0) return []
   const names = lacking.map(nameOf).join(', ')
@@ -177,10 +186,11 @@ export async function bringWork(
     lacking.map((e) => e.path)
   )
   if (merged.kind === 'merged') return []
-  // Not tagged as having left nothing: the ones before the one that stopped are merged, and stay
-  throw new StartRefused(
+  const refusal = new StartRefused(
     merged.kind === 'agent' ? 'START_CONFLICT' : 'START_FOLDER',
-    `${names} could not be merged into ${root}: ${merged.reason}`,
+    `${names} could not be merged into ${root}: ${merged.kind === 'agent' ? merged.reason : merged.why}`,
     lacking
   )
+  // The ones before the one that stopped are merged, and stay: such a start did not leave nothing
+  throw merged.moved ? refusal : refusedBeforeActing(refusal)
 }

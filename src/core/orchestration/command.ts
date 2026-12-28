@@ -141,7 +141,7 @@ import {
   DEFAULT_TITLE_MAX,
   EXTERNAL_REVIEW_SESSION_PREFIX
 } from './types'
-import { runRootOf, runWorktrees, startEnds, workingInRunRoot } from './integrate'
+import { mergedWorktrees, runRootOf, runWorktrees, startEnds, workingInRunRoot } from './integrate'
 import { capAsked, readyForRepair, repairEligibility } from './taskRepair'
 import { taskFindings, taskFoldersOf, taskRowRefs } from '../problems/completionProblems'
 import { cleanNote, findingRevision, findingSourceOf, moveFinding } from '../problems/findingStates'
@@ -1257,14 +1257,31 @@ const coded = (status: number, msg: string, code: string, details?: Record<strin
  *  worktree, or in a folder of its own where the Run has none, never in the person's project folder. */
 const workNotBrought = (s: OrchState, run: JobRun, task: Task, e: StartRefused): Reply => {
   const open = s.tasks.find((t) => t.parentId === task.id && t.status !== 'completed')
+  const last = open && s.dispatches.filter((d) => d.taskId === open.id && d.review !== true).at(-1)
+  const gate = open && s.gates.find((g) => g.taskId === open.id && g.status === 'open')
+  const first =
+    open?.status === 'failed'
+      ? `run it again with worker-start --task ${open.id}${last ? ` --retry-of ${last.id}` : ''}, and `
+      : gate
+        ? `its question ${gate.id} is to be answered first; `
+        : ''
   const settles =
     e.code !== 'START_CONFLICT'
       ? ''
       : open
-        ? ` Its integration task ${open.id} is ${open.status}: start ${task.id} again when that one is completed.`
+        ? ` Its integration task ${open.id} is ${open.status}: ${first}start ${task.id} again when that one is completed.`
         : ` Make a task that merges them with task-create --parent ${task.id}${task.deps.length > 0 ? ` --deps '${JSON.stringify(task.deps)}'` : ''}, ` +
           `start it ${run.worktree !== undefined ? 'without --worktree' : 'with --worktree new --name <name>'}, and start ${task.id} again when it is completed.`
   return coded(409, `task ${task.id} was not started: ${e.message.replace(/\.$/, '')}.${settles}`, e.code, { reason: e.message, lacking: e.ends })
+}
+
+/** The worktrees of `all` a merge leaves out, since the attempt in each was done again elsewhere (integrate.ts overtaken):
+ *  logged, and said in the answer, so that nobody takes them for merged. */
+const saidRedone = (deps: Pick<OrchServerDeps, 'log'>, id: string, all: string[], merging: string[]): { redone?: string[] } => {
+  const redone = all.filter((p) => !merging.includes(p))
+  if (redone.length === 0) return {}
+  deps.log?.(`merge of ${id}: left out, since another attempt did that work again: ${redone.join(', ')}`)
+  return { redone }
 }
 
 /** The commands that start a Job's work agent, and so wait at the Runtime's gate. */
@@ -5271,12 +5288,14 @@ export async function handleCommand(
       // 상태를 확인하지 못한 폴더는 지우지 않고(worktreesKept) 그 수와 경로를 응답에 싣는다.
       // 이 명령에는 그것을 넘어서 지우라는 force 플래그가 없다 — 지우려면 사람이 그 폴더를 보고
       // 워크트리 패널에서 지운다.
+      const merging = [...doomed].flatMap((r) => mergedWorktrees(s, r))
+      const redone = args.merge === true ? saidRedone(deps, id, worktrees, merging) : {}
       let mergeFacts: { uncommitted: number; unchecked: string[]; dirty: string[]; notMerged: string[] } | null = null
-      if (args.merge === true && worktrees.length > 0) {
+      if (args.merge === true && merging.length > 0) {
         if (!deps.mergeWorktrees) return bad('merging is not available in this build')
         const cwd = job?.cwd ?? (run && jobOf(s, run)?.cwd)
         if (cwd === undefined) return bad(`no project folder for ${String(id)}`)
-        const merged = await deps.mergeWorktrees(cwd, worktrees)
+        const merged = await deps.mergeWorktrees(cwd, merging)
         if (!merged.ok) return conflict(merged.reason)
         mergeFacts = {
           uncommitted: merged.uncommitted ?? 0,
@@ -5342,6 +5361,7 @@ export async function handleCommand(
         ...(counted ? { uncommitted } : {}),
         ...(uncommittedUnchecked.length > 0 ? { uncommittedUnchecked } : {}),
         ...(mergeFacts && mergeFacts.notMerged.length > 0 ? { notMerged: mergeFacts.notMerged } : {}),
+        ...redone,
         ...(args.removeWorktrees === true && worktreesKept.length > 0 ? { worktreesKept } : {}),
         // Branches git kept with their folders gone, their commits never merged (headless runtime design §7)
         ...(removeFacts && removeFacts.branchesKept.length > 0 ? { branchesKept: removeFacts.branchesKept } : {})
@@ -5711,11 +5731,12 @@ export async function handleCommand(
       const run = s.runs.find((r) => r.id === id)
       if (!run) return notFound(`unknown run: ${id}`)
       // **run-delete 의 병합과 같은 호출이다.** 대상은 `run.cwd`(프로젝트 폴더)이고 재료는
-      // runWorktrees — Run 워크트리와 아직 합쳐지지 않은 Task 워크트리들이 함께 온다. Task 가
+      // mergedWorktrees — Run 워크트리와 아직 합쳐지지 않은 Task 워크트리들이 함께 온다. Task 가
       // 하나뿐인 병렬 Run(Run 워크트리는 비고 그 Task 워크트리에만 일이 있다)까지 이 한 호출로
       // 덮이는 것이 `run.worktree` 하나만 합치지 않는 이유다.
-      const worktrees = runWorktrees(s, id)
-      if (worktrees.length === 0) return okBody({ merged: [] })
+      const worktrees = mergedWorktrees(s, id)
+      const redone = saidRedone(deps, id, runWorktrees(s, id), worktrees)
+      if (worktrees.length === 0) return okBody({ merged: [], ...redone })
       if (!deps.mergeWorktrees) return bad('merging is not available in this build')
       const mergeCwd = jobOf(s, run)?.cwd
       if (mergeCwd === undefined) return bad(`no project folder for ${id}`)
@@ -5747,7 +5768,8 @@ export async function handleCommand(
         uncommitted: merged.uncommitted,
         ...(merged.unchecked && merged.unchecked.length > 0 ? { uncommittedUnchecked: merged.unchecked } : {}),
         // 폴더에 닿지 못해 합치지 않은 워크트리. 그 일은 브랜치에 그대로 있다.
-        ...(merged.notMerged && merged.notMerged.length > 0 ? { notMerged: merged.notMerged } : {})
+        ...(merged.notMerged && merged.notMerged.length > 0 ? { notMerged: merged.notMerged } : {}),
+        ...redone
       })
     }
     // 계획의 회차를 하나 더 만들고 **`jobs run` 이 한 회차를 시작하는 그대로 시작한다**(U1, F65).
@@ -6586,7 +6608,9 @@ export async function handleCommand(
           provider: agent,
           accountId: account,
           sessionId: pendingSessionId,
-          cwd: runJob?.cwd ?? '',
+          // The folder it will work in, where that is known already: a second start in the same one has to see this one
+          // there before it merges anything into it (workingInRunRoot)
+          cwd: terminalCwd ?? (worktree === 'new' || worktree === 'current' ? (runJob?.cwd ?? '') : worktree),
           specPath: '',
           retryOf,
           ...(terminal ? { reusesSession: true } : {})

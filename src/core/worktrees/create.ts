@@ -216,6 +216,10 @@ export async function createWorktree(args: {
    *  commit that joins the work it builds on (exec/startCommit.ts). `baseRef` stays what the worktree is measured against
    *  (branch.<b>.base, the registry), and is not fetched, since nothing is forked from it. */
   baseCommit?: string
+  /** Folders whose names are spoken for though nothing may be there now: an attempt or a Run that once worked in one is
+   *  still remembered by it (orchestration integrate.ts rememberedFolders), and a worktree made there again would pass for
+   *  its work. */
+  taken?: readonly string[]
   registry: WorktreeStore
   /** Test seams: whether a candidate folder is taken (presence.ts), and making the repo's folder
    *  under the root. Default to the process-wide action-lane check and a time-limited mkdir. */
@@ -317,12 +321,16 @@ export async function createWorktree(args: {
   /** The root stopped answering: nothing more is asked of it, the cleanup included. */
   let unreachable = false
   try {
-    for (let attempt = 1; attempt <= MAX_SUFFIX_ATTEMPTS; attempt++) {
+    const taken = new Set((args.taken ?? []).map((p) => comparablePath(p)))
+    // A name that is spoken for costs no question, so it does not count towards the limit on those
+    for (let attempt = 1, asked = 0; asked < MAX_SUFFIX_ATTEMPTS; attempt++) {
       throwIfCancelled(signal) // before anything is picked — the finally below takes the repo folder back
       const cand = candidateName(baseSlug, attempt)
       const candBranch = branchNameFor(username, cand)
       const candPath = worktreePathFor(root, repo, cand)
       if (!isPathWithin(root, candPath)) throw new Error(`DANGEROUS_PATH: ${candPath}`)
+      if (taken.has(comparablePath(candPath))) continue
+      asked++
       // Reserved before it is checked, synchronously: another creation in this process skips it
       // instead of racing this one through the same asynchronous checks (see `reserved`).
       const keys = reservationKeys(repo, candPath, candBranch)

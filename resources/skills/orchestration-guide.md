@@ -417,6 +417,10 @@ accounts [--agent <claude|codex>] [--json]
     says what stands in the way.
   - `START_UNREADABLE`: git could not read the work. The message carries what git said.
 
+  An attempt that failed, or that a `--retry-of` named, is left out once a later attempt at the same Task succeeded: only
+  that one's commits are handed on and merged with the Run. The others stay on their branch, and `run-merge` lists their
+  worktrees in `redone`.
+
   A folder that is not Astera's to merge into is used as it is: `--worktree current`, a path, `--terminal`, and the
   default of a Run with no worktree of its own. When work the Task depends on is not in it, the answer lists the
   branches in `lacking`, and the worker's brief names them.
@@ -426,7 +430,8 @@ accounts [--agent <claude|codex>] [--json]
   you a turn — count the open ones first. The app's review dispatches are outside this count: a review
   is a step of a Task that has already run, not a new work item.
 - **`--retry-of <dsp>` does not inherit placement.** Pass `--worktree`, `--agent`, and `--account`
-  again — omitting them can retry with a different combination than the original attempt.
+  again — omitting them can retry with a different combination than the original attempt. In a new worktree the retry
+  starts without the earlier attempt's commits and does the whole Task; to go on from them, pass that attempt's path.
 - **Convergence Runs (`run-create --convergence`, section 11).** In such a Run, a Task that carries
   `--validate` or `--review` is repaired by the app, not by you: its failures go back to the same
   worker as a spec section, its checks re-run, and `worker-start` on it is refused

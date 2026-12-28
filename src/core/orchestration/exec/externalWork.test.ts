@@ -16,6 +16,7 @@ import { buildSpecFile } from './coordinator'
 import { performRepair, repairTargetFor } from './repair'
 import type { CheckResult, Dispatch, ReviewIssue } from '../types'
 import { nodeProcFactory } from '../../sessions/nodeProcFactory'
+import { gitSync, makeRepo, tempDir } from '../../worktrees/testRepo'
 import { killIfAlive, removeFixture, waitPidsGone } from '../../testFixtures'
 import type { ExternalReviewer } from '../../settings/externalReviewers'
 import type { ProcLike } from '../../sessions/proc'
@@ -1297,6 +1298,36 @@ describe('external agent work — a revision', () => {
     expect(brief).toContain('## Revision request')
     expect(brief).toContain('Write it again, in capitals.')
     expect(brief).toContain(`> ${r.dispatch(first).report!.split('\n')[0]}`)
+  })
+})
+
+// Several-remotes design §9: an external agent is told of the work its Task builds on as an account's worker is
+describe('external agent work — the work its Task builds on', () => {
+  it('is named in the brief when it is not in the folder the agent works in', async () => {
+    const r = rig()
+    const repo = await makeRepo('astera-extwork-repo-')
+    const other = path.join(await tempDir('astera-extwork-side-'), 'part')
+    gitSync(repo, ['worktree', 'add', '-b', 'part', other])
+    gitSync(other, ['commit', '--allow-empty', '-m', 'part'])
+    const s = r.state()
+    const before = unwrap<{ id: string }>(createTask(s, { runId: r.task().runId!, title: 'part', spec: 's', deps: [] }, NOW) as never)
+    const opened = unwrap<Dispatch>(openDispatch(before.state, { taskId: before.value.id, provider: 'claude', accountId: 'acc1', sessionId: 'ses', cwd: other, specPath: 's.md' }, NOW) as never)
+    r.set({
+      ...opened.state,
+      jobs: opened.state.jobs.map((j) => ({ ...j, cwd: repo })),
+      dispatches: opened.state.dispatches.map((d) => ({ ...d, outcome: 'succeeded' as const, endedAt: NOW })),
+      tasks: opened.state.tasks.map((t) => (t.id === before.value.id ? { ...t, status: 'completed' as const } : t.id === r.taskId ? { ...t, deps: [before.value.id] } : t))
+    })
+    const id = await r.start()
+    await until(() => r.dispatch(id).specPath !== '', 'the brief')
+    const brief = fs.readFileSync(r.dispatch(id).specPath, 'utf8')
+    expect(brief).toContain('## Work that is not in this folder (assembled by Astera, do not delete)')
+    expect(brief).toContain(`part  (${other})`)
+    await r.works.idle()
+  }, 60_000)
+
+  it('is not mentioned when there is none', () => {
+    expect(buildExternalWorkSpec({ title: 'T', spec: 'S', committing: false, lacking: [] })).not.toContain('Work that is not in this folder')
   })
 })
 

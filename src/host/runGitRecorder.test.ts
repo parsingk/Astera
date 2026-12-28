@@ -82,6 +82,20 @@ describe('createRunGitRecorder', () => {
     ])
   })
 
+  // The work an attempt builds on is merged into its folder after the attempt is opened, and is not its change
+  it('waits for an account’s attempt to have started, and for no external agent’s', async () => {
+    const r = rig({ heads: { D: 'before', E: 'e0' }, dirs: ['D', 'E'] })
+    const run = { id: 'run1', jobId: 'job1', git: { base: 'b' } }
+    const external = { id: 'd2', taskId: 't1', cwd: 'E', specPath: '', externalAgent: { id: 'ext', name: '' } }
+    r.rec.onState(state({ runs: [run], dispatches: [{ id: 'd1', taskId: 't1', cwd: 'D', specPath: '' }, external] }))
+    await settle()
+    expect(r.records).toEqual([{ dispatchId: 'd2', base: 'e0' }])
+    r.heads.D = 'merged'
+    r.rec.onState(state({ runs: [run], dispatches: [{ id: 'd1', taskId: 't1', cwd: 'D', specPath: 'spec.md' }] }))
+    await settle()
+    expect(r.records.slice(1)).toEqual([{ dispatchId: 'd1', base: 'merged' }])
+  })
+
   it('reads each thing once, even when the state moves again before the answer', async () => {
     const r = rig({ heads: { D: 'd0' }, dirs: ['D'] })
     const s = state({ runs: [{ id: 'run1', jobId: 'job1', git: { base: 'b' } }], dispatches: [{ id: 'd1', taskId: 't1', cwd: 'D' }] })

@@ -110,6 +110,7 @@ import { createHostGitHubRoute } from './host/hostGitHubRoute'
 import { createHostRoute } from './host/hostRoute'
 import { hostWritesFinding, stampFindings } from '../core/problems/findingStates'
 import { stampResultMessages } from '../core/orchestration/inbox'
+import { rememberedFolders } from '../core/orchestration/integrate'
 import { createTestResults, resultOfRun, type TestRunResult } from '../core/tests/results'
 import { readTestReport } from '../core/tests/read'
 import { rerunArgs, type RerunPlan } from '../core/tests/rerun'
@@ -3415,6 +3416,8 @@ export function registerIpc(
         log: orchLog
       })
 
+    /** What every fork of an Astera worktree needs (forkWorktree). */
+    const forkCtx = { registry: core.worktrees, log: orchLog, remembered: () => rememberedFolders(orchMirror.getState()) }
     const coordinator = new OrchCoordinator({
       // session:created is emitted at three sites: here (this spawnSession closure), in
       // startCoordinator's own registration below, and in startHostClient's reattach adopter. All
@@ -3520,7 +3523,7 @@ export function registerIpc(
       // exactly like any other. 갈라질 자리를 고르는 판단은 forkWorktree(integrateGit.ts)에 있다 —
       // Run 워크트리를 만드는 스케줄러도 같은 것을 쓴다.
       createWorktree: async (a) => ({
-        path: await forkWorktree(a, { registry: core.worktrees, log: orchLog })
+        path: await forkWorktree(a, forkCtx)
       }),
       mergeInto: (root, paths) => integrateWorktrees(root, paths, { reap: false }, gitCtx),
       accountProvider: (id) => {
@@ -3705,7 +3708,7 @@ export function registerIpc(
       loginStatus: (accountId) => core.accounts.loginStatus(accountId),
       lang: () => core.lang,
       forkRunWorktree: (a) =>
-        forkWorktree({ repoPath: a.repoPath, name: a.name }, { registry: core.worktrees, log: orchLog }),
+        forkWorktree({ repoPath: a.repoPath, name: a.name }, forkCtx),
       // A dependency folder already merged and reaped is skipped (integrateLive, G5c final review C1)
       integrate: (runRoot, merges) => integrateLive(runRoot, merges, (into, paths) => integrateWorktrees(into, paths, {}, gitCtx), { log: orchLog }),
       reap: (p) => reapWorktree(p),
@@ -3841,7 +3844,7 @@ export function registerIpc(
        *  끌고 온다 — 스케줄러의 게으른 생성이 같은 함수를 쓰는 이유와 같다. 그 판단은 한 곳에만
        *  있어야 한다. */
       makeRunWorktree: (a) =>
-        forkWorktree({ repoPath: a.repoPath, name: a.name }, { registry: core.worktrees, log: orchLog }),
+        forkWorktree({ repoPath: a.repoPath, name: a.name }, forkCtx),
       /** 이 Run 을 관리할 코디네이터 세션을 띄운다 — the body, and the reasoning for its brief file,
        *  its one-account chain and its permission mode, is startCoordinatorSession in
        *  core/orchestration/exec/workerStart.ts. What stays here is the app's spawn adapter.
@@ -4793,6 +4796,8 @@ export function registerIpc(
           repoPath: opts.repoPath,
           name: opts.name,
           baseRef: opts.baseRef,
+          // A worktree a person makes under a folder name an old attempt is remembered by would be merged and deleted as its
+          taken: orchMirror.loaded() ? rememberedFolders(orchMirror.getState()) : [],
           registry: core.worktrees
         },
         opts.opId

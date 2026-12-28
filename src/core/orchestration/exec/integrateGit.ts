@@ -6,12 +6,13 @@
 //
 // This module must stay importable by the Host: no electron, nothing from src/main.
 
+import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import type { OrchServerDeps } from '../command'
 import { isSamePath } from '../../files/tree'
 import { createWorktree } from '../../worktrees/create'
 import { workerBaseFailure } from '../../worktrees/base'
-import { git as realGit, gitDir, gitVersionAtLeast, listGitWorktrees, GIT_WRITE_TIMEOUT_MS } from '../../worktrees/git'
+import { git as realGit, gitDir, gitVersionAtLeast, listGitWorktrees, toFullRef, GIT_WRITE_TIMEOUT_MS, type GitWorktreeRow } from '../../worktrees/git'
 import { removeWorktree } from '../../worktrees/remove'
 import { askUntilAnswered, defaultActionPresenceCheck, type CheckResult, type PresenceCheck } from '../../worktrees/presence'
 import type { WorktreeStore } from '../../worktrees/registry'
@@ -61,6 +62,8 @@ export async function forkWorktree(
   ctx: {
     registry: WorktreeStore
     log(m: string): void
+    /** The folders the state remembers attempts and Runs by (integrate.ts rememberedFolders): none is given again. */
+    remembered(): readonly string[]
     /** Test seam: the probe the project folder is asked through before git is spawned in it. */
     probe?: Probe
   }
@@ -89,13 +92,25 @@ export async function forkWorktree(
   })
   if (baseFailure !== null) throw new Error(baseFailure)
   const baseCommit = a.start ? await startCommit({ root: from, paths: a.start.ends }, { log: ctx.log }) : undefined
-  const r = await createWorktree({
-    repoPath: a.repoPath,
-    name: a.name,
-    baseRef: head.stdout,
-    ...(baseCommit !== undefined ? { baseCommit } : {}),
-    registry: ctx.registry,
-    ...(ctx.probe ? { repoProbe: ctx.probe } : {})
+  // A Task's worktree is recorded against the branch its Run was forked from, as the Run's own is: the Run's branch is
+  // Astera's and is on no remote, so a pull request from the worktree could not be made against it
+  const forkedFrom = a.start ? ctx.registry.list().find((w) => isSamePath(w.path, from))?.baseRef : undefined
+  const baseRef = forkedFrom !== undefined && (await toFullRef(from, forkedFrom)) ? forkedFrom : head.stdout
+  const make = (name: string | undefined): ReturnType<typeof createWorktree> =>
+    createWorktree({
+      repoPath: a.repoPath,
+      name,
+      baseRef,
+      ...(baseCommit !== undefined ? { baseCommit } : {}),
+      taken: ctx.remembered(),
+      registry: ctx.registry,
+      ...(ctx.probe ? { repoProbe: ctx.probe } : {})
+    })
+  // Nobody chose this name (it comes from a title), so running out of numbers for it is nobody's to settle: the branches of
+  // a scheduled Job's old Runs stay, one a Run
+  const r = await make(a.name).catch((e: unknown) => {
+    if (a.name === undefined || !(e instanceof Error) || !e.message.startsWith('NAME_EXHAUSTED')) throw e
+    return make(`${a.name}-${randomBytes(3).toString('hex')}`)
   })
   // 경고를 버리지 않는다 — worktree.create.fetchFailed 는 "base 를 가져올 수 없어 낡은 참조에서
   // 만들었다" 는 뜻이고 워커는 그 위에서 일한다. 이 경로에는 사용자 화면이 없어 로그가 유일한
@@ -121,8 +136,11 @@ export type Integration =
        *  to delete folders keeps these: the changes live only there. Absent when there are none. */
       dirty?: string[]
     }
-  | { kind: 'human'; reason: string }
-  | { kind: 'agent'; reason: string; worktrees: { path: string; branch: string | null }[] }
+  /** `reason` is the Gate's text, in the person's language; `why` says the same in English, for a log line and for a command's
+   *  answer. `moved`: the folder is not as it was, since worktrees before the one that stopped were merged into it, or the
+   *  one that failed could not be taken back whole. */
+  | { kind: 'human'; reason: string; why: string; moved?: true }
+  | { kind: 'agent'; reason: string; worktrees: { path: string; branch: string | null }[]; moved?: true }
 
 export interface IntegrateContext {
   log(m: string): void
@@ -209,7 +227,8 @@ export async function integrateWorktrees(
       kind: 'human',
       reason:
         `합칠 폴더(${mergeInto})에서 git 을 돌릴 수 없어 워크트리를 합치지 못했습니다. 그 폴더가 ` +
-        `사라졌거나 git 저장소가 아닙니다.`
+        `사라졌거나 git 저장소가 아닙니다.`,
+      why: `git cannot run in ${mergeInto}: the folder is gone or is not a git repository`
     }
   const head = await (ctx.git ?? realGit)(['symbolic-ref', '--quiet', 'HEAD'], { cwd: mergeInto })
   if (!head.ok)
@@ -219,7 +238,8 @@ export async function integrateWorktrees(
         `합칠 폴더(${mergeInto})의 HEAD 가 브랜치를 가리키지 않아 워크트리를 합치지 않았습니다` +
         `(분리된 HEAD 로, bisect 나 rebase 중일 수도 있습니다). 그 위에 병합하면 만든 커밋이 어느 ` +
         `브랜치에도 남지 않고, 진행 중인 작업이 있다면 그것이 깨집니다. 브랜치를 체크아웃한 뒤 ` +
-        `이 Gate 를 해결해 주세요.`
+        `이 Gate 를 해결해 주세요.`,
+      why: `${mergeInto} is on a detached HEAD, perhaps in the middle of a bisect or a rebase; check out a branch there first`
     }
   // 표시 파일과 사람에게 보일 이름. rebase-apply 는 `git am` 도 쓴다.
   //
@@ -249,7 +269,8 @@ export async function integrateWorktrees(
       reason:
         `합칠 폴더의 git 디렉터리(${dir})에서 진행 중인 작업이 있는지 확인하지 못해 워크트리를 합치지 ` +
         `않았습니다(${m[0]} 에 닿지 못했습니다. 네트워크 드라이브가 끊겼을 수 있습니다). 폴더에 닿는지 ` +
-        `확인한 뒤 이 Gate 를 해결해 주세요.`
+        `확인한 뒤 이 Gate 를 해결해 주세요.`,
+      why: `whether an operation is under way in ${mergeInto} could not be checked: ${path.join(dir, m[0])} did not answer`
     }
   }
   if (busy)
@@ -258,7 +279,8 @@ export async function integrateWorktrees(
       reason:
         `합칠 폴더에서 ${busy[1]} 작업이 진행 중(${busy[0]})이어서 워크트리를 합치지 ` +
         `않았습니다. 그 중간에 병합하면 진행 중인 작업이 깨지므로 끝내거나 중단한 뒤 이 Gate 를 ` +
-        `해결해 주세요.`
+        `해결해 주세요.`,
+      why: `another git operation is under way in ${mergeInto} (${busy[0]}); finish or abort it first`
     }
 
   // 2. **추적되는 변경이 남아 있으면 아무것도 하지 않는다.** 병합은 작업 트리에 쓰므로, 그 위에
@@ -279,7 +301,8 @@ export async function integrateWorktrees(
   if (!status.ok)
     return {
       kind: 'human',
-      reason: `합칠 폴더(${mergeInto})의 git 상태를 읽을 수 없어 워크트리를 합치지 못했습니다: ${status.stderr}`
+      reason: `합칠 폴더(${mergeInto})의 git 상태를 읽을 수 없어 워크트리를 합치지 못했습니다: ${status.stderr}`,
+      why: `the git status of ${mergeInto} could not be read: ${status.stderr}`
     }
   if (status.stdout !== '')
     return {
@@ -287,7 +310,8 @@ export async function integrateWorktrees(
       reason:
         `합칠 폴더에 커밋되지 않은 변경이 ${status.stdout.split('\n').length}개 있어 워크트리를 ` +
         `합칠 수 없습니다. 커밋하거나 되돌린 뒤 이 Gate 를 해결해 주세요(추적되지 않는 새 파일은 ` +
-        `여기에 세지 않습니다).`
+        `여기에 세지 않습니다).`,
+      why: `${mergeInto} has ${status.stdout.split('\n').length} uncommitted change(s) to tracked files; commit or revert them first`
     }
 
   // 3. 각 워크트리의 브랜치를 알아낸다. `git worktree list` 한 번으로 경로 → 브랜치가 전부 나온다.
@@ -296,14 +320,12 @@ export async function integrateWorktrees(
   try {
     rows = await listGitWorktrees(mergeInto)
   } catch (e) {
-    return { kind: 'human', reason: `워크트리 목록을 읽을 수 없습니다: ${String(e)}` }
+    return { kind: 'human', reason: `워크트리 목록을 읽을 수 없습니다: ${String(e)}`, why: `the worktrees of ${mergeInto} could not be read: ${String(e)}` }
   }
   // 경로 비교는 isSamePath 다 — 한쪽은 createWorktree 가 만들어 Dispatch 에 저장된 값이고 다른
   // 쪽은 git 이 방금 낸 값이라 대소문자나 구분자가 다를 수 있다(둘 다 절대경로이므로 결정적이다).
-  const targets = paths.map((p) => ({
-    path: p,
-    branch: rows.find((r) => isSamePath(r.path, p))?.branch ?? null
-  }))
+  const rowOf = (p: string): GitWorktreeRow | undefined => rows.find((r) => isSamePath(r.path, p))
+  let targets = paths.map((p) => ({ path: p, branch: rowOf(p)?.branch ?? null }))
   const unknown = targets.filter((x) => !x.branch)
   if (unknown.length > 0)
     return {
@@ -327,6 +349,20 @@ export async function integrateWorktrees(
         'this git is older than 2.38, so the app has no way to test a merge without writing to the working tree',
       worktrees: targets
     }
+
+  // A worktree whose work is all in another of them goes after that one, and then finds nothing left to merge. A conflict
+  // between two that a third one settled would otherwise be met again here, by whichever of the two came second.
+  const heads = targets.map((x) => rowOf(x.path)?.head ?? null)
+  const known = heads.filter((h): h is string => h !== null)
+  if (new Set(known).size > 1) {
+    const apart = await (ctx.git ?? realGit)(['merge-base', '--independent', ...known], { cwd: mergeInto })
+    if (!apart.ok) ctx.log(`merge: which of the worktrees contain others could not be read, so they are merged in order: ${apart.stderr}`)
+    else {
+      const outer = new Set(apart.stdout.split('\n'))
+      const inOther = (i: number): boolean => heads[i] !== null && !outer.has(heads[i]!)
+      targets = [...targets.filter((_, i) => !inOther(i)), ...targets.filter((_, i) => inOther(i))]
+    }
+  }
 
   // 5. 하나씩 **미리 검사한 바로 뒤에 합친다.** 전부 검사하고 전부 합치는 순서가 아닌 이유는
   //    merge-tree 의 기준이 그때의 HEAD 라는 것이다 — 첫 병합이 커밋을 만들면 HEAD 가 움직이고,
@@ -358,8 +394,16 @@ export async function integrateWorktrees(
   let uncommitted = 0
   const unchecked: string[] = []
   const dirtyPaths: string[] = []
+  /** Something was merged, so a stop from here on leaves the folder other than it was */
+  let moved = false
   for (const target of targets) {
-    const dirty = await (ctx.git ?? realGit)(['status', '--porcelain'], { cwd: target.path })
+    // The folder is asked about first: git is never spawned with its cwd on a share that does not answer. One that is gone
+    // has nothing uncommitted, and its branch is merged all the same
+    const at = await askUntilAnswered(ctx.presence ?? defaultActionPresenceCheck, target.path)
+    const dirty =
+      at === 'present'
+        ? await (ctx.git ?? realGit)(['status', '--porcelain'], { cwd: target.path })
+        : { ok: at === 'missing', stdout: '', stderr: 'the folder does not answer' }
     if (!dirty.ok) {
       unchecked.push(target.path)
       ctx.log(`merge: could not check uncommitted changes in ${target.path} — git status failed: ${dirty.stderr}`)
@@ -394,7 +438,8 @@ export async function integrateWorktrees(
         reason: probe.stderr
           ? `the app could not test whether ${target.branch} merges into the branch this folder is on, because git merge-tree failed: ${probe.stderr}`
           : `git merge-tree says ${target.branch} does not merge cleanly into the branch this folder is on`,
-        worktrees: targets
+        worktrees: targets,
+        ...(moved ? { moved: true as const } : {})
       }
     // `--no-edit` 는 편집기를 막는 것이다. 이 자리에는 사람이 없고, 편집기가 뜨면 그 git 프로세스는
     // timeout 까지 서 있다가 죽는다 — 그때 남는 저장소가 곧 병합 중간 상태다.
@@ -425,13 +470,17 @@ export async function integrateWorktrees(
         // **되돌아갔는지 확인해서 그 사실을 문장에 넣는다.** 앱이 저장소를 어떤 상태로 두었는지를
         // 사용자가 짐작하게 두지 않는다 — 이 경로가 있는 이유가 그것이다.
         const after = await (ctx.git ?? realGit)(['status', '--porcelain', '--untracked-files=no'], { cwd: mergeInto })
-        const left =
-          after.ok && after.stdout === ''
-            ? '합칠 폴더는 병합 전 상태로 되돌렸습니다.'
-            : '**합칠 폴더가 병합 중간 상태로 남아 있을 수 있습니다. git status 로 직접 확인해 주세요.**'
+        const whole = after.ok && after.stdout === ''
+        const left = whole
+          ? '합칠 폴더는 병합 전 상태로 되돌렸습니다.'
+          : '**합칠 폴더가 병합 중간 상태로 남아 있을 수 있습니다. git status 로 직접 확인해 주세요.**'
         return {
           kind: 'human',
-          reason: `${target.branch} 브랜치를 합칠 폴더에 합치지 못했습니다: ${merged.stderr || merged.stdout}. ${left}`
+          reason: `${target.branch} 브랜치를 합칠 폴더에 합치지 못했습니다: ${merged.stderr || merged.stdout}. ${left}`,
+          why:
+            `git merge of ${target.branch} failed: ${merged.stderr || merged.stdout}. ` +
+            (whole ? 'The folder is as it was before that merge' : 'The folder may be left in the middle of that merge: check it with git status'),
+          ...(moved || !whole ? { moved: true as const } : {})
         }
       }
     } finally {
@@ -440,6 +489,7 @@ export async function integrateWorktrees(
         .then(() => ctx.gitOp.end(mergeOpId))
         .catch((e: unknown) => ctx.log(`git-op end failed: ${String(e)}`))
     }
+    moved = true
     ctx.log(`scheduler: merged ${ref} into ${mergeInto}`)
     // 합친 워크트리는 여기서 지운다 — **폴더까지. 단 `reap` 일 때만이다**(위 주석: 사람이 누른
     // 병합은 폴더를 남긴다). 예약이 이 자동 정리를 필수로 만들었다: 회차마다

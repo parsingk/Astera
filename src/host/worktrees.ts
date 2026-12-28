@@ -32,6 +32,7 @@ import {
   type ReapContext
 } from '../core/orchestration/exec/integrateGit'
 import type { StartFrom } from '../core/orchestration/exec/startCommit'
+import { rememberedFolders } from '../core/orchestration/integrate'
 import { WorktreeRegistry, defaultWorktreeRoot, isRegistryFile } from '../core/worktrees/registry'
 import { git as realGit } from '../core/worktrees/git'
 import { fastForward } from '../core/github/lifecyclePush'
@@ -363,7 +364,7 @@ export function createHostWorktrees(d: HostWorktreesDeps): HostWorktrees {
 
   const fork: HostWorktrees['fork'] = async (a) => {
     await fresh()
-    return forkWorktree(a, { registry, log: d.log })
+    return forkWorktree(a, { registry, log: d.log, remembered: () => rememberedFolders(d.getState()) })
   }
 
   // ---- the app's writes (R1) ----

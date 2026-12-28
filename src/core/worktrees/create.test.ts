@@ -245,6 +245,14 @@ describe('createWorktree, 루트에 닿지 않을 때', () => {
 })
 
 describe('createWorktree, names and the repo folder', () => {
+  it('gives no name whose folder is spoken for, however many there are and whether or not anything is there', async () => {
+    const at = (name: string): string => path.join(root, path.basename(repo), name)
+    const taken = ['work', ...Array.from({ length: 30 }, (_, i) => `work-${i + 2}`)].map(at)
+    const { info } = await createWorktree({ repoPath: repo, name: 'work', registry: reg, taken })
+    expect(info.name).toBe('work-32')
+    expect((await createWorktree({ repoPath: repo, name: 'other', registry: reg, taken })).info.name).toBe('other')
+  })
+
   it('NAME_EXHAUSTED leaves no empty repo folder behind', async () => {
     await expect(
       createWorktree({ repoPath: repo, name: 'full', registry: reg, presence: async () => 'present' })

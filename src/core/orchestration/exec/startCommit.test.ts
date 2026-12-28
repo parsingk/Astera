@@ -188,6 +188,27 @@ describe('the commit a task starts from', { timeout: 60_000 }, () => {
     expect(e.message).toContain('Author identity unknown')
   })
 
+  it('names a file in a conflict as it is written, not as git quotes it', async () => {
+    const a = await worked('a', { file: '한글 이름.txt', body: 'one' })
+    const b = await worked('b', { file: '한글 이름.txt', body: 'two' })
+    expect((await refusal(startCommit({ root: repo, paths: [a, b] }, ctx()))).message).toContain('conflict in 한글 이름.txt')
+  })
+
+  it('refuses when git does not say whether a commit is here, rather than leaving it out', async () => {
+    const a = await worked('a')
+    const below = path.join(a, 'packages')
+    await fs.mkdir(below)
+    const git_: typeof git = async (args, opts) => (args[0] === 'cat-file' ? { ok: false, stdout: '', stderr: 'timed out', timedOut: true } : git(args, opts))
+    expect((await refusal(startCommit({ root: repo, paths: [below] }, ctx({ git: git_ })))).code).toBe('START_UNREADABLE')
+  })
+
+  it('has what was done in the root itself, and says that a folder elsewhere lacks it', async () => {
+    const root = await worked('run')
+    expect(await startCommit({ root, paths: [root] }, ctx())).toBe(head(root))
+    expect(await lackingEnds({ root, paths: [root] }, ctx())).toEqual([])
+    expect(await lackingEnds({ root: repo, paths: [root] }, ctx())).toEqual([{ path: root, branch: 'run', commit: head(root) }])
+  })
+
   it('refuses when git does not say what contains what, rather than guessing', async () => {
     const a = await worked('a')
     const e = await refusal(
@@ -239,6 +260,16 @@ describe('the folder a worker is about to work in', { timeout: 60_000 }, () => {
     expect(e.code).toBe('START_CONFLICT')
     expect(e.ends).toEqual([{ path: a, branch: 'a', commit: head(a) }])
     expect(gitSync(root, ['status', '--porcelain'])).toBe('')
+    expect(leftNothingBehind(e)).toBe(true)
+  })
+
+  it('does not say it left nothing once some of the work was merged', async () => {
+    const root = await worked('run', { file: 'same.txt', body: 'one' })
+    const [a, b] = [await worked('a'), await worked('b', { file: 'same.txt', body: 'two' })]
+    const e = await refusal(bringWork({ cwd: root, start: { root, ends: [a, b], merge: true, busy: false } }, { ...ctx(), merge }))
+    expect(e.code).toBe('START_CONFLICT')
+    expect(leftNothingBehind(e)).toBe(false)
+    await expect(fs.stat(path.join(root, 'a.txt'))).resolves.toBeTruthy()
   })
 
   it('refuses a folder that takes no merge as it is, for a person to settle', async () => {
@@ -246,7 +277,10 @@ describe('the folder a worker is about to work in', { timeout: 60_000 }, () => {
     await fs.writeFile(path.join(root, 'run.txt'), 'changed and not committed')
     const e = await refusal(bringWork({ cwd: root, start: { root, ends: [a], merge: true, busy: false } }, { ...ctx(), merge }))
     expect(e.code).toBe('START_FOLDER')
-    expect(e.message).toContain('1')
+    // It goes to a command's caller, so it is the English of it and not the Gate's text
+    expect(e.message).toContain('has 1 uncommitted change')
+    expect(e.message).toMatch(/^[\x20-\x7e]+$/)
+    expect(leftNothingBehind(e)).toBe(true)
   })
 
   it("is never merged into when it is not the Run's own worktree: what it lacks is said", async () => {

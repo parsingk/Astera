@@ -661,7 +661,7 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
       // (슬롯이 없을 때 계정 조회 앞에서 빠지는 것과 같은 성격이다).
       const integration = await c.integrate(runRoot, merges)
       if (integration.kind === 'human') {
-        return { kind: 'gate', reason: integration.reason, why: integration.reason }
+        return { kind: 'gate', reason: integration.reason, why: integration.why }
       }
       if (integration.kind === 'agent') return askIntegration(at, state, task, runRoot, accounts, integration)
     }

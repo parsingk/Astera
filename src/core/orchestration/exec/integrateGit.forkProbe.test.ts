@@ -23,7 +23,7 @@ vi.mock('../../sessions/pathProbe', async (importOriginal) => {
 describe('forkWorktree asks the project folder past the stuck-call cap', () => {
   it('uses the gate probe by default, like createWorktree', async () => {
     const { forkWorktree } = await import('./integrateGit')
-    await expect(forkWorktree({ repoPath: '/nowhere/repo' }, { registry: {} as never, log: () => {} })).rejects.toThrow(
+    await expect(forkWorktree({ repoPath: '/nowhere/repo' }, { registry: {} as never, remembered: () => [], log: () => {} })).rejects.toThrow(
       'REPO_UNREACHABLE: folder not reachable: /nowhere/repo'
     )
     expect(asked).toEqual([{ probe: 'gate', p: '/nowhere/repo' }])
