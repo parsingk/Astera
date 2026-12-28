@@ -115,9 +115,9 @@ async function runProblems({ exe, resources, platform }) {
       const stopped = await astera('host', 'stop')
       if (stopped.code !== 0) problems.push(`the Host did not stop (exit ${stopped.code}): ${stopped.said}`)
     } else {
-      // A Host that dies while it loads has written no log: run by hand it says what it lacks
+      // A Host that dies while it loads has written no log: run by hand it says what it lacks, first of all
       const log = join(profile, 'host', 'host.log')
-      const why = existsSync(log) ? readFileSync(log, 'utf8').slice(-1500) : (await execute(hostExe, [entry], { env, ms: 5_000 })).said
+      const why = existsSync(log) ? readFileSync(log, 'utf8').slice(-1500) : (await execute(hostExe, [entry], { env, ms: 5_000 })).stderr.slice(0, 1500)
       problems.push(`the Host did not start (exit ${started.code}): ${started.said}\n${why}`)
     }
 
