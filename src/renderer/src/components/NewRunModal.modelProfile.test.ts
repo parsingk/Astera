@@ -104,7 +104,8 @@ beforeEach(() => {
   hooks.reset()
   reviewers = [OPENCODE]
   settingsRead = 0
-  command = vi.fn(async () => ({ status: 200, body: { id: 'job_1' } }))
+  // No other computer is paired
+  command = vi.fn(async (cmd: string) => ({ status: 200, body: cmd === 'computers-list' ? { here: true, remotes: [] } : { id: 'job_1' } }))
   vi.stubGlobal('window', {
     api: {
       settings: {

@@ -33,6 +33,8 @@ import { PermissionAsk } from './PermissionAsk'
 import { GLYPH, checkChoicesOf, checkTooltip, nodeMetaText, taskTitleOf, eventTitleOf, type GlyphKind, type Translate } from './checkText'
 import { computersText, movedText, withComputer } from './computerText'
 import { LostTaskNotice, TaskComputerChips } from './LostTaskNotice'
+import { JobComputersDialog } from './JobComputersDialog'
+import { MoveTaskDialog } from './MoveTaskDialog'
 import { toast } from '../lib/toast'
 import { RunReportCard } from './RunReportCard'
 import { runReportViewOf, type RunReportView } from '../lib/runReportView'
@@ -264,7 +266,8 @@ export function RunDetail({
   onOpenAuditLogs,
   onDraftRepair,
   reviewOn,
-  onFixFinding
+  onFixFinding,
+  paired = false
 }: {
   /** 스냅샷에 있는 그 Run. 노드의 제목·상태·세션은 전부 여기서 온다(detail 은 id 만 준다).
    *  스냅샷과 detail 은 서로 다른 호출이라 어긋날 수 있으므로, 한쪽에만 있는 Task 는 그리지 않는다. */
@@ -300,6 +303,8 @@ export function RunDetail({
   /** A review finding's fix button on the diff (Phase 3 Part 4), with the Job and Task named for the confirmation. This
    *  computer's Runs only, with sending to an agent on. */
   onFixFinding?: (f: DiffFinding, path: string, names: { job: string; task: string }) => void
+  /** A computer is paired with this one, so the Job can be given others to run on (several-remotes design §17). */
+  paired?: boolean
 }): React.JSX.Element {
   const { t } = useI18n()
   /** The name the New Task form follows for the Job's model profile (jobModelProfileNameOf) */
@@ -320,6 +325,14 @@ export function RunDetail({
    *  자체는 잠깐 보이지 않지만, 상태는 그대로 있으므로 폼을 닫으면 원래 걸러 보던 화면이 다시
    *  나온다. */
   const [authoring, setAuthoring] = useState(false)
+  /** The Job of this Run, when its Tasks may run on other computers and are given them here: not a paired Runtime's, whose
+   *  computers are paired with it. The two windows over this one: the Job's computers, and one Task started over elsewhere. */
+  const jobId = run?.jobId ?? run?.id ?? runId
+  const spread = door.runtimeId === undefined && run?.computers !== undefined
+  const [choosing, setChoosing] = useState(false)
+  const [moving, setMoving] = useState<string | null>(null)
+  /** A form that offers this computer's accounts and checks is open. */
+  const offering = authoring || moving !== null
   /** Task 짓기 폼의 검증 구성 목록. null 은 아직 안 온 것 — NewTaskModal 의 prop 문서와 같은 뜻이다.
    *
    *  **run.list 로 받는다. orch.command(..., 'run-configs', ...) 가 아니다.** run-configs 명령은
@@ -343,7 +356,7 @@ export function RunDetail({
    *  띄우는 순간 accountToDispatchOn 이 본다 — 지금 로그아웃돼 있어도 나중에 로그인하면 되는
    *  것이라, 여기서 숨기면 고를 수 없는 이유가 화면에 남지 않는다. */
   const [accounts, setAccounts] = useState<Account[] | null>(null)
-  // 계정 목록은 창이 열려 있는 동안 들고 있고 폼을 열 때 다시 받는다(authoring 이 의존성에 있는
+  // 계정 목록은 창이 열려 있는 동안 들고 있고 폼을 열 때 다시 받는다(offering 이 의존성에 있는
   // 이유). 실행 구성과 **따로 둔 이유**: 그쪽은 폼이 닫히면 비우고 이쪽은 비우지 않는다 — 두
   // 수명을 한 effect 에 넣으면 정리 함수가 갈래마다 생겨 읽을 수 없게 된다.
   useEffect(() => {
@@ -361,9 +374,9 @@ export function RunDetail({
     return () => {
       cancelled = true
     }
-  }, [authoring, door])
+  }, [offering, door])
   useEffect(() => {
-    if (!authoring) {
+    if (!offering) {
       setRunConfigs(null) // 다음에 지을 때 다시 받도록 비운다 — 그 사이 설정이 바뀌었을 수 있다
       return
     }
@@ -386,13 +399,13 @@ export function RunDetail({
     return () => {
       cancelled = true
     }
-  }, [authoring, door, runId])
+  }, [offering, door, runId])
   /** This computer's completion check plugins for the form (plugin Phase 5 C6), read beside the run configurations and
    *  apart from them: the Host may be slow or down, and the run configurations are offered without waiting for it. A
    *  Runtime's door offers none (C14). null = not read yet. */
   const [checkPlugins, setCheckPlugins] = useState<CheckPluginRow[] | null>(null)
   useEffect(() => {
-    if (!authoring) {
+    if (!offering) {
       setCheckPlugins(null)
       return
     }
@@ -408,7 +421,7 @@ export function RunDetail({
     return () => {
       cancelled = true
     }
-  }, [authoring, door])
+  }, [offering, door])
   /** The tokens the Run's Tasks and its coordinator spent (observe mode design §10), and how many of its calls the rules
    *  would deny. Read when the window opens on a Run, then only when its outcome or progress moved, and at most every
    *  30 seconds (observeReadDue): every event of a running Run re-reads the detail, and each count has the Host read the
@@ -1012,7 +1025,9 @@ export function RunDetail({
     setAnswer('')
   }
 
+  const movingTask = tasks.find((tk) => tk.id === moving)
   return (
+    <>
     <div className="modal-backdrop" {...backdropProps(() => !formOpen && onClose())}>
       <div className="modal run-detail" onClick={(e) => e.stopPropagation()}>
         {/* 머리말이 없다 — Job 의 이름(jobName: 티켓에서 만든 Job 은 티켓 제목, 아니면 목표)이 제목이고, 그 옆의 아이콘과 숫자가 상태를 말한다 */}
@@ -1144,6 +1159,11 @@ export function RunDetail({
                       {t('jobs.run.merge')}
                     </button>
                   )}
+                {door.runtimeId === undefined && run !== undefined && run.placed !== true && (paired || spread) && (
+                  <button className="jobs-new" disabled={lockedReason !== undefined} title={lockedReason} onClick={() => setChoosing(true)}>
+                    {t('jobs.computers.title')}
+                  </button>
+                )}
               </div>
             )}
             <Graph
@@ -1188,6 +1208,7 @@ export function RunDetail({
                 runConfigs={runConfigs === null ? null : checkChoicesOf(runConfigs, checkPlugins, t)}
                 {...(run?.agentProfileId !== undefined ? { jobAgentProfileId: run.agentProfileId } : {})}
                 {...(jobModelProfileName !== undefined ? { jobModelProfileName } : {})}
+                {...(spread ? { jobId } : {})}
                 onClose={() => setAuthoring(false)}
                 onCreated={() => setAuthoring(false)}
               />
@@ -1196,11 +1217,13 @@ export function RunDetail({
                 // 답할 Gate 는 스냅숏에서 다시 찾는다 — 폼을 연 뒤에 그 Gate 가 풀렸을 수 있고
                 // (코디네이터나 CLI 가 답할 수 있다), 그때 열어 둔 id 로 보내면 이미 끝난 것을
                 // 다시 푼다. 사라졌으면 폼을 그리지 않고 원래 화면으로 돌아간다.
-                const gate = tasks.find((tk) => tk.id === answering)?.gate
+                const asked = tasks.find((tk) => tk.id === answering)
+                const gate = asked?.gate
                 if (!gate) return <></>
                 return (
                   <GateAnswer
                     gate={gate}
+                    {...(asked.computer?.name !== undefined ? { from: `${asked.title} · ${asked.computer.name}` } : {})}
                     answer={answer}
                     busy={busy !== null}
                     error={gateError}
@@ -1298,7 +1321,14 @@ export function RunDetail({
                 {run?.github && (
                   <GitHubBlock github={run.github} noLocalCheck={run.githubNoLocalCheck === true} onOpen={(url) => void window.api.system.openExternal(url)} />
                 )}
-                {selectedTask && <LostTaskNotice task={selectedTask} nowMs={nowMs} />}
+                {selectedTask && (
+                  <LostTaskNotice
+                    task={selectedTask}
+                    nowMs={nowMs}
+                    {...(spread && (run.computers ?? 0) > 1 ? { onMove: () => setMoving(selectedTask.id) } : {})}
+                    disabledReason={lockedReason}
+                  />
+                )}
                 {/* An external agent's permission request (Phase 5 A1), answered here by the person: every Task of the Run
                     that waits on one, so it is seen without choosing the Task first */}
                 {tasks
@@ -1436,6 +1466,18 @@ export function RunDetail({
         </div>
       </div>
     </div>
+    {choosing && <JobComputersDialog door={door} jobId={jobId} onClose={() => setChoosing(false)} />}
+    {movingTask && (
+      <MoveTaskDialog
+        door={door}
+        jobId={jobId}
+        task={movingTask}
+        accounts={accounts}
+        runConfigs={runConfigs === null ? null : checkChoicesOf(runConfigs, checkPlugins, t)}
+        onClose={() => setMoving(null)}
+      />
+    )}
+    </>
   )
 }
 

@@ -50,6 +50,7 @@ vi.mock('../i18n/I18nProvider', () => ({
 vi.mock('../lib/agentProfiles', () => ({ useAgentProfiles: () => [] }))
 
 const { NewTaskModal } = await import('./NewTaskModal')
+const { TaskAccountsField } = await import('./TaskFields')
 const { ModelProfileField } = await import('./ModelProfileField')
 import type { Account } from '../../../core/types'
 import type { CommandReply, OrchDoor } from '../lib/orchDoor'
@@ -156,7 +157,7 @@ describe('NewTaskModal model profile', () => {
     let tree = hooks.render(f)
     ;(find(tree, (el) => el.type === 'textarea')!.props.onChange as (e: unknown) => void)({ target: { value: 'do it' } })
     tree = hooks.render(f)
-    ;(find(tree, (el) => typeof el.props.allLabel === 'string')!.props.onChange as (id: string) => void)('x1')
+    ;(find(tree, (el) => el.type === TaskAccountsField)!.props.onChange as (ids: string[]) => void)(['x1'])
     expect(field(hooks.render(f))).toBeUndefined()
     const args = await create(f)
     expect(args).toMatchObject({ account: 'x1' })

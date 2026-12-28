@@ -11,7 +11,7 @@ export const COMPUTER_ANSWER_MS = 15_000
 
 interface Offered {
   accounts: Computer['accounts']
-  projects: { projectId: string; name: string; commits: string[]; checks: Computer['checks'] }[]
+  projects: { projectId: string; name: string; path: string; commits: string[]; checks: Computer['checks'] }[]
 }
 
 export function createRemoteComputers(d: {
@@ -39,7 +39,7 @@ export function createRemoteComputers(d: {
         checks: [],
         ...more
       })
-      if (before.disconnected) return row(before, 'offline')
+      if (before.disconnected) return row(before, 'offline', { code: 'RUNTIME_DISCONNECTED' })
       const commits = await candidateCommits(root, 'HEAD')
       const late = new Promise<null>((r) => setTimeout(() => r(null), d.answerMs ?? COMPUTER_ANSWER_MS).unref())
       const r = await Promise.race([links.call(runtimeId, 'placements-match', { commits, choices: true }), late])
@@ -57,7 +57,7 @@ export function createRemoteComputers(d: {
       // The clone that is nearest to this one's work, or the first registered of two that are as near
       const near = (p: Offered['projects'][number]): number => commits.indexOf(p.commits[0])
       const project = projectId !== undefined ? projects.find((p) => p.projectId === projectId) : [...projects].sort((a, b) => near(a) - near(b))[0]
-      return project ? row(now, 'ready', { project: { id: project.projectId, name: project.name }, accounts, checks: project.checks }) : row(now, 'no-repo')
+      return project ? row(now, 'ready', { project: { id: project.projectId, name: project.name, path: project.path }, accounts, checks: project.checks }) : row(now, 'no-repo')
     }
   }
 }

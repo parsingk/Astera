@@ -650,6 +650,8 @@ export interface JobComputer {
   /** The agent there: its provider, and what that computer calls the accounts, in the order they are changed to. */
   provider?: Provider
   accounts?: string[]
+  /** What that computer calls the run configurations its result is checked with. */
+  checks?: string[]
   /** The session there that works on it, or did last, to open in a tab of that Runtime. */
   sessionId?: string
   /** What is done with it there, while its attempt is open and it is not simply being worked on. */
@@ -663,6 +665,8 @@ export interface JobComputer {
   /** The computer has not answered since `at`. `unsent`: before the work ever reached it. `why`: one that does not mend
    *  itself, that it takes this computer's pairing no more, or that a person disconnected it. */
   lost?: { at: string; unsent?: true; why?: 'unpaired' | 'disconnected' }
+  /** A person may start it over on another computer now: this one is lost, or nothing works on it there any more. */
+  movable?: true
 }
 
 export interface JobTask {
@@ -941,6 +945,8 @@ export interface JobRow {
    *  progress and `worktrees` are that Run's. run-merge knows Run ids only, so the detail window's merge
    *  button sends this. Absent on a nested Job row and on a Run row (whose id is already the Run's). */
   foldedRunId?: string
+  /** The Job of a Run's own row. Absent on a Job's, whose id it is. */
+  jobId?: string
   /** 사용자가 아직 '실행' 을 누르지 않았다 — Run 이 들고 있는 값을 그대로 옮긴 것이다.
    *  상세 창의 실행 버튼과 사이드바의 표시가 이 값으로 판단한다. */
   pendingStart?: boolean

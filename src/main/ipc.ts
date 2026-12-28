@@ -118,6 +118,7 @@ import { buildRunContext } from '../core/run/build'
 import { needsHostGitHub } from '../core/orchestration/hostGitHub'
 import { needsHostAgents } from '../core/orchestration/hostAgents'
 import { needsHostAgentCoordinator } from '../core/orchestration/hostAgentCoordinator'
+import { COMPUTERS_ROUTE_MS, needsHostComputers } from '../core/orchestration/hostComputers'
 import { needsHostModelProfiles } from '../core/orchestration/hostModelProfiles'
 import { createAgentCoordinatorRoute, loopHandle } from './host/agentCoordinatorRoute'
 import { isAgentTerminalId } from '../core/agentTerminals/ids'
@@ -1437,7 +1438,7 @@ export function registerIpc(
     })
   // The credential uses of the secret values main's launch gate hands a registered agent go to the Host through it
   core.credentialUseCall.use((m) => orchCall(m))
-  // A Job's Antigravity or OpenCode coordinator: made, started and stopped by the Host (release step 2,
+  // A Job's Antigravity or OpenCode coordinator, and any of a Job with other computers: started and stopped by the Host (release step 2,
   // `needsHostAgentCoordinator`), whose agent terminals it is; this process's copy of the command layer has none and
   // answered New Run with one 409. The window's commands (orchLocalCommand) and the dispatch loop's fire (bootOrch) both
   // take it, so it is built here, before either.
@@ -5367,6 +5368,13 @@ export function registerIpc(
     call: (m) => orchCall(m),
     notRunning: 'The Astera Host is not running, and it knows the agents that may review. Start it and try again.'
   })
+  // The paired computers of a Job, and its Tasks on them (several-remotes design §9, `needsHostComputers`): the Host has the
+  // links to them
+  const hostComputers = createHostRoute({
+    call: (m) => orchCall(m),
+    timeoutMs: COMPUTERS_ROUTE_MS,
+    notRunning: 'The Astera Host is not running, and other computers are reached through it. Start it and try again.'
+  })
   // A Task for an external agent, and a Task or Job that names a model profile (model profiles design 3.7, fix round 1,
   // `needsHostModelProfiles`): the agents and the model profiles are the Host's, and this process's copy of the command
   // layer answered a picked profile 404 and could not tell whether an agent inherits its Job's profile.
@@ -5443,6 +5451,7 @@ export function registerIpc(
       if (needsHostGitHub(orch.deps.getState(), cmd, args ?? {})) return hostGitHub(cmd, args ?? {})
       if (needsHostAgents(cmd, args ?? {})) return hostAgents(cmd, args ?? {})
       if (needsHostAgentCoordinator(orch.deps.getState(), cmd, args ?? {})) return hostAgentCoordinator(cmd, args ?? {})
+      if (needsHostComputers(cmd, args ?? {})) return hostComputers(cmd, args ?? {})
       if (needsHostModelProfiles(cmd, args ?? {})) return hostModelProfiles(cmd, args ?? {})
       // A start on a past conversation waits as long as a resume: it may open it by session/load (round 3, R10)
       if (needsHostAcpSessions(cmd, args ?? {})) return (cmd === 'sessions-resume' || opensPastConversation(cmd, args ?? {}) ? hostAcpResume : cmd === 'sessions-create' ? hostAcpStart : hostAcpSessions)(cmd, args ?? {})

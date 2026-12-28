@@ -3,7 +3,7 @@ import { checksNamed, computerNamed, notReady, placeOn, type Computer } from './
 
 const PAIRED = [{ runtimeId: 'rt_a', name: 'box' }, { runtimeId: 'rt_b', name: 'mac' }, { runtimeId: 'rt_c', name: 'mac' }]
 const BOX: Computer = {
-  runtimeId: 'rt_a', name: 'box', os: 'linux', state: 'ready', version: '1.5.12', project: { id: 'prj', name: 'app' },
+  runtimeId: 'rt_a', name: 'box', os: 'linux', state: 'ready', version: '1.5.12', project: { id: 'prj', name: 'app', path: '~/app' },
   accounts: [{ id: 'a1', label: 'work', provider: 'claude', signedIn: true }, { id: 'a2', label: 'spare', provider: 'claude', signedIn: true }, { id: 'a3', label: 'gone', provider: 'claude', signedIn: false }, { id: 'c1', label: 'codex', provider: 'codex', signedIn: true }],
   checks: [{ id: 'seed:npm:test', name: 'npm test', type: 'npm' }, { id: 'r1', name: 'lint', type: 'shell' }]
 }

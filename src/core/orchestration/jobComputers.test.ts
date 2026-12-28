@@ -12,7 +12,7 @@ const offered = (runtimeId: string, name: string, more: Partial<Computer> = {}):
   name,
   os: 'linux',
   state: 'ready',
-  project: { id: `prj_${name}`, name: 'app' },
+  project: { id: `prj_${name}`, name: 'app', path: '~/app' },
   accounts: [{ id: `acc_${name}`, label: `Work ${name}`, provider: 'claude', signedIn: true }],
   checks: [{ id: `chk_${name}`, name: 'test', type: 'npm' }],
   ...more

@@ -2,6 +2,8 @@
 // Job that has other computers, and for none of a Job that has not. Pure, and read by view.ts, taskDetail.ts and timeline.ts.
 import type { JobComputer } from '../types'
 import { holdOf } from '../remote/limits'
+import { isIntegrationTask } from './integrate'
+import { isLifecycleTask } from './lifecycleTask'
 import type { OrchState } from './state'
 import type { Dispatch, Job, RemoteWork, Task } from './types'
 
@@ -34,8 +36,11 @@ const LOST_WHY: Record<string, 'unpaired' | 'disconnected'> = { RUNTIME_AUTH_FAI
 /** `latest`: the Task's last attempt. Undefined for a Task of a Job that runs on this computer alone. */
 export function computerOf(job: Job | undefined, task: Task, latest: Dispatch | undefined): JobComputer | undefined {
   if (!job?.computers && !task.placement) return undefined
-  if (!task.placement) return {}
-  const { runtimeId, provider, accountIds, names } = task.placement
+  const over = !latest || latest.outcome !== undefined || latest.endedAt !== undefined
+  /** Stopped, and nothing works on it: a person may start it over on another of the Job's computers. */
+  const stopped = over && (task.status === 'blocked' || task.status === 'failed') && !isLifecycleTask(task) && !isIntegrationTask(task)
+  if (!task.placement) return stopped ? { movable: true } : {}
+  const { runtimeId, provider, accountIds, checkIds = [], names } = task.placement
   const remote = latest?.remote
   const sessionId = remote?.runtimeId === runtimeId ? remote.sessionId : undefined
   const at: JobComputer = {
@@ -43,15 +48,16 @@ export function computerOf(job: Job | undefined, task: Task, latest: Dispatch | 
     runtimeId,
     ...(provider !== undefined ? { provider } : {}),
     accounts: accountIds.map((id) => names?.[id] ?? id),
+    ...(checkIds.length > 0 ? { checks: checkIds.map((id) => names?.[id] ?? id) } : {}),
     ...(sessionId !== undefined ? { sessionId } : {})
   }
-  if (!latest || !remote || latest.outcome || latest.endedAt) return at
+  if (over || !remote) return { ...at, ...(stopped ? { movable: true as const } : {}) }
   const step = stepOf(remote)
   const why = remote.lostWhy !== undefined ? LOST_WHY[remote.lostWhy] : undefined
   return {
     ...at,
     ...(remote.lostAt !== undefined
-      ? { lost: { at: remote.lostAt, ...(remote.phase === 'sending' ? { unsent: true as const } : {}), ...(why ? { why } : {}) } }
+      ? { lost: { at: remote.lostAt, ...(remote.phase === 'sending' ? { unsent: true as const } : {}), ...(why ? { why } : {}) }, movable: true as const }
       : {}),
     ...(step ? { step } : {})
   }

@@ -53,6 +53,48 @@ describe('which computer a Task of a Job runs on', () => {
     expect(alone).not.toHaveProperty('computers')
   })
 
+  // For what is asked of the Job from a run's window (`computers list --job`)
+  it('is chosen for the Job, which a row of one of its runs names', () => {
+    const s = stateOf({ runs: [run, { ...run, id: 'run_2', ordinal: 2 }], tasks: [placed('t1')] })
+    const row = rowOf(s)
+    expect(row).not.toHaveProperty('jobId')
+    expect(row.children?.map((c) => [c.id, c.jobId]).sort()).toEqual([['run_1', 'job_1'], ['run_2', 'job_1']])
+  })
+
+  it('says what its result is checked with there, by name', () => {
+    const t = placed('t1')
+    t.placement = { ...t.placement!, checkIds: ['chk_1', 'chk_2'], names: { ...t.placement!.names, chk_1: 'test' } }
+    expect(only(stateOf({ tasks: [t] })).computer?.checks).toEqual(['test', 'chk_2'])
+  })
+
+  // What `tasks move` takes, less a Task that only waits its turn: that one is asked for from the command line
+  it('can be started over elsewhere while its computer is lost, and once it stopped there', () => {
+    const at = (status: Task['status'], d?: Partial<Dispatch>) =>
+      only(stateOf({ tasks: [placed('t1', { status })], dispatches: d ? [attempt('d1', 't1', { remote: remote(), ...d })] : [] })).computer?.movable
+    expect(at('dispatched', { remote: remote({ lostAt: T1 }) })).toBe(true)
+    expect(at('blocked', { remote: remote({ lostAt: T1 }) })).toBe(true)
+    expect(at('blocked', { endedAt: T1, closedBy: 'stop' })).toBe(true)
+    expect(at('failed', { endedAt: T1, outcome: 'failed' })).toBe(true)
+    expect(at('dispatched', {})).toBeUndefined()
+    expect(at('blocked', {})).toBeUndefined()
+    expect(at('completed', { endedAt: T1, outcome: 'succeeded' })).toBeUndefined()
+    expect(at('ready')).toBeUndefined()
+  })
+
+  it('can be started over elsewhere from this computer too, once it stopped here', () => {
+    const at = (status: Task['status'], d?: Partial<Dispatch>, over: Partial<Task> = {}) => {
+      const t = placed('t1', { status, ...over })
+      delete t.placement
+      return only(stateOf({ tasks: [t], dispatches: d ? [attempt('d1', 't1', d)] : [] })).computer
+    }
+    expect(at('failed', { endedAt: T1, outcome: 'failed' })).toEqual({ movable: true })
+    expect(at('blocked', { endedAt: T1, closedBy: 'stop' })).toEqual({ movable: true })
+    expect(at('blocked', {})).toEqual({})
+    expect(at('ready')).toEqual({})
+    // Astera's own work on the folders of this computer
+    expect(at('failed', { endedAt: T1, outcome: 'failed' }, { parentId: 't0' })).toEqual({})
+  })
+
   it('is the name it had when the work went there, else its id', () => {
     expect(open({ computer: 'old-name' }).computer?.name).toBe('old-name')
     const nameless = placed('t1')
@@ -112,7 +154,7 @@ describe('what its computer does with it', () => {
 
   it('an answered loss, or an attempt that is over, says neither', () => {
     const over = stateOf({ tasks: [placed('t1', { status: 'failed' })], dispatches: [attempt('d1', 't1', { endedAt: T2, remote: remote({ lostAt: T1 }) })] })
-    expect(only(over).computer).toEqual({ name: 'build-box', runtimeId: BOX, provider: 'codex', accounts: ['Work'] })
+    expect(only(over).computer).toEqual({ name: 'build-box', runtimeId: BOX, provider: 'codex', accounts: ['Work'], movable: true })
   })
 
   it('what it asks is answered here although the Task is not blocked', () => {

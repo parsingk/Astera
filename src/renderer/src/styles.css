@@ -2652,6 +2652,21 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 .detail-lost > span { flex: 1; min-width: 0; word-break: keep-all; overflow-wrap: anywhere; }
 .detail-lost-seen { opacity: 0.85; }
 .detail-lost button { flex: none; }
+.detail-move { flex: none; align-self: flex-start; margin-bottom: 8px; }
+.job-move-body { margin: 0; font-size: 13px; color: var(--text-dim); word-break: keep-all; overflow-wrap: anywhere; }
+/* The computers a Job may use (several-remotes design §17): a line each, with its folder there or what it is short of */
+.job-computers { border: 1px solid var(--line-soft); border-radius: var(--radius); overflow: hidden; background: var(--bg); }
+.field label.job-computer { display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 8px 10px; color: var(--text); }
+.field label.job-computer + .job-computer { border-top: 1px solid var(--line-soft); }
+.job-computer input { flex: none; margin: 2px 0 0; }
+.job-computer:has(input:disabled) .job-computer-name { color: var(--text-faint); }
+.job-computer-what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.job-computer-name { display: flex; align-items: center; gap: 7px; font-size: 13px; }
+.job-computer .status-dot { width: 7px; height: 7px; background: var(--text-faint); }
+.job-computer .status-dot.on { background: var(--ok); }
+.job-computer-at { color: var(--text-faint); overflow-wrap: anywhere; }
+.job-computer-why { color: var(--warn); word-break: keep-all; overflow-wrap: anywhere; }
+.job-computer-reading { display: flex; align-items: center; gap: 6px; }
 .detail-computers { flex: none; font-size: 12px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
 .detail-eh b.is-lost { color: var(--warn); }
 .detail-filter { flex: none; display: flex; align-items: center; gap: 7px; padding: 0 2px 9px; margin-bottom: 6px; border-bottom: 1px solid var(--line-soft); color: var(--text-dim); font-size: 11.5px; }

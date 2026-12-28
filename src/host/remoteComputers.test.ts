@@ -33,13 +33,13 @@ const computers = () =>
     log: (m) => void logs.push(m),
     answerMs: 50
   })
-const project = (projectId: string, commits: string[]) => ({ projectId, name: `${projectId} name`, commits, checks: projectId === 'near' ? CHECKS : [] })
+const project = (projectId: string, commits: string[]) => ({ projectId, name: `${projectId} name`, path: `~/${projectId}`, commits, checks: projectId === 'near' ? CHECKS : [] })
 
 describe('what a paired computer offers a Job', { timeout: 60_000 }, () => {
   it('is the clone nearest to this one, with its run configurations and the computer’s accounts', async () => {
     answer = { status: 200, body: { accounts: ACCOUNTS, projects: [project('far', [first]), project('near', [second, first]), project('twin', [second])] } }
     expect(await computers().read(root, 'rt_box')).toEqual({
-      runtimeId: 'rt_box', name: 'build-box', os: 'linux', state: 'ready', version: '1.5.12', project: { id: 'near', name: 'near name' }, accounts: ACCOUNTS, checks: CHECKS
+      runtimeId: 'rt_box', name: 'build-box', os: 'linux', state: 'ready', version: '1.5.12', project: { id: 'near', name: 'near name', path: '~/near' }, accounts: ACCOUNTS, checks: CHECKS
     })
     expect(asked).toEqual([{ cmd: 'placements-match', args: { commits: [second, first], choices: true } }])
   })
@@ -65,7 +65,7 @@ describe('what a paired computer offers a Job', { timeout: 60_000 }, () => {
 
   it('is asked nothing when the person disconnected it, and is nothing once the pairing is gone', async () => {
     pairing.disconnected = true
-    expect(await computers().read(root, 'rt_box')).toMatchObject({ state: 'offline' })
+    expect(await computers().read(root, 'rt_box')).toMatchObject({ state: 'offline', code: 'RUNTIME_DISCONNECTED' })
     expect(asked).toEqual([])
     expect(await computers().read(root, 'rt_gone')).toBeNull()
     expect(await computers().paired()).toEqual([{ runtimeId: 'rt_box', name: 'build-box' }])

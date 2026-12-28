@@ -2,6 +2,8 @@
 // An order becomes a small Job of this computer, driven by its own loop like any other, and what is answered of it is read
 // from the state each time. One key names one piece of work for good: asked twice it is started once, and whoever knows it
 // may ask, since only the computer that made it does.
+import os from 'node:os'
+import path from 'node:path'
 import { GIB } from '../../core/remote/overview'
 import type { Hold } from '../../core/remote/limits'
 import {
@@ -66,6 +68,12 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 export const placedBaseRef = (key: string): string => `refs/astera/placed/${key}/base`
 const hasCommit = async (root: string, commit: string): Promise<boolean> =>
   (await git(['rev-parse', '--verify', '--quiet', `${commit}^{commit}`], { cwd: root, env: { GIT_NO_LAZY_FETCH: '1' } })).ok
+/** A folder as it is shown to whoever picks a computer: `~` for the home folder. */
+export const shownPath = (p: string, home = os.homedir()): string => {
+  const under = path.relative(home, p)
+  if (under === '') return '~'
+  return under.startsWith('..') || path.isAbsolute(under) ? p : path.join('~', under)
+}
 const isRepository = async (root: string): Promise<boolean> => (await defaultGateProbe(root)) === 'present' && (await git(['rev-parse', '--git-dir'], { cwd: root })).ok
 
 /** Finished work as it was found when it was first asked for: later answers say the same, though its folder is touched. */
@@ -187,7 +195,7 @@ export function createPlacements(d: {
     if (!Array.isArray(commits) || commits.length === 0 || commits.length > CANDIDATES_MAX || !commits.every(isObjectId))
       return bad(`placements-match needs 1 to ${CANDIDATES_MAX} full commit ids`)
     const projects = [...d.state().projects].sort((a, b) => a.addedAt.localeCompare(b.addedAt))
-    const found: ({ projectId: string; name: string; commits: string[] } | null)[] = projects.map(() => null)
+    const found: ({ projectId: string; name: string; path: string; commits: string[] } | null)[] = projects.map(() => null)
     let next = 0
     const look = async (): Promise<void> => {
       while (next < projects.length) {
@@ -196,7 +204,7 @@ export function createPlacements(d: {
         try {
           if (!(await isRepository(p.path))) continue
           const has = await reachableOf(p.path, commits)
-          if (has.length > 0) found[at] = { projectId: p.id, name: p.name, commits: has }
+          if (has.length > 0) found[at] = { projectId: p.id, name: p.name, path: shownPath(p.path), commits: has }
         } catch (e) {
           d.log(`placements: ${p.path} could not say which commits it has: ${message(e)}`)
         }

@@ -16,10 +16,11 @@ export interface Computer {
   /** `process.platform` there, once it has said hello. */
   os?: string
   state: ComputerState
-  /** Of `offline`: the link's error, for one that waiting will not mend (a pairing taken back there). */
+  /** Of `offline`: the link's error, for one that waiting will not mend (a pairing taken back there, or disconnected here). */
   code?: string
   version?: string
-  project?: { id: string; name: string }
+  /** `path`: its folder there, `~` for the home folder. */
+  project?: { id: string; name: string; path: string }
   /** Its Claude and Codex accounts, and its project's run configurations. Empty unless `ready`. */
   accounts: { id: string; label: string; provider: 'claude' | 'codex'; signedIn: boolean }[]
   checks: { id: string; name: string; type: string }[]

@@ -60,6 +60,18 @@ describe('RunDetail: the computers of a Run', () => {
     expect(draw(on)).not.toContain('detail-node-jump')
   })
 
+  it('has the button of its computers once one is paired, and not for a Job another computer made', () => {
+    const one = [task('a', {})]
+    const alone = { run: { id: 'run_1', jobId: 'job_1', objective: 'o', outcome: 'running', done: 0, total: 1, eventCount: 1, sharesProjectFolder: false, tasks: one } as unknown as JobRow }
+    const button = />jobs\.computers\.title<\/button>/
+    expect(draw(one, [], alone)).not.toMatch(button)
+    expect(draw(one, [], { ...alone, paired: true })).toMatch(button)
+    // It has others already: they may be taken away though nothing is paired any more
+    expect(draw(one)).toMatch(button)
+    expect(draw(one, [], { run: { ...alone.run, placed: true }, paired: true })).not.toMatch(button)
+    expect(draw(one, [], { ...alone, paired: true, door: { readOnlyReason: null, runtimeId: 'rt' } as never })).not.toMatch(button)
+  })
+
   it('has lines of its own for what happened with a computer', () => {
     expect(startedSummary(event({ computer: 'mac-mini', commits: 3 }), t)).toBe('mac-mini · jobs.event.commitsSent{"count":3}')
     expect(startedSummary(event({ computer: 'mac-mini' }), t)).toBe('mac-mini')

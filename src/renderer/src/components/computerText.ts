@@ -1,5 +1,6 @@
 // The words for a Task's computer (several-remotes design §17), for the Jobs list, a Run's graph and its detail. Pure.
 import type { JobComputer, JobEvent, JobRow } from '../../../core/types'
+import type { Computer } from '../../../core/orchestration/computers'
 import { formatRemaining } from '../../../core/orchestration/elapsed'
 import { PROVIDER_META } from '../../../core/providers/meta'
 import { holdReason, spanText } from '../lib/remoteNow'
@@ -51,6 +52,23 @@ export function lostNotice(c: JobComputer | undefined, nowMs: number, t: Transla
   return {
     text: t(why === 'unpaired' ? 'jobs.remote.notice.unpaired' : unsent ? 'jobs.remote.notice.unsent' : 'jobs.remote.notice.lost', { name }),
     ...(nowMs - Date.parse(at) >= 60_000 ? { seen: t('jobs.remote.notice.lastSeen', { elapsed: lostFor(at, nowMs, t) }) } : {})
+  }
+}
+
+/** Why a computer can be given no Task now; null when it can. */
+export function whyNot(c: Computer, t: Translate): string | null {
+  switch (c.state) {
+    case 'ready':
+      return null
+    case 'no-repo':
+      return t('jobs.remote.why.project')
+    case 'read-only':
+      return t('jobs.computers.readOnly')
+    case 'old':
+      return t('jobs.computers.old', { version: c.version ?? '?' })
+    case 'offline':
+      if (c.code === 'RUNTIME_DISCONNECTED') return t('jobs.remote.disconnected')
+      return c.code === 'RUNTIME_AUTH_FAILED' ? t('jobs.remote.notice.unpaired', { name: c.name }) : t('jobs.computers.offline')
   }
 }
 

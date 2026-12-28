@@ -1,5 +1,5 @@
-// In a Run's detail, a chosen Task's computer (several-remotes design §17): which it is and the agent there, and, while it
-// does not answer, what happens by itself and the way to start the Task over on another one.
+// In a Run's detail, a chosen Task's computer (several-remotes design §17): which it is and the agent there, what happens by
+// itself while it does not answer, and the way to start the Task over on another one, then and once it stopped.
 import type { JobTask } from '../../../core/types'
 import { useI18n } from '../i18n/I18nProvider'
 import type { Translate } from './checkText'
@@ -13,24 +13,25 @@ export function LostTaskNotice({
 }: {
   task: JobTask
   nowMs: number
-  /** Absent: no button, for a Run of a paired Runtime, whose Tasks are moved there. */
+  /** Absent: no button, for a Run of a paired Runtime, whose Tasks are moved there, and a Job with no other computer. */
   onMove?: () => void
   disabledReason?: string
 }): React.JSX.Element | null {
   const { t } = useI18n()
   const notice = lostNotice(task.computer, nowMs, t as Translate)
-  if (!notice) return null
+  const move = onMove && task.computer?.movable && (
+    <button className={notice ? undefined : 'detail-move'} disabled={disabledReason !== undefined} title={disabledReason} onClick={onMove}>
+      {t('jobs.remote.move')}
+    </button>
+  )
+  if (!notice) return move || null
   return (
     <div className="detail-lost" role="status">
       <span>
         {notice.text}
         {notice.seen !== undefined && <span className="detail-lost-seen"> {notice.seen}</span>}
       </span>
-      {onMove && (
-        <button disabled={disabledReason !== undefined} title={disabledReason} onClick={onMove}>
-          {t('jobs.remote.move')}
-        </button>
-      )}
+      {move}
     </div>
   )
 }

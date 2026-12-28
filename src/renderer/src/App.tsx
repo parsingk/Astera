@@ -10999,6 +10999,7 @@ export default function App(): React.JSX.Element {
             }))
           }
           onClose={() => setOpenRun(null)}
+          paired={pairedRuntimes.length > 0}
           // Audit Logs filtered to this Run (observe mode design §11): this computer's Runs only, whose records are here
           {...(openRun.runtimeId === undefined
             ? {

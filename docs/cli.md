@@ -1546,7 +1546,7 @@ keeps outside them (LFS files, the contents of submodules).
 ones a Job has:
 
 ```json
-{"ok":true,"data":{"here":true,"remotes":[{"runtimeId":"rt_4c1d","name":"build-box","os":"linux","state":"ready","version":"1.5.12","project":{"id":"prj_2","name":"app"},"accounts":[{"id":"acc_9","label":"Work","provider":"claude","signedIn":true}],"checks":[{"id":"chk_1","name":"test","type":"npm"}]}]}}
+{"ok":true,"data":{"here":true,"remotes":[{"runtimeId":"rt_4c1d","name":"build-box","os":"linux","state":"ready","version":"1.5.12","project":{"id":"prj_2","name":"app","path":"~/work/app"},"accounts":[{"id":"acc_9","label":"Work","provider":"claude","signedIn":true}],"checks":[{"id":"chk_1","name":"test","type":"npm"}]}]}}
 ```
 
 `state` is `ready`, or why the computer can be given no task: `offline`, `read-only`, `old` or `no-repo`. `jobs computers

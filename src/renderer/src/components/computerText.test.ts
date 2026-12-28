@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { JobComputer, JobTask } from '../../../core/types'
 import { nodeMetaOf } from '../../../core/orchestration/nodeMeta'
 import { nodeMetaText } from './checkText'
-import { agentOn, computerName, lostNotice, movedText, stepText, withComputer } from './computerText'
+import { agentOn, computerName, lostNotice, movedText, stepText, whyNot, withComputer } from './computerText'
 
 const t = ((key: string, p?: Record<string, unknown>): string => (p ? `${key}${JSON.stringify(p)}` : key)) as never
 const NOW = Date.parse('2026-12-28T05:10:00.000Z')
@@ -17,6 +17,20 @@ describe('the computer before the rest of a line', () => {
     expect(withComputer(undefined, 'codex', t)).toBe('codex')
     expect(withComputer(undefined, undefined, t)).toBeUndefined()
     expect(computerName(undefined, t)).toBeUndefined()
+  })
+})
+
+describe('why a computer can be given no Task', () => {
+  it.each<[Partial<Parameters<typeof whyNot>[0]>, string | null]>([
+    [{ state: 'ready' }, null],
+    [{ state: 'no-repo' }, 'jobs.remote.why.project'],
+    [{ state: 'read-only' }, 'jobs.computers.readOnly'],
+    [{ state: 'old', version: '1.5.12' }, 'jobs.computers.old{"version":"1.5.12"}'],
+    [{ state: 'offline' }, 'jobs.computers.offline'],
+    [{ state: 'offline', code: 'RUNTIME_DISCONNECTED' }, 'jobs.remote.disconnected'],
+    [{ state: 'offline', code: 'RUNTIME_AUTH_FAILED' }, 'jobs.remote.notice.unpaired{"name":"build-box"}']
+  ])('%j', (over, words) => {
+    expect(whyNot({ runtimeId: 'rt', name: 'build-box', state: 'ready', accounts: [], checks: [], ...over }, t)).toBe(words)
   })
 })
 

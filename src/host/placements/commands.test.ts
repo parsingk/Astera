@@ -11,6 +11,7 @@ import type { PlacementEvidence } from '../../core/orchestration/types'
 import { BUNDLE_MAX, PIECE_BYTES, type PlacementReport } from '../../core/remote/placements'
 import { removeFixture } from '../../core/testFixtures'
 import { gitSync, makeRepo, tempDir } from '../../core/worktrees/testRepo'
+import { shownPath } from './commands'
 import { commitFile, startTestHost, until, type Answer, type TestHost } from './testHost'
 
 const cleanups: Array<() => Promise<void> | void> = []
@@ -102,13 +103,20 @@ describe('a computer that is handed work', { timeout: 60_000 }, () => {
     const r = await laptop('placements-match', { commits: [base, shared, 'f'.repeat(40)] })
     expect(r).toEqual({
       status: 200,
-      body: { projects: [{ projectId, name: 'clone', commits: [shared] }, { projectId: second, name: 'other', commits: [base, shared] }] }
+      body: { projects: [{ projectId, name: 'clone', path: shownPath(there), commits: [shared] }, { projectId: second, name: 'other', path: shownPath(other), commits: [base, shared] }] }
     })
     expect((await laptop('placements-match', { commits: ['main'] })).status).toBe(400)
     // With what a Task there may name, once somebody is choosing
     const { projects, accounts } = (await laptop('placements-match', { commits: [shared], choices: true })).body as { projects: { checks: unknown[] }[]; accounts: unknown[] }
     expect(projects.map((p) => p.checks)).toEqual([[expect.objectContaining({ id: 'seed:npm:test', name: expect.any(String), type: 'npm' })], [expect.objectContaining({ id: 'seed:npm:test' })]])
     expect(accounts).toContainEqual({ id: 'acc_claude', label: expect.any(String), provider: 'claude', signedIn: true })
+  })
+
+  it('shows a folder of the home folder from there', () => {
+    const home = path.resolve('/home/kim')
+    expect(shownPath(path.join(home, 'work', 'app'), home)).toBe(path.join('~', 'work', 'app'))
+    expect(shownPath(home, home)).toBe('~')
+    expect(shownPath(path.resolve('/home/kimchi/app'), home)).toBe(path.resolve('/home/kimchi/app'))
   })
 
   it('starts the work at the commit that was named, whatever its own folder stands on, and tells its worker to push nothing', async () => {

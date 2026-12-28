@@ -490,6 +490,7 @@ export function snapshotFor(
       ...(worktreesOf.length > 0 ? { worktrees: worktreesOf } : {}),
       // A Job row folded onto its one Run: name the Run, for run-merge (JobRow.foldedRunId)
       ...(asJob && run !== undefined ? { foldedRunId: run.id } : {}),
+      ...(!asJob ? { jobId: job.id } : {}),
       // 예약은 계획의 것이라 Job 줄에만 싣는다 — 회차 줄에 실으면 화면이 그 회차를 또 하나의
       // 예약으로 읽는다
       ...(run === undefined && job.schedule ? { schedule: job.schedule } : {}),

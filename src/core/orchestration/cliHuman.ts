@@ -1217,8 +1217,8 @@ export function humanFor(
       const remotes = asList(data, 'remotes')
       const idsOf = (v: unknown): string => (Array.isArray(v) ? v.map((x) => str((x as { id?: unknown } | null)?.id)).join(',') : '')
       return columns([
-        ...(data.here === true ? [['here', 'ready', '', '', '']] : []),
-        ...remotes.map((c) => [str(c.name), str(c.state), str(c.os), idsOf(c.accounts), idsOf(c.checks)])
+        ...(data.here === true ? [['here', 'ready', '', '', '', '']] : []),
+        ...remotes.map((c) => [str(c.name), str(c.state), str(c.os), str((c.project as { path?: unknown } | null | undefined)?.path), idsOf(c.accounts), idsOf(c.checks)])
       ])
     }
     case 'run-configs-list':

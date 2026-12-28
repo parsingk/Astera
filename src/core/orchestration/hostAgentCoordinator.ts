@@ -2,8 +2,9 @@
 // Task 3b). The app runs its own commands in main, whose copy of the command layer has no agent terminals
 // (`OrchServerDeps.agentTerminals` is the Host's alone), so New Run with an agent coordinator answered 409 from the app,
 // and a ▶, resume or stop of such a Job's Run never reached the Host's agent branch. Main sends them to the Host, as it
-// sends the agents' (hostAgents.ts) and GitHub's (hostGitHub.ts). A Claude or Codex coordinator's Job, a Job with none,
-// and an id this state does not hold stay here: the app answers them as it always did. Node-free.
+// sends the agents' (hostAgents.ts) and GitHub's (hostGitHub.ts). So is a Job that has other computers, whoever coordinates
+// it: the brief its coordinator starts with says what each of them offers, and only the Host can ask them. Any other Claude
+// or Codex coordinator's Job, a Job with none, and an id this state does not hold stay here. Node-free.
 import { appCoordinatorOf } from './appCoordinator'
 import type { OrchState } from './state'
 import type { Job } from './types'
@@ -23,7 +24,7 @@ const jobNamed = (s: OrchState, id: unknown): Job | undefined => {
   return jobId === null ? undefined : s.jobs.find((j) => j.id === jobId)
 }
 
-const byAgent = (job: Job | undefined): boolean => appCoordinatorOf(job)?.kind === 'agent'
+const byHost = (job: Job | undefined): boolean => appCoordinatorOf(job)?.kind === 'agent' || job?.computers !== undefined
 
 export function needsHostAgentCoordinator(s: OrchState, cmd: string, args: Record<string, unknown>): boolean {
   switch (cmd) {
@@ -37,18 +38,18 @@ export function needsHostAgentCoordinator(s: OrchState, cmd: string, args: Recor
     // Each starts a Run's coordinator (handToCoordinator), or stops one (retireCoordinator): run-start by a Run id (its
     // row's ▶) or a Job id, as the command reads it
     case 'run-start':
-      return byAgent(jobOfRun(s, args.run) ?? jobNamed(s, args.run))
+      return byHost(jobOfRun(s, args.run) ?? jobNamed(s, args.run))
     // run-spawn retires the latest Run's coordinator for a fire, then starts the new Run's; jobs-run forwards to run-start
     // or run-spawn. Both by a Job id.
     case 'run-spawn':
-      return byAgent(jobNamed(s, args.run))
+      return byHost(jobNamed(s, args.run))
     case 'jobs-run':
-      return byAgent(jobNamed(s, args.id))
+      return byHost(jobNamed(s, args.id))
     case 'runs-resume':
     case 'runs-stop':
-      return byAgent(jobOfRun(s, args.id))
+      return byHost(jobOfRun(s, args.id))
     case 'run-coordinator-stop':
-      return byAgent(jobOfRun(s, args.run))
+      return byHost(jobOfRun(s, args.run))
     default:
       return false
   }

@@ -16,6 +16,8 @@ import { ScheduleRuleFields } from './ScheduleRuleFields'
 import { backdropProps } from '../lib/backdrop'
 import { LifecycleField, lifecycleBlocksCreate, useLifecyclePreflight } from './LifecycleField'
 import type { GitHubLifecycleDefaults } from '../../../core/github/lifecycleDefaults'
+import { ComputersField } from './ComputersField'
+import { HERE, useJobComputers } from '../lib/jobComputers'
 
 /** 사이드바의 '+ 새 작업'이 여는 폼. 여기서 만든 Run 은 앱이 스스로 돌린다 — 워커를 붙이고
  *  검증·병합까지 미는 스케줄러는 이미 있고(Task 1~6), 이 컴포넌트는 그 스케줄러가 볼 첫 Run 하나를
@@ -112,6 +114,10 @@ export function NewRunModal({
     if (remote) setGithubDefaults('runtime')
     else void window.api.settings.getGithubLifecycle().then(setGithubDefaults, () => {})
   }, [github, remote])
+  /** The computers its Tasks may run on (several-remotes design §17); the field is there once one is paired. */
+  const computers = useJobComputers(door, cwd === null ? null : { cwd })
+  const [onComputers, setOnComputers] = useState<string[]>([HERE])
+  const elsewhere = onComputers.some((id) => id !== HERE)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   /** The create may have gone through on a Runtime whose answer was lost: not sent again from this form. */
@@ -122,7 +128,7 @@ export function NewRunModal({
     // busy 로 다시 걸러 이중 클릭이 Run 을 두 개 만들지 못하게 한다 — 버튼의 disabled 는 같은
     // 프레임에 반영되지 않을 수 있어 여기서도 확인한다.
     // 계정도 함께 본다 — 아래 버튼의 disabled 와 같은 조건이고, 같은 이유로 두 번 본다(위 주석)
-    if (!trimmed || coordinator === null || busy || cwd === null || locked || lifecycleBlocksCreate(github, githubPreflight)) return
+    if (!trimmed || coordinator === null || onComputers.length === 0 || busy || cwd === null || locked || lifecycleBlocksCreate(github, githubPreflight)) return
     setBusy(true)
     setError(null)
     try {
@@ -156,13 +162,14 @@ export function NewRunModal({
         ...(agentProfileId !== '' && coordinator.kind === 'account' ? { agentProfileId } : {}),
         // The Job's default for its OpenCode Tasks, only when one is picked (model profiles design 3.7)
         ...modelProfileFields(modelPreset, modelProfileId),
+        ...(elsewhere ? { computers: onComputers.join(',') } : {}),
         auto: true
       })
       if (reply.status >= 400) {
         // 실패해도 모달은 닫지 않는다 — 닫으면 사용자는 눌러도 아무 일도 없었다고 여긴다
         // A lifecycle create went to the Host, whose reason (a preflight gone stale, Settings it could not read) is the
-        // person's to read (G7a final review I1)
-        const f = formFailure(reply, t as never, 'jobs.new.failed', { reason: github })
+        // person's to read (G7a final review I1), and so is what became of a computer since it was ticked
+        const f = formFailure(reply, t as never, 'jobs.new.failed', { reason: github || elsewhere })
         setError(f.message)
         if (f.lock) setLocked(true)
         return
@@ -225,6 +232,7 @@ export function NewRunModal({
             <p className="warn-text">{t('jobs.new.folderBusy')}</p>
           )}
         </div>
+        {computers !== null && computers.rows.length > 0 && <ComputersField computers={computers} picked={onComputers} onPick={setOnComputers} />}
         {/* 에이전트 프로필(Agent Profiles design §6): 이 Job 의 Task 들이 기본으로 쓰는 것. 코디네이터 칸 위에 둔다 */}
         {accounts !== null && !remote && coordinator?.kind !== 'agent' && (
           <AgentProfileField
@@ -318,6 +326,7 @@ export function NewRunModal({
               cwd === null ||
               !objective.trim() ||
               coordinator === null ||
+              onComputers.length === 0 ||
               (scheduled && schedule === null) ||
               lifecycleBlocksCreate(github, githubPreflight)
             }
