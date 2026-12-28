@@ -3,6 +3,19 @@
 `@astera-app/client` is versioned apart from the Astera app. [docs/sdk.md](https://github.com/parsingk/Astera/blob/main/docs/sdk.md)
 is the guide.
 
+## 0.10.0
+
+For Astera 1.5.12. Everything new is optional to read, and an older Host simply leaves it out.
+
+- `Run.blocked`, on `runs.get` and `runs.list`: the sessions of a Run that wait on their own screen for a person, each with
+  its `sessionId`, a `reason` (`consent`, `folder-trust`, `sign-in`, `permission-question` or `approval`) and `since`.
+  `runs.wait` and `jobs.wait` can now end with the state `blocked`, which carries the same marks: a `switch` over the wait
+  states needs a case for it.
+- A Job across several computers: `computer` names the paired computer a Task or an attempt ran on, and a Run's
+  timeline has the kinds `remote-lost`, `remote-back`, `remote-fetched` and `remote-moved`, with `commits` and `moved`.
+- An agent coordinator can be any registered agent that opens in a terminal, no longer only Antigravity or OpenCode.
+- `runs.follow` goes on correctly in a Run whose timeline is longer than the Host keeps.
+
 ## 0.9.0
 
 - `agents.list`, `agents.inspect` and `agents.eligible`: which agents Astera knows, what each can do and has been
