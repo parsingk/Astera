@@ -16,8 +16,8 @@
 //   folders go to), every log line, every answer of those commands and reads, every message the Host pushes to the app,
 //   and every call and answer between main and the Host.
 //
-// A value may be only where ALLOWED says, each with why, or where KNOWN lists a gap reported and left for a decision;
-// anywhere else fails the sweep, naming the place and the text in front of the value.
+// A value may be only where ALLOWED says, each with why; anywhere else fails the sweep, naming the place and the text in
+// front of the value.
 //
 // main and the Host are two processes, each remembering the secret values its own launch gate handed out (redact.ts) and
 // each holding its own list of declared agents (declared.ts): main's part runs on a second copy of the modules
@@ -559,24 +559,9 @@ describe('UA-48: no secret leaves the places it belongs', () => {
       { why: 'the plugin’s secret store (pluginData.ts secretsDir): owner-only files, where its secret settings are kept', holds: (f) => within(secretsDir(profile, folder), f) },
       { why: 'the account’s own sign-in file, which its agent writes and Astera only measures (declaredSignedIn)', holds: (f) => f === authFile }
     ]
-    const registry = path.join(profilePaths(profile).acpSessions, 'registry.json')
-    /** Where a secret is that it does not belong, each reported (UA-48) and left for a decision rather than fixed here.
-     *  Each must still be found: a fix makes the sweep fail on its line, asking for the line to go. */
-    const KNOWN: { why: string; file: string; part: (text: string) => { found: string; rest: string } }[] = [
-      {
-        why: 'registry.json keeps the options the agent offered as it offered them (acpSessions.ts: "the live options, as the connection holds them; never the journal’s redacted copy"), names included; the app and controllers read them redacted (remoteSessions.ts redactedOptions)',
-        file: registry,
-        part: (text) => {
-          const found: unknown[] = []
-          const r = JSON.parse(text) as { sessions: Record<string, unknown>[] }
-          const rest = { ...r, sessions: r.sessions.map(({ configOptions, ...x }) => (found.push(configOptions), x)) }
-          return { found: JSON.stringify(found), rest: JSON.stringify(rest) }
-        }
-      }
-    ]
     const secrets: [string, string][] = [...Object.entries(C), ...minted.map((t, i): [string, string] => [`GATEWAY#${i + 1}`, t])]
-    const hits: { secret: string; form: string; where: string; near: string; allowed?: string; known?: string }[] = []
-    const search = (where: string, text: string, as: { allowed?: string; known?: string } = {}): void => {
+    const hits: { secret: string; form: string; where: string; near: string; allowed?: string }[] = []
+    const search = (where: string, text: string, as: { allowed?: string } = {}): void => {
       for (const [secret, value] of secrets)
         for (const { form, text: f } of formsOf(value)) {
           const at = text.indexOf(f)
@@ -588,22 +573,14 @@ describe('UA-48: no secret leaves the places it belongs', () => {
     for (const f of files) {
       const where = path.relative(root, f)
       const text = fs.readFileSync(f).toString('latin1')
-      const known = KNOWN.find((k) => k.file === f)
-      const allowed = ALLOWED.find((a) => a.holds(f))?.why
-      if (known === undefined) search(where, text, { allowed })
-      else {
-        const { found, rest } = known.part(text)
-        search(where, rest)
-        search(where, found, { known: known.why })
-      }
+      search(where, text, { allowed: ALLOWED.find((a) => a.holds(f))?.why })
     }
     for (const s of seen) search(s.where, s.text)
-    const leaks = hits.filter((h) => h.allowed === undefined && h.known === undefined).map((h) => `${h.secret} (${h.form}) in ${h.where}: …${h.near}`)
+    const leaks = hits.filter((h) => h.allowed === undefined).map((h) => `${h.secret} (${h.form}) in ${h.where}: …${h.near}`)
     expect([...new Set(leaks)]).toEqual([])
-    for (const k of KNOWN) expect(hits.some((h) => h.known === k.why), `no longer found, so its KNOWN line can go: ${k.why}`).toBe(true)
-    // Known too (journal.ts writeDelta, "known gap (controller ruling)"): a value said in two chunks that land on two
-    // journal lines is on the disk in two halves, the first written before the second arrived. Each half alone is no
-    // secret the sweep above looks for, so the halves are looked for here, and must still be found as the line above
+    // Known (journal.ts writeDelta, "known gap (controller ruling)"): a value said in two chunks that land on two journal
+    // lines is on the disk in two halves, the first written before the second arrived. Each half alone is no secret the
+    // sweep above looks for, so the halves are looked for here, and must still be found: a fix asks for this check to go
     const halves = [C.CUSTOM, ...minted].flatMap((v) => [v.slice(0, Math.floor(v.length / 2)), v.slice(Math.floor(v.length / 2))])
     const splitOnDisk = journalOf(first).deltas.filter((d) => halves.some((h) => d.text.includes(h)))
     expect(splitOnDisk.length, 'the halves of a split value are no longer on the disk: this check can go').toBeGreaterThanOrEqual(2)
@@ -612,6 +589,8 @@ describe('UA-48: no secret leaves the places it belongs', () => {
     expect([found('CUSTOM'), found('DECLARED'), found('SETTING'), found('ACCOUNT')]).toEqual([true, true, true, true])
     // And it searched what was made: the journals, the registry, the logs and the answers
     expect(files.some((f) => f.endsWith('registry.json'))).toBe(true)
+    // The options the agent named its secrets in are in the registry, redacted
+    expect(fs.readFileSync(path.join(profilePaths(profile).acpSessions, 'registry.json'), 'utf8')).toMatch(/"configOptions": \[\s*\{[^\]]*\[redacted\]/)
     expect(seen.length).toBeGreaterThan(50)
   }, 180_000)
 })

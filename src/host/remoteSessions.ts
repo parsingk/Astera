@@ -64,6 +64,7 @@ import { chatAnswerFailureOf } from '../core/sessions/chatRead'
 
 import { SESSION_INPUT_MAX, ANSWER_MESSAGE_MAX } from '../core/remote/sessions'
 import { redactAgentText } from '../core/acp/shared'
+import { redactedOptions } from '../core/acpSessions/envelope'
 import { modelUsageRowsOf, observedModelOfOptions, type ModelUsageTotal } from '../core/modelProfiles/usage'
 export { SESSION_INPUT_MAX, ANSWER_MESSAGE_MAX }
 
@@ -211,26 +212,6 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
   /** An ACP session's facts and conversation (S5 Task 9), from its manager: the facts a chat's are, with `acp` beside
    *  them (lifecycle, uncertainty, what the agent offers, what the journal knows), and the conversation page as its
    *  journal holds it. */
-  /** The agent's own text in an option (names, descriptions, values, the current value) redacted and capped; `id`,
-   *  `category` and `type` are left as they are. */
-  const ACP_OPTION_TEXT_MAX = 200
-  const redactedOptions = (options: AcpConfigOption[]): AcpConfigOption[] =>
-    options.map((o) => ({
-      ...o,
-      name: redactAgentText(o.name, ACP_OPTION_TEXT_MAX),
-      ...(o.description !== undefined ? { description: redactAgentText(o.description, ACP_OPTION_TEXT_MAX) } : {}),
-      ...(typeof o.currentValue === 'string' ? { currentValue: redactAgentText(o.currentValue, ACP_OPTION_TEXT_MAX) } : {}),
-      ...(o.options !== undefined
-        ? {
-            options: o.options.map((v) => ({
-              ...v,
-              value: redactAgentText(v.value, ACP_OPTION_TEXT_MAX),
-              name: redactAgentText(v.name, ACP_OPTION_TEXT_MAX),
-              ...(v.description !== undefined ? { description: redactAgentText(v.description, ACP_OPTION_TEXT_MAX) } : {})
-            }))
-          }
-        : {})
-    }))
   const acpFactsOf = (acp: RemoteAcpSessions, id: string): ReturnType<RemoteAcpSessions['facts']> => {
     const f = acp.facts(id)
     return f === undefined ? undefined : { ...f, configOptions: redactedOptions(f.configOptions) }

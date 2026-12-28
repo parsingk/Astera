@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { readAcpRegistry, writeAcpRegistry, updateAcpRegistry, localRuntimeId, newAcpSessionId, type AcpSessionRecord } from './registry'
+import { readAcpRegistry, writeAcpRegistry, updateAcpRegistry, localRuntimeId, newAcpSessionId, optionsUnredacted, type AcpSessionRecord } from './registry'
 import { isAcpSessionId } from './ids'
 import { profilePaths } from '../profile/paths'
 import { StoreUnread } from '../storeFile'
@@ -53,6 +53,38 @@ describe('acp registry', () => {
     const back = await readAcpRegistry(dir)
     await writeAcpRegistry(dir, back)
     expect((await readAcpRegistry(dir))[0]).toMatchObject({ future: { x: 1 } })
+  })
+  // An agent may put a secret of its environment into an option's name or value (UA-48)
+  it("an agent's options are written redacted, and the record handed in keeps them as they were offered", async () => {
+    const said = 'OPENAI_API_KEY: sk-abc123'
+    const plain = { value: 'ollama/qwen3:4b', name: 'Qwen 3', description: 'local' }
+    const think = { id: 'think', name: 'Think', type: 'boolean' as const, currentValue: true }
+    const r: AcpSessionRecord = {
+      ...rec('acp_aaaaaaaaaaaa'),
+      configOptions: [
+        { id: said, name: said, description: said, category: said, type: 'select', currentValue: said, options: [{ value: said, name: said, description: said }, plain] },
+        think
+      ]
+    }
+    await writeAcpRegistry(dir, [r])
+    expect(await fs.readFile(file(), 'utf8')).not.toContain('sk-abc123')
+    expect(r.configOptions[0]).toMatchObject({ id: said, currentValue: said })
+    const [back] = await readAcpRegistry(dir)
+    expect(back.configOptions[0]).toMatchObject({ name: 'OPENAI_API_KEY: [redacted]', currentValue: 'OPENAI_API_KEY: [redacted]' })
+    expect(back.configOptions[0].options![1]).toEqual(plain)
+    expect(back.configOptions[1]).toEqual(think)
+    expect(optionsUnredacted(r)).toBe(true)
+    expect(optionsUnredacted(back)).toBe(false)
+  })
+  it('options an older version wrote as they were offered are redacted by the next write, whichever record it is for', async () => {
+    await fs.mkdir(profilePaths(dir).acpSessions, { recursive: true })
+    const old = { ...rec('acp_aaaaaaaaaaaa'), configOptions: [{ id: 'model', name: 'Model', type: 'select', currentValue: 'OPENAI_API_KEY: sk-abc123', options: [] }] }
+    // One record's options are no list at all: it is written on, and stops no other
+    const odd = { ...rec('acp_cccccccccccc'), configOptions: 'none' }
+    await fs.writeFile(file(), JSON.stringify({ schemaVersion: 1, sessions: [old, odd] }))
+    await updateAcpRegistry(dir, (r) => [...r, rec('acp_bbbbbbbbbbbb')])
+    expect(await fs.readFile(file(), 'utf8')).not.toContain('sk-abc123')
+    expect((await readAcpRegistry(dir)).map((r) => r.id)).toEqual(['acp_aaaaaaaaaaaa', 'acp_cccccccccccc', 'acp_bbbbbbbbbbbb'])
   })
   it('localRuntimeId is made once and read back the same', async () => {
     const a = await localRuntimeId(dir)

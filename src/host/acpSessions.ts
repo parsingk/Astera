@@ -107,7 +107,7 @@ import {
   stopPath,
   type AcpLifecycle
 } from '../core/acpSessions/lifecycle'
-import { localRuntimeId, newAcpSessionId, readAcpRegistry, updateAcpRegistry, type AcpSessionRecord } from '../core/acpSessions/registry'
+import { localRuntimeId, newAcpSessionId, optionsUnredacted, readAcpRegistry, updateAcpRegistry, type AcpSessionRecord } from '../core/acpSessions/registry'
 import { agentSessionTitle } from '../core/agentTerminals/registry'
 import { defaultSessionTitle } from '../core/sessions/title'
 import type { ChatToolsPort } from './chatTools'
@@ -1902,7 +1902,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       }
       // A session this manager already runs is live, not left by an earlier Host: it keeps its record
       const left = (r: AcpSessionRecord): AcpSessionRecord => (sessions.has(r.id) ? r : mapped(r))
-      if (records.some((r) => !sessions.has(r.id) && restartMapping(r.lifecycle) !== r.lifecycle)) {
+      // Written too when an older version left options unredacted in it: every write redacts them
+      if (records.some((r) => (!sessions.has(r.id) && restartMapping(r.lifecycle) !== r.lifecycle) || optionsUnredacted(r))) {
         try {
           records = await updateAcpRegistry(d.profileDir, (recs) => {
             moved.clear()

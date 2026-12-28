@@ -1819,6 +1819,61 @@ describe('resume and checkpoint restart', () => {
     ])
   })
 
+  it('options are on disk redacted, and after a Host restart and a resume they are set by the values the agent offers', async () => {
+    const said = (n: string): string => `OPENAI_API_KEY: sk-abc${n}`
+    const set: unknown[] = []
+    const optionsNow = (v: string) => [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: v, options: [{ value: said('1'), name: 'One' }, { value: said('2'), name: 'Two' }] }]
+    const { factory, reg } = scriptedAgent({
+      on: (msg, say) => {
+        const answer = (result: object): true => {
+          setImmediate(() => say({ id: msg.id, result }))
+          return true
+        }
+        if (msg.method === 'initialize') return answer({ protocolVersion: 1, agentCapabilities: RESUMING, agentInfo: { name: 'scripted', version: '0.1.0' } })
+        if (msg.method === 'session/new') return answer({ sessionId: 's1', configOptions: optionsNow(said('1')) })
+        if (msg.method === 'session/resume') return answer({ configOptions: optionsNow(said('1')) })
+        if (msg.method === 'session/set_config_option') {
+          set.push(msg.params!.value)
+          return answer({ configOptions: optionsNow(String(msg.params!.value)) })
+        }
+        return undefined
+      }
+    })
+    const first = managerOf([reg], { spawn: factory })
+    const { id } = await first.m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    const text = (): string => fs.readFileSync(path.join(profilePaths(profileDir).acpSessions, 'registry.json'), 'utf8')
+    expect(first.m.facts(id)!.configOptions[0].currentValue).toBe(said('1'))
+    expect((await onDisk(id))!.configOptions[0]).toMatchObject({ id: 'model', currentValue: 'OPENAI_API_KEY: [redacted]' })
+    await first.m.dispose()
+    expect(text()).not.toContain('sk-abc')
+
+    const next = managerOf([reg], { spawn: factory })
+    await next.m.start()
+    await next.m.resume(id, { checkpoint: false }, { callerBoxed: false })
+    expect(next.m.facts(id)!.configOptions[0].currentValue).toBe(said('1'))
+    await next.m.setOption(id, 'model', said('2'))
+    expect(set).toEqual([said('2')])
+    expect(next.m.facts(id)!.configOptions[0].currentValue).toBe(said('2'))
+    await next.m.dispose()
+    expect(text()).not.toContain('sk-abc')
+  })
+
+  it('a Host start redacts the options an older version left on disk, of a session it changes in no other way', async () => {
+    const { reg } = registered({ turns: [] })
+    const first = managerOf([reg])
+    const { id } = await first.m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await first.m.stop(id)
+    await first.m.dispose()
+    const at = path.join(profilePaths(profileDir).acpSessions, 'registry.json')
+    const kept = JSON.parse(fs.readFileSync(at, 'utf8')) as { sessions: AcpSessionRecord[] }
+    kept.sessions[0].configOptions = [{ id: 'model', name: 'Model', type: 'select', currentValue: 'OPENAI_API_KEY: sk-abc123', options: [] }]
+    fs.writeFileSync(at, JSON.stringify(kept))
+    const next = managerOf([reg])
+    await next.m.start()
+    expect(fs.readFileSync(at, 'utf8')).not.toContain('sk-abc123')
+    expect(await onDisk(id)).toMatchObject({ lifecycle: 'closed', configOptions: [{ id: 'model', currentValue: 'OPENAI_API_KEY: [redacted]' }] })
+  })
+
   it('a session a Host restart left disconnected is resumed by the next Host, its journal going on at generation 2', async () => {
     // The usual way back: the Host that ran the agent is gone, the next one maps the record and resumes it on request
     const { reg, rec } = registered({ ...RESUMING, turns: [[{ update: text('reply') }, { stop: 'end_turn' }]] })
