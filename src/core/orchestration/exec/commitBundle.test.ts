@@ -89,11 +89,12 @@ describe('commits carried in a bundle', { timeout: 60_000 }, () => {
     expect(await left()).toEqual([])
     // Asked while it is written, not only before
     let asked = 0
-    expect(await code(makeBundle({ root: here, commit: start, known, file, fits: async () => ++asked < 3 }))).toBe('NO_ROOM')
-    expect(asked).toBe(3)
+    expect(await code(makeBundle({ root: here, commit: start, known, file, fits: async () => ++asked < 2 }))).toBe('NO_ROOM')
+    expect(asked).toBe(2)
     expect(await left()).toEqual([])
     expect(refs(here)).toBe('')
-    expect(await makeBundle({ root: here, commit: start, known, file, fits: async () => true })).toMatchObject({ commits: 1 })
+    // A disk that cannot be read holds nothing back
+    expect(await makeBundle({ root: here, commit: start, known, file, fits: async () => Promise.reject(new Error('no figures')) })).toMatchObject({ commits: 1 })
   })
 
   it('does not count on a commit no ref reaches, which can be pruned before it is built on', async () => {

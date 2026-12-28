@@ -16,7 +16,8 @@ const TIPS_MAX = 100
 const WIDER = 1.09
 
 /** `NO_COMMON_COMMIT`: the two share none, so it is not the same repository. `BUNDLE_TOO_BIG`: more than BUNDLE_MAX.
- *  `NO_ROOM`: this computer's disk does not take it beside what it keeps free. The other three: what arrived is not what was named, and nothing of it was kept. */
+ *  `NO_ROOM`: this computer's disk does not take it beside what it keeps free. The other three: what arrived is not what was
+ *  named, and nothing of it was kept. */
 export type BundleRefusal = 'NO_COMMON_COMMIT' | 'BUNDLE_TOO_BIG' | 'NO_ROOM' | 'BUNDLE_DAMAGED' | 'HEAD_MISMATCH' | 'BASE_MISMATCH'
 export class BundleRefused extends Error {
   constructor(readonly code: BundleRefusal, message: string) {
@@ -79,7 +80,7 @@ export async function countCommits(root: string, commit: string, known: readonly
 }
 
 /** How often the file is looked at while git writes it. */
-const LOOK_MS = 100
+const LOOK_MS = 250
 
 /** Writes `commit` less what `known` holds to `file`, and answers its digest, its size and how many commits it has; null, and no file, when `known` has
  *  the commit itself. A bundle names a ref, so one is made for as long as that takes.
@@ -104,7 +105,8 @@ export async function makeBundle(a: {
   const lock = `${a.file}.lock`
   const wrong = async (size: number): Promise<BundleRefused | null> => {
     if (size > max) return new BundleRefused('BUNDLE_TOO_BIG', `the commits are more than ${max} bytes`)
-    return a.fits && !(await a.fits(0)) ? new BundleRefused('NO_ROOM', 'this computer’s disk has no room for the commits') : null
+    const room = !a.fits || (await a.fits(0).catch(() => true))
+    return room ? null : new BundleRefused('NO_ROOM', 'this computer’s disk has no room for the commits')
   }
   try {
     const before = await wrong(0)
@@ -122,8 +124,7 @@ export async function makeBundle(a: {
         }
       }
     })()
-    const made = await realGit(['bundle', 'create', '--quiet', a.file, ref, ...a.known.map((c) => `^${c}`)], { cwd: a.root, timeoutMs: GIT_WRITE_TIMEOUT_MS, signal: cut.signal })
-    over = true
+    const made = await realGit(['bundle', 'create', '--quiet', a.file, ref, ...a.known.map((c) => `^${c}`)], { cwd: a.root, timeoutMs: GIT_WRITE_TIMEOUT_MS, signal: cut.signal }).finally(() => (over = true))
     const refused = await looking
     if (refused) throw refused
     if (!made.ok) throw new Error(`git could not pack the commits: ${said(made)}`)

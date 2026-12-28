@@ -818,6 +818,7 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
           .catch((e) => d.log(`remote work: dispatch=${x.id} ended with an error: ${message(e)}`))
           .finally(() => {
             running.delete(x.id)
+            moved.delete(x.id)
             resume()
           })
       )
