@@ -6,7 +6,7 @@
 // kebab-case strings, plan mode is a per-turn struct whose `settings.model` is required, and
 // `availableDecisions` is an experimental field the generated types don't carry — read defensively.
 
-import type { ChatRequest, ChatAnswer, ChatEvent, ApprovalDecision, RateLimitInfo, PermissionMode, PermissionModeChoice } from './types'
+import type { ChatRequest, ChatAnswer, ChatEvent, ApprovalDecision, RateLimitInfo, PermissionModeChoice, ShownPermissionMode } from './types'
 import { isPermissionMode } from './types'
 import type { AskForm } from '../prompts/askUserQuestion'
 import { expectedAnswers } from '../prompts/askUserQuestion'
@@ -284,7 +284,7 @@ export type ProtocolEffect =
   /** Claude only: `system/status`'s `permissionMode` is a partial update — it says nothing about the
    *  model, so it cannot be folded into a full `model` event without inventing one. The adapter
    *  patches `state.model.permissionMode` in place and leaves the rest of the model alone. */
-  | { type: 'permissionMode'; mode: PermissionMode }
+  | { type: 'permissionMode'; mode: ShownPermissionMode }
   /** Claude only, for now: a rate-limit signal, straight through to a ChatEvent of the same shape —
    *  see RateLimitInfo (core/chat/types.ts) for where each field comes from. */
   | { type: 'rateLimit'; info: RateLimitInfo }

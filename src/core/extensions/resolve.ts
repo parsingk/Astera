@@ -228,6 +228,15 @@ export function sandboxedCodexApprovals(given: readonly string[]): string[] {
   return given.flatMap((name) => ['-c', `mcp_servers.${name}.default_tools_approval_mode=${literal('approve')}`])
 }
 
+/** The mode a Claude session starts in when its agent profile asks: said to the CLI, or the person's own `defaultMode` in
+ *  Claude's settings decides, and with `bypassPermissions` there nothing was asked (the user's ruling of 2026-12-29). A
+ *  caller that skips permissions keeps doing so, and a session of no profile, or of one that leaves the permission to
+ *  Astera's setting, starts as before. */
+export function claudeAskArgs(caps: SessionCapabilities | null, provider: Provider, bypass: boolean): string[] {
+  const asks = provider === 'claude' && !bypass && caps?.context.kind === 'explicit' && caps.context.permission === 'ask'
+  return asks ? ['--permission-mode', 'default'] : []
+}
+
 /** The session's context: explicit when its profile id resolves (an archived profile still does, for work already
  *  holding it), else implicit with one log line, as the session ran before profiles. Never rejects. */
 async function resolveAgentContext(a: {

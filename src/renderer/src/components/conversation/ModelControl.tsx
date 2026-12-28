@@ -43,6 +43,8 @@ export interface ModelControlProps {
   busy?: boolean;
   /** The mode this session is in right now, named for the button. */
   permissionMode?: string;
+  /** What to call that mode when the menu has no row for it (Claude's bypassPermissions). */
+  permissionModeName?: string;
   /** The rows the mode menu draws. Empty leaves the button drawn but unpressable — the same rule the
    *  model menu follows when its own list has not answered. */
   permissionModes?: readonly ModelChoice[];
@@ -59,10 +61,10 @@ export interface ModelControlProps {
 
 /** What to write on the mode button: the same word its own row carries, so the two never disagree. A
  *  mode with no row — the moment before the list answers, or one the CLI reports but does not offer —
- *  falls back to the key, which is the only thing known about it. */
-function labelOf(choices: readonly ModelChoice[], mode: string): string {
+ *  falls back to the name the caller has for it, or to the key, which is all that is known about it. */
+function labelOf(choices: readonly ModelChoice[], mode: string, name = mode): string {
   const label = choices.find((c) => c.key === mode)?.label;
-  return label === undefined || label === "" ? mode : label;
+  return label === undefined || label === "" ? name : label;
 }
 
 /** The model and effort readout that sits in the composer, right of the attachment button. */
@@ -76,6 +78,7 @@ export function ModelControl({
   effortLabel,
   busy = false,
   permissionMode = "default",
+  permissionModeName,
   permissionModes = [],
   onPickPermissionMode,
   modeLit,
@@ -145,7 +148,7 @@ export function ModelControl({
             }}
             className="plan-pill"
           >
-            {labelOf(permissionModes, permissionMode)}
+            {labelOf(permissionModes, permissionMode, permissionModeName)}
           </button>
         )}
       </div>

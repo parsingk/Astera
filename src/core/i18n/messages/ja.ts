@@ -4026,6 +4026,8 @@ export const ja: Catalog = {
   'chat.mode.acceptEdits': '編集を自動承認',
   'chat.mode.plan': 'プラン',
   'chat.mode.auto': '自動',
+  // A session that asks for nothing: shown on the button, never offered in its menu
+  'chat.mode.bypassPermissions': '権限確認なし',
   'remote.session.readOnly': 'この Runtime は読み取り専用でペアリングされているため、ここからは入力できません。',
   'remote.session.reconnecting': 'Runtime に再接続しています。セッションはそちらで動き続けています。',
   'remote.session.hostOff': 'サーバーの Astera がオフのため、このセッションに届きません。',

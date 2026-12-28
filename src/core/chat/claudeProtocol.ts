@@ -9,8 +9,8 @@
 // `system/status` carries only `permissionMode` -- never enough to build a full `model` event without
 // inventing `model: null`, hence the dedicated `planMode` effect (see `claudeEffectsOf` below).
 
-import type { ChatAnswer, ApprovalDecision, RateLimitInfo, PermissionMode } from './types'
-import { isPermissionMode } from './types'
+import type { ChatAnswer, ApprovalDecision, RateLimitInfo } from './types'
+import { shownPermissionModeOf } from './types'
 import type { RateLimitWindow } from '../types'
 import { parseAskUserQuestion, expectedAnswers } from '../prompts/askUserQuestion'
 import { describeToolRequest } from '../prompts/toolRequest'
@@ -161,13 +161,6 @@ export function encodeClaudeAnswer(frame: Extract<ClaudeFrame, { kind: 'control_
   return encodeControlSuccess(frame.requestId, { behavior: 'allow', updatedInput: input })
 }
 
-/** The wire's `permissionMode`, narrowed to the three the composer's control offers. Anything else —
- *  `bypassPermissions`, or a mode a later CLI adds — reads as `default`: see PermissionMode's own doc
- *  for why that is the honest answer rather than a fourth name nobody can pick. */
-function modeOf(raw: unknown): PermissionMode {
-  return isPermissionMode(raw) ? raw : 'default'
-}
-
 const working: ProtocolEffect = { type: 'event', event: { type: 'status', status: 'working' } }
 const idle: ProtocolEffect = { type: 'event', event: { type: 'status', status: 'idle' } }
 
@@ -238,7 +231,7 @@ export function claudeEffectsOf(frame: Extract<ClaudeFrame, { kind: 'message' }>
   if (frame.type === 'system' && frame.subtype === 'init') {
     const sessionId = str(b.session_id)
     if (!sessionId) return []
-    const permissionMode = modeOf(b.permissionMode)
+    const permissionMode = shownPermissionModeOf(b.permissionMode)
     const terminal = Array.isArray(b.terminal_slash_commands)
       ? b.terminal_slash_commands.filter((n): n is string => typeof n === 'string')
       : null
@@ -259,7 +252,7 @@ export function claudeEffectsOf(frame: Extract<ClaudeFrame, { kind: 'message' }>
   }
 
   if (frame.type === 'system' && frame.subtype === 'status') {
-    return [{ type: 'permissionMode', mode: modeOf(b.permissionMode) }]
+    return [{ type: 'permissionMode', mode: shownPermissionModeOf(b.permissionMode) }]
   }
 
   // An assistant frame that failed for a rate limit still means the CLI is working (it retries), so

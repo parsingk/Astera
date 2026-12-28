@@ -1201,6 +1201,7 @@ export function ConversationPane({
             },
             busy: false,
             permissionMode,
+            ...(permissionMode === "bypassPermissions" ? { permissionModeName: t("chat.mode.bypassPermissions") } : {}),
             // An empty label means the CLI named the mode nothing (Claude), so this app's word is used.
             // codex's own names come through untouched.
             permissionModes: permissionModes.map((choice) => ({

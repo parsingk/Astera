@@ -3998,6 +3998,8 @@ export const en: Record<keyof typeof ko, string> = {
   'chat.mode.acceptEdits': 'Accept edits',
   'chat.mode.plan': 'Plan',
   'chat.mode.auto': 'Auto',
+  // A session that asks for nothing: shown on the button, never offered in its menu
+  'chat.mode.bypassPermissions': 'No permission checks',
   'remote.session.readOnly': 'This Runtime is paired read-only, so this session takes no input from here.',
   'remote.session.reconnecting': 'Reconnecting to the Runtime. The session keeps running there.',
   'remote.session.hostOff': "The server's Astera is off, so this session cannot be reached.",

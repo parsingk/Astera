@@ -355,16 +355,14 @@ describe('claudeEffectsOf — the permission mode', () => {
     expect(claudeEffectsOf(message(statusWith('auto')))).toEqual([{ type: 'permissionMode', mode: 'auto' }])
   })
 
-  it('folds a mode the control does not offer onto default', () => {
-    // bypassPermissions is a real mode the CLI can be started in (the spawn dialog's own checkbox) and
-    // not one of the three offered here. Naming it as one of the three would be a lie about what the
-    // button is showing; default is the honest neutral, and picking it really does step the CLI down.
-    expect(claudeEffectsOf(message(statusWith('bypassPermissions')))).toEqual([
-      { type: 'permissionMode', mode: 'default' }
-    ])
-    expect(claudeEffectsOf(message(statusWith('something-new')))).toEqual([
-      { type: 'permissionMode', mode: 'default' }
-    ])
+  // A session started without permission checks, or one whose own Claude settings say so (`permissions.defaultMode`):
+  // read as default, the button said 기본 while the CLI ran commands without asking (2026-12-29)
+  it('carries bypassPermissions through as itself', () => {
+    expect(claudeEffectsOf(message(statusWith('bypassPermissions')))).toEqual([{ type: 'permissionMode', mode: 'bypassPermissions' }])
+  })
+
+  it('folds a mode it does not know onto default', () => {
+    expect(claudeEffectsOf(message(statusWith('something-new')))).toEqual([{ type: 'permissionMode', mode: 'default' }])
   })
 
   it('reports the mode on the init frame beside the model', () => {

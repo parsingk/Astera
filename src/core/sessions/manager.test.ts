@@ -1492,6 +1492,21 @@ describe('shared capabilities', () => {
     expect(a.ASTERA_GATEWAY_TOKEN).toMatch(/^[A-Za-z0-9_-]{43}$/)
     expect(b.ASTERA_GATEWAY_TOKEN).not.toBe(a.ASTERA_GATEWAY_TOKEN)
   })
+  // The user's ruling of 2026-12-29: a profile that asks wins over the person's own defaultMode in Claude's settings
+  it('starts a Claude session whose agent profile asks in the mode that asks, unless the caller skips permissions', () => {
+    const start = (permission: 'ask' | 'inherit' | 'bypass', a: Account, bypassPermissions?: boolean): string => {
+      const { manager, spawned } = setup()
+      const context = { kind: 'explicit' as const, id: 'ap_1', displayName: 'P', accounts: [a.id], mcpExclude: [], permission, policyMode: 'compatibility' as const, executionMode: 'managed' as const }
+      manager.capabilities = { get: () => ({ ...caps, context }), refresh: async () => {} }
+      manager.spawn({ account: a, cwd: os.tmpdir(), agentProfileId: 'ap_1', ...(bypassPermissions !== undefined ? { bypassPermissions } : {}) })
+      return argsText(spawned[0].args)
+    }
+    expect(start('ask', account, false)).toContain('--permission-mode default')
+    expect(start('ask', account, true)).not.toContain('--permission-mode')
+    expect(start('inherit', account, false)).not.toContain('--permission-mode')
+    expect(start('bypass', account, true)).not.toContain('--permission-mode')
+    expect(start('ask', codexAccount, false)).not.toContain('--permission-mode')
+  })
   it('without capabilities the command and environment are unchanged', () => {
     const a = setup()
     const b = setup()
