@@ -177,6 +177,11 @@ npm run dist   # 이 플랫폼용 패키지를 dist-installer/에 만든다
 `npm run build`를 실행하세요. 버그는 [Issues](https://github.com/parsingk/Astera/issues/new/choose)의 양식으로
 신고하고 보안 문제는 [SECURITY.md](.github/SECURITY.md)의 안내대로 비공개로 알려 주세요.
 
+## 후원
+
+Astera는 무료 오픈소스입니다. 도움이 되었다면 [GitHub Sponsors](https://github.com/sponsors/parsingk)에서 유지보수와 새 기능
+개발을 후원할 수 있습니다.
+
 ## 감사
 
 - 벤더를 넘나드는 오케스트레이션 모델(코디네이터가 로컬 CLI로 워커 세션에 작업을 나눠 주고 질문으로 작업을 멈춰

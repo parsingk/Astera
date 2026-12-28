@@ -179,6 +179,11 @@ dónde se encuentra cada cosa, por dónde empezar y las reglas que conviene cono
 [Issues](https://github.com/parsingk/Astera/issues/new/choose), y de problemas de seguridad de forma privada según
 indica [SECURITY.md](.github/SECURITY.md).
 
+## Patrocinar
+
+Astera es gratuito y de código abierto. Si te resulta útil, puedes apoyar su mantenimiento y las nuevas funciones a
+través de [GitHub Sponsors](https://github.com/sponsors/parsingk).
+
 ## Agradecimientos
 
 - El modelo de orquestación entre proveedores (una coordinadora que reparte tareas a sesiones trabajadoras a través de
