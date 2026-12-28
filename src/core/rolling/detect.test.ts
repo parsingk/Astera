@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { OutputScanner, stripAnsi, findWaitChoice, looksLikeChoicePrompt, matchesLimitPhrase } from './detect'
+import { OutputScanner, stripAnsi, findWaitChoice, looksLikeChoicePrompt, matchesLimitPhrase, trustCursorOnNo } from './detect'
 
 // The transcript path reads prose with real spaces (LIMIT_RE), not squashed screen text.
 describe('matchesLimitPhrase', () => {
@@ -161,6 +161,33 @@ describe('OutputScanner', () => {
   it('현재 버전의 신뢰 다이얼로그 문구를 감지한다', () => {
     const s = new OutputScanner()
     expect(s.push(REAL_TRUST_SCREEN).trust).toBe(true)
+  })
+
+  // 2.1.358 은 git 저장소 안에서 폴더가 아니라 저장소를 묻고, 커서를 `No, exit` 에 둔다
+  const REPOSITORY_TRUST = [
+    ' Trust this repository?',
+    '',
+    ' /home/u/project',
+    ' Opened from /home/u/astera-worktrees/project/remove',
+    '',
+    ' Files here can run code without asking. Learn more: https://code.claude.com/docs/en/permissions',
+    '',
+    ' ❯ No, exit',
+    '   Yes, I trust this repository'
+  ].join('\n')
+
+  it('저장소를 묻는 신뢰 다이얼로그도 감지한다', () => {
+    expect(new OutputScanner().push(REPOSITORY_TRUST).trust).toBe(true)
+    expect(new OutputScanner().push(REPOSITORY_TRUST.replace(/ /g, '')).trust).toBe(true)
+  })
+
+  it('커서가 거절에 있는지 안다', () => {
+    expect(trustCursorOnNo(REPOSITORY_TRUST)).toBe(true)
+    expect(trustCursorOnNo(REPOSITORY_TRUST.replace(/ /g, ''))).toBe(true)
+    expect(trustCursorOnNo(REPOSITORY_TRUST.replace('❯ No', '  No').replace('  Yes', '❯ Yes'))).toBe(false)
+    expect(trustCursorOnNo(REAL_TRUST_SCREEN)).toBe(false)
+    expect(trustCursorOnNo(REAL_TRUST_SCREEN.replace('> 1.', '  1.').replace('  2.', '> 2.'))).toBe(true)
+    expect(trustCursorOnNo('Do you trust the files in this folder?')).toBe(false)
   })
 
   it('현재 버전의 신뢰 다이얼로그를 대화상자로도 본다', () => {

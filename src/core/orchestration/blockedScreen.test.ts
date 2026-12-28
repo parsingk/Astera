@@ -10,6 +10,7 @@ describe('blockedReasonOf (headless runtime design §4)', () => {
   const cases: Array<['claude' | 'codex', string, BlockedReason]> = [
     ['claude', 'claude-consent', 'consent'],
     ['claude', 'claude-folder-trust', 'folder-trust'],
+    ['claude', 'claude-repository-trust', 'folder-trust'],
     ['claude', 'claude-onboarding-theme', 'sign-in'],
     ['claude', 'claude-login', 'sign-in'],
     ['claude', 'claude-permission-question', 'permission-question'],
@@ -39,6 +40,15 @@ describe('blockedReasonOf (headless runtime design §4)', () => {
       }
     })
 
+  // 2.1.358 asks this of a repository that is the home folder too (its own words, read from the binary).
+  it('the question about a repository and the home folder is folder-trust', () => {
+    const rows = screen('claude-repository-trust').map((r) =>
+      r.replace('Trust this repository?', 'Trust this repository and your home folder?').replace('trust this repository', 'trust this repository and my home folder')
+    )
+    expect(rows.filter((r) => r.includes('home folder'))).toHaveLength(2)
+    expect(blockedReasonOf('claude', rows)).toBe('folder-trust')
+  })
+
   it('a screen at its prompt is not blocked', () => {
     expect(blockedReasonOf('claude', screen('claude-idle-prompt'))).toBeNull()
     expect(blockedReasonOf('codex', screen('codex-idle-prompt'))).toBeNull()
@@ -62,6 +72,7 @@ describe('blockedReasonOf (headless runtime design §4)', () => {
       '⏺ The docs say: WARNING: Claude Code running in Bypass Permissions mode. 1. No, exit 2. Yes, I accept',
       '  Do you want to proceed? 1. Yes 3. No, and tell Claude what to do differently',
       '  Trust this folder? Yes, I trust this folder',
+      '  Trust this repository? Yes, I trust this repository',
       '❯ please continue'
     ]
     expect(blockedReasonOf('claude', quoted)).toBeNull()

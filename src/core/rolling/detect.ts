@@ -79,9 +79,18 @@ const LIMIT_SQUASHED_RE =
 // trust? … Claude Code'll be able to read, edit, and execute files here." — with nothing of the old
 // sentence left. Matching that prose would mean re-chasing it at every rewrite. "Yes, I trust this
 // folder" is the option we actually press, so it is both the most stable string on the screen and the
-// one whose disappearance would genuinely mean the dialog changed. The old question stays as an
-// alternative for versions that still ask it.
-const TRUST_RE = /yes,itrustthisfolder|doyoutrustthefilesinthisfolder/i
+// one whose disappearance would genuinely mean the dialog changed. Inside a git repository 2.1.358 says
+// "repository" where it said "folder". The old question stays as an alternative for versions that still
+// ask it.
+const TRUST_RE = /yes,itrustthis(?:folder|repository)|doyoutrustthefilesinthisfolder/i
+// The refusal with the cursor on it. 2.1.353 turned the list round: "No, exit" comes first and the cursor
+// rests there, so Enter alone ends the session.
+const TRUST_NO_CURSOR_RE = /[❯>](?:\d+[.)])?no,exit/i
+
+/** Does this trust dialog rest on its refusal, so that Enter would end the session? */
+export function trustCursorOnNo(text: string): boolean {
+  return TRUST_NO_CURSOR_RE.test(squash(text))
+}
 
 export interface ScanHit {
   limit: boolean

@@ -34,9 +34,10 @@ const SCREENS: Record<ScreenProvider, readonly WaitingScreen[]> = {
     // The first-run theme screen of an account folder nobody set up, then its login method.
     { reason: 'sign-in', title: /choosethetextstylethatlooksbestwithyourterminal/i, choices: ['Auto', 'Dark mode', 'Light mode'] },
     { reason: 'sign-in', title: /selectloginmethod|howdoyouwanttosignin/i, choices: ['Claude account with subscription', 'Anthropic Console account', '3rd-party platform'] },
-    // "Trust this folder?" in 2.1.353; older builds asked "Do you trust the files in this folder?" or opened with "Quick
+    // "Trust this folder?" in 2.1.353, "Trust this repository?" inside a git repository in 2.1.358 (with "and your home
+    // folder" when it is both); older builds asked "Do you trust the files in this folder?" or opened with "Quick
     // safety check".
-    { reason: 'folder-trust', title: /trustthisfolder\?|doyoutrustthefilesinthisfolder|quicksafetycheck/i, choices: ['No, exit', 'Yes, I trust this folder', 'Yes, proceed'] },
+    { reason: 'folder-trust', title: /trustthis(?:folder|repository)(?:andyourhomefolder)?\?|doyoutrustthefilesinthisfolder|quicksafetycheck/i, choices: ['No, exit', 'Yes, I trust this folder', 'Yes, I trust this repository', 'Yes, proceed'] },
     { reason: 'permission-question', title: /doyouwantto/i, choices: ['Yes', 'No'] }
   ],
   codex: [

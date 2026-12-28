@@ -27,7 +27,8 @@ import {
   findWaitChoice,
   hasWaitChoiceLabel,
   looksLikeChoicePrompt,
-  maskLimitPhrase
+  maskLimitPhrase,
+  trustCursorOnNo
 } from './detect'
 import { RollCycle } from './cycle'
 import {
@@ -666,10 +667,16 @@ export class RollingCoordinator {
       this.pushState(chain, 'trust')
       this.deps.log(`trust dialog → auto-accept session=${chain.liveId}`)
       const liveId = chain.liveId // captured so nothing is written to a stale session even if a re-roll finishes within 400ms
-      chain.trustTimer = setTimeout(() => {
-        chain.trustTimer = null
-        if (!chain.disposed && chain.liveId === liveId) this.deps.write(liveId, '\r')
-      }, TRUST_ENTER_DELAY_MS)
+      const type = (keys: string[]): void => {
+        chain.trustTimer = setTimeout(() => {
+          chain.trustTimer = null
+          if (chain.disposed || chain.liveId !== liveId) return
+          this.deps.write(liveId, keys[0])
+          if (keys.length > 1) type(keys.slice(1))
+        }, TRUST_ENTER_DELAY_MS)
+      }
+      // The cursor may rest on the refusal, where Enter alone ends the session: one row down first.
+      type(trustCursorOnNo(hit.text) ? ['\x1b[B', '\r'] : ['\r'])
     }
     // If the choice list was not yet on screen when the limit phrase matched, keep looking in later chunks.
     // A hit.limit chunk is excluded because the branch below handles it directly — the same text is not tried twice.

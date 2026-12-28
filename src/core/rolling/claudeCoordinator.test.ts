@@ -275,6 +275,20 @@ describe('RollingCoordinator', () => {
     expect(h.written).toContainEqual({ id: 's2', data: '\r' })
   })
 
+  // 2.1.353 부터 커서가 거절에 놓인다. Enter 만 치면 방금 띄운 세션이 끝난다
+  it('커서가 거절에 있으면 한 칸 내린 뒤에 Enter 를 친다', async () => {
+    const h = harness()
+    h.payloads.set('s1', payload(97))
+    h.coord.register(h.info1)
+    h.coord.handleData({ sessionId: 's1', data: LIMIT_TEXT })
+    await flush()
+    h.coord.handleData({ sessionId: 's2', data: ' Trust this repository?\n\n /home/u/project\n\n ❯ No, exit\n   Yes, I trust this repository\n' })
+    await vi.advanceTimersByTimeAsync(400)
+    expect(h.written.filter((w) => w.id === 's2')).toEqual([{ id: 's2', data: '\x1b[B' }])
+    await vi.advanceTimersByTimeAsync(400)
+    expect(h.written.filter((w) => w.id === 's2')).toEqual([{ id: 's2', data: '\x1b[B' }, { id: 's2', data: '\r' }])
+  })
+
   it('awaitingReady 구간에서는 forceRoll도 재롤하지 않는다 — 신뢰 타이머는 살아있는 세션에 정상 발화한다 (리뷰 Finding 2)', async () => {
     const h = harness()
     h.payloads.set('s1', payload(97))

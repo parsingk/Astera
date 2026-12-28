@@ -25,4 +25,10 @@ Captured on 2026-12-21:
   stand-in, which answers with an `exec_command` call asking for `require_escalated`.
 - `codex-signin.json`: an empty `CODEX_HOME` with the default provider; nothing chosen, so no browser opened.
 
+Captured on 2026-12-28:
+
+- `claude-repository-trust.json`: Claude Code 2.1.358 on Linux, 120 x 30, started in a worktree no entry of
+  `.claude.json` trusts. In a git repository it asks about the repository and names the folder it was opened from. An
+  entry for the worktree alone is still enough for it not to ask (measured the same day).
+
 Each test moves the cursor of these screens onto every numbered choice too: a person may move it and walk away.
