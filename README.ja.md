@@ -30,6 +30,21 @@
 <td align="center" valign="top" width="160"><img src="assets/agents/opencode.svg" width="48" height="48" alt="" /><br /><b>OpenCode</b></td>
 </tr>
 </table>
+<table>
+<tr>
+<td align="center" valign="top" width="160"><img src="assets/agents/copilot.svg" width="48" height="48" alt="" /><br /><b>GitHub Copilot</b></td>
+<td align="center" valign="top" width="160"><img src="assets/agents/grok-build.svg" width="48" height="48" alt="" /><br /><b>Grok Build</b></td>
+<td align="center" valign="top" width="160"><img src="assets/agents/kimi-code.svg" width="48" height="48" alt="" /><br /><b>Kimi Code</b></td>
+<td align="center" valign="top" width="160"><img src="assets/agents/qwen-code.svg" width="48" height="48" alt="" /><br /><b>Qwen Code</b></td>
+</tr>
+</table>
+<table>
+<tr>
+<td align="center" valign="top" width="160"><img src="assets/agents/pi.svg" width="48" height="48" alt="" /><br /><b>Pi</b></td>
+<td align="center" valign="top" width="160"><img src="assets/agents/deepseek-harness.svg" width="48" height="48" alt="" /><br /><b>DeepSeek Harness</b></td>
+<td align="center" valign="top" width="160"><img src="assets/agents/hermes-agent.svg" width="48" height="48" alt="" /><br /><b>Hermes Agent</b></td>
+</tr>
+</table>
 
 <sub><a href="docs/usage-guide.md#what-each-agent-supports">各エージェントが対応していること</a></sub>
 
