@@ -296,7 +296,7 @@ const SESSION = {
       { name: 'title', value: '<text>', about: "a short name (default: the spec's first line)" },
       { name: 'deps', value: '<json array>', about: 'the Task ids this one waits for' },
       { name: 'validate', value: '<configId,…>', about: 'run configurations that must pass' },
-      { name: 'parent', value: '<taskId>', about: 'the Task this one was split out of' },
+      { name: 'parent', value: '<taskId>', about: 'the waiting Task this one merges the work for, when starting it answered START_CONFLICT; for nothing else' },
       { name: 'review', about: 'have the result reviewed before it counts as done' }
     ]
   },

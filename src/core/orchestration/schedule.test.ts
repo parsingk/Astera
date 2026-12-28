@@ -244,7 +244,7 @@ describe('slotsToFill', () => {
 // GitHub lifecycle G3a (design §3.3, Review Focus 3): the lifecycle Task has no account and no worker; Astera places it
 // in every Run, coordinator-driven ones included
 describe('slotsToFill: a Task that waits for its integration Task', () => {
-  const busy = { id: 'dsp_1', taskId: 't0', seq: 1, provider: 'claude' as const, accountId: 'acc_1', sessionId: 's', cwd: '/w', startedAt: 't', notified: false, interrupted: false, retained: false, specPath: '/s', workerState: 'running' as const }
+  const busy = { id: 'dsp_1', taskId: 't0', seq: 1, provider: 'claude' as const, accountId: 'acc_1', sessionId: 's', cwd: '/w', startedAt: 't', notified: false, interrupted: false, retained: false, specPath: '/s', workerState: 'ready' as const }
 
   // It comes first in the list, being the older of the two, and used to take the one place its integration Task needed
   it('leaves the last place to the one it waits for', () => {

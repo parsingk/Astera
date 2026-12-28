@@ -198,6 +198,14 @@ export function buildHandoverPrompt(a: HandoverInput): string {
       : `- This Run is parallel (limit ${a.concurrency}): pass \`--worktree new --name <short-name>\`. Each worker gets its own worktree.`,
     '- Why: merging the work back requires a clean tree, so parallel workers must not share one',
     '  folder — they would overwrite each other. `worker-start` rejects that combination.',
+    ...(sequential
+      ? []
+      : [
+          '- A new worktree starts from the work its Task depends on: the commits of its `--deps` are in it.',
+          '- When two of them conflict, `worker-start` answers 409 `START_CONFLICT` with the files and the command for one',
+          '  Task that merges them. Make that Task, even when the Tasks were laid out before you, and start the waiting Task',
+          '  again once it is completed.'
+        ]),
     ...(a.convergence
       ? [
           '',

@@ -101,6 +101,15 @@ describe('buildHandoverPrompt', () => {
     expect(prompt({ concurrency: 1 })).toContain('CONCURRENCY IS 1')
   })
 
+  // A person laid the Tasks out, so the brief also says "do not create Tasks": the one it may make is said as an exception
+  it('a parallel Run is told what a worker starts from, and the one Task to make when that conflicts', () => {
+    const par = prompt({ concurrency: 2 })
+    expect(par).toContain('starts from the work its Task depends on')
+    expect(par).toContain('START_CONFLICT')
+    expect(par).toContain('even when the Tasks were laid out before you')
+    expect(prompt({ concurrency: 1 })).not.toContain('START_CONFLICT')
+  })
+
   // 가이드가 "the placement rule" 을 이름만 부르고 정의를 두지 않았던 자리다
   it('배치 규칙이 한도에 따라 갈리고, 이유까지 적는다', () => {
     const seq = prompt({ concurrency: 1 })
@@ -213,14 +222,15 @@ describe('buildHandoverPrompt for an agent coordinator', () => {
     expect(buildHandoverPrompt({ ...planning, taskCount: 2, coordinator: 'agent', workerAccountId: 'acc_w' })).toBe(buildHandoverPrompt({ ...planning, taskCount: 2 }))
   })
 
-  // The hashes of today's output for these inputs, taken at 2e4cbe09 before the agent coordinator existed
+  // The hashes of the output for these inputs: the second taken at 2e4cbe09, before the agent coordinator existed, the
+  // other two when a parallel Run's brief began to say what a worker starts from
   it("a Claude coordinator's brief is unchanged", () => {
     const withAccount = { ...planning, accountId: 'acc_me' }
     const noAccount = { runId: 'run_abc', objective: 'refactor the auth module', concurrency: 1, taskCount: 0 }
     const planMade = { ...planning, concurrency: 2, taskCount: 4, accountId: 'acc_me', convergence: true, githubLifecycle: true }
-    expect(sha256(buildHandoverPrompt(withAccount))).toBe('b587e97de42fe83d0d31f85d70cfa6de8e853cc55cb0554d89cc370ea93736ba')
+    expect(sha256(buildHandoverPrompt(withAccount))).toBe('1a81d478b91d4be93d311e91c4b49d48b2da99ee81b3d0ea53db702e3adf514a')
     expect(sha256(buildHandoverPrompt(noAccount))).toBe('7d748216cccc56c3d8474a099f01e4ad17c70ed80fd34af7d4e7ce56f02d1d6d')
-    expect(sha256(buildHandoverPrompt(planMade))).toBe('4bb37175b35df6acc0b56342b4da1e0d99b5986c70d152e60bd4d8e7464a68c0')
+    expect(sha256(buildHandoverPrompt(planMade))).toBe('f31c4d43ab7b8d64fda336a485ffcd3b4732b6d332df5b8c22a7b472bce2b6a7')
     for (const input of [withAccount, noAccount, planMade]) {
       expect(buildHandoverPrompt({ ...input, coordinator: 'account' })).toBe(buildHandoverPrompt(input))
       // A worker account means nothing to an account coordinator's brief

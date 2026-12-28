@@ -1262,7 +1262,7 @@ const workNotBrought = (s: OrchState, run: JobRun, task: Task, e: StartRefused):
       ? ''
       : open
         ? ` Its integration task ${open.id} is ${open.status}: start ${task.id} again when that one is completed.`
-        : ` Make a task that merges them with task-create --parent ${task.id}${task.deps.length > 0 ? ` --deps ${task.deps.join(',')}` : ''}, ` +
+        : ` Make a task that merges them with task-create --parent ${task.id}${task.deps.length > 0 ? ` --deps '${JSON.stringify(task.deps)}'` : ''}, ` +
           `start it ${run.worktree !== undefined ? 'without --worktree' : 'with --worktree new --name <name>'}, and start ${task.id} again when it is completed.`
   return coded(409, `task ${task.id} was not started: ${e.message.replace(/\.$/, '')}.${settles}`, e.code, { reason: e.message, lacking: e.ends })
 }

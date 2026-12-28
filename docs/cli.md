@@ -1782,7 +1782,9 @@ with `astera sessions send --id <its session> --text …`, or stop the run first
 What would open a question in the app, such as no usable account or a worktree that cannot be made, is
 a 6 carrying the reason instead, and no question is opened: you asked, so you get the answer. When the
 task first needs the worktrees it depends on merged, the Host makes the merge task and says so with a 6;
-the merge task runs first and the task after it. A start that fails is handed back as `worker-start`
+the merge task runs first and the task after it. A task whose folder takes no merge now is a 6 too, with the code
+`worker-start` gave: `START_FOLDER` (uncommitted changes in the run's worktree, for example) or `START_UNREADABLE` (git
+could not read the work it depends on). A start that fails is handed back as `worker-start`
 answered it. A worker session is refused with 5, as it is for `worker-start`, and so is any other agent session
 for a task that names a bypass agent profile while **Run agents without permission checks** is off. The Host places the
 task only when its loop is not in the middle of a pass, and judges the run again once it may, so a run

@@ -81,8 +81,7 @@ Job's Run), and releases the Run's idle workers the same way (a retained one is 
 closing summary when the last Task lands.
 
 So "the most recently created Run" (which `task-create` with no `--run` attaches to) can already be
-one of these — whether the app made it that way or a coordinator did — and that is exactly the case
-4.2's note on `parentId` warns about.
+one of these — whether the app made it that way or a coordinator did — so always pass `--run` (4.2).
 
 ## 2. Eight Task states and their transitions
 
@@ -291,7 +290,7 @@ and several commands you would otherwise reach for are refused while that is hap
 ### 4.2 Task and Gate
 
 ```
-task-create --title <s> --spec <s|-> --account <id,…> [--run <run>] [--deps <json_array>] [--validate <configId,…>] [--review] [--json]
+task-create --title <s> --spec <s|-> --account <id,…> [--run <run>] [--deps <json_array>] [--parent <tsk>] [--validate <configId,…>] [--review] [--json]
 tasks list [--run <run>] [--status <s>] [--ready] [--brief] [--json]
 task-update --id <tsk> --status <s> [--result <s|->] [--json]   # bypasses the transition table — see section 8
 task-update --id <tsk> --convergence off [--json]                # stops the app's own repairs on this Task — section 11
@@ -309,18 +308,14 @@ questions list [--task <tsk>] [--status <s>] [--json]
 - The target flag for `task-update` is **`--id`**, not `--task` — passing `--task` yields
   `400 --id is required`.
 - Omitting `--title` fills it from the first line of the spec (cut at 80 characters).
-- **A Task's `parentId` is reserved for the app, which is why `--parent` is no longer listed above.**
-  `task-create` still accepts it, so nothing you already have breaks, but the app now reads that field
-  as one specific marker: the integration Task it creates for itself when finished worktrees have to be
-  merged back into the project folder before the next Task can start. Setting it makes the app misread
-  your Task as that marker, and three things go wrong at once — it skips the merge step before starting
-  that Task, it starts it in the project folder instead of its own worktree (the one combination the
-  placement rule forbids, because parallel workers then overwrite each other), and it counts as the
-  integration Task that already exists, so the real one is never created and the Task waiting on the
-  merge waits forever. **This only reaches Runs the app drives itself** — the scheduler ignores every
-  other Run — but `task-create` with no explicit run attaches to the most recently created Run, which
-  can be one of those — pass `--run <run>` so it cannot. Use `--deps` to say what a Task follows;
-  that is what the graph is built from (`--deps` orders Tasks, it does not choose their Run).
+- **`--parent <tsk>` marks one kind of Task: the one that merges the work `<tsk>` is built on.** Use it only when
+  `worker-start` answered `409 START_CONFLICT` for `<tsk>` (4.3). A Task it marks starts without that work, since
+  merging it is its job, and `<tsk>` starts from its result once it is completed. On anything else it goes wrong: the
+  Task starts without the work it depends on, in the Run's own folder even where the app drives a parallel Run, and
+  the Task it names waits for it. In a Run the app drives, the app makes this Task itself. Use `--deps` to say what a
+  Task follows; that is what the graph is built from.
+- **Pass `--run <run>`.** `task-create` with no explicit run attaches to the most recently created Run, which can be one
+  the app drives. `--deps` orders Tasks, it does not choose their Run.
 - **`--account <id>` or `--account <id>,<id>,…` sets the accounts this Task's worker runs on, in
   order, and it is required** — the ids come from `accounts` (4.3). **This list is the only thing that
   says which agent runs the Task.** A Run no longer carries a provider, so a Task with no accounts
@@ -409,6 +404,22 @@ accounts [--agent <claude|codex>] [--json]
   folder — they overwrite each other, and neither the commit obligation nor the merge step notices.
   Nothing rejects the wrong combination at the moment (resolving the intended folder happens after
   this command), so this one is on you.
+- **A worker starts with the work its Task depends on.** `--worktree new` forks the new worktree from the Run's folder
+  with the commits of every Task in its `--deps`, and of the ones those depend on, merged in. In the Run's own worktree
+  they are merged in before the worker starts. When that cannot be done, the answer is a 409, no worker is started and
+  the Task stays as it was:
+  - `START_CONFLICT`: two of them changed the same lines. The message names the files and the command to give: one Task
+    with `--parent <the waiting Task>` whose spec is to merge those branches. Start it without `--worktree`, or with
+    `--worktree new` when the Run has no worktree of its own, and start the waiting Task again once it is completed.
+  - `START_BUSY`: a worker is still working in the Run's worktree, so nothing can be merged there. Start it again after
+    that worker's report.
+  - `START_FOLDER`: the Run's worktree takes no merge as it is, for example with uncommitted changes in it. The message
+    says what stands in the way.
+  - `START_UNREADABLE`: git could not read the work. The message carries what git said.
+
+  A folder that is not Astera's to merge into is used as it is: `--worktree current`, a path, `--terminal`, and the
+  default of a Run with no worktree of its own. When work the Task depends on is not in it, the answer lists the
+  branches in `lacking`, and the worker's brief names them.
 - **Respect the Run's concurrency.** Never let more than that many dispatches be open in one Run at
   once. `worker-start` **rejects** the call that would exceed it with
   `409 run <id> is at its concurrency limit: <n> of <n> dispatches are open`, and a rejection costs

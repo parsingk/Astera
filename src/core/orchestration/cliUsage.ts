@@ -1140,7 +1140,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       },
       { name: 'title', value: '<text>', about: "a short name (default: the spec's first line)" },
       { name: 'deps', value: '<json array>', about: 'the task ids this one waits for' },
-      { name: 'parent', value: '<taskId>', about: 'the task this one was split out of' },
+      { name: 'parent', value: '<taskId>', about: 'the waiting task this one merges the work for, when starting it answered START_CONFLICT; for nothing else' },
       {
         name: 'validate',
         value: '<configId,…>',

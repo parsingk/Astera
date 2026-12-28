@@ -4191,7 +4191,7 @@ describe('worker-start, the work a Task builds on', () => {
     expect(r).toMatchObject({ status: 409, body: { code: 'START_CONFLICT', details: { lacking: ends } } })
     const said = (r.body as { error: string }).error
     expect(said).toContain('conflict in same.txt')
-    expect(said).toContain(`task-create --parent ${h.second} --deps ${h.first}`)
+    expect(said).toContain(`task-create --parent ${h.second} --deps '${JSON.stringify([h.first])}'`)
     expect(said).toContain('without --worktree')
     expect(h.deps.getState().dispatches).toEqual(before.dispatches)
     expect(h.deps.getState().tasks.map((t) => t.status)).toEqual(before.tasks.map((t) => t.status))

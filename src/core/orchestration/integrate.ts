@@ -213,18 +213,16 @@ export function worktreeDepsOf(s: OrchState, taskId: string): string[] {
  *  `deps` 집합을 비교해서 알아내지 않는다 — 기다리는 Task 와 그 형제들은 같은 deps 를 가질 수 있고,
  *  거기서 나온 거짓 양성은 통합 Task 가 **영원히 만들어지지 않는다**는 뜻이 된다(조용한 정지).
  *
- *  `parentId` 는 이 저장소에서 지금까지 쓰기만 하고 읽는 곳이 없었다(state.ts 가 존재만 검증한다).
- *  그래서 이 판정이 그 필드의 첫 독자다. 첫 독자가 되면서 그 필드는 **앱의 것으로 예약된다** —
- *  오케스트레이션 가이드 §4.2 에서 `--parent` 를 문법에서 빼고 그 예약을 적었다(server.ts 는 계속
- *  그 인자를 받는다: 제거가 아니라 광고 중단이다. 이 변경 전까지 아무도 읽지 않던 필드라 되돌아갈
- *  동작이 없다). 그래도 코디네이터가 그 인자를 쓰면 그 하위 Task 를 통합 Task 로 잘못 보고 새
- *  통합 Task 를 만들지 않는다 — 그 대가를 받는 이유는 반대 방향의 실패가 훨씬 나쁘기 때문이다:
- *  표식이 없으면 저장 한 번마다 Task 가 하나씩 늘어난다. */
+ *  `parentId` 는 **이 뜻 하나로만 쓴다.** 앱이 모는 Run 에서는 스케줄러가 통합 Task 를 만들며 적고, 코디네이터가
+ *  모는 Run 에서는 `worker-start` 가 START_CONFLICT 로 답할 때 코디네이터가 `task-create --parent` 로 적는다
+ *  (command.ts workNotBrought, 오케스트레이션 가이드 §4.2). 다른 뜻으로 쓴 Task 도 여기서는 통합 Task 로 읽힌다 —
+ *  그 대가를 받는 이유는 반대 방향의 실패가 훨씬 나쁘기 때문이다: 표식이 없으면 저장 한 번마다 Task 가 하나씩
+ *  늘어난다. */
 export function integrationTaskFor(s: OrchState, taskId: string): Task | undefined {
   return s.tasks.find((t) => t.parentId === taskId)
 }
 
-/** 앱이 만든 통합 Task 인가. 통합 Task 자신은 통합 단계를 지나지 않는다.
+/** 통합 Task 인가. 통합 Task 자신은 통합 단계를 지나지 않는다.
  *
  *  **이것이 없으면 스케줄러가 통합 Task 를 끝없이 만든다.** 통합 Task 의 deps 는 그 워크트리 Task
  *  들이므로 통합 Task 자신에 대한 `pendingMerges` 도 비어 있지 않다 — 그것을 슬롯으로 집으면 그
