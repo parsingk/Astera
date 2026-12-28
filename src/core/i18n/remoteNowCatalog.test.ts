@@ -126,14 +126,14 @@ describe("the words for a Runtime's status", () => {
       'turnOff.title': '{name} 의 Astera 를 끌까요?',
       'disconnected.band': '{name} 와의 연결을 끊었습니다 · 작업은 거기서 계속됩니다',
       'stopAll.ends': '끝나는 것: {list}',
-      'turnOff.appOpen': '그 컴퓨터에서 Astera 앱이 열려 있어 여기서 끌 수 없습니다.',
+      'turnOff.appOpen': '원격 컴퓨터에 Astera 앱이 열려 있어 여기서 끌 수 없습니다.',
       older: '{name} 의 Astera 가 오래되어 지금 상태를 볼 수 없습니다',
       'span.dayHour': '{n}일 {m}시간',
       title: '지금',
       uptime: '{span}째 켜져 있음',
       running: '돌고 있는 것',
       'by.you': '이 PC',
-      'by.runtime': '그 컴퓨터',
+      'by.runtime': '원격 컴퓨터',
       own: 'Astera 와 언어 서버 {size}',
       busiest: '가장 바쁜 것: {kind} {rowName} · CPU {cpu}% · {size}',
       'checks.counts': '통과 {ok} · 주의 {warn}',
@@ -196,15 +196,15 @@ describe("the words for a Runtime's status", () => {
 // write on a full disk. The Korean is the copy the person approved.
 describe('the words for work a Runtime holds back', () => {
   const APPROVED: Record<string, string> = {
-    'jobs.hold.disk': '{name} 의 디스크가 모자라 새 작업을 시작하지 않습니다',
-    'jobs.hold.memory': '{name} 의 메모리가 모자라 새 작업을 시작하지 않습니다',
-    'jobs.hold.disk.here': '이 컴퓨터의 디스크가 모자라 새 작업을 시작하지 않습니다',
-    'jobs.hold.memory.here': '이 컴퓨터의 메모리가 모자라 새 작업을 시작하지 않습니다',
+    'jobs.hold.disk': '{name}의 디스크 공간이 부족하여 새 작업을 시작하지 않습니다',
+    'jobs.hold.memory': '{name}의 메모리가 부족하여 새 작업을 시작하지 않습니다',
+    'jobs.hold.disk.here': '이 컴퓨터의 디스크 공간이 부족하여 새 작업을 시작하지 않습니다',
+    'jobs.hold.memory.here': '이 컴퓨터의 메모리가 부족하여 새 작업을 시작하지 않습니다',
     'jobs.hold.details': '자세히',
     'jobs.held': '대기 {n}',
-    'jobs.held.why.disk': '디스크가 모자라서',
-    'jobs.held.why.memory': '메모리가 모자라서',
-    'jobs.held.why.limit': '동시에 {n}개까지 돕니다',
+    'jobs.held.why.disk': '디스크 공간 부족',
+    'jobs.held.why.memory': '메모리 부족',
+    'jobs.held.why.limit': '동시 실행 한도 {n}개',
     'remote.diskFull': '원격의 디스크가 가득 찼습니다'
   }
   const NOW_KEYS = ['waiting', 'kind.waiting', 'limits.title', 'limits.note', 'limits.jobWorkers', 'limits.freeDisk', 'limits.freeMemory', 'limits.change', 'limits.save', 'limits.range', 'limits.gb', 'limits.percent'].map((k) => `${P}${k}`)
@@ -267,10 +267,10 @@ describe('changing a remote to the version installed on it', () => {
     'settings.remote.now.update.confirmTitle': '{name} 의 Astera 를 지금 바꿀까요?',
     'settings.remote.now.update.jobs': 'Job 은 새 버전에서 이어집니다.',
     'settings.remote.now.update.coordinated': '코디네이터가 이끄는 Job {n}개는 코디네이터를 다시 시작해야 합니다.',
-    'jobs.hold.update': '{name} 의 Astera 가 새 버전으로 바뀔 때까지 새 작업을 시작하지 않습니다',
-    'jobs.held.why.update': '새 버전으로 바뀌면 시작합니다',
+    'jobs.hold.update': '{name}의 Astera 업데이트가 끝날 때까지 새 작업을 시작하지 않습니다',
+    'jobs.held.why.update': '업데이트 후 시작',
     'settings.remote.start.recordsNewer': '{name} 에 깔린 Astera {installed} 버전이 시작하지 않았습니다. 기록이 더 새 버전({writtenBy})의 것입니다.',
-    'settings.remote.start.recordsNewerHelp': '{writtenBy} 이상을 깔거나, 그 컴퓨터에서 사본으로 되돌리세요.',
+    'settings.remote.start.recordsNewerHelp': '{writtenBy} 이상을 설치하거나, 원격 컴퓨터에서 백업을 복원하세요.',
     'settings.remote.detail.howToInstall': '설치 방법'
   }
 

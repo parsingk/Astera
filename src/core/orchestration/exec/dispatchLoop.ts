@@ -578,7 +578,7 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     if (!existing && accounts.length === 0 && (owner ? jobOf(state, owner) : undefined)?.agentProfileId === undefined)
       return {
         kind: 'gate',
-        reason: `워크트리를 합치다 충돌이 나서 통합 Task 가 필요한데, 그것을 돌릴 계정이 없습니다(합칠 Task 들이 계정 없이 돌았습니다). ${runRoot} 에서 손으로 합친 뒤 이 질문에 답하세요: ${work.reason}`,
+        reason: `워크트리를 합치다 충돌이 나서 통합 Task 가 필요한데, 그것을 돌릴 계정이 없습니다(합칠 Task 들이 계정 없이 돌았습니다). ${runRoot} 에서 직접 병합한 뒤 이 질문에 답하세요: ${work.reason}`,
         why: `the worktrees it depends on conflict, and no account is there to run the integration task on: ${work.reason}`
       }
     if (existing) {
