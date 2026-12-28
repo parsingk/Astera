@@ -142,6 +142,8 @@ describe('workerBaseFailure', () => {
     expect(msg).toContain('C:/gone')
     expect(msg).toContain('No such file or directory')
     expect(msg).not.toContain('detached')
+    // The folder a worker is forked from is the Run's own worktree as often as the project folder
+    expect(msg).not.toContain('project folder')
   })
 
   it('저장소에 닿는데 브랜치가 아니면 분리된 HEAD 다', () => {

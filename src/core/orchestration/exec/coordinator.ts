@@ -28,6 +28,8 @@ import type { ReviewRevision, RevisionSection } from '../revise'
 import type { WeakeningFinding } from '../../github/weakening'
 import { REPAIR_DIAGNOSTICS, diagnosticLine, findingsCountOf } from '../pluginChecks'
 import { boundedSlug } from '../../worktrees/naming'
+import { bringWork, type StartFrom, type TaskEnd } from './startCommit'
+import type { Integration } from './integrateGit'
 import { SANDBOXED_LINE_NOTE } from '../sandboxedLine'
 
 /** Job Continuity's two prompt events (P0 design §5): 'requested' right before the prompt leaves
@@ -119,7 +121,11 @@ export interface CoordinatorDeps {
    *  does not hold (main/orchestration/stopWorker.ts). `releaseWorker` waits for it, so a refusal
    *  reaches worker-stop before it marks anything stopped. */
   killSession(sessionId: string): void | Promise<void>
-  createWorktree(a: { repoPath: string; name: string }): Promise<{ path: string }>
+  /** `start`: what the new worktree is forked from, and the work it must hold (startCommit.ts). Throws StartRefused, before
+   *  anything is made, when it cannot. */
+  createWorktree(a: { repoPath: string; name: string; start?: StartFrom }): Promise<{ path: string }>
+  /** Merges the branches of `paths` into the Run's own worktree `root`, and keeps their folders (integrateGit.ts). */
+  mergeInto(root: string, paths: string[]): Promise<Integration>
   accountProvider(accountId: string): Provider | null
   /** Directory to write spec files into (absolute path). It has to be outside the user's repository
    *  — the spec body carries the work instructions the orchestrator wrote, and inside the repository
@@ -565,6 +571,8 @@ export function buildSpecFile(a: {
   /** A revised Task's request (universal agents Task 12, revise.ts revisionSectionOf), on every attempt of a revision
    *  past the first. Absent on revision 1, and the file is as it was. */
   revision?: RevisionSection
+  /** The work this Task builds on that is not in the worker's folder (startCommit.ts bringWork). Absent or empty: no section. */
+  lacking?: TaskEnd[]
 }): string {
   // 커밋·보고 의무보다 앞에 둔다 — 그 둘은 일이 끝난 뒤의 의무이고 이것은 시작하기 전에 읽을
   // 것이다. spec 본문 뒤인 이유: 무엇을 하는 일인지 읽은 다음에야 "그 결정이 어디 있는지"가
@@ -585,6 +593,20 @@ Paths are relative to the directory you are working in.
 
 ${a.knowledge.paths.map((p) => `  ${p}`).join('\n')}
 ${a.knowledge.more > 0 ? `\n  … and ${a.knowledge.more} more file(s) in the project's knowledge directories.\n` : ''}`
+      : ''
+
+  const lackingSection =
+    a.lacking && a.lacking.length > 0
+      ? `
+---
+## Work that is not in this folder (assembled by the app, do not delete)
+
+This task builds on tasks whose commits are not in the folder you work in:
+
+${a.lacking.map((e) => `  ${e.branch ?? e.commit}  (${e.path})`).join('\n')}
+
+Read them there when you need them. Merge one only when this task asks for it.
+`
       : ''
 
   // Inserted before the reporting obligation, not after — a worker that reports first and commits
@@ -626,7 +648,7 @@ Commit before you report below.
   return `# ${a.title}
 
 ${a.spec}
-${a.revision ? revisionSection(a.revision, 'assembled by the app, do not delete') : ''}${knowledgeSection}${commitObligation}${a.repair ? repairSection(a.repair) : ''}
+${a.revision ? revisionSection(a.revision, 'assembled by the app, do not delete') : ''}${lackingSection}${knowledgeSection}${commitObligation}${a.repair ? repairSection(a.repair) : ''}
 ---
 ## Reporting obligation (assembled by the app — do not delete)
 
@@ -1148,6 +1170,10 @@ export class OrchCoordinator {
     revision?: RevisionSection
     /** The Task was made by `tasks delegate` (Task.delegation): its worker commits wherever it works (commitDuty). */
     delegated?: true
+    /** The work the Task builds on (several-remotes design §9): in the worker's folder before it starts, or named in the
+     *  answer's `lacking` when the folder is not Astera's to merge into. Absent for a reviewer, a repair and a recovery,
+     *  which start in the folder the work was done in. */
+    start?: StartFrom
   }): Promise<StartedWorker> {
     const actual = this.deps.accountProvider(a.accountId)
     if (actual === null) throw new Error(`unknown account: ${a.accountId}`)
@@ -1220,7 +1246,7 @@ export class OrchCoordinator {
       if (!a.name) throw new Error('--name is required for --worktree new')
       // The name is free text the coordinator agent wrote; it becomes a folder and a branch, so it is
       // bounded like a Run's or a Task's (naming.ts MAX_NAME_LENGTH)
-      cwd = (await this.deps.createWorktree({ repoPath: a.runCwd, name: boundedSlug(a.name) })).path
+      cwd = (await this.deps.createWorktree({ repoPath: a.runCwd, name: boundedSlug(a.name), ...(a.start ? { start: a.start } : {}) })).path
     } else if (a.worktree === 'current') {
       cwd = a.runCwd
     } else {
@@ -1233,6 +1259,13 @@ export class OrchCoordinator {
         throw new Error(`worktree path does not exist: ${a.worktree}`)
       cwd = a.worktree
     }
+
+    // A new worktree was forked with the work in it. A folder that was there before may lack some
+    const forked = a.terminal === undefined && a.worktree === 'new'
+    const lacking: TaskEnd[] =
+      a.start && !forked
+        ? await bringWork({ cwd, start: a.start }, { log: (m) => this.deps.log(m), merge: (root, paths) => this.deps.mergeInto(root, paths) })
+        : []
 
     // specPath has nothing to do with cwd (it was settled above) — the wiring creates this directory
     // at boot, but the user can delete it in the meantime, so the mkdir stays.
@@ -1270,7 +1303,8 @@ export class OrchCoordinator {
           dispatchId: a.dispatchId,
           ...commitDuty(a.delegated === true, cwd, a.runCwd),
           knowledge: await knowledgeIn(cwd, this.deps.log),
-          ...(a.revision ? { revision: a.revision } : {})
+          ...(a.revision ? { revision: a.revision } : {}),
+          lacking
         }),
       'utf8'
     )
@@ -1356,7 +1390,7 @@ export class OrchCoordinator {
       promptWrite('confirmed', 'argv')
     }
 
-    return { sessionId: finalSessionId, cwd, specPath, ...(sandboxKind ? { sandboxKind } : {}) }
+    return { sessionId: finalSessionId, cwd, specPath, ...(sandboxKind ? { sandboxKind } : {}), ...(lacking.length > 0 ? { lacking } : {}) }
   }
 
   /** Deciding whether that session may be closed (whether it is retained, whether this is the latest

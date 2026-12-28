@@ -3777,7 +3777,7 @@ describe('Host-local spawn (S2)', () => {
       getState: () => box.orch!.state(),
       log: () => {},
       appKeepsWorktrees: () => false,
-      worktrees: { fork: async () => forkedDir, makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn() }
+      worktrees: { fork: async () => forkedDir, mergeInto: vi.fn(), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn() }
     })
     box.orch = orchOver({ hasApp: () => false, act, local: spawner })
     const r = await box.orch.call({ cmd: 'worker-start', args: { ...worker(taskId, 'new'), name: 'n' }, sessionId: '' })
@@ -3956,7 +3956,7 @@ describe('Host-local spawn (S2)', () => {
     const jobId = await coordinatorJob()
     await fs.writeFile(path.join(dir, 'app-settings.json'), '{ not json')
     const runWt = path.join(dir, 'wt-run')
-    const worktrees = { fork: vi.fn(), makeRunWorktree: vi.fn(async () => runWt), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async () => ({ failed: [] as string[] })) }
+    const worktrees = { fork: vi.fn(), mergeInto: vi.fn(), makeRunWorktree: vi.fn(async () => runWt), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async () => ({ failed: [] as string[] })) }
     const { orch, spawned } = await realSpawner(worktrees)
     const first = await orch.call({ cmd: 'run-start', args: { run: jobId }, sessionId: 'sesA', request: 'req-rs' })
     expect(first.status).toBe(409)
@@ -3978,7 +3978,7 @@ describe('Host-local spawn (S2)', () => {
     const jobId = await coordinatorJob()
     await fs.writeFile(path.join(dir, 'app-settings.json'), '{ not json')
     const runWt = path.join(dir, 'wt-run')
-    const worktrees = { fork: vi.fn(), makeRunWorktree: vi.fn(async () => runWt), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async (p: string[]) => ({ failed: p })) }
+    const worktrees = { fork: vi.fn(), mergeInto: vi.fn(), makeRunWorktree: vi.fn(async () => runWt), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async (p: string[]) => ({ failed: p })) }
     const { orch, spawned } = await realSpawner(worktrees)
     const first = await orch.call({ cmd: 'run-start', args: { run: jobId }, sessionId: 'sesA', request: 'req-rs' })
     expect(first.status).toBe(409)
@@ -3996,7 +3996,7 @@ describe('Host-local spawn (S2)', () => {
     const jobId = await coordinatorJob()
     await fs.writeFile(path.join(dir, 'app-settings.json'), '{ not json')
     const runWt = path.join(dir, 'wt-run')
-    const worktrees = { fork: vi.fn(), makeRunWorktree: vi.fn(async () => runWt), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async (p: string[]) => ({ failed: p, uncommitted: 0, unchecked: p })) }
+    const worktrees = { fork: vi.fn(), mergeInto: vi.fn(), makeRunWorktree: vi.fn(async () => runWt), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async (p: string[]) => ({ failed: p, uncommitted: 0, unchecked: p })) }
     const { orch } = await realSpawner(worktrees)
     const first = await orch.call({ cmd: 'run-start', args: { run: jobId }, sessionId: 'sesA', request: 'req-rs' })
     expect(first.status).toBe(409)
@@ -4008,7 +4008,7 @@ describe('Host-local spawn (S2)', () => {
   it('logs a failed fork kept as unchecked as not checked, not as in use', async () => {
     const { taskId } = await seed()
     const forkedDir = path.join(dir, 'wt-u'); await fs.mkdir(forkedDir)
-    const worktrees = { fork: vi.fn(async () => forkedDir), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async (p: string[]) => ({ failed: p, uncommitted: 0, unchecked: p })) }
+    const worktrees = { fork: vi.fn(async () => forkedDir), mergeInto: vi.fn(), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async (p: string[]) => ({ failed: p, uncommitted: 0, unchecked: p })) }
     const { orch } = await realSpawner(worktrees, () => true)
     await orch.call({ cmd: 'worker-start', args: { ...worker(taskId, 'new'), name: 'n' }, sessionId: 'sesA', request: 'req-u' })
     const text = logs.join('\n')
@@ -4019,7 +4019,7 @@ describe('Host-local spawn (S2)', () => {
     const { taskId } = await seed()
     const forkedDir = path.join(dir, 'wt-a'); await fs.mkdir(forkedDir)
     let failing = true
-    const worktrees = { fork: vi.fn(async () => forkedDir), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async () => ({ failed: [] as string[] })) }
+    const worktrees = { fork: vi.fn(async () => forkedDir), mergeInto: vi.fn(), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async () => ({ failed: [] as string[] })) }
     const { orch, spawned } = await realSpawner(worktrees, () => failing)
     const args = { ...worker(taskId, 'new'), name: 'n' }
     const first = await orch.call({ cmd: 'worker-start', args, sessionId: 'sesA', request: 'req-w' })
@@ -4039,7 +4039,7 @@ describe('Host-local spawn (S2)', () => {
   it('keeps no receipt for a keyed worker-start with no fork refused by a damaged settings file, and the retry after the repair starts', async () => {
     const { taskId } = await seed()
     await fs.writeFile(path.join(dir, 'app-settings.json'), '{ not json')
-    const worktrees = { fork: vi.fn(), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn() }
+    const worktrees = { fork: vi.fn(), mergeInto: vi.fn(), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn() }
     const { orch, spawned } = await realSpawner(worktrees)
     const args = worker(taskId, dir)
     const first = await orch.call({ cmd: 'worker-start', args, sessionId: 'sesA', request: 'req-s' })
@@ -4056,7 +4056,7 @@ describe('Host-local spawn (S2)', () => {
   // other way. A start a retiring Host refused touched nothing, so the same id acts on the next Host.
   it('keeps no receipt for a keyed worker-start a retiring Host refused, and the retry on the next Host starts', async () => {
     const { taskId } = await seed()
-    const worktrees = { fork: vi.fn(), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn() }
+    const worktrees = { fork: vi.fn(), mergeInto: vi.fn(), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn() }
     const { orch, spawned, spawner, replaceSpawner } = await realSpawner(worktrees)
     await spawner().closeAndSettle(1_000)
     const args = worker(taskId, dir)
@@ -4072,7 +4072,7 @@ describe('Host-local spawn (S2)', () => {
   it('keeps no receipt for a keyed run-start a retiring Host refused, and the retry on the next Host starts', async () => {
     const jobId = await coordinatorJob()
     const runWt = path.join(dir, 'wt-run')
-    const worktrees = { fork: vi.fn(), makeRunWorktree: vi.fn(async () => runWt), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async () => ({ failed: [] as string[] })) }
+    const worktrees = { fork: vi.fn(), mergeInto: vi.fn(), makeRunWorktree: vi.fn(async () => runWt), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async () => ({ failed: [] as string[] })) }
     const { orch, spawned, spawner, replaceSpawner } = await realSpawner(worktrees)
     await spawner().closeAndSettle(1_000)
     const first = await orch.call({ cmd: 'run-start', args: { run: jobId }, sessionId: 'sesA', request: 'req-rr' })
@@ -4094,7 +4094,7 @@ describe('Host-local spawn (S2)', () => {
       if (damaged) throw refusedBeforeActing(new RepairNeeded('worktrees.json is damaged; quit and reopen Astera', 'worktrees.json'))
       return forkedDir
     })
-    const worktrees = { fork, makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async () => ({ failed: [] as string[] })) }
+    const worktrees = { fork, mergeInto: vi.fn(), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async () => ({ failed: [] as string[] })) }
     const { orch, spawned } = await realSpawner(worktrees)
     const args = { ...worker(taskId, 'new'), name: 'n' }
     const first = await orch.call({ cmd: 'worker-start', args, sessionId: 'sesA', request: 'req-f' })
@@ -4515,7 +4515,7 @@ describe('repair refusals (S2)', () => {
       getState: () => box.orch!.state(),
       log: () => {},
       appKeepsWorktrees: () => false,
-      worktrees: { fork: () => Promise.reject(new Error('not in this test')), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn() }
+      worktrees: { fork: () => Promise.reject(new Error('not in this test')), mergeInto: vi.fn(), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn() }
     })
     expect(spawner).not.toBeNull()
     box.orch = orchOver({ hasApp: () => false, act: vi.fn(), local: spawner })
@@ -4605,7 +4605,7 @@ describe('a retiring Host refuses new spawns (S2)', () => {
       getState: () => box.orch!.state(),
       log: () => {},
       appKeepsWorktrees: () => false,
-      worktrees: { fork: () => Promise.reject(new Error('not in this test')), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn() }
+      worktrees: { fork: () => Promise.reject(new Error('not in this test')), mergeInto: vi.fn(), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn() }
     })!
     box.orch = orchOver({ hasApp: () => false, act: vi.fn(), local: spawner })
     await spawner.closeAndSettle(1_000)

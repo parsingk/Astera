@@ -42,11 +42,12 @@ import { lifecycleToStart, slotsToFill, slotsWithin, tasksMissingAccounts, type 
 import type { Admission, Hold } from '../../remote/limits'
 import { holdFigure, holdRefusal, refusedHold } from '../../remote/holdText'
 import { coordinatorStarting, jobOf, workSandboxed, type OrchState } from '../state'
-import { DEFAULT_CONCURRENCY, FAILURE_LIMIT, type JobRun, type Message, type Task } from '../types'
+import { DEFAULT_CONCURRENCY, FAILURE_LIMIT, revisionOf, type JobRun, type Message, type Task } from '../types'
 import { tasksOwnedBy } from '../running'
 import { outcomeOf } from '../view'
 import { ptyDriver } from '../../sessions/sessionDriver'
 import type { Integration } from './integrateGit'
+import type { TaskEnd } from './startCommit'
 
 /** 15초 — 세션 스케줄러의 TICK_MS 와 같은 값이다 */
 export const ORCH_FIRE_TICK_MS = 15_000
@@ -541,6 +542,78 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
    * person's call does with it stays in `dispatchOne` (an answer). `why` is the same fact as `reason`,
    * in English, for that answer: some reasons are Gate questions in the app's language.
    */
+  /** The work Task `at` builds on conflicts, so an agent merges it: its integration Task is made here, and `at` waits for it.
+   *  Two callers: the integration step below, and a `worker-start` that answers START_CONFLICT, which is how the work of an
+   *  earlier revision of the Task itself, no dependency's, is found to conflict with the Run root (exec/startCommit.ts). */
+  const askIntegration = async (
+    at: { runId: string; taskId: string },
+    state: OrchState,
+    task: Task,
+    runRoot: string,
+    accounts: readonly string[],
+    work: { reason: string; worktrees: { path: string; branch: string | null }[] }
+  ): Promise<SlotEnd> => {
+    const existing = integrationTaskFor(state, at.taskId)
+    // 통합 Task 가 이미 completed 인데 아직 깨끗하지 않다면 넘길 곳이 없다 — 두 번째
+    // 통합 Task 를 만들지 않기로 했으므로 사람에게 간다. 조용히 넘기면 사용자에게
+    // 남는 것은 '완료된 통합 Task 와 이유 없이 서 있는 Task' 뿐이어서 문제가 보이지
+    // 않는다(실패한 통합 Task 는 그래프에서 스스로 보이므로 그쪽은 Gate 가 아니다).
+    // No account to run the integration Task on, and no agent profile to give one (Phase 5 A1 final review M12): the
+    // Tasks it folds in ran on none either, so a person merges by hand
+    const owner = state.runs.find((r) => r.id === at.runId)
+    if (!existing && accounts.length === 0 && (owner ? jobOf(state, owner) : undefined)?.agentProfileId === undefined)
+      return {
+        kind: 'gate',
+        reason: `워크트리를 합치다 충돌이 나서 통합 Task 가 필요한데, 그것을 돌릴 계정이 없습니다(합칠 Task 들이 계정 없이 돌았습니다). ${runRoot} 에서 손으로 합친 뒤 이 질문에 답하세요: ${work.reason}`,
+        why: `the worktrees it depends on conflict, and no account is there to run the integration task on: ${work.reason}`
+      }
+    if (existing) {
+      return {
+        kind: 'gate',
+        reason: `통합 Task 가 끝났는데도 워크트리를 합칠 수 없습니다: ${work.reason}`,
+        why: `the worktrees it depends on still cannot be merged although the integration task finished: ${work.reason}`
+      }
+    }
+    // 통합 Task 도 **task-create 로** 만든다 — 앱이 createTask 를 직접 부르지 않는다.
+    // 문은 하나다. `runId` 도 명시한다: 그 인자가 없으면 task-create 는 '가장 마지막에
+    // 만들어진 Run' 을 쓰고(server.ts), 그것은 이 슬롯의 Run 이 아닐 수 있다.
+    const created = await c.handle('task-create', {
+      runId: at.runId,
+      // task-create 은 계정을 요구한다 — 통합 Task 도 워커가 띄우는 Task 다. 기다리는 Task 의 계정을 그대로
+      // 넘긴다(lifecycle Task 는 계정이 없으므로 부르는 쪽이 합칠 Task 의 계정을 준다).
+      ...(accounts.length > 0 ? { account: accounts.join(',') } : {}),
+      // parentId 가 "이 Task 의 통합 Task" 라는 표식이다 — 다음 바퀴에 그것을 보고
+      // 두 번 만들지 않는다(integrate.ts 의 integrationTaskFor).
+      parent: at.taskId,
+      deps: worktreeDepsOf(state, at.taskId),
+      // 제목은 그래프에 뜨므로 사람의 말(한국어)이고 — 같은 파일의 Gate 질문이
+      // 그렇다 — spec 본문은 에이전트가 읽으므로 영어다(buildSpecFile 의 의무 절과
+      // 같은 이유). 둘 다 i18n 카탈로그에 넣지 않는다: 그 카탈로그는 렌더러의 문구를
+      // 위한 것이고 이 문구는 main 에서 조립된다. 80자로 자르는 것은 title 을 주지
+      // 않았을 때 task-create 가 하는 것과 같은 길이다.
+      title: `워크트리 병합: ${task.title}`.slice(0, 80),
+      spec: buildIntegrationSpec({
+        mergeInto: runRoot,
+        reason: work.reason,
+        worktrees: work.worktrees
+      })
+    })
+    if (created.status >= 400) {
+      return {
+        kind: 'gate',
+        reason: `워크트리를 합칠 통합 Task 를 만들지 못했습니다: ${saidBy(created.body)}`,
+        why: `the integration task that merges the worktrees it depends on could not be made: ${saidBy(created.body)}`
+      }
+    }
+    log(`scheduler: integration task created for task=${at.taskId} — ${work.reason}`)
+    // 이번 회차에서 이 Task 는 띄우지 않는다. 통합 Task 는 방금의 setState 로 스케줄러가
+    // 한 바퀴 더 돌 때 스스로 슬롯이 된다(deps 가 이미 전부 completed 이므로 ready 다).
+    return {
+      kind: 'wait',
+      why: `the worktrees it depends on must be merged first, so an integration task was made for that (${String((created.body as { id?: unknown } | null)?.id ?? '')}); it runs first`
+    }
+  }
+
   /** 통합 단계(아래 placeSlot 과 lifecycle Task 의 시작이 함께 쓴다): `at` 의 의존이 자기 워크트리에서 돌았다면
    *  그 커밋을 Run 뿌리로 합치고, 기다려야 하면 그 끝을, 아니면 null 을 준다. `accounts` 는 충돌 때 만드는 통합
    *  Task 의 계정이다. */
@@ -559,18 +632,20 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     // 들)를 보고 통합 Task 를 위한 통합 Task 를 만들고, 그것이 끝없이 이어진다 — 새 Task 는
     // 매번 새 id 라서 아래의 attempted 가 막지 못한다(integrate.ts 에 자세히 적었다).
     const merges = isIntegrationTask(task) ? [] : pendingMerges(state, at.taskId)
+    // **이미 통합 Task 가 있으면 새로 만들지 않는다.** 아직 끝나지 않았으면 그것을
+    // 기다린다. 실패했어도 만들지 않는다 — 즉시 실패하는 통합은 상태 변경마다 Task 를
+    // 하나씩 늘리게 되고 그것은 경계가 없다. 보이는 정지가 조용한 쌓임보다 낫다(실패한
+    // Task 는 그래프에 그대로 남고, 거기서 다시 띄우는 것이 사람의 길이다).
+    // A revised Task waits for it with no dependency to merge too: what it merges is that Task's own earlier work
+    // (askIntegration, on worker-start's answer)
+    const existing = merges.length > 0 || revisionOf(task) > 1 ? integrationTaskFor(state, at.taskId) : undefined
+    if (existing && existing.status !== 'completed') {
+      log(
+        `scheduler: task=${at.taskId} waits for integration task=${existing.id} (${existing.status})`
+      )
+      return { kind: 'wait', why: `it waits for its integration task ${existing.id} (${existing.status}) to finish` }
+    }
     if (merges.length > 0) {
-      // **이미 통합 Task 가 있으면 새로 만들지 않는다.** 아직 끝나지 않았으면 그것을
-      // 기다린다. 실패했어도 만들지 않는다 — 즉시 실패하는 통합은 상태 변경마다 Task 를
-      // 하나씩 늘리게 되고 그것은 경계가 없다. 보이는 정지가 조용한 쌓임보다 낫다(실패한
-      // Task 는 그래프에 그대로 남고, 거기서 다시 띄우는 것이 사람의 길이다).
-      const existing = integrationTaskFor(state, at.taskId)
-      if (existing && existing.status !== 'completed') {
-        log(
-          `scheduler: task=${at.taskId} waits for integration task=${existing.id} (${existing.status})`
-        )
-        return { kind: 'wait', why: `it waits for its integration task ${existing.id} (${existing.status}) to finish` }
-      }
       // Run 뿌리에서 도는 워커가 있으면 합치지 않는다 — 그 워커가 읽은 트리를 그
       // 아래에서 갈아치우는 일이고, 그 실패는 조용하다(integrate.ts 에 이유가 있다).
       // 다음 상태 변경에 다시 본다. 그 워커가 끝나는 것 자체가 상태 변경이다.
@@ -588,66 +663,7 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
       if (integration.kind === 'human') {
         return { kind: 'gate', reason: integration.reason, why: integration.reason }
       }
-      if (integration.kind === 'agent') {
-        // 통합 Task 가 이미 completed 인데 아직 깨끗하지 않다면 넘길 곳이 없다 — 두 번째
-        // 통합 Task 를 만들지 않기로 했으므로 사람에게 간다. 조용히 넘기면 사용자에게
-        // 남는 것은 '완료된 통합 Task 와 이유 없이 서 있는 Task' 뿐이어서 문제가 보이지
-        // 않는다(실패한 통합 Task 는 그래프에서 스스로 보이므로 그쪽은 Gate 가 아니다).
-        // No account to run the integration Task on, and no agent profile to give one (Phase 5 A1 final review M12): the
-        // Tasks it folds in ran on none either, so a person merges by hand
-        const owner = state.runs.find((r) => r.id === at.runId)
-        if (!existing && accounts.length === 0 && (owner ? jobOf(state, owner) : undefined)?.agentProfileId === undefined)
-          return {
-            kind: 'gate',
-            reason: `워크트리를 합치다 충돌이 나서 통합 Task 가 필요한데, 그것을 돌릴 계정이 없습니다(합칠 Task 들이 계정 없이 돌았습니다). ${runRoot} 에서 손으로 합친 뒤 이 질문에 답하세요: ${integration.reason}`,
-            why: `the worktrees it depends on conflict, and no account is there to run the integration task on: ${integration.reason}`
-          }
-        if (existing) {
-          return {
-            kind: 'gate',
-            reason: `통합 Task 가 끝났는데도 워크트리를 합칠 수 없습니다: ${integration.reason}`,
-            why: `the worktrees it depends on still cannot be merged although the integration task finished: ${integration.reason}`
-          }
-        }
-        // 통합 Task 도 **task-create 로** 만든다 — 앱이 createTask 를 직접 부르지 않는다.
-        // 문은 하나다. `runId` 도 명시한다: 그 인자가 없으면 task-create 는 '가장 마지막에
-        // 만들어진 Run' 을 쓰고(server.ts), 그것은 이 슬롯의 Run 이 아닐 수 있다.
-        const created = await c.handle('task-create', {
-          runId: at.runId,
-          // task-create 은 계정을 요구한다 — 통합 Task 도 워커가 띄우는 Task 다. 기다리는 Task 의 계정을 그대로
-          // 넘긴다(lifecycle Task 는 계정이 없으므로 부르는 쪽이 합칠 Task 의 계정을 준다).
-          ...(accounts.length > 0 ? { account: accounts.join(',') } : {}),
-          // parentId 가 "이 Task 의 통합 Task" 라는 표식이다 — 다음 바퀴에 그것을 보고
-          // 두 번 만들지 않는다(integrate.ts 의 integrationTaskFor).
-          parent: at.taskId,
-          deps: worktreeDepsOf(state, at.taskId),
-          // 제목은 그래프에 뜨므로 사람의 말(한국어)이고 — 같은 파일의 Gate 질문이
-          // 그렇다 — spec 본문은 에이전트가 읽으므로 영어다(buildSpecFile 의 의무 절과
-          // 같은 이유). 둘 다 i18n 카탈로그에 넣지 않는다: 그 카탈로그는 렌더러의 문구를
-          // 위한 것이고 이 문구는 main 에서 조립된다. 80자로 자르는 것은 title 을 주지
-          // 않았을 때 task-create 가 하는 것과 같은 길이다.
-          title: `워크트리 병합: ${task.title}`.slice(0, 80),
-          spec: buildIntegrationSpec({
-            mergeInto: runRoot,
-            reason: integration.reason,
-            worktrees: integration.worktrees
-          })
-        })
-        if (created.status >= 400) {
-          return {
-            kind: 'gate',
-            reason: `워크트리를 합칠 통합 Task 를 만들지 못했습니다: ${saidBy(created.body)}`,
-            why: `the integration task that merges the worktrees it depends on could not be made: ${saidBy(created.body)}`
-          }
-        }
-        log(`scheduler: integration task created for task=${at.taskId} — ${integration.reason}`)
-        // 이번 회차에서 이 Task 는 띄우지 않는다. 통합 Task 는 방금의 setState 로 스케줄러가
-        // 한 바퀴 더 돌 때 스스로 슬롯이 된다(deps 가 이미 전부 completed 이므로 ready 다).
-        return {
-          kind: 'wait',
-          why: `the worktrees it depends on must be merged first, so an integration task was made for that (${String((created.body as { id?: unknown } | null)?.id ?? '')}); it runs first`
-        }
-      }
+      if (integration.kind === 'agent') return askIntegration(at, state, task, runRoot, accounts, integration)
     }
     return null
   }
@@ -963,6 +979,12 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     // 건너뛴다 — 떠나는 Host 가 세션을 닫고 git 을 돌리지 않는다. 다음 운전자의 첫 바퀴가 둘 다 본다.
     if (reply.status === 409 && typeof (reply.body as { retry?: unknown })?.retry === 'string')
       return { kind: 'leaving', reply }
+    // What the Task builds on could not be put in its folder (exec/startCommit.ts). The step above merged its dependencies,
+    // so what conflicts is mostly its own earlier revision; an agent merges it, as it does theirs
+    const { code, details } = (reply.body ?? {}) as { code?: unknown; details?: { reason: string; lacking: TaskEnd[] } }
+    if (reply.status === 409 && code === 'START_CONFLICT' && details)
+      return askIntegration(slot, c.getState(), task, runRoot, slot.accountIds, { reason: details.reason, worktrees: details.lacking })
+    if (reply.status === 409 && code === 'START_BUSY' && details) return { kind: 'wait', why: details.reason }
     return reply.status >= 400 ? { kind: 'refused', reply } : { kind: 'started', reply }
   }
 

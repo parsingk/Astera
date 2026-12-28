@@ -162,6 +162,9 @@ describe("the app's worker-stop on a worker the Host spawned", () => {
       isAlive: () => false,
       killSession: (id) => killWorkerSession(id, kill),
       createWorktree: async () => ({ path: 'D:/wt' }),
+      mergeInto: async () => {
+        throw new Error('nothing is merged here')
+      },
       accountProvider: () => 'claude',
       log: () => {}
     })

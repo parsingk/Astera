@@ -7,6 +7,7 @@ import {
   runRootOf,
   runsWorkingIn,
   runWorktrees,
+  startEnds,
   workingInRunRoot,
   worktreeDepsOf
 } from './integrate'
@@ -549,5 +550,70 @@ describe('runWorktrees 와 Run 워크트리', () => {
       ]
     })
     expect(runWorktrees(s, 'run_1')).toEqual([WT_B, WT_A])
+  })
+})
+
+// Several-remotes design §9: what a Task's start is told to have in its folder
+describe('startEnds', () => {
+  const ROOT = '/p-worktrees/run'
+  const chain = (over: Partial<Task> = {}): Task[] => [
+    task('t1', { status: 'completed' }),
+    task('t2', { status: 'completed', deps: ['t1'] }),
+    task('t3', { deps: ['t2'], ...over })
+  ]
+  const inRun = (tasks: Task[], dispatches: Dispatch[]): OrchState => state({ runs: [run({ worktree: ROOT })], tasks, dispatches })
+
+  it('names the folders of the Tasks it is built on, near and far, each once', () => {
+    const s = inRun(chain(), [
+      dispatch('dsp_1', { taskId: 't1', cwd: WT_A, outcome: 'failed' }),
+      dispatch('dsp_2', { taskId: 't1', cwd: WT_A }),
+      dispatch('dsp_3', { taskId: 't2', cwd: WT_B })
+    ])
+    expect(startEnds(s, 't3')).toEqual([WT_A, WT_B])
+  })
+
+  it('takes a finished attempt whatever its outcome, and leaves out one still open', () => {
+    const s = inRun(chain(), [
+      dispatch('dsp_1', { taskId: 't2', cwd: WT_A, outcome: 'failed' }),
+      dispatch('dsp_2', { taskId: 't2', cwd: WT_B, outcome: undefined, endedAt: undefined })
+    ])
+    expect(startEnds(s, 't3')).toEqual([WT_A])
+  })
+
+  it("leaves out the Run's own root, where the work already is", () => {
+    expect(startEnds(inRun(chain(), [dispatch('dsp_1', { taskId: 't2', cwd: ROOT })]), 't3')).toEqual([])
+  })
+
+  it('names what an earlier revision of the Task itself left, and not an attempt of this one', () => {
+    const attempts = [
+      dispatch('dsp_1', { taskId: 't3', cwd: WT_A }),
+      dispatch('dsp_2', { taskId: 't3', cwd: WT_B, outcome: 'failed', revision: 2 })
+    ]
+    expect(startEnds(inRun(chain({ revision: 2 }), attempts), 't3')).toEqual([WT_A])
+    // A first revision tried again starts afresh, as before
+    expect(startEnds(inRun(chain(), attempts.slice(0, 1)), 't3')).toEqual([])
+  })
+
+  it('names nothing for an integration Task, which merges them itself', () => {
+    const s = inRun([...chain(), task('int', { parentId: 't3', deps: ['t2'] })], [dispatch('dsp_1', { taskId: 't2', cwd: WT_A })])
+    expect(startEnds(s, 'int')).toEqual([])
+  })
+
+  it('names the folder its integration Task merged them in, once that Task is completed', () => {
+    const with_ = (status: Task['status']): string[] =>
+      startEnds(
+        inRun([...chain(), task('int', { parentId: 't3', deps: ['t2'], status })], [
+          dispatch('dsp_1', { taskId: 't2', cwd: WT_A }),
+          dispatch('dsp_2', { taskId: 'int', cwd: WT_B })
+        ]),
+        't3'
+      )
+    expect(with_('completed')).toEqual([WT_A, WT_B])
+    expect(with_('failed')).toEqual([WT_A])
+  })
+
+  it('ends on Tasks that name each other, which only a hand-edited file holds', () => {
+    const s = inRun([task('t1', { deps: ['t2'] }), task('t2', { deps: ['t1'] })], [dispatch('dsp_1', { taskId: 't2', cwd: WT_A })])
+    expect(startEnds(s, 't1')).toEqual([WT_A])
   })
 })

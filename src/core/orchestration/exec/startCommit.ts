@@ -11,6 +11,7 @@ import { isSamePath } from '../../files/tree'
 import { refusedBeforeActing } from '../../host/orchProtocol'
 import { git as realGit, gitVersionAtLeast, GIT_WRITE_TIMEOUT_MS, listGitWorktrees, type GitWorktreeRow } from '../../worktrees/git'
 import { askUntilAnswered, defaultActionPresenceCheck, type PresenceCheck } from '../../worktrees/presence'
+import type { Integration } from './integrateGit'
 
 /** What a start is told about the work its Task builds on. */
 export interface StartFrom {
@@ -148,4 +149,38 @@ export async function startCommit(a: { root: string; paths: string[] }, ctx: Sta
     taken.push(nameOf(end))
   }
   return at
+}
+
+/** A worker is about to work in `cwd`, a folder that is there already. When it is the Run's own worktree, the work the Task
+ *  builds on is merged into it first, and a start that cannot have it throws StartRefused. Any other folder is somebody's
+ *  own (the person's project folder, one a coordinator chose): nothing is merged there unasked, and what it lacks is
+ *  answered, for the worker's brief and whoever started it. */
+export async function bringWork(
+  a: { cwd: string; start: StartFrom },
+  ctx: StartGitContext & { merge(root: string, paths: string[]): Promise<Integration> }
+): Promise<TaskEnd[]> {
+  const { root, ends, merge, busy } = a.start
+  if (!merge || !isSamePath(a.cwd, root)) {
+    try {
+      return await lackingEnds({ root: a.cwd, paths: ends }, ctx)
+    } catch (e) {
+      ctx.log(`start: what ${a.cwd} lacks could not be read, and the start goes on: ${e instanceof Error ? e.message : String(e)}`)
+      return []
+    }
+  }
+  const lacking = await lackingEnds({ root, paths: ends }, ctx)
+  if (lacking.length === 0) return []
+  const names = lacking.map(nameOf).join(', ')
+  if (busy) throw refuse('START_BUSY', `${names} must be merged into ${root} first, and a worker is still working there`)
+  const merged = await ctx.merge(
+    root,
+    lacking.map((e) => e.path)
+  )
+  if (merged.kind === 'merged') return []
+  // Not tagged as having left nothing: the ones before the one that stopped are merged, and stay
+  throw new StartRefused(
+    merged.kind === 'agent' ? 'START_CONFLICT' : 'START_FOLDER',
+    `${names} could not be merged into ${root}: ${merged.reason}`,
+    lacking
+  )
 }

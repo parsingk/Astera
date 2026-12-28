@@ -141,7 +141,7 @@ import {
   DEFAULT_TITLE_MAX,
   EXTERNAL_REVIEW_SESSION_PREFIX
 } from './types'
-import { runRootOf, runWorktrees } from './integrate'
+import { runRootOf, runWorktrees, startEnds, workingInRunRoot } from './integrate'
 import { capAsked, readyForRepair, repairEligibility } from './taskRepair'
 import { taskFindings, taskFoldersOf, taskRowRefs } from '../problems/completionProblems'
 import { cleanNote, findingRevision, findingSourceOf, moveFinding } from '../problems/findingStates'
@@ -201,6 +201,7 @@ export { JOB_SOURCE } from './commandSources'
 import { parseCheckIds, pluginIdOfCheck, type CompletionCheckInput, type PluginCheckAnswer } from './pluginChecks'
 import { checkIdsOf, pluginCheckRefusal, tasksOfNextRun } from './commandChecks'
 import { startedSandboxKind } from './exec/checkSandbox'
+import { StartRefused, type StartFrom, type TaskEnd } from './exec/startCommit'
 import type { AgentCommands, AgentRow } from '../agents/view'
 import { eligibleAgents } from '../agents/eligible'
 import { collaborationMatrix, matrixEntries } from '../agents/matrix'
@@ -576,6 +577,9 @@ export interface StartedWorker {
   cwd: string
   specPath: string
   sandboxKind?: SandboxKind
+  /** The work the Task builds on that is not in `cwd`, a folder that is not Astera's to merge into (exec/startCommit.ts):
+   *  worker-start answers it, and the worker's brief names it. Absent when nothing lacks. */
+  lacking?: TaskEnd[]
 }
 
 /** What `startCoordinator` is handed: one Run's coordinator, started on a Claude or Codex account, or as a registered
@@ -651,6 +655,10 @@ export interface OrchServerDeps {
     revision?: RevisionSection
     /** The Task was made by `tasks delegate`: its worker commits wherever it works, the project folder too (commitDuty). */
     delegated?: true
+    /** The work the Task builds on, and the root it is brought to (exec/startCommit.ts). worker-start always sets it; the
+     *  review, repair and recovery paths start in the folder the work was done in and never do. A start that cannot have
+     *  that work throws StartRefused. */
+    start?: StartFrom
   }): Promise<StartedWorker>
   releaseWorker(a: { dispatchId: string }): Promise<void>
   /** 그 세션의 롤링 체인을 버린다 — **세션은 죽이지 않는다**(releaseWorker 와 그 점이 다르다).
@@ -1243,6 +1251,21 @@ const coded = (status: number, msg: string, code: string, details?: Record<strin
   status,
   body: { error: msg, code, ...(details ? { details } : {}) }
 })
+
+/** A start refused over the work its Task builds on (exec/startCommit.ts): what stands in the way, and for a conflict what
+ *  settles it. An integration Task (`parent`) starts without that work, since merging it is its own; it merges in the Run's
+ *  worktree, or in a folder of its own where the Run has none, never in the person's project folder. */
+const workNotBrought = (s: OrchState, run: JobRun, task: Task, e: StartRefused): Reply => {
+  const open = s.tasks.find((t) => t.parentId === task.id && t.status !== 'completed')
+  const settles =
+    e.code !== 'START_CONFLICT'
+      ? ''
+      : open
+        ? ` Its integration task ${open.id} is ${open.status}: start ${task.id} again when that one is completed.`
+        : ` Make a task that merges them with task-create --parent ${task.id}${task.deps.length > 0 ? ` --deps ${task.deps.join(',')}` : ''}, ` +
+          `start it ${run.worktree !== undefined ? 'without --worktree' : 'with --worktree new --name <name>'}, and start ${task.id} again when it is completed.`
+  return coded(409, `task ${task.id} was not started: ${e.message.replace(/\.$/, '')}.${settles}`, e.code, { reason: e.message, lacking: e.ends })
+}
 
 /** The commands that start a Job's work agent, and so wait at the Runtime's gate. */
 const HELD_AT_GATE: ReadonlySet<string> = new Set(['worker-start', 'tasks-dispatch', 'external-work-start'])
@@ -6604,7 +6627,14 @@ export async function handleCommand(
           // Task 12)
           ...(revisionNow ? { revision: revisionNow } : {}),
           // A delegated Task's worker commits in the project folder too (a commit per revision for `tasks review`)
-          ...(task.delegation !== undefined ? { delegated: true as const } : {})
+          ...(task.delegation !== undefined ? { delegated: true as const } : {}),
+          // Read from `s`, before this start's own Dispatch was opened: it must not count as a worker in the root
+          start: {
+            root: runRootOf(run, runJob),
+            ends: startEnds(s, taskId),
+            merge: run.worktree !== undefined,
+            busy: workingInRunRoot(s, run.id)
+          }
         })
       } catch (e) {
         // Failure rollback — this is the server's transaction handling, not a pure-layer transition
@@ -6643,6 +6673,7 @@ export async function handleCommand(
         }
         if (leftNothingBehind(e)) await deps.setState(rolledBack, { rollsBack: true })
         else await deps.setState(rolledBack)
+        if (e instanceof StartRefused) return workNotBrought(rolledBack, run, task, e)
         return bad(`failed to start worker: ${e instanceof Error ? e.message : String(e)}`)
       }
 

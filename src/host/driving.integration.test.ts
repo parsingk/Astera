@@ -31,6 +31,7 @@ import { ProcRegistry } from './procRegistry'
 import { createHostWorktrees } from './worktrees'
 import type { HostLocal, HostSpawner } from './spawner'
 import { makeRepo, gitSync, tempDir } from '../core/worktrees/testRepo'
+import { bringWork } from '../core/orchestration/exec/startCommit'
 import { readDispatchGate } from '../core/host/driver'
 import { HOST_YIELD_DISPATCH, type HostMessage } from '../core/host/protocol'
 import { HostRetiring } from '../core/host/hostRetiring'
@@ -54,7 +55,11 @@ interface RigOpts {
   tasks: number
   /** Each Task after the first depends on the one before it. */
   chained?: boolean
+  /** What each Task depends on, by its place in the plan: `[[], [], [0, 1]]` is a third built on the first two. */
+  dependsOn?: number[][]
   concurrency?: number
+  /** The Job names a coordinator, `ses_coord`, whose session is open in the registry once it is started. */
+  coordinator?: boolean
   /** The run configurations every Task validates with. */
   validate?: string[]
   /** package.json's `test` script, committed in the repo (never run: the pty spawn is fake). */
@@ -229,6 +234,7 @@ async function rig(o: RigOpts) {
   await worktrees.load()
   worktrees.fork = track(worktrees.fork)
   worktrees.integrate = track(worktrees.integrate)
+  worktrees.mergeInto = track(worktrees.mergeInto)
   worktrees.reap = track(worktrees.reap)
 
   // The spawner: records each start and opens its session pty in the real registry. Refuses once it has
@@ -244,10 +250,12 @@ async function rig(o: RigOpts) {
         a.terminal !== undefined
           ? (a.terminalCwd ?? a.runCwd)
           : a.worktree === 'new'
-            ? await worktrees.fork({ repoPath: a.runCwd, name: a.name ?? a.taskId })
+            ? await worktrees.fork({ repoPath: a.runCwd, name: a.name ?? a.taskId, start: a.start })
             : a.worktree === 'current'
               ? a.runCwd
               : a.worktree
+      // As OrchCoordinator.startWorker does with a folder that was there before
+      if (a.start && a.worktree !== 'new') await bringWork({ cwd, start: a.start }, { log, merge: worktrees.mergeInto })
       const sessionId = a.terminal ?? `ses_${spawns.length + 1}`
       if (a.terminal === undefined) {
         const opened = registry.open({
@@ -267,7 +275,17 @@ async function rig(o: RigOpts) {
       spawns.push({ dispatchId: a.dispatchId, taskId: a.taskId, sessionId, provider: a.provider, accountId: a.accountId, worktree: a.worktree, terminal: a.terminal, cwd, specPath })
       return { sessionId, cwd, specPath }
     }),
-    startCoordinator: async () => ({ sessionId: 'ses_coord' }),
+    startCoordinator: async (a) => {
+      const opened = registry.open({
+        id: 'pty_ses_coord',
+        file: 'agent',
+        args: [],
+        opts: { cwd: a.cwd, cols: 80, rows: 24, env: {} },
+        meta: { kind: 'session', id: 'ses_coord', restore: {} }
+      })
+      if (!opened.ok) throw new Error(opened.error)
+      return { sessionId: 'ses_coord' }
+    },
     releaseWorker: async () => {},
     readWorker: async () => '',
     probeLimit: async () => null,
@@ -421,21 +439,25 @@ async function rig(o: RigOpts) {
     objective: 'the rig',
     cwd: repo,
     concurrency: o.concurrency ?? 1,
+    ...(o.coordinator ? { coordinatorAccount: accounts[0].id } : {}),
     ...(o.convergence ? { convergence: true, ...(o.convergence.maxFixAttempts ? { maxFixAttempts: o.convergence.maxFixAttempts } : {}) } : {})
   })
   const jobId = job.id as string
   let previous: string | null = null
+  const planned: string[] = []
   for (let i = 0; i < o.tasks; i++) {
+    const deps = o.dependsOn?.[i]?.map((n) => planned[n]) ?? (o.chained && previous ? [previous] : [])
     const task = await ok('tasks-add', {
       job: jobId,
       title: `task ${i + 1}`,
       spec: `do part ${i + 1}`,
       account: accounts[0].id,
-      ...(o.chained && previous ? { deps: [previous] } : {}),
+      ...(deps.length > 0 ? { deps } : {}),
       ...(o.validate ? { validate: o.validate.join(',') } : {}),
       ...(o.review ? { review: true } : {})
     })
     previous = task.id as string
+    planned.push(previous)
   }
 
   const state = (): OrchState => orch.state()
@@ -507,6 +529,7 @@ async function rig(o: RigOpts) {
     admission,
     jobId,
     repo,
+    accountId: accounts[0].id,
     get runId() {
       return latestRunId()
     },
@@ -543,6 +566,12 @@ async function rig(o: RigOpts) {
         s.sessionId
       )
       if (r.status !== 200) throw new Error(`rig: worker_done answered ${r.status} ${JSON.stringify(r.body)}`)
+    },
+    /** The worker `s` commits one file, by its name, in the folder it works in. */
+    workerCommits: async (s: Spawn, file: string, body = file) => {
+      await fs.writeFile(path.join(s.cwd, file), body)
+      gitSync(s.cwd, ['add', file])
+      gitSync(s.cwd, ['commit', '-m', `${file} of ${s.taskId}`])
     },
     /** A legacy app's mirror: the state and the version it fills itself with. */
     appStateGet: async (): Promise<{ state: OrchState; version: number }> => {
@@ -1126,5 +1155,142 @@ describe('the Host drives with no app (§9.3)', { timeout: 40_000 }, () => {
     // Final review I1: every app greeting re-reads the setting, with the state only once it is loaded.
     const greeted = src.slice(src.indexOf('onAppGreeted: (send, yields) => {'))
     expect(greeted.slice(0, greeted.indexOf('},'))).toMatch(/void hostJournal\.appGreeted\(\(\) => \(orch\.loaded\(\) \? orch\.state\(\) : null\)\)/)
+  })
+})
+
+// Several-remotes design §9: every Task starts from a commit that contains the work of every Task it depends on.
+describe('a task starts with the work it depends on', { timeout: 60_000 }, () => {
+  const committed = (dir: string): string[] => gitSync(dir, ['ls-tree', '--name-only', 'HEAD']).split('\n')
+
+  it('in a parallel run Astera drives', async () => {
+    const h = await rig({ tasks: 3, concurrency: 2, dependsOn: [[], [], [0, 1]] })
+    await h.cli('jobs-run', { id: h.jobId })
+    await until(() => expect(h.spawns()).toHaveLength(2))
+    const [a, b] = h.spawns()
+    await h.workerCommits(a, 'a.txt')
+    await h.workerCommits(b, 'b.txt')
+    await h.workerReports(a, 'succeeded')
+    await h.workerReports(b, 'succeeded')
+    await until(() => expect(h.spawns()).toHaveLength(3))
+    expect(h.spawns()[2].worktree).toBe('new')
+    expect(committed(h.spawns()[2].cwd)).toEqual(expect.arrayContaining(['a.txt', 'b.txt']))
+  })
+
+  /** What an integration worker does in the folder it was started in: the branch each of `from` works on, merged. */
+  const mergeIn = (at: { cwd: string }, from: { cwd: string }[]): void => {
+    for (const f of from) gitSync(at.cwd, ['merge', '--no-edit', '-X', 'ours', gitSync(f.cwd, ['symbolic-ref', '--short', 'HEAD'])])
+  }
+
+  /** A Run its coordinator (`ses_coord`) drives, of three Tasks, the third built on the first two. */
+  const coordinated = async () => {
+    const h = await rig({ tasks: 3, concurrency: 2, coordinator: true, dependsOn: [[], [], [0, 1]] })
+    const run = await h.cli('jobs-run', { id: h.jobId })
+    expect(run.status, JSON.stringify(run.body)).toBe(200)
+    expect(h.state().runs.at(-1)).toMatchObject({ coordinatorSessionId: 'ses_coord', worktree: expect.any(String) })
+    return h
+  }
+  type Rig = Awaited<ReturnType<typeof coordinated>>
+  const start = (h: Rig, task: string, more: Record<string, unknown> = {}) =>
+    h.cli('worker-start', { task, agent: 'claude', account: h.accountId, ...more }, 'ses_coord')
+  /** Starts `task` in a folder of its own, and its worker commits `file` and reports. */
+  const worked = async (h: Rig, task: string, name: string, file: string, body?: string) => {
+    const started = await start(h, task, { worktree: 'new', name })
+    expect(started.status, JSON.stringify(started.body)).toBe(200)
+    const s = h.spawns().at(-1)!
+    await h.workerCommits(s, file, body)
+    await h.workerReports(s, 'succeeded')
+    return s
+  }
+
+  it('when a coordinator starts it with --worktree new', async () => {
+    const h = await coordinated()
+    const [a, b, c] = h.state().tasks.filter((t) => t.runId === h.runId).map((t) => t.id)
+    await worked(h, a, 'a', 'a.txt')
+    await worked(h, b, 'b', 'b.txt')
+    const third = await start(h, c, { worktree: 'new', name: 'c' })
+    expect(third.status, JSON.stringify(third.body)).toBe(200)
+    expect(committed(h.spawns()[2].cwd)).toEqual(expect.arrayContaining(['a.txt', 'b.txt']))
+  })
+
+  it("in the Run's own worktree, which the work is merged into first", async () => {
+    const h = await coordinated()
+    const [a, b, c] = h.state().tasks.filter((t) => t.runId === h.runId).map((t) => t.id)
+    await worked(h, a, 'a', 'a.txt')
+    await worked(h, b, 'b', 'b.txt')
+    expect((await start(h, c)).status).toBe(200)
+    expect(h.spawns()[2].cwd).toBe(h.state().runs.at(-1)!.worktree)
+    expect(committed(h.spawns()[2].cwd)).toEqual(expect.arrayContaining(['a.txt', 'b.txt']))
+  })
+
+  it('after an integration task settled what conflicts, when a coordinator drives', async () => {
+    const h = await coordinated()
+    const [a, b, c] = h.state().tasks.filter((t) => t.runId === h.runId).map((t) => t.id)
+    const ends = [await worked(h, a, 'a', 'same.txt', 'one'), await worked(h, b, 'b', 'same.txt', 'two')]
+    const before = h.state()
+    const refused = await start(h, c, { worktree: 'new', name: 'c' })
+    expect(refused).toMatchObject({ status: 409, body: { code: 'START_CONFLICT' } })
+    expect((refused.body as { error: string }).error).toContain('same.txt')
+    expect(h.state().dispatches).toEqual(before.dispatches)
+
+    const made = await h.cli('task-create', { runId: h.runId, parent: c, deps: [a, b], account: h.accountId, title: 'merge', spec: 'merge them' }, 'ses_coord')
+    const integration = (made.body as { id: string }).id
+    expect((await start(h, integration)).status).toBe(200)
+    const s = h.spawns().at(-1)!
+    expect(s.cwd).toBe(h.state().runs.at(-1)!.worktree)
+    mergeIn(s, ends)
+    await h.workerReports(s, 'succeeded')
+
+    expect((await start(h, c, { worktree: 'new', name: 'c' })).status).toBe(200)
+    expect(gitSync(h.spawns().at(-1)!.cwd, ['show', 'HEAD:same.txt'])).toBe('one')
+    for (const e of ends) gitSync(h.spawns().at(-1)!.cwd, ['merge-base', '--is-ancestor', gitSync(e.cwd, ['rev-parse', 'HEAD']), 'HEAD'])
+  })
+
+  it("in a Run without a worktree, with the conflict settled away from the person's project folder", async () => {
+    const h = await rig({ tasks: 1, concurrency: 1 })
+    const run = ((await h.cli('run-create', { objective: 'by hand', cwd: h.repo, concurrency: 2 }, 'ses_coord')).body as { id: string }).id
+    const add = async (more: Record<string, unknown> = {}): Promise<string> =>
+      ((await h.cli('task-create', { runId: run, account: h.accountId, spec: 's', ...more }, 'ses_coord')).body as { id: string }).id
+    const [a, b] = [await add(), await add()]
+    const c = await add({ deps: [a, b] })
+    const ends = [await worked(h, a, 'a', 'same.txt', 'one'), await worked(h, b, 'b', 'same.txt', 'two')]
+    const project = gitSync(h.repo, ['rev-parse', 'HEAD'])
+    expect(await start(h, c, { worktree: 'new', name: 'c' })).toMatchObject({ status: 409, body: { code: 'START_CONFLICT' } })
+
+    const integration = await add({ parent: c, deps: [a, b] })
+    expect((await start(h, integration, { worktree: 'new', name: 'merge' })).status).toBe(200)
+    mergeIn(h.spawns().at(-1)!, ends)
+    await h.workerReports(h.spawns().at(-1)!, 'succeeded')
+
+    expect((await start(h, c, { worktree: 'new', name: 'c' })).status).toBe(200)
+    expect(gitSync(h.spawns().at(-1)!.cwd, ['show', 'HEAD:same.txt'])).toBe('one')
+    expect(gitSync(h.repo, ['rev-parse', 'HEAD'])).toBe(project)
+    expect(gitSync(h.repo, ['status', '--porcelain'])).toBe('')
+  })
+
+  it('and a revised Task with its own earlier work, an integration task first when that conflicts', async () => {
+    const h = await rig({ tasks: 3, concurrency: 2, dependsOn: [[], [], [1]] })
+    await h.cli('jobs-run', { id: h.jobId })
+    await until(() => expect(h.spawns()).toHaveLength(2))
+    const [a, b] = h.spawns()
+    await h.workerCommits(a, 'same.txt', 'one')
+    await h.workerCommits(b, 'same.txt', 'two')
+    await h.workerReports(a, 'succeeded')
+    await h.workerReports(b, 'succeeded')
+    // The third is built on the second alone, whose work is merged into the Run's worktree for it
+    await until(() => expect(h.spawns()).toHaveLength(3))
+    const revised = await h.cli('tasks-revise', { task: a.taskId, instruction: 'once more' })
+    expect(revised.status, JSON.stringify(revised.body)).toBe(200)
+    await until(() => expect(h.spawns()).toHaveLength(4))
+    const integration = h.spawns()[3]
+    expect(h.task(integration.taskId).parentId).toBe(a.taskId)
+    expect(h.openGates()).toEqual([])
+    mergeIn(integration, [a])
+    await h.workerReports(integration, 'succeeded')
+    await until(() => expect(h.spawns()).toHaveLength(5))
+    const again = h.spawns()[4]
+    expect(again.taskId).toBe(a.taskId)
+    expect(h.state().dispatches.at(-1)).toMatchObject({ taskId: a.taskId, revision: 2 })
+    gitSync(again.cwd, ['merge-base', '--is-ancestor', gitSync(a.cwd, ['rev-parse', 'HEAD']), 'HEAD'])
+    expect(gitSync(again.cwd, ['show', 'HEAD:same.txt'])).toBe('two')
   })
 })

@@ -10,7 +10,7 @@
 // 조회 앞에서 빠진다).
 import { isSamePath } from '../files/tree'
 import { jobOf, rootFromAstera, type OrchState } from './state'
-import type { Dispatch, Job, JobRun, Task } from './types'
+import { revisionOf, type Dispatch, type Job, type JobRun, type Task } from './types'
 
 /** 의존 하나가 남긴 워크트리 — 그 의존 Task 의 id 와 그것이 돌았던 폴더 */
 interface WorktreeDep {
@@ -154,6 +154,42 @@ export function pendingMerges(s: OrchState, taskId: string): string[] {
   for (const w of worktreeDeps(s, taskId)) {
     if (!out.some((p) => isSamePath(p, w.cwd))) out.push(w.cwd)
   }
+  return out
+}
+
+/** The folders that hold the work Task `taskId` is built on, for the start that has to have it (exec/startCommit.ts): those of
+ *  every Task it depends on, near and far, of the integration Task that merged them once it is completed, and of its own
+ *  earlier revisions. An attempt counts once it ended, whatever its outcome, as for a merge (worktreeDeps above says why).
+ *
+ *  Near and far, unlike pendingMerges: a Task that depends on B, which depends on A, starts without A's work wherever B did.
+ *  What the start's folder already holds costs nothing here, since git drops it. The Run's root is left out, where the work
+ *  is already. An integration Task is given none: merging them is its work. */
+export function startEnds(s: OrchState, taskId: string): string[] {
+  const task = s.tasks.find((t) => t.id === taskId)
+  const run = task && s.runs.find((r) => r.id === task.runId)
+  if (!task || !run || isIntegrationTask(task)) return []
+  const root = runRootOf(run, jobOf(s, run))
+  const out: string[] = []
+  const take = (id: string, before = Infinity): void => {
+    for (const d of s.dispatches) {
+      if (d.taskId !== id || (!d.outcome && !d.endedAt) || (d.revision ?? 1) >= before) continue
+      if (!isSamePath(d.cwd, root) && !out.some((p) => isSamePath(p, d.cwd))) out.push(d.cwd)
+    }
+  }
+  const walked = new Set([taskId])
+  const walk = (t: Task): void => {
+    for (const id of t.deps) {
+      if (walked.has(id)) continue
+      walked.add(id)
+      const dep = s.tasks.find((x) => x.id === id)
+      if (!dep) continue
+      walk(dep)
+      take(id)
+    }
+  }
+  walk(task)
+  for (const t of s.tasks) if (t.parentId === taskId && t.status === 'completed') take(t.id)
+  take(taskId, revisionOf(task))
   return out
 }
 

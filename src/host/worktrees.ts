@@ -31,6 +31,7 @@ import {
   type Integration,
   type ReapContext
 } from '../core/orchestration/exec/integrateGit'
+import type { StartFrom } from '../core/orchestration/exec/startCommit'
 import { WorktreeRegistry, defaultWorktreeRoot, isRegistryFile } from '../core/worktrees/registry'
 import { git as realGit } from '../core/worktrees/git'
 import { fastForward } from '../core/github/lifecyclePush'
@@ -76,7 +77,9 @@ export interface HostWorktrees {
   /** Once, at Host start: the one read that may heal a damaged file (R10). */
   load(): Promise<void>
   /** OrchCoordinator's createWorktree and makeRunWorktree's body: forkWorktree over the Host's registry. */
-  fork(a: { repoPath: string; name?: string }): Promise<string>
+  fork(a: { repoPath: string; name?: string; start?: Pick<StartFrom, 'root' | 'ends'> }): Promise<string>
+  /** OrchCoordinator's mergeInto: the work a Task builds on, into the Run's own worktree. The folders it came from stay. */
+  mergeInto(root: string, paths: string[]): Promise<Integration>
   makeRunWorktree: NonNullable<OrchServerDeps['makeRunWorktree']>
   mergeWorktrees: NonNullable<OrchServerDeps['mergeWorktrees']>
   removeWorktrees: NonNullable<OrchServerDeps['removeWorktrees']>
@@ -358,7 +361,7 @@ export function createHostWorktrees(d: HostWorktreesDeps): HostWorktrees {
     git: d.git
   })
 
-  const fork = async (a: { repoPath: string; name?: string }): Promise<string> => {
+  const fork: HostWorktrees['fork'] = async (a) => {
     await fresh()
     return forkWorktree(a, { registry, log: d.log })
   }
@@ -397,6 +400,12 @@ export function createHostWorktrees(d: HostWorktreesDeps): HostWorktrees {
       await registry.load()
     },
     fork,
+    // No re-read, as `mergeWorktrees` below. Not through integrateLive: these folders' branches were just read from git's own
+    // list (startCommit.ts), which holds one whose folder was deleted by hand
+    mergeInto: async (root, paths) => {
+      await checkGit()
+      return integrateInto(root, paths, { reap: false })
+    },
     makeRunWorktree: (a) => fork(a),
     // No re-read: a merge never reads the registry (rule 5 asks git for the branches), so a damaged
     // worktrees.json must not stop one. Only what reads or writes the registry re-reads it.

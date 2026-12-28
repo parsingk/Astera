@@ -16,6 +16,8 @@ import type { BlockedReason } from '../publicContract'
 import { absPath } from '../testPaths'
 import { PTY_LOST_SIGHT_EXIT_CODE } from '../sessions/pty'
 import { DEFAULT_IDLE_WAIT_TIMEOUT_MS, OrchCoordinator, type CoordinatorDeps } from './exec/coordinator'
+import { StartRefused } from './exec/startCommit'
+import { refusedBeforeActing } from '../host/orchProtocol'
 import { OrchestrationStore } from './store'
 import {
   applyValidationResult,
@@ -2102,6 +2104,9 @@ describe('handleCommand — worker-start × OrchCoordinator 통합 배선', () =
       isAlive: () => true,
       killSession: () => {},
       createWorktree: async (a) => ({ path: path.join(dir, 'wt-' + a.name) }),
+      mergeInto: async () => {
+        throw new Error('nothing is merged here')
+      },
       accountProvider: () => 'codex',
       specsDir,
       log: () => {},
@@ -4111,6 +4116,113 @@ describe('worker-start — 인계된 Run 의 워크트리', () => {
       name: 'w1'
     })
     expect(r.status).toBe(200)
+  })
+})
+
+// Several-remotes design §9: the start is told what the Task builds on, and a refusal says the way out
+describe('worker-start, the work a Task builds on', () => {
+  type Asked = Parameters<OrchServerDeps['startWorker']>[0]
+  const ROOT = absPath('run-wt')
+
+  /** A Run of concurrency 2 whose first Task is done in a folder of its own, and a second Task built on it. */
+  const built = async (o: { worktree?: string } = {}) => {
+    const deps = makeDeps()
+    const asked: Asked[] = []
+    const box: { fail: Error | null; cwd: string | null } = { fail: null, cwd: null }
+    deps.startWorker = async (a) => {
+      asked.push(a)
+      if (box.fail) throw box.fail
+      return { sessionId: `w${asked.length}`, cwd: box.cwd ?? absPath(`wt-${asked.length}`), specPath: absPath('spec.md') }
+    }
+    const run = await call(deps, 'run-create', { objective: 'o', cwd: absPath('proj'), concurrency: 2 })
+    const runId = (run.body as { id: string }).id
+    if (o.worktree) await deps.setState({ ...deps.getState(), runs: deps.getState().runs.map((r) => ({ ...r, worktree: o.worktree })) })
+    const add = async (more: Record<string, unknown> = {}): Promise<string> =>
+      ((await call(deps, 'task-create', { account: 'acc1', runId, spec: 's', ...more })).body as { id: string }).id
+    const start = (task: string, more: Record<string, unknown> = {}) => call(deps, 'worker-start', { task, agent: 'codex', account: 'acc1', ...more })
+    const first = await add()
+    const second = await add({ deps: [first] })
+    const began = await start(first, { worktree: 'new', name: 'one' })
+    await call(
+      deps,
+      'send',
+      { type: 'worker_done', taskId: first, dispatchId: (began.body as { dispatchId: string }).dispatchId, outcome: 'succeeded', subject: 'd', body: 'd' },
+      'w1'
+    )
+    return { deps, asked, box, add, start, first, second }
+  }
+
+  it("hands the start the Run's root and the folders that hold the work", async () => {
+    const h = await built({ worktree: ROOT })
+    expect((await h.start(h.second, { worktree: 'new', name: 'two' })).status).toBe(200)
+    expect(h.asked.map((a) => a.start)).toEqual([
+      { root: ROOT, ends: [], merge: true, busy: false },
+      { root: ROOT, ends: [absPath('wt-1')], merge: true, busy: false }
+    ])
+  })
+
+  it("answers what the worker's folder lacks, as the start found it", async () => {
+    const h = await built()
+    const lacking = [{ path: absPath('wt-1'), branch: 'one', commit: 'c'.repeat(40) }]
+    h.deps.startWorker = async () => ({ sessionId: 'w9', cwd: absPath('proj'), specPath: absPath('spec.md'), lacking })
+    expect((await h.start(h.second)).body).toMatchObject({ sessionId: 'w9', lacking })
+  })
+
+  it("lets nothing be merged into the project folder, the root of a Run without a worktree", async () => {
+    const h = await built()
+    await h.start(h.second)
+    expect(h.asked[1].start).toEqual({ root: absPath('proj'), ends: [absPath('wt-1')], merge: false, busy: false })
+  })
+
+  it('says when a worker is in the root', async () => {
+    const h = await built({ worktree: ROOT })
+    h.box.cwd = ROOT
+    await h.start(await h.add())
+    await h.start(h.second, { worktree: 'new', name: 'two' })
+    expect(h.asked[2].start).toMatchObject({ busy: true })
+  })
+
+  it('answers a conflict 409 with the way out, and leaves no dispatch and the Task as it was', async () => {
+    const h = await built({ worktree: ROOT })
+    const before = h.deps.getState()
+    const ends = [{ path: absPath('wt-1'), branch: 'one', commit: 'c1' }]
+    h.box.fail = refusedBeforeActing(new StartRefused('START_CONFLICT', 'main and one, which it builds on, conflict in same.txt', ends))
+    const r = await h.start(h.second, { worktree: 'new', name: 'two' })
+    expect(r).toMatchObject({ status: 409, body: { code: 'START_CONFLICT', details: { lacking: ends } } })
+    const said = (r.body as { error: string }).error
+    expect(said).toContain('conflict in same.txt')
+    expect(said).toContain(`task-create --parent ${h.second} --deps ${h.first}`)
+    expect(said).toContain('without --worktree')
+    expect(h.deps.getState().dispatches).toEqual(before.dispatches)
+    expect(h.deps.getState().tasks.map((t) => t.status)).toEqual(before.tasks.map((t) => t.status))
+  })
+
+  it('names the integration Task that is there already instead of asking for another', async () => {
+    const h = await built({ worktree: ROOT })
+    const integration = await h.add({ parent: h.second, deps: [h.first] })
+    h.box.fail = new StartRefused('START_CONFLICT', 'they conflict')
+    const said = ((await h.start(h.second, { worktree: 'new', name: 'two' })).body as { error: string }).error
+    expect(said).toContain(integration)
+    expect(said).not.toContain('task-create')
+  })
+
+  it('sends the merge of a Run without a worktree to a folder of its own, not to the project folder', async () => {
+    const h = await built()
+    h.box.fail = new StartRefused('START_CONFLICT', 'they conflict')
+    expect(((await h.start(h.second, { worktree: 'new', name: 'two' })).body as { error: string }).error).toContain('--worktree new --name')
+  })
+
+  it('answers the other refusals 409 with their own reason, and any other failure as before', async () => {
+    const h = await built({ worktree: ROOT })
+    for (const code of ['START_BUSY', 'START_FOLDER', 'START_UNREADABLE'] as const) {
+      h.box.fail = new StartRefused(code, `because of ${code}`)
+      const r = await h.start(h.second, { worktree: 'new', name: 'two' })
+      expect(r).toMatchObject({ status: 409, body: { code } })
+      expect((r.body as { error: string }).error).toContain(`because of ${code}`)
+      expect((r.body as { error: string }).error).not.toContain('task-create')
+    }
+    h.box.fail = new Error('spawn failed')
+    expect((await h.start(h.second, { worktree: 'new', name: 'two' })).status).toBe(400)
   })
 })
 
@@ -13745,6 +13857,9 @@ describe('tasks-revise (task-revise)', () => {
       isAlive: () => true,
       killSession: () => {},
       createWorktree: async (a) => ({ path: path.join(dir, 'wt-' + a.name) }),
+      mergeInto: async () => {
+        throw new Error('nothing is merged here')
+      },
       accountProvider: () => 'codex',
       specsDir,
       log: () => {}

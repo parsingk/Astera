@@ -14,7 +14,9 @@ import {
   LAUNCH_FORBIDDEN,
   type CoordinatorDeps
 } from './coordinator'
+import type { StartFrom } from './startCommit'
 import { ENTER_QUIET_MS } from '../../sessions/sessionDriver'
+import { gitSync, makeRepo } from '../../worktrees/testRepo'
 import { SANDBOXED_LINE_NOTE } from '../sandboxedLine'
 import type { CheckResult, ReviewIssue } from '../types'
 import type { WeakeningFinding } from '../../github/weakening'
@@ -71,6 +73,9 @@ const makeDeps = (): CoordinatorDeps & {
     createWorktree: async (a) => {
       worktrees.push(a.name)
       return { path: path.join(dir, 'wt-' + a.name) }
+    },
+    mergeInto: async () => {
+      throw new Error('this start merges nothing')
     },
     accountProvider: () => 'codex',
     log: (m) => logs.push(m)
@@ -1633,4 +1638,64 @@ describe('buildSpecFile — a check that could not tell (PE-B part 2)', () => {
     expect(spec).toContain('- Check "Sonar" — could not tell: the result is for abc1234')
     expect(spec).not.toContain('could not be made')
   })
+})
+
+// Several-remotes design §9: a worker's folder holds the work its Task builds on
+describe('OrchCoordinator.startWorker, the work a Task builds on', () => {
+  const start = (over: Partial<StartFrom> = {}): StartFrom => ({ root: dir, ends: [], merge: true, busy: false, ...over })
+
+  it('hands a new worktree the root and the ends to fork from', async () => {
+    const asked: unknown[] = []
+    const deps = { ...makeDeps(), createWorktree: async (a: unknown) => (asked.push(a), { path: dir }) }
+    const from = start({ ends: ['/w/a'] })
+    await new OrchCoordinator(deps).startWorker({ ...baseArgs(), runCwd: dir, worktree: 'new', name: 'next', start: from })
+    expect(asked).toEqual([{ repoPath: dir, name: 'next', start: from }])
+  })
+
+  it("merges what the Run's worktree lacks before the brief is written, and starts nothing when it cannot", async () => {
+    const repo = await makeRepo('astera-coord-start-')
+    const [root, end] = [path.join(dir, 'run'), path.join(dir, 'end')]
+    for (const wt of [root, end]) {
+      gitSync(repo, ['worktree', 'add', '-b', path.basename(wt), wt])
+      gitSync(wt, ['commit', '--allow-empty', '-m', path.basename(wt)])
+    }
+    const merged: string[][] = []
+    const args = { ...baseArgs(), runCwd: repo, worktree: root, start: start({ root, ends: [end] }) }
+    const deps = {
+      ...makeDeps(),
+      mergeInto: async (_root: string, paths: string[]) => {
+        merged.push(paths)
+        expect(await fs.readdir(specsDir).catch(() => [])).toEqual([])
+        return { kind: 'merged' as const, uncommitted: 0 }
+      }
+    }
+    await new OrchCoordinator(deps).startWorker(args)
+    expect(merged).toEqual([[end]])
+    expect(deps.spawned).toHaveLength(1)
+
+    const refusing = { ...makeDeps(), mergeInto: async () => ({ kind: 'human' as const, reason: 'uncommitted files' }) }
+    await expect(new OrchCoordinator(refusing).startWorker(args)).rejects.toMatchObject({ code: 'START_FOLDER' })
+    expect(refusing.spawned).toEqual([])
+  }, 30_000)
+
+  it("answers and briefs what a folder that is not the Run's lacks, and merges nothing there", async () => {
+    const repo = await makeRepo('astera-coord-lacks-')
+    const end = path.join(dir, 'end')
+    gitSync(repo, ['worktree', 'add', '-b', 'one', end])
+    gitSync(end, ['commit', '--allow-empty', '-m', 'one'])
+    const from = start({ root: repo, ends: [end], merge: false })
+    const args = { ...baseArgs(), runCwd: repo, start: from }
+    for (const where of [{ worktree: 'current' as const }, { terminal: 'ses_x', terminalCwd: repo, terminalProvider: 'codex' as const, terminalAccountId: 'acc1', worktree: 'current' as const }]) {
+      const started = await new OrchCoordinator(makeDeps()).startWorker({ ...args, ...where })
+      expect(started.lacking).toEqual([{ path: end, branch: 'one', commit: gitSync(end, ['rev-parse', 'HEAD']) }])
+      const brief = await fs.readFile(started.specPath, 'utf8')
+      expect(brief).toContain(`## Work that is not in this folder`)
+      expect(brief).toContain(`  one  (${end})`)
+    }
+
+    gitSync(repo, ['merge', '--no-edit', 'one'])
+    const whole = await new OrchCoordinator(makeDeps()).startWorker(args)
+    expect('lacking' in whole).toBe(false)
+    expect(await fs.readFile(whole.specPath, 'utf8')).not.toContain('Work that is not in this folder')
+  }, 30_000)
 })

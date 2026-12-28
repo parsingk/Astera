@@ -3522,6 +3522,7 @@ export function registerIpc(
       createWorktree: async (a) => ({
         path: await forkWorktree(a, { registry: core.worktrees, log: orchLog })
       }),
+      mergeInto: (root, paths) => integrateWorktrees(root, paths, { reap: false }, gitCtx),
       accountProvider: (id) => {
         try {
           return providerOf(core.accounts.get(id))

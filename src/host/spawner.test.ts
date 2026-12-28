@@ -94,7 +94,7 @@ const rig = (over: {
     // folder and no git at all, so a test leaves nothing in the real temp folder and runs no real git
     tmpDir: path.join(dir, 'tmp'),
     runGit: async () => null,
-    worktrees: over.worktrees ?? { fork: () => Promise.reject(new Error('not in this test')), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn() } })
+    worktrees: over.worktrees ?? { fork: () => Promise.reject(new Error('not in this test')), mergeInto: vi.fn(), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn() } })
   return { spawner, registry, spawned, logs, sent }
 }
 const hostEnv = (): NodeJS.ProcessEnv => ({
@@ -359,7 +359,7 @@ describe('createHostSpawner', () => {
     const { s, taskId, dispatchId } = seeded()
     const forked = path.join(dir, 'wt-a'); await fs.mkdir(forked)
     const fork = vi.fn(async () => forked)
-    const h = rig({ state: () => s, worktrees: { fork, makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn() } })
+    const h = rig({ state: () => s, worktrees: { fork, mergeInto: vi.fn(), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn() } })
     const r = await h.spawner!.startWorker({ ...startArgs(taskId, dispatchId, 'new'), name: 'a' })
     expect(fork).toHaveBeenCalledWith({ repoPath: repo, name: 'a' })
     expect(r.cwd).toBe(forked)
@@ -607,7 +607,7 @@ describe('createHostSpawner', () => {
     await fs.writeFile(path.join(profile, 'app-settings.json'), '{ not json')
     const { s, taskId, dispatchId } = seeded()
     const forked = path.join(dir, 'wt-a'); await fs.mkdir(forked)
-    const h = rig({ state: () => s, worktrees: { fork: vi.fn(async () => forked), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async (p: string[]) => ({ failed: p })) } })
+    const h = rig({ state: () => s, worktrees: { fork: vi.fn(async () => forked), mergeInto: vi.fn(), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn(async (p: string[]) => ({ failed: p })) } })
     const err = await h.spawner!.startWorker({ ...startArgs(taskId, dispatchId, 'new'), name: 'a' }).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(RepairNeeded)
     expect(leftNothingBehind(err)).toBe(false)
@@ -617,7 +617,7 @@ describe('createHostSpawner', () => {
     const logs: string[] = []
     const spawner = createHostSpawner({ profileDir: profile, env: hostEnv(), platform: process.platform, homeDir: path.join(dir, 'home'), registry: h.registry,
       broadcast: () => {}, getState: () => emptyState(), appKeepsWorktrees: () => false,
-      worktrees: { fork: vi.fn(), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn() },
+      worktrees: { fork: vi.fn(), mergeInto: vi.fn(), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees: vi.fn() },
       log: (m) => { if (m.startsWith('coordinator started')) throw new Error('log is gone'); logs.push(m) } })
     const err = await spawner!.startCoordinator({ runId: 'run_1', cwd: repo, accountId: 'acc1', brief: 'b' }).catch((e: unknown) => e)
     expect(String(err)).toMatch(/log is gone/)
@@ -630,7 +630,7 @@ describe('createHostSpawner', () => {
     const { s, taskId, dispatchId } = seeded()
     const forked = path.join(dir, 'wt-a'); await fs.mkdir(forked)
     const removeWorktrees = vi.fn(async () => ({ failed: [] as string[] }))
-    const h = rig({ state: () => s, failSpawn: true, worktrees: { fork: vi.fn(async () => forked), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees } })
+    const h = rig({ state: () => s, failSpawn: true, worktrees: { fork: vi.fn(async () => forked), mergeInto: vi.fn(), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees } })
     const err = await h.spawner!.startWorker({ ...startArgs(taskId, dispatchId, 'new'), name: 'a' }).catch((e: unknown) => e)
     expect(String(err)).toBe('Error: Error: node-pty is incomplete')
     expect(removeWorktrees).toHaveBeenCalledWith([forked])
@@ -641,7 +641,7 @@ describe('createHostSpawner', () => {
     const { s, taskId, dispatchId } = seeded()
     const forked = path.join(dir, 'wt-a'); await fs.mkdir(forked)
     for (const removeWorktrees of [vi.fn(async (p: string[]) => ({ failed: p })), vi.fn(async () => { throw new Error('git is gone') })]) {
-      const h = rig({ state: () => s, failSpawn: true, worktrees: { fork: vi.fn(async () => forked), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees } })
+      const h = rig({ state: () => s, failSpawn: true, worktrees: { fork: vi.fn(async () => forked), mergeInto: vi.fn(), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees } })
       const err = await h.spawner!.startWorker({ ...startArgs(taskId, dispatchId, 'new'), name: 'a' }).catch((e: unknown) => e)
       expect(String(err)).toBe('Error: Error: node-pty is incomplete')
       expect(leftNothingBehind(err)).toBe(false)
@@ -658,7 +658,7 @@ describe('createHostSpawner', () => {
     const h = rig({ state: () => s })
     const spawner = createHostSpawner({ profileDir: profile, env: hostEnv(), platform: process.platform, homeDir: path.join(dir, 'home'), registry: h.registry,
       broadcast: () => { throw new Error('no socket') }, getState: () => s, appKeepsWorktrees: () => false,
-      worktrees: { fork: vi.fn(async () => forked), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees },
+      worktrees: { fork: vi.fn(async () => forked), mergeInto: vi.fn(), makeRunWorktree: vi.fn(), mergeWorktrees: vi.fn(), removeWorktrees },
       log: (m) => { if (m.startsWith('pty-opened broadcast failed')) throw new Error('log is gone') } })
     const err = await spawner!.startWorker({ ...startArgs(taskId, dispatchId, 'new'), name: 'a' }).catch((e: unknown) => e)
     expect(String(err)).toMatch(/log is gone/)

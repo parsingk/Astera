@@ -123,7 +123,7 @@ export interface HostSpawnerDeps {
   log(m: string): void
   /** The Host's own worktree registry (Host S3, §3.1): the fork behind `--worktree new`, and the three
    *  `OrchServerDeps` names this file used to refuse. */
-  worktrees: Pick<HostWorktrees, 'fork' | 'makeRunWorktree' | 'mergeWorktrees' | 'removeWorktrees'> & Partial<Pick<HostWorktrees, 'list'>>
+  worktrees: Pick<HostWorktrees, 'fork' | 'mergeInto' | 'makeRunWorktree' | 'mergeWorktrees' | 'removeWorktrees'> & Partial<Pick<HostWorktrees, 'list'>>
   /** Whether an attached app still does worktree work itself (`server.appKeeps`, ruling R4). Asked
    *  fresh on every `owns` call — an app can attach or detach between two of them. */
   appKeepsWorktrees(): boolean
@@ -946,6 +946,7 @@ export function createHostSpawner(d: HostSpawnerDeps): HostSpawner | null {
         if (trace) trace.forked = forked
         return { path: forked }
       },
+      mergeInto: (root, paths) => d.worktrees.mergeInto(root, paths),
       accountProvider: (id) => {
         const a = accounts.find((x) => x.id === id)
         return a ? providerOf(a) : null

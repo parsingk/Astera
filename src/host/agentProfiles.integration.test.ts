@@ -156,7 +156,7 @@ async function hostRig() {
     profileDir: profile, env, platform: process.platform, homeDir: home, registry, broadcast: () => {}, getState: () => emptyState(), log,
     appKeepsWorktrees: () => false,
     touchAgentProfile,
-    worktrees: { fork: () => Promise.reject(new Error('not in this test')), makeRunWorktree: async () => { throw new Error('no') }, mergeWorktrees: async () => { throw new Error('no') }, removeWorktrees: async () => { throw new Error('no') } }
+    worktrees: { fork: () => Promise.reject(new Error('not in this test')), mergeInto: async () => { throw new Error('no') }, makeRunWorktree: async () => { throw new Error('no') }, mergeWorktrees: async () => { throw new Error('no') }, removeWorktrees: async () => { throw new Error('no') } }
   })!
   const ext = createHostExtensions({ profileDir: profile, homeDir: home, readAccounts, log, gateway: hub })
   const hostSessions = registrySessions({ ptys: registry, procs, hookEventsDir: hookEventsDirIn(profile), accounts: readAccounts })

@@ -22,6 +22,8 @@ import { APP_CALLER } from '../../host/driver'
 import { COORDINATOR_START_WINDOW_MS, emptyState, type OrchState } from '../state'
 import { stampResultMessages } from '../inbox'
 import type { Dispatch, Job, Message, Task } from '../types'
+import { refusedBeforeActing } from '../../host/orchProtocol'
+import { StartRefused } from './startCommit'
 import type { Account } from '../../types'
 import type { AgentProfile } from '../../agentProfiles/types'
 import { RepairNeeded } from '../../settings/repairNeeded'
@@ -1924,6 +1926,28 @@ describe('dispatchOne — one ready Task placed on request (tasks dispatch)', ()
     h.ctx.mayStart = () => false
     expect((await h.loop.dispatchOne('tsk_1')).status).toBe(409)
     expect(h.handled()).toEqual([])
+  })
+
+  // exec/startCommit.ts: the folder the Task works in needs work merged into it, and a worker is in that folder
+  it('a start that has to wait for the folder is a wait: no Gate, and the Task stays ready', async () => {
+    const h = rig()
+    h.startWorker.mockRejectedValue(refusedBeforeActing(new StartRefused('START_BUSY', 'a worker is still working there')))
+    await h.loop.run()
+    await h.settle()
+    expect(h.startWorker).toHaveBeenCalled()
+    expect(h.handled().filter((x) => x !== 'worker-start')).toEqual([])
+    expect(h.state().gates).toEqual([])
+    const r = await h.loop.dispatchOne('tsk_2')
+    expect(r.status).toBe(409)
+    expect((r.body as { error: string }).error).toContain('a worker is still working there')
+  })
+
+  it('a start whose folder takes no merge opens a Gate with the reason', async () => {
+    const h = rig()
+    h.startWorker.mockRejectedValue(new StartRefused('START_FOLDER', 'the folder has uncommitted changes'))
+    await h.loop.run()
+    await h.settle()
+    expect(h.state().gates[0]?.question).toContain('the folder has uncommitted changes')
   })
 
   it('a worker-start refusal is handed back as it came', async () => {

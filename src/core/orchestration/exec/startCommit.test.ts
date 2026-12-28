@@ -4,7 +4,8 @@ import path from 'node:path'
 import { makeRepo, gitSync, tempDir } from '../../worktrees/testRepo'
 import { git } from '../../worktrees/git'
 import { leftNothingBehind } from '../../host/orchProtocol'
-import { lackingEnds, startCommit, StartRefused, type StartGitContext } from './startCommit'
+import { bringWork, lackingEnds, startCommit, StartRefused, type StartGitContext } from './startCommit'
+import { integrateWorktrees, type Integration } from './integrateGit'
 
 let repo: string, side: string, logs: string[]
 beforeEach(async () => {
@@ -196,5 +197,72 @@ describe('the commit a task starts from', { timeout: 60_000 }, () => {
       )
     )
     expect(e.code).toBe('START_UNREADABLE')
+  })
+})
+
+describe('the folder a worker is about to work in', { timeout: 60_000 }, () => {
+  let merged: { root: string; paths: string[] }[]
+  beforeEach(() => {
+    merged = []
+  })
+  const merge = async (root: string, paths: string[]): Promise<Integration> => {
+    merged.push({ root, paths })
+    return integrateWorktrees(root, paths, { reap: false }, { log: () => {}, gitOp: { begin: () => 'op', end: () => {} }, reap: async () => false })
+  }
+
+  it("has the work it lacks merged into it when it is the Run's own worktree", async () => {
+    const [root, a, b] = [await worked('run'), await worked('a'), await worked('b')]
+    expect(await bringWork({ cwd: root, start: { root, ends: [a, b], merge: true, busy: false } }, { ...ctx(), merge })).toEqual([])
+    expect(merged).toEqual([{ root, paths: [a, b] }])
+    for (const f of ['run.txt', 'a.txt', 'b.txt']) await expect(fs.stat(path.join(root, f))).resolves.toBeTruthy()
+  })
+
+  it('is left alone when it lacks nothing, a worker in it or not', async () => {
+    const root = await worked('run')
+    expect(await bringWork({ cwd: root, start: { root, ends: [repo], merge: true, busy: true } }, { ...ctx(), merge })).toEqual([])
+    expect(await bringWork({ cwd: root, start: { root, ends: [], merge: true, busy: true } }, { ...ctx(), merge })).toEqual([])
+    expect(merged).toEqual([])
+  })
+
+  it('is not merged under a worker: the start is refused, and nothing was touched', async () => {
+    const [root, a] = [await worked('run'), await worked('a')]
+    const e = await refusal(bringWork({ cwd: root, start: { root, ends: [a], merge: true, busy: true } }, { ...ctx(), merge }))
+    expect(e.code).toBe('START_BUSY')
+    expect(leftNothingBehind(e)).toBe(true)
+    expect(merged).toEqual([])
+  })
+
+  it('refuses a conflict with the work somebody has to merge', async () => {
+    const root = await worked('run', { file: 'same.txt', body: 'one' })
+    const a = await worked('a', { file: 'same.txt', body: 'two' })
+    const e = await refusal(bringWork({ cwd: root, start: { root, ends: [a], merge: true, busy: false } }, { ...ctx(), merge }))
+    expect(e.code).toBe('START_CONFLICT')
+    expect(e.ends).toEqual([{ path: a, branch: 'a', commit: head(a) }])
+    expect(gitSync(root, ['status', '--porcelain'])).toBe('')
+  })
+
+  it('refuses a folder that takes no merge as it is, for a person to settle', async () => {
+    const [root, a] = [await worked('run'), await worked('a')]
+    await fs.writeFile(path.join(root, 'run.txt'), 'changed and not committed')
+    const e = await refusal(bringWork({ cwd: root, start: { root, ends: [a], merge: true, busy: false } }, { ...ctx(), merge }))
+    expect(e.code).toBe('START_FOLDER')
+    expect(e.message).toContain('1')
+  })
+
+  it("is never merged into when it is not the Run's own worktree: what it lacks is said", async () => {
+    const [root, a] = [await worked('run'), await worked('a')]
+    const lacking = [{ path: a, branch: 'a', commit: head(a) }]
+    // The person's project folder, the root of a Run without a worktree
+    expect(await bringWork({ cwd: repo, start: { root: repo, ends: [a], merge: false, busy: false } }, { ...ctx(), merge })).toEqual(lacking)
+    // Another folder than the Run's worktree
+    expect(await bringWork({ cwd: repo, start: { root, ends: [a], merge: true, busy: false } }, { ...ctx(), merge })).toEqual(lacking)
+    expect(merged).toEqual([])
+  })
+
+  it('goes on, logged, when nobody can say what such a folder lacks', async () => {
+    const a = await worked('a')
+    const plain = await tempDir('astera-start-plain-')
+    expect(await bringWork({ cwd: plain, start: { root: repo, ends: [a], merge: false, busy: false } }, { ...ctx(), merge })).toEqual([])
+    expect(logs.join('\n')).toContain(plain)
   })
 })
