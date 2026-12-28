@@ -38,7 +38,7 @@ In all of them an agent that stands in for Claude does the Jobs' work.
 | RW-21 | A terminal keeps its size and its wide characters | held | A3<br>`src/host/remote.pty.e2e.test.ts` "Hangul, Hanja and emoji printed before, during and after a drop stand in the cells they would have had"<br>`src/host/remote.pty.e2e.test.ts` "a resize while disconnected keeps the width of rows painted before it" |
 | RW-22 | A terminal goes on after the link was lost | held | A8<br>`src/host/remote.pty.e2e.test.ts` "an alternate-screen program painted while disconnected"<br>`src/main/remote/remoteSessions.e2e.test.ts` "a dropped and restored connection is said to the tab, and carries on with each output once" |
 | RW-23 | What a remote’s terminal prints does nothing to this computer | held | A3<br>`src/renderer/src/terminalLinks.test.ts` |
-| RW-24 | Agents work on the remote, and what they did is there | held in part | W4, A7<br>By hand, 2026-12-27: a real Claude changed a file on the remote, ran its tests and committed<br>Not seen: Codex on a remote |
+| RW-24 | Agents work on the remote, and what they did is there | held | W4, A7<br>By hand, 2026-12-27: a real Claude changed a file on the remote, ran its tests and committed<br>By hand, 2026-12-28: a real Codex did the same as a worker of a Job, reviewed what a Claude had made, asked a question and had its answer, waited for a permission and had it, and went on after the remote’s Astera was killed |
 | RW-25 | An agent that is only on this computer is not offered as the remote’s | held | `src/host/spawner.test.ts` "an agent that is not on this computer starts nothing, for a session, a worker and a roll"<br>`src/host/sessionCreate.test.ts` "a chat session whose agent is not on this computer is refused before anything starts"<br>`src/renderer/src/lib/orchDoor.test.ts` "the remote door sends every call to its Runtime and reads accounts and configurations from it" |
 | RW-26 | An approval is answered once, by a computer that may, and the log says which | held | `src/host/remote.sessions.e2e.test.ts` "two paired computers answer one approval at once: the agent hears one, the other is told, and the log names both"<br>`src/host/remoteSessions.test.ts` "sessions-answer refuses an agent controller and an unsaid one" |
 | RW-27 | A Job goes on while the network is gone | held | W5, A7 |
@@ -89,7 +89,7 @@ silence the app was connected again by itself, with what was typed still there a
 
 ## What nobody has seen
 
-- Codex, or any agent but Claude, at work on a remote.
+- Any agent but Claude and Codex at work on a remote.
 - Two computers that share neither a processor nor a disk: in CI and by hand the remote was a container, WSL2 or the Mac
   itself.
 - The app's own computer asleep and awake again. A link that goes silent for as long was looked at instead.
