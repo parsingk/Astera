@@ -18,7 +18,20 @@ export interface RemoteLinks {
   versionOf(runtimeId: string): string | undefined
   /** What the person calls the computer. Its id when the pairing is gone or does not read. */
   nameOf(runtimeId: string): Promise<string>
+  /** Every pairing of this profile, with what its computer last said of itself. Asks none of them. */
+  paired(): Promise<PairedComputer[]>
   close(): void
+}
+
+export interface PairedComputer {
+  runtimeId: string
+  name: string
+  permission: RuntimeProfile['permission']
+  disconnected: boolean
+  /** Absent before it first said hello. */
+  version?: string
+  os?: string
+  capabilities?: readonly string[]
 }
 
 interface Held {
@@ -46,6 +59,8 @@ export function createRemoteLinks(a: {
     return registry
   }
   const held = new Map<string, Held>()
+  /** What each said in its last hello to this process: later than the profile's own copy. */
+  const said = new Map<string, HelloFrame>()
   const versions = new Map<string, string>()
   let closed = false
 
@@ -85,6 +100,7 @@ export function createRemoteLinks(a: {
     const client: ClientInfo = { name: 'astera host', version: a.version, surface: as === 'person' ? 'desktop' : 'mcp' }
     const note = factsNoter(r, runtimeId, found.facts)
     const onHello = (h: HelloFrame): void => {
+      said.set(runtimeId, h)
       versions.set(runtimeId, h.asteraVersion)
       void note(h)
     }
@@ -118,6 +134,21 @@ export function createRemoteLinks(a: {
       } catch {
         return runtimeId
       }
+    },
+    async paired() {
+      return (await (await reg()).list()).map((p) => {
+        const h = said.get(p.runtimeId)
+        const [version, os, capabilities] = [h?.asteraVersion ?? p.facts?.asteraVersion, h?.platform ?? p.facts?.platform, h?.capabilities ?? p.facts?.capabilities]
+        return {
+          runtimeId: p.runtimeId,
+          name: p.name,
+          permission: h?.permission ?? p.permission,
+          disconnected: p.disconnected === true,
+          ...(version !== undefined ? { version } : {}),
+          ...(os !== undefined ? { os } : {}),
+          ...(capabilities !== undefined ? { capabilities } : {})
+        }
+      })
     },
     close() {
       closed = true

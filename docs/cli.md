@@ -1158,6 +1158,7 @@ astera tasks   add    [--job <jobId> | --run <runId>] --spec <text|-> [--account
 astera tasks   delegate --run <runId> --objective <text|-> --agent <accountId,…|ext_id> [--acceptance <text>] [--validate <configId,…>] [--title <text>] [--deps <json array>] [--review] [--reviewer <accountId,…|ext_id>] [--model-profile <id|name>] [--reviewer-model-profile <id|name>] [--require-different-model] [--key <text>]
 astera tasks   result --task <taskId> [--revision <n>]
 astera tasks   revise --task <taskId> --instruction <text|-> [--key <text>]
+astera tasks   move   --task <taskId> --on <computer|here> --account <accountId,…> [--validate <configId,…|none>]
 astera tasks   review --task <taskId> --reviewer <accountId|ext_id> [--revision <n>] [--require-independent]
 astera tasks   cancel --task <taskId> [--reason <text>]
 astera tasks   dispatch --id <taskId>
@@ -1717,6 +1718,21 @@ in gone, nobody to follow the verdict up (`then ask for the review`), and for a 
 or carried through GitHub. A reviewer that may not take the role is a 2 with its reason, and an id nothing has is a 4.
 A person may ask for any task; from inside an agent session only for a task of a run that session coordinates (5
 otherwise), and a worker session is refused with 5. Answered by the Host.
+
+**`tasks move --task <taskId> --on <computer|here> --account <accountId,…>` starts a task over on another computer of
+its job**, `here` being this one. It is for a task whose computer cannot be reached, or one that is stopped, failed or
+not started: a task that is completed, being checked or reviewed, or in a run that is over is a 6, and so is one whose
+computer still answers, until its attempt is stopped with `worker-stop`. The task is ready again at once, with its
+failures cleared, and Astera starts it. What its earlier attempts did stays on their branches, but the new attempt does
+not start from it and the run does not merge it. The computer it left is told to stop as soon as it answers, and a
+result it finished meanwhile is never taken; what its worker had already sent elsewhere, to a server or a repository,
+cannot be taken back from here.
+
+`--account` names accounts of the computer the task goes to, in failover order. Its run configurations go with it, each
+found there by its id or its name, and one that is not there is a 6 with its name in `missing`; `--validate` gives other
+ones, and `--validate none` leaves the task unchecked. A name two paired computers share is a 2 that lists both Runtime
+ids, and a computer that is not one of the job's is a 6. The answer is the task and the `computer` it goes to. A
+person's command: from inside an agent session it is a 5. Answered by the Host.
 
 **`tasks cancel --task <taskId>` stops a task's work, and says whether the stop was seen.** Every open attempt of the
 task, its work or its review, is closed as `worker-stop` closes one, and the process behind it is stopped: an account

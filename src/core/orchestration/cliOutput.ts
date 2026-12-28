@@ -289,6 +289,8 @@ const LISTING: Record<string, readonly string[]> = {
   'tasks-delegate': ['astera runs list', 'astera tasks list', 'astera agents eligible'],
   // The Task `--task` names (universal agents Task 12)
   'tasks-revise': ['astera tasks list'],
+  // The Task, or the account `--account` names on another computer (several-remotes design §16)
+  'tasks-move': ['astera tasks list'],
   // The Task `--task` names, and the reviewer `--reviewer` names, an `agents eligible` ref (universal agents Task 13)
   'tasks-review': ['astera tasks list', 'astera agents eligible'],
   // The Task `--task` names (universal agents Task 14)

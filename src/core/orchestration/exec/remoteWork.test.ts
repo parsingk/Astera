@@ -6,6 +6,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { createRemoteWorks, type RemoteWorks } from './remoteWork'
 import { makeBundle, reachableOf, sha256Of, takeBundle } from './commitBundle'
+import { planCancel } from '../cancelTask'
 import { handleCommand, type OrchServerDeps } from '../command'
 import { stampRemoteWork } from '../remotePlacement'
 import { createJob, createTask, emptyState, openDispatch, startJobRun, type OrchState } from '../state'
@@ -72,7 +73,7 @@ function computer(clone: string, files: PlacementFiles) {
       const evidence: PlacementEvidence = {
         runtimeId: BOX, projectId: 'prj_box', jobId: 'job_box', runId: 'run_box', taskId: 'tsk_box', revision: 1, base, head: at,
         report: outcome === 'succeeded' ? 'It works.\nAll of it.' : 'It does not build.', changedPaths: file === null ? [] : [file],
-        checks: [], startedAt: NOW, finishedAt: LATER, limitations: []
+        checks: [{ configId: 'c1', name: 'npm test', status: outcome === 'succeeded' ? 'passed' : 'failed' }], startedAt: NOW, finishedAt: LATER, limitations: []
       }
       if (file !== null) {
         const out = path.join(await tempDir('astera-remote-out-'), 'result.bundle')
@@ -252,6 +253,8 @@ describe('a task’s work on another computer', { timeout: 60_000 }, () => {
     const made = await box.does('parser.txt')
     await settled()
     expect(dispatch()).toMatchObject({ outcome: 'succeeded', remote: { phase: 'fetching', branch: 'Test-User/Fix-the-parser' } })
+    // Where a Task checked here has it, for everything that reads one
+    expect(task().checks).toEqual([{ configId: 'c1', name: 'npm test', status: 'passed', endedAt: LATER }])
     expect(task()).toMatchObject({ status: 'completed' })
     const { branch, result } = remote()
     expect(head(here, branch)).toBe(made)
@@ -417,6 +420,28 @@ describe('a task’s work on another computer', { timeout: 60_000 }, () => {
     expect(box.names()).not.toContain('placements-fetch')
     expect(branches()).toEqual([])
     expect([gate(), dispatch().outcome]).toEqual([undefined, undefined])
+  })
+
+  it('has its cancel confirmed once the remote says it stopped, and not when a person there kept its session', async () => {
+    const cancelled = async (): Promise<void> => {
+      const plan = planCancel(state, taskId, 'person', undefined, LATER)
+      expect(plan.ok).toBe(true)
+      if (plan.ok) await commitState(plan.next)
+      expect(task().cancelled).toMatchObject({ confirmed: false })
+      works.resume()
+      await settled()
+    }
+    const before = state
+    works.start({ dispatchId: dispatch().id })
+    await begun()
+    await cancelled()
+    expect(task().cancelled).toMatchObject({ confirmed: true })
+    expect(dispatch().exitObserved).toBe(true)
+    await commitState({ ...before, dispatches: before.dispatches.map((d) => ({ ...d, remote: { ...d.remote!, key: `plc_${'e'.repeat(32)}`, phase: 'placed' as const } })) })
+    box.say['placements-stop'] = [{ status: 200, body: { stopped: true, sessionLeft: true } }]
+    await cancelled()
+    expect(state.owedStops).toEqual([])
+    expect(task().cancelled).toMatchObject({ confirmed: false })
   })
 
   it('is owed no stop any more once the pairing is removed, and is told again when the remote was not ready', async () => {

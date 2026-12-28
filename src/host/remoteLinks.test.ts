@@ -6,6 +6,7 @@ import { createRemoteLinks, type RemoteLinks } from './remoteLinks'
 import { openSecretStore } from '../core/secrets/secretStore'
 import { openRuntimeRegistry, type RuntimeProfile, type RuntimeRegistry } from '../core/runtimes/registry'
 import { RemoteError } from '../core/remote/client'
+import { removeFixture } from '../core/testFixtures'
 import type { HelloFrame } from '../core/remote/frames'
 import type { openRemoteLink } from '../core/remote/link'
 
@@ -40,7 +41,7 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   links.close()
-  await fs.rm(profile, { recursive: true, force: true })
+  await removeFixture(profile)
 })
 const codeOf = async (p: Promise<unknown>): Promise<string | undefined> => {
   const r = await p
@@ -65,6 +66,19 @@ describe('the Host’s links to paired computers', () => {
     await registry.add(box(), 'tok')
     expect([await links.nameOf('rt_box'), await links.nameOf('rt_gone')]).toEqual(['build-box', 'rt_gone'])
     expect(opened).toEqual([])
+  })
+
+  it('lists the pairings with what each computer last said of itself, its last hello here before the kept one', async () => {
+    await registry.add(box(), 'tok')
+    await registry.noteFacts('rt_box', { asteraVersion: '1.5.11', platform: 'linux', hostProtocol: 1, capabilities: [], readAt: 'T' })
+    await registry.add(box({ runtimeId: 'rt_new', name: 'new' }), 'tok2')
+    expect(await links.paired()).toEqual([
+      { runtimeId: 'rt_box', name: 'build-box', permission: 'full-control', disconnected: false, version: '1.5.11', os: 'linux', capabilities: [] },
+      { runtimeId: 'rt_new', name: 'new', permission: 'full-control', disconnected: false }
+    ])
+    await links.call('rt_box', 'projects-list', {})
+    opened[0].onHello!({ asteraVersion: '1.5.12', platform: 'linux', hostProtocol: 1, capabilities: ['remote.placements'], permission: 'read-only' } as HelloFrame)
+    expect((await links.paired())[0]).toMatchObject({ version: '1.5.12', capabilities: ['remote.placements'], permission: 'read-only' })
   })
 
   it('opens a new link for a computer paired again, and none for one removed or cut', async () => {

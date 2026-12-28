@@ -149,6 +149,7 @@ import { createHostOrch } from './orch'
 import { chatNewsPort } from './chatNewsPort'
 import { chatSlotHolders, watchChatCoordinators, type ChatCoordinatorWatch } from './chatCoordinatorWatch'
 import { composeHostDriving } from './drivingWiring'
+import { createRemoteComputers } from './remoteComputers'
 import { createRemoteLinks } from './remoteLinks'
 import { offerAuthSock } from '../core/remote/sshTransport'
 import { composeHostRolling } from './rollingWiring'
@@ -818,12 +819,14 @@ async function main(): Promise<void> {
   /** Whether other computers may connect to this Host, as the supervisor's settings read last said (set below, where
    *  that read is). False until then. */
   let remoteOpenNow: () => boolean = () => false
+  // Closed with the driving, which holds them for as long as it drives
+  const remoteLinks = createRemoteLinks({ profileDir, version: hostVersion })
   const wiring = spawner
     ? composeHostDriving({
         profileDir,
         admission: () => admission,
         reapGivesUp: () => remoteOpenNow(),
-        remotes: createRemoteLinks({ profileDir, version: hostVersion }),
+        remotes: remoteLinks,
         loginPath,
         launch,
         platform: process.platform,
@@ -1905,6 +1908,7 @@ async function main(): Promise<void> {
     // `runtime-status`
     holdNow: () => hostAdmission.now(),
     placements: { runtimeId: () => remoteIdentity?.runtimeId },
+    computers: createRemoteComputers({ links: remoteLinks, log: (m) => log.write(m) }),
     runtimeLimits: () => hostAdmission.limits(),
     // A change of the limits from a paired computer (design §5.5): the file, then in force at once, without waiting
     // for the supervisor's next read, then the loop is woken, since work that waited for the old limits may start now

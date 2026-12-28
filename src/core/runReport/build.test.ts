@@ -48,6 +48,16 @@ describe('buildRunReport', () => {
     expect(t.review).toBeUndefined()
   })
 
+  it('says of a Task that ran on another computer what that one said of its checks, repairs and review', () => {
+    const placement = { runtimeId: 'rt_box', accountIds: ['a'], checkIds: ['c1', 'c2'], review: true as const, names: { c2: 'lint' }, by: 'agent' as const }
+    const placed = task('t1', { placement, checks: [check('c1', 'passed', { name: 'npm test', unstable: true })] })
+    const result = { repairs: { check: 2, review: 1 }, review: { reviewer: 'codex', verdict: 'accepted', blocking: 0, rounds: 2 } }
+    const t = report(world({ tasks: [placed], dispatches: [dispatch('d1', 't1', { remote: { result } as unknown as Dispatch['remote'] })] })).tasks[0]
+    expect(t).toMatchObject({ attempts: 1, repairs: { check: 2, review: 1 }, review: { rounds: 2, passed: true, blocking: [], reviewedBy: ['Codex'] } })
+    expect(t.checks).toEqual([{ name: 'npm test', final: 'passed', failedRounds: 0, unstable: true }, { name: 'lint', final: 'not-run', failedRounds: 0 }])
+    expect(report(world({ tasks: [placed] })).tasks[0]).toMatchObject({ repairs: { check: 0, review: 0 }, review: { rounds: 0, passed: false } })
+  })
+
   it('a check that never ran reads not-run', () => {
     const t = report(world({ tasks: [task('t1', { validateConfigIds: ['build'] })] })).tasks[0]
     expect(t.checks).toEqual([{ name: 'build', final: 'not-run', failedRounds: 0 }])

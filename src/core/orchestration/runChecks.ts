@@ -9,6 +9,7 @@
 // test reaches them here without a Host or a socket.
 import { checkConfigIdsOf, ofCurrentRevision, policyOf } from './convergence'
 import type { OrchState } from './state'
+import { evidenceFor } from './remotePlacement'
 import { checkFailed, failedChecksSummary } from './completion'
 import { oneLine } from './pluginChecks'
 import type { CheckResult, ReviewIssue, Task, TaskStatus } from './types'
@@ -69,7 +70,7 @@ const firstLine = (text: string | undefined): string | null => {
 
 function validationOf(task: Task): TaskValidation {
   const checks = task.checks ?? []
-  const required = checkConfigIdsOf(task).length > 0 || checks.length > 0
+  const required = checkConfigIdsOf(task).length > 0 || (task.placement?.checkIds?.length ?? 0) > 0 || checks.length > 0
   // A check a person let the round go on without counts as passing. One that could not be made gives no verdict while
   // its question is open (the Task blocked), so the round stays pending; once the Task left that question (a person
   // answered mark-failed, say), that round is what it failed on (plugin Phase 5 C9)
@@ -93,6 +94,11 @@ function reviewOf(s: OrchState, task: Task): TaskReview {
     task
   ).sort((a, b) => a.startedAt.localeCompare(b.startedAt))
   const issues = task.reviewIssues ?? []
+  // Reviewed on another computer, which said what came of it
+  if (task.placement?.review) {
+    const verdict = evidenceFor(s, task.id)?.review?.verdict ?? null
+    return { required: true, status: verdict === null ? 'pending' : verdict === 'accepted' ? 'passed' : 'failed', verdict, issues }
+  }
   const required = task.reviewRequested === true || reviews.length > 0
   if (!required) return { required, status: 'not-required', verdict: null, issues }
   const decided = reviews.filter((d) => d.outcome !== undefined).at(-1)

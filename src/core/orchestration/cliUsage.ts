@@ -1182,6 +1182,17 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       { name: 'key', value: '<text>', about: 'an idempotency key, unique on the task: a retry with it never makes a second revision' }
     ]
   },
+  'tasks-move': {
+    summary: 'start a task over on another computer of its job',
+    detail:
+      "For a task whose computer is out of reach, or that is stopped, failed or not started. It is ready again on the computer --on names, `here` for this one, which must be one of its job's (`jobs computers`). What its earlier attempts did stays on their branches and is not built on or merged any more, and a computer that was lost is told to stop as soon as it answers: a result it finished meanwhile is not taken. While its computer answers, stop the attempt first (`worker-stop`). Without --validate the task keeps its run configurations, found on the new computer by id or by name, and one that is not there is refused with its name. A person's command: an agent session is refused.",
+    flags: [
+      { name: 'task', value: '<taskId>', required: true, about: 'the task to start over (from `tasks list`)' },
+      { name: 'on', value: '<computer|here>', required: true, about: 'the computer it goes to, by name or Runtime id' },
+      { name: 'account', value: '<accountId,…>', required: true, about: 'accounts of that computer, in failover order' },
+      { name: 'validate', value: '<configId,…|none>', about: 'run configurations of that computer to check it with, instead of the ones it has; `none` for no checks' }
+    ]
+  },
   'tasks-review': {
     summary: "put a task's current revision before a reviewer you choose",
     detail:

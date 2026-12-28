@@ -5,11 +5,11 @@ import { createHash } from 'node:crypto'
 import type { Hold } from '../../core/remote/limits'
 import { NEWS_MAX, NEWS_TEXT_MAX, type PlacementNews } from '../../core/remote/placements'
 import { collaborationResultOf } from '../../core/orchestration/collabResult'
-import { checkConfigIdsOf, policyOf, repairCountOf } from '../../core/orchestration/convergence'
+import { checkConfigIdsOf, policyOf, repairCountIn, repairCountOf, reviewRoundIn } from '../../core/orchestration/convergence'
 import { placementOf, type PlacementEntry } from '../../core/orchestration/remotePlacement'
 import { runEndOf } from '../../core/orchestration/running'
 import { liveCheckResume, type OrchState } from '../../core/orchestration/state'
-import { isPlaceholderSessionId, revisionOf, type Dispatch, type Job, type JobRun, type PlacementEvidence, type PlacementState, type Task } from '../../core/orchestration/types'
+import { EVIDENCE_ISSUES_MAX, isPlaceholderSessionId, revisionOf, type Dispatch, type Job, type JobRun, type PlacementEvidence, type PlacementState, type Task } from '../../core/orchestration/types'
 
 /** What an order became. The Run is the one it started: a later one is a person's own, there. */
 export interface PlacedWork {
@@ -104,6 +104,9 @@ export function evidenceOf(
   const review = attempts.some((d) => d.review) ? collaborationResultOf(s, w.task.id)?.observed.review : undefined
   const verdict = review?.verdict === 'approved' ? 'accepted' : review?.verdict === 'changes-requested' ? 'rejected' : undefined
   const reviewer = attempts.filter((d) => d.review).at(-1)
+  const repaired = (why: Dispatch['repair']): number => repairCountIn(worked.filter((d) => d.repair === why))
+  const repairs = { check: repaired('check-failure'), review: repaired('review-failure') }
+  const issues = (w.task.reviewIssues ?? []).slice(0, EVIDENCE_ISSUES_MAX).map((i) => ({ ...i, description: i.description.slice(0, NEWS_TEXT_MAX) }))
   return {
     runtimeId: facts.runtimeId,
     projectId: w.job.projectId ?? '',
@@ -120,10 +123,12 @@ export function evidenceOf(
       name: c.name,
       status: c.status,
       ...(c.exitCode !== undefined ? { exitCode: c.exitCode } : {}),
-      ...(c.outputTail !== undefined ? { outputTail: c.outputTail } : {})
+      ...(c.outputTail !== undefined ? { outputTail: c.outputTail } : {}),
+      ...(c.unstable ? { unstable: true as const } : {})
     })),
     // The account's id means nothing on the other computer
-    ...(review && verdict ? { review: { reviewer: reviewer?.externalReviewer?.name ?? reviewer?.provider ?? '', verdict, blocking: review.blocking } } : {}),
+    ...(review && verdict ? { review: { reviewer: reviewer?.externalReviewer?.name ?? reviewer?.provider ?? '', verdict, blocking: review.blocking, rounds: reviewRoundIn(attempts), ...(issues.length > 0 ? { issues } : {}) } } : {}),
+    ...(repairs.check + repairs.review > 0 ? { repairs } : {}),
     startedAt: worked[0]?.startedAt ?? w.run.createdAt,
     finishedAt: new Date(runEndOf(s, w.run)).toISOString(),
     limitations: [...facts.limitations, ...(attempts.some((d) => d.review) && !verdict ? ['the review gave no verdict'] : [])]

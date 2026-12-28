@@ -35,6 +35,8 @@ import { TAIL_EMPTY, TAIL_UNTRACKED } from './exec/tail'
 import { FAILURE_LIMIT, MAX_REVIEW_ROUNDS, type CheckResult, type Dispatch, type Job, type JobRun, type Project, type Task } from './types'
 import { parseArgs } from './cliArgs'
 import { publicFor } from './cliPublic'
+import { startEnds } from './integrate'
+import { withEvidence } from './remotePlacement'
 import { lifecycleToStart, slotsToFill } from './schedule'
 import { humanFor, stateWord } from './cliHuman'
 import { DIFFERENT_MODEL_REFUSAL } from './reviewer'
@@ -12268,6 +12270,78 @@ describe('remote-work-start', () => {
     for (const said of [shown, (await call(deps, 'tasks-get', { id: taskId }, 'coordinator')).body, (await call(deps, 'tasks-list', {}, 'coordinator')).body])
       expect(JSON.stringify(said)).not.toContain('plc_')
     expect((await call(deps, 'tasks-output', { id: taskId }, 'coordinator')).body).toMatchObject({ recorded: false, lines: [] })
+  })
+})
+
+describe('a Task that ran on another computer, afterwards', () => {
+  const issue = { id: 'i1', severity: 'high' as const, blocking: true, title: 'the flag is lost', description: 'd', file: 'a.ts', line: 3 }
+  const result = {
+    runtimeId: 'rt_box', projectId: 'prj', jobId: 'job_b', runId: 'run_b', taskId: 'tsk_b', revision: 1, base: 'b'.repeat(40), head: 'c'.repeat(40), changedPaths: ['a.ts'], startedAt: NOW, finishedAt: NOW, limitations: [],
+    checks: [{ configId: 'c1', name: 'npm test', status: 'failed' as const, exitCode: 1, outputTail: 'expected 1 to be 2' }],
+    review: { reviewer: 'codex', verdict: 'rejected' as const, blocking: 1, issues: [issue] }
+  }
+  const asker: { id: string; name: string }[] = [{ id: 'm1', name: 'npm test' }]
+  const setup = async () => {
+    const deps = Object.assign(makeDeps(), {
+      computers: {
+        paired: async () => [{ runtimeId: 'rt_box', name: 'build-box' }, { runtimeId: 'rt_mac', name: 'mac' }],
+        read: async (_root: string, runtimeId: string) => ({ runtimeId, name: 'mac', state: 'ready' as const, accounts: [{ id: 'acc_mac', label: 'm', provider: 'claude' as const, signedIn: true }], checks: asker.map((c) => ({ ...c, type: 'npm' })) })
+      }
+    })
+    const runId = ((await call(deps, 'run-create', { objective: 'o', cwd: dir }, APP_CALLER)).body as { id: string }).id
+    const taskId = ((await call(deps, 'task-create', { runId, spec: 'do it', account: 'acc1' }, APP_CALLER)).body as { id: string }).id
+    const s = deps.getState()
+    await deps.setState({
+      ...s,
+      jobs: s.jobs.map((j) => ({ ...j, computers: { here: true, remotes: [{ runtimeId: 'rt_box', projectId: 'prj' }, { runtimeId: 'rt_mac', projectId: 'pm' }] } })),
+      tasks: s.tasks.map((t) => withEvidence({ ...t, status: 'failed' as const, consecutiveFailures: 1, accountIds: undefined, placement: { runtimeId: 'rt_box', accountIds: ['acc_box'], checkIds: ['c1'], names: { c1: 'npm test' }, by: 'agent' as const } }, result)),
+      dispatches: [{ id: 'dsp_r', taskId, provider: 'claude', accountId: '', sessionId: 'remote:1', cwd: dir, specPath: '', startedAt: NOW, endedAt: NOW, workerState: 'stopped', retained: false, outcome: 'failed', report: 'I could not.',
+        remote: { key: `plc_${'a'.repeat(32)}`, runtimeId: 'rt_box', computer: 'build-box', base: result.base, phase: 'fetching', branch: 'user/do-it', result } }]
+    } as OrchState)
+    const task = () => deps.getState().tasks.find((t) => t.id === taskId)!
+    return { deps, taskId, task, as: (cmd: string, args: Record<string, unknown> = {}, sessionId = '') => call(deps, cmd, { task: taskId, ...args }, sessionId) }
+  }
+
+  it('has the findings of the checks and the review it had there', async () => {
+    const { as } = await setup()
+    expect((await as('tasks-findings')).body).toMatchObject({ findings: [{ text: 'error npm test: expected 1 to be 2' }, { text: expect.stringContaining('a.ts:3 Review: the flag is lost') }] })
+  })
+
+  it('is repaired by another attempt there, on its own commits, that is told what is wrong', async () => {
+    const { deps, as, task, taskId } = await setup()
+    expect((await as('tasks-repair', { dryRun: true })).body).toEqual({ taskId, via: 'revision', asked: 2 })
+    expect(task().status).toBe('failed')
+    expect((await as('tasks-repair')).body).toEqual({ taskId, via: 'revision', asked: 2, revision: 2 })
+    expect(task()).toMatchObject({ status: 'ready', revision: 2, consecutiveFailures: 0, placement: { runtimeId: 'rt_box' } })
+    const { instruction } = task().revisionRequests![0]
+    expect(instruction).toContain('- error npm test: expected 1 to be 2')
+    expect(instruction).toContain('The end of what npm test printed:\n\n    expected 1 to be 2')
+    // Astera starts it, whoever drives the Run, and from what the first attempt made
+    expect(slotsToFill(deps.getState())).toMatchObject([{ taskId, placement: { runtimeId: 'rt_box' } }])
+    expect(startEnds(deps.getState(), taskId)).toEqual([{ branch: 'user/do-it', commit: result.head }])
+  })
+
+  it('is sent back with an instruction the same way, and is not reviewed from here', async () => {
+    const { as, task } = await setup()
+    const r = await as('tasks-revise', { instruction: 'Keep the flag.' })
+    expect(r).toMatchObject({ status: 200, body: { revision: 2 } })
+    expect(r.body).not.toHaveProperty('placedBy')
+    expect(task().status).toBe('ready')
+    const other = await setup()
+    expect(await other.as('tasks-review', { reviewer: 'acc1' })).toMatchObject({ status: 409, body: { error: expect.stringContaining('reviewed on another computer') } })
+  })
+
+  it('is moved by a person only, and by the Host only', async () => {
+    const { deps, as, task } = await setup()
+    const args = { on: 'mac', account: 'acc_mac' }
+    await deps.setState({ ...deps.getState(), runs: deps.getState().runs.map((r) => ({ ...r, coordinatorSessionId: 'coord' })) })
+    expect((await handleCommand(deps, { sessionId: 'coord', role: 'cli' }, 'tasks-move', { task: task().id, ...args })).status).toBe(403)
+    expect(await as('tasks-move', args)).toMatchObject({ status: 200, body: { computer: 'mac' } })
+    expect(task()).toMatchObject({ status: 'ready', placement: { runtimeId: 'rt_mac', checkIds: ['m1'], by: 'person' } })
+    // What it made there is not built on any more
+    expect(startEnds(deps.getState(), task().id)).toEqual([])
+    delete (deps as { computers?: unknown }).computers
+    expect((await as('tasks-move', args)).status).toBe(409)
   })
 })
 

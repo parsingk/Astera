@@ -873,6 +873,8 @@ export function humanFor(
         const n = typeof data.asked === 'number' ? data.asked : 0
         return `asked task ${str(data.taskId)} to fix ${n} finding${n === 1 ? '' : 's'} (attempt ${data.repairDispatchId})`
       }
+      // A Task on another computer: its next attempt there (several-remotes design §12)
+      if (typeof data.revision === 'number') return `sent task ${str(data.taskId)} back to its computer to fix ${String(data.asked)} finding${data.asked === 1 ? '' : 's'} (revision ${data.revision})`
       const how =
         data.via === 'failed'
           ? 'it failed'
@@ -880,7 +882,9 @@ export function humanFor(
             ? 'it is completed and nothing has moved on from it'
             : data.via === 'exhausted-gate'
               ? 'through its exhausted repairs question'
-              : str(data.via)
+              : data.via === 'revision'
+                ? 'by another attempt on its computer'
+                : str(data.via)
       const would = typeof data.asked === 'number' ? ` (${data.asked} finding${data.asked === 1 ? '' : 's'} would go)` : ''
       return `task ${str(data.taskId)} can take a repair: ${how}${would}`
     }
@@ -1351,6 +1355,10 @@ ${data.deduplicated === true ? 'delegated before with this key: nothing was star
       return `${fields(task)}
 ${data.deduplicated === true ? `revised before with this key: still revision ${String(data.revision)}, nothing changed` : `sent back as revision ${String(data.revision)}`}${typeof data.note === 'string' ? `\n${data.note}` : ''}`
     }
+    case 'tasks-move': {
+      const task = data.task !== null && typeof data.task === 'object' ? (data.task as Record<string, unknown>) : {}
+      return `${fields(task)}\nstarts over on ${str(data.computer)}`
+    }
     // Universal agents Task 13: the Task, then who reviews it, how that reviewer stands to the agent that did the work, and
     // whether the review starts now or waits for the one still to come
     case 'tasks-review': {
@@ -1564,7 +1572,7 @@ export function quietFor(data: Record<string, unknown>, cmd?: string): string {
   }
   // The Task it made or found again (universal agents Task 10), sent back (Task 12), put before a reviewer (Task 13) or
   // cancelled (Task 14)
-  if (cmd === 'tasks-delegate' || cmd === 'tasks-revise' || cmd === 'tasks-review' || cmd === 'tasks-cancel') {
+  if (cmd === 'tasks-delegate' || cmd === 'tasks-revise' || cmd === 'tasks-move' || cmd === 'tasks-review' || cmd === 'tasks-cancel') {
     take(data.task)
     return ids.join('\n')
   }

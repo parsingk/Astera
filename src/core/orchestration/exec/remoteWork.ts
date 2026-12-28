@@ -11,6 +11,8 @@
 // - The end is the report: `worker_done` through the command a worker uses.
 import { candidateCommits, BundleRefused, makeBundle, takeBundle } from './commitBundle'
 import { revisionSection } from './coordinator'
+import { observeStopEnd } from '../cancelTask'
+import { withEvidence } from '../remotePlacement'
 import { dropStart, holdStart, startRef, START_REFS } from './startCommit'
 import { revisionSectionOf } from '../revise'
 import { endedUnproven, gateOrFail, jobOf, type OrchState } from '../state'
@@ -436,10 +438,16 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
         ...(bundleSha256 !== undefined ? { bundleSha256 } : {})
       }
       // Named before it is made: a restart in between makes that one, and no second
-      await write(
-        (y) => y.id === x.id,
-        ({ state: _state, ...y }) => ({ ...y, result, branch, outcome: state.outcome })
-      )
+      const s = d.getState()
+      await d.setState({
+        ...s,
+        tasks: s.tasks.map((y) => (y.id === x.taskId ? withEvidence(y, result) : y)),
+        dispatches: s.dispatches.map((y) => {
+          if (y.id !== x.id || !isOpen(y)) return y
+          const { state: _state, ...remote } = y.remote
+          return { ...y, remote: { ...remote, result, branch, outcome: state.outcome } }
+        })
+      })
     }
     const mine = openAt(x.id)
     if (!mine?.remote.result || mine.remote.branch === undefined) return
@@ -572,14 +580,19 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
         if (!owed) break
         const { key } = owed
         let over: boolean
+        let ended = false
+        let mine: Dispatch | undefined
         try {
           // One whose result is here is finished there: only its folder is to go
-          const done = s.dispatches.some((x) => x.remote?.key === key && x.remote.result !== undefined)
+          mine = s.dispatches.find((x) => x.remote?.key === key)
+          const done = mine?.remote?.result !== undefined
           const stop = done ? null : await ask(runtimeId, 'placements-stop', { key })
           // A pairing that may change nothing any more, or an Astera from before this, will never be told
           const deaf = (r: Reply): boolean => r.status === 403 || r.status === 501
           const release = stop === null || stop.status === 200 ? await ask(runtimeId, 'placements-release', { key }) : stop
           over = release.status === 200 || codeOf(release) === 'PLACEMENT_UNKNOWN' || deaf(release)
+          // A session a person there keeps open is not over, and nobody here sees its end
+          ended = done || (stop?.status === 200 && (stop.body as { sessionLeft?: unknown } | null)?.sessionLeft !== true)
           if (!over) d.log(`remote work: ${runtimeId} does not end ${key} yet: ${saidBy(release)}`)
         } catch (e) {
           if (!(e instanceof NoAnswer)) throw e
@@ -591,8 +604,10 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
           left.add(key)
           continue
         }
-        const next = d.getState()
-        await d.setState({ ...next, owedStops: next.owedStops?.filter((o) => o.key !== key) })
+        const now = d.getState()
+        const next = { ...now, owedStops: now.owedStops?.filter((o) => o.key !== key) }
+        // What `tasks cancel` waits for (cancelTask.ts): the end of the work there, seen
+        await d.setState((ended && observeStopEnd(next, (x) => x.id === mine?.id)) || next)
       }
       if (left.size > 0) void pause(runtimeId, Math.min(retryMs, 5000)).then(() => resume())
       return true

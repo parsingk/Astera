@@ -9,11 +9,13 @@ import { maskForAgent } from '../context/contextRef'
 import { latestImplDispatch } from './convergence'
 import { dispatchesWorkingIn } from './integrate'
 import { leavingFailed, type OrchState } from './state'
-import type { AskedFinding, RepairRefusal } from './types'
+import type { AskedFinding, CheckResult, RepairRefusal } from './types'
 
 /** At most this many findings ride on one repair, each at most this long: a repair spec is a prompt, not a report. */
 export const ASKED_FINDINGS_MAX = 20
 export const ASKED_FINDING_TEXT_MAX = 300
+/** How many failing checks' output ends (4000 characters each) a repair in words carries: an instruction holds 20 000. */
+const REPAIR_OUTPUTS_MAX = 2
 
 export type RepairEligibility =
   | { ok: true; via: 'failed' | 'reopen' | 'exhausted-gate'; gateId?: string }
@@ -28,6 +30,18 @@ export function capAsked(asked: readonly AskedFinding[]): AskedFinding[] {
     const one = maskForAgent(f.text.replace(/\s+/g, ' ').trim()).text
     return { ref: f.ref, text: one.length > ASKED_FINDING_TEXT_MAX ? `${one.slice(0, ASKED_FINDING_TEXT_MAX - 1)}…` : one }
   })
+}
+
+/** A repair in words, for a Task that runs on another computer: its next attempt there is a new worker, on the commits the last
+ *  one made, that is sent back with what is still wrong and the end of what each failing check said. */
+export function repairInstruction(asked: readonly AskedFinding[], checks: readonly Pick<CheckResult, 'name' | 'status' | 'outputTail'>[]): string {
+  const said = checks.filter((c) => c.status !== 'passed' && c.status !== 'not-run' && c.outputTail !== undefined && c.outputTail.trim() !== '')
+  return [
+    'Fix what is still wrong with the work this task starts from:',
+    '',
+    ...asked.map((f) => `- ${f.text}`),
+    ...said.slice(0, REPAIR_OUTPUTS_MAX).flatMap((c) => ['', `The end of what ${c.name} printed:`, '', ...maskForAgent(c.outputTail!.trimEnd()).text.split('\n').map((l) => `    ${l}`)])
+  ].join('\n')
 }
 
 /** Every Task built on `taskId`, down the whole chain (an integration Task included: its deps are the Tasks it merges).

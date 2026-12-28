@@ -711,6 +711,8 @@ export function createHostOrch(a: {
   /** This Host's driver for the Tasks other computers work, passed through to `hostOrchDeps`. Absent: the command
    *  answers 409. */
   startRemoteWork?: OrchServerDeps['startRemoteWork']
+  /** The paired computers, passed through to `hostOrchDeps`. */
+  computers?: OrchServerDeps['computers']
   /** The Runtime's gate for a Job's work agent (remote short resources design §5.2), passed through to
    *  `hostOrchDeps`: the limits and the two figures, or null while this computer is not used as a remote. Absent:
    *  nothing is held back. */
@@ -1201,6 +1203,7 @@ export function createHostOrch(a: {
       chatAppAnswers: a.chatAppAnswers,
       ...(a.dispatchTask ? { dispatchTask: a.dispatchTask } : {}),
       ...(a.startRemoteWork ? { startRemoteWork: a.startRemoteWork } : {}),
+      ...(a.computers ? { computers: a.computers } : {}),
       ...(a.gateFigures ? { gateFigures: a.gateFigures } : {}),
       ...(a.shortNote ? { shortNote: a.shortNote } : {}),
       ...(a.createSession ? { createSession: a.createSession } : {}),

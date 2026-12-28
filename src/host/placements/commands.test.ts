@@ -105,6 +105,10 @@ describe('a computer that is handed work', { timeout: 60_000 }, () => {
       body: { projects: [{ projectId, name: 'clone', commits: [shared] }, { projectId: second, name: 'other', commits: [base, shared] }] }
     })
     expect((await laptop('placements-match', { commits: ['main'] })).status).toBe(400)
+    // With what a Task there may name, once somebody is choosing
+    const { projects, accounts } = (await laptop('placements-match', { commits: [shared], choices: true })).body as { projects: { checks: unknown[] }[]; accounts: unknown[] }
+    expect(projects.map((p) => p.checks)).toEqual([[expect.objectContaining({ id: 'seed:npm:test', name: expect.any(String), type: 'npm' })], [expect.objectContaining({ id: 'seed:npm:test' })]])
+    expect(accounts).toContainEqual({ id: 'acc_claude', label: expect.any(String), provider: 'claude', signedIn: true })
   })
 
   it('starts the work at the commit that was named, whatever its own folder stands on, and tells its worker to push nothing', async () => {

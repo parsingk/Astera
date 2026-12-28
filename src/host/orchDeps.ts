@@ -456,6 +456,7 @@ const NOT_FORWARDED = [
   'coordinatorIdle',
   'dispatchTask',
   'startRemoteWork',
+  'computers',
   'gateFigures',
   'shortNote',
   'createSession',
@@ -615,6 +616,8 @@ const EFFECTFUL: Record<Classified, boolean> = {
   // NOT_FORWARDED as well (several-remotes design §11): this Host's own driver over its own links to other computers,
   // never the app's, which has neither. It acts, and the Dispatch it is called for has been committed by then.
   startRemoteWork: true,
+  // NOT_FORWARDED as well (several-remotes design §9): the paired computers, read over this Host's own links. A read.
+  computers: false,
   // NOT_FORWARDED as well (remote short resources design §5.2): this Host's own read of its own disk, memory and
   // limits, never the app's. A read; it leaves nothing outside the call.
   gateFigures: false,
@@ -823,6 +826,8 @@ export function hostOrchDeps(a: {
   dispatchTask?(taskId: string): Promise<{ status: number; body: unknown }>
   /** This Host's driver for the Tasks other computers work (exec/remoteWork.ts). Absent: the command answers 409. */
   startRemoteWork?: OrchServerDeps['startRemoteWork']
+  /** The paired computers, over this Host's own links (host/remoteComputers.ts). Absent: the commands that name one answer 409. */
+  computers?: OrchServerDeps['computers']
   /** What this Host's gate for a Job's work agent decides by (admission.ts): its limits and the disk and memory it
    *  measured, or null while the computer is not used as a remote. Absent: every start is admitted. */
   gateFigures?: OrchServerDeps['gateFigures']
@@ -1695,6 +1700,7 @@ export function hostOrchDeps(a: {
     stopCoordinator,
     ...(a.dispatchTask ? { dispatchTask } : {}),
     ...(a.startRemoteWork ? { startRemoteWork: a.startRemoteWork } : {}),
+    ...(a.computers ? { computers: a.computers } : {}),
     ...(a.gateFigures ? { gateFigures: a.gateFigures } : {}),
     ...(a.shortNote ? { shortNote: a.shortNote } : {}),
     ...(a.createSession ? { createSession } : {}),

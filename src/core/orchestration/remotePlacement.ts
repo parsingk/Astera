@@ -1,13 +1,17 @@
 // What the state remembers of work on another computer (several-remotes design §7, §12): here, the remotes that are still to be
 // told that an attempt is over; on the remote, the work orders it was handed. Pure, like every rule of this folder.
 import type { OrchState } from './state'
-import type { Dispatch, JobRun } from './types'
+import type { Dispatch, Job, JobRun, PlacementEvidence, Task } from './types'
 
 const isOpen = (d: Dispatch | undefined): boolean => d !== undefined && !d.outcome && !d.endedAt
 
 /** One work order this computer was handed by a paired one. It outlives the Job that carries it out, so the same order is
  *  never carried out twice and a stop that came before its start is remembered. */
 export type PlacementEntry = NonNullable<OrchState['placements']>[number]
+
+/** Whether a person let Tasks of `job` run on that computer, `null` being this one: a Job that names none runs here only. */
+export const jobHasComputer = (job: Job, runtimeId: string | null): boolean =>
+  runtimeId === null ? job.computers?.here !== false : job.computers?.remotes.some((c) => c.runtimeId === runtimeId) === true
 
 export const placementOf = (s: OrchState, key: string): PlacementEntry | undefined => s.placements?.find((p) => p.key === key)
 
@@ -29,6 +33,21 @@ export function stampRemoteWork(prev: OrchState, next: OrchState, now: string, o
   )
   if (over.length === 0) return s
   return { ...s, owedStops: [...(s.owedStops ?? []), ...over.map((d) => ({ runtimeId: d.remote!.runtimeId, key: d.remote!.key, at: now }))] }
+}
+
+/** What the last attempt of a Task that ran on another computer came back with; undefined until one did. */
+export const evidenceFor = (s: Pick<OrchState, 'dispatches'>, taskId: string): PlacementEvidence | undefined =>
+  s.dispatches.filter((d) => d.taskId === taskId && d.remote?.result !== undefined && !d.superseded).at(-1)?.remote?.result
+
+/** `task` once its result came: it was checked and reviewed there, and what they said is written where a Task checked here has
+ *  it, for everything that reads a Task's checks and findings. */
+export function withEvidence(task: Task, e: PlacementEvidence): Task {
+  const { checks: _checks, reviewIssues: _issues, ...rest } = task
+  return {
+    ...rest,
+    ...(e.checks.length > 0 ? { checks: e.checks.map((c) => ({ ...c, endedAt: e.finishedAt })) } : {}),
+    ...(e.review?.issues ? { reviewIssues: e.review.issues } : {})
+  }
 }
 
 const HOUR_MS = 3_600_000

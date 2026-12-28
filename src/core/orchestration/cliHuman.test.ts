@@ -770,6 +770,12 @@ describe('humanFor', () => {
   })
 
   // Universal agents Task 12: the Task, then the revision it is on now or that its key made it before
+  it('tasks move prints its Task and the computer it starts over on, and a repair there its revision', () => {
+    expect(humanFor('tasks-move', { task: { id: 't1', status: 'ready' }, computer: 'mac' })).toBe(['id      t1', 'status  ready', 'starts over on mac'].join('\n'))
+    expect(quietFor({ task: { id: 't1' }, computer: 'mac' }, 'tasks-move')).toBe('t1')
+    expect(humanFor('tasks-repair', { taskId: 't1', via: 'revision', asked: 1, revision: 2 })).toBe('sent task t1 back to its computer to fix 1 finding (revision 2)')
+    expect(humanFor('tasks-repair', { taskId: 't1', via: 'revision', asked: 2 })).toBe('task t1 can take a repair: by another attempt on its computer (2 findings would go)')
+  })
   it('tasks revise prints its Task, then the revision it was sent back as or that its key made it before', () => {
     expect(humanFor('tasks-revise', { task: { id: 't1', status: 'ready' }, revision: 2 })).toBe(['id      t1', 'status  ready', 'sent back as revision 2'].join('\n'))
     expect(humanFor('tasks-revise', { task: { id: 't1' }, revision: 2, deduplicated: true })).toBe(['id  t1', 'revised before with this key: still revision 2, nothing changed'].join('\n'))

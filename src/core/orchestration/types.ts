@@ -265,6 +265,9 @@ export interface TaskPlacement {
   accountIds: string[]
   checkIds?: string[]
   review?: true
+  /** The accounts' provider, and what the remote calls each account and check, by id: shown while it does not answer. */
+  provider?: 'claude' | 'codex'
+  names?: Record<string, string>
   by: 'person' | 'agent'
 }
 
@@ -288,6 +291,7 @@ export type PlacementState =
   | { at: 'stopped'; by: string }
   | { at: 'gone' }
 
+export const EVIDENCE_ISSUES_MAX = 20
 /** What a remote answers of finished work, kept with the attempt here (RemoteWork has the computer's name). The ids are the
  *  remote's. `sharedCommit`: one both repositories had before anything was sent, which is what makes them the same one. */
 export interface PlacementEvidence {
@@ -305,8 +309,11 @@ export interface PlacementEvidence {
   /** The worker's own words. */
   report?: string
   changedPaths: string[]
-  checks: Pick<CheckResult, 'configId' | 'name' | 'status' | 'exitCode' | 'outputTail'>[]
-  review?: { reviewer: string; verdict: 'accepted' | 'rejected'; blocking: number }
+  checks: Pick<CheckResult, 'configId' | 'name' | 'status' | 'exitCode' | 'outputTail' | 'unstable'>[]
+  /** `issues`: what the last review found, at most EVIDENCE_ISSUES_MAX. `rounds`: how many reviews it took. */
+  review?: { reviewer: string; verdict: 'accepted' | 'rejected'; blocking: number; rounds?: number; issues?: ReviewIssue[] }
+  /** How often the work was repaired there, by what asked for it; absent when it never was. */
+  repairs?: { check: number; review: number }
   startedAt: string
   finishedAt: string
   limitations: string[]

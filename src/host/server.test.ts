@@ -84,6 +84,7 @@ const server = async (
     onClientGone: over.onClientGone,
     onAppsChanged: over.onAppsChanged,
     onAppGreeted: over.onAppGreeted,
+    onAuthSock: over.onAuthSock,
     // Every pid lives unless a test says otherwise: the tests' made-up pids must not be forgotten by a
     // real probe of whatever this machine runs under them.
     pidLives: over.pidLives ?? ((): boolean => true),

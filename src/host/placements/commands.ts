@@ -181,7 +181,8 @@ export function createPlacements(d: {
     return { key: ask.key, digest: stateDigest(state, ids), state, ...ids, news: newsAfter(s, ask.key, ask.after) }
   }
 
-  const match = async (args: Record<string, unknown>): Promise<Reply> => {
+  /** `choices`: with what a Task of theirs may name here, the accounts and each project's run configurations. */
+  const match = async (args: Record<string, unknown>, deps: OrchServerDeps): Promise<Reply> => {
     const commits = args.commits
     if (!Array.isArray(commits) || commits.length === 0 || commits.length > CANDIDATES_MAX || !commits.every(isObjectId))
       return bad(`placements-match needs 1 to ${CANDIDATES_MAX} full commit ids`)
@@ -202,7 +203,13 @@ export function createPlacements(d: {
       }
     }
     await Promise.all([look(), look(), look(), look()])
-    return ok({ projects: found.filter((f) => f !== null) })
+    const matched = found.filter((f) => f !== null)
+    if (args.choices !== true) return ok({ projects: matched })
+    const known = (await deps.listAccounts()).filter((a) => a.provider === 'claude' || a.provider === 'codex')
+    const accounts = await Promise.all(known.map(async (a) => ({ id: a.id, label: a.label, provider: a.provider, signedIn: await d.loggedIn(a.id) })))
+    const checksOf = async (projectId: string): Promise<unknown[]> =>
+      ((await deps.listRunConfigs?.(projects.find((p) => p.id === projectId)!.path)) ?? []).map(({ id, name, type }) => ({ id, name, type }))
+    return ok({ accounts, projects: await Promise.all(matched.map(async (m) => ({ ...m, checks: await checksOf(m.projectId) }))) })
   }
 
   const wait = async (args: Record<string, unknown>, deps: OrchServerDeps): Promise<Reply> => {
@@ -385,7 +392,7 @@ export function createPlacements(d: {
     const s = d.state()
     await deps.setState({ ...s, runs: s.runs.map((x) => (x.id === id ? { ...x, paused: true } : x)) })
     d.log(`placements: job ${w.job?.id} goes on no further, but its session was left open: ${saidBy(r)}`)
-    return ok({ stopped: true })
+    return ok({ stopped: true, sessionLeft: true })
   }
 
   const fetch = async (key: string, args: Record<string, unknown>): Promise<Reply> => {
@@ -456,7 +463,7 @@ export function createPlacements(d: {
 
   return {
     answer: async (cmd, args, call) => {
-      if (cmd === 'placements-match') return await match(args)
+      if (cmd === 'placements-match') return await match(args, call.deps)
       if (cmd === 'placements-wait') return await wait(args, call.deps)
       const { key } = args
       if (!isPlacementKey(key)) return bad(`${cmd} needs the work’s key`)

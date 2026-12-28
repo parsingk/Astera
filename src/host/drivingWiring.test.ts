@@ -44,7 +44,7 @@ describe('the Tasks other computers work', () => {
 
   it('have a driver on a Host with links to them, and the links go when it stops driving', () => {
     let closed = 0
-    const w = compose({ call: async () => ({ status: 200, body: {} }), versionOf: () => undefined, nameOf: async (id) => id, close: () => void closed++ })
+    const w = compose({ call: async () => ({ status: 200, body: {} }), versionOf: () => undefined, nameOf: async (id) => id, paired: async () => [], close: () => void closed++ })
     expect(w.orchHooks.startRemoteWork).toBeTypeOf('function')
     w.dispose()
     w.dispose()

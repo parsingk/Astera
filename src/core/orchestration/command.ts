@@ -145,7 +145,7 @@ import {
   REMOTE_SESSION_PREFIX
 } from './types'
 import { endName, mergedEnds, resultBranches, runRootOf, runWorktrees, startEnds, workingInRunRoot, type End } from './integrate'
-import { capAsked, readyForRepair, repairEligibility } from './taskRepair'
+import { capAsked, readyForRepair, repairEligibility, repairInstruction } from './taskRepair'
 import { taskFindings, taskFoldersOf, taskRowRefs } from '../problems/completionProblems'
 import { cleanNote, findingRevision, findingSourceOf, moveFinding } from '../problems/findingStates'
 import { isPathWithin } from '../files/tree'
@@ -210,7 +210,9 @@ import { eligibleAgents } from '../agents/eligible'
 import { collaborationMatrix, matrixEntries } from '../agents/matrix'
 import { EVIDENCE } from '../agents/evidence'
 import { delegateTask } from './delegate'
-import { reviseTask, revisionSectionOf, type RevisionSection } from './revise'
+import { planRevision, reviseTask, revisionSectionOf, type RevisionSection } from './revise'
+import type { ComputersPort } from './computers'
+import { moveTask } from './moveTask'
 import { eligibleReviewer, requestReview, reviewerNamed } from './reviewRequest'
 import { cancelSeen, cancelTask, observeStopEnd } from './cancelTask'
 import { EXTERNAL_OPEN_POLL_MS } from './exec/externalReview'
@@ -874,6 +876,8 @@ export interface OrchServerDeps {
   /** Run 의 프로젝트에 저장된 실행 구성 목록. 주입되지 않으면 빈 목록이다 —
    *  now?/log?/backup?/probeLimit? 와 같은 관례다. */
   listRunConfigs?(projectPath: string): Promise<OrchRunConfig[]>
+  /** The paired computers, read over the Host's own links (host/remoteComputers.ts). Only the Host injects it. */
+  computers?: ComputersPort
   /** 지금 도는 세션 수. **상태에 없는 값이라 주입된다** — 세션은 SessionManager 의 것이고
    *  (core.sessions) 이 층은 OrchState 만 본다. `status` 하나가 쓴다. */
   runningSessions?(): number
@@ -1638,6 +1642,8 @@ const COORDINATOR_ONLY = new Set([
 const SESSION_TASK_CMDS = new Set(['session-task-start', 'session-task-complete', 'session-task-cancel'])
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 ? v : null)
+
+const NO_COMPUTERS = 'the paired computers are read by the Astera Host, and this process is not it'
 
 /** 1 이상의 정수만 통과. CLI 는 숫자를 문자열로 넘길 수도 있으므로 둘 다 받는다. */
 const posInt = (v: unknown): number | null => {
@@ -7555,6 +7561,17 @@ export async function handleCommand(
       }
       if (unknown.length > 0) return bad(`not a finding of task ${taskId}: ${unknown.join(', ')}`)
       if (asked.length === 0) return bad(`task ${taskId} has no findings to fix; name one with --finding`)
+      // On another computer there is no session here to repair in and no folder to check: a next attempt there, sent back with
+      // what is wrong, from the last one's commits
+      if (task.placement) {
+        const instruction = repairInstruction(capAsked(asked), task.checks ?? [])
+        const plan = planRevision(s, taskId, instruction, 'person', now, { folderExists: isFolder })
+        if (!plan.ok) return { status: plan.status, body: { error: plan.error } }
+        const how = { taskId, via: 'revision', asked: capAsked(asked).length }
+        if (args.dryRun === true) return okBody(how)
+        await deps.setState(plan.next)
+        return okBody({ ...how, revision: revisionOf(plan.next.tasks.find((t) => t.id === taskId)!) })
+      }
       const verdict = repairEligibility(s, taskId, isFolder)
       // `reason`, the word the CLI's envelope carries in `details` (cliOutput.ts refusalDetailsOf)
       if (!verdict.ok) return { status: 409, body: { error: verdict.detail, reason: verdict.reason } }
@@ -7736,6 +7753,29 @@ export async function handleCommand(
         },
         args
       )
+    case 'tasks-move': {
+      // A Task started over on another computer of its Job (several-remotes design §12). moveTask.ts has the command. A person's
+      // alone: what a computer that was lost may have done outside the repository is theirs to weigh
+      if (agentCaller(caller)) return denied(withUnsaidNote(caller, 'tasks move is for a person: ask from the app or your own shell, not from inside an agent session'))
+      if (!deps.computers) return conflict(NO_COMPUTERS)
+      return moveTask(
+        {
+          state: () => deps.getState(),
+          now,
+          computers: deps.computers,
+          here: {
+            accounts: async (raw) => {
+              const r = parseAccountList(raw, await deps.listAccounts(), '--account')
+              return r.ok ? r : { ok: false, reply: r.missing ? notFound(r.reason) : bad(r.reason) }
+            },
+            checks: async (job) => (await deps.listRunConfigs?.(job.cwd)) ?? [],
+            refusal: (job, ids) => checksRefusal(deps, job, ids)
+          },
+          commit: (n) => deps.setState(n)
+        },
+        args
+      )
+    }
     case 'tasks-review': {
       // A Task's current revision before a reviewer the caller chose (universal agents Task 13, the plan's task-review).
       // reviewRequest.ts has the command; the review start, the verdict and the state machine are the ones every review

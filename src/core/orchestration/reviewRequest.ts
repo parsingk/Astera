@@ -154,6 +154,7 @@ export async function requestReview(io: ReviewRequestPorts, args: Record<string,
   if (isLifecycleTask(task)) return conflict(`task ${taskId} carries its Run to GitHub; it is reviewed with its pull request, not on request`)
   if (task.runId === undefined || !s.runs.some((r) => r.id === task.runId))
     return conflict(`task ${taskId} belongs to no Run: a Job's plan is not reviewed, a Task of its Run is`)
+  if (task.placement) return conflict(`task ${taskId} is worked and reviewed on another computer: ask for a review when it is added, or send it back with \`astera tasks revise\``)
   const current = revisionOf(task)
   if (asked !== undefined && asked > current) return bad(`task ${taskId} is on revision ${current}; there is no revision ${asked}`)
   // An old revision's result never stands for the work now

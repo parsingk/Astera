@@ -6,7 +6,8 @@ import { jobOf, type OrchState } from '../orchestration/state'
 import { jobName } from '../findings/make'
 import { runTokensOf, type SpentTokens } from '../orchestration/publicViews'
 import { appCoordinatorOf } from '../orchestration/appCoordinator'
-import { HISTORY_MAX, type ActorGroup, type Dispatch, type Task } from '../orchestration/types'
+import { evidenceFor } from '../orchestration/remotePlacement'
+import { HISTORY_MAX, type ActorGroup, type Dispatch, type PlacementEvidence, type Task } from '../orchestration/types'
 import { GITHUB_CI_CHECK, RERUNS_MAX } from '../github/lifecycle'
 import { mergeReadyHolds } from '../github/view'
 import { cutCaveatText } from './render'
@@ -26,7 +27,19 @@ const caveatRank = (c: RunReportCaveat): number => {
   return i === -1 ? FIRST_CAVEATS.length : i
 }
 
+/** What the computer a Task ran on said of it: it was checked, repaired and reviewed there. */
+const evidenceIn = (task: Task, ds: readonly Dispatch[]): PlacementEvidence | undefined => (task.placement ? evidenceFor({ dispatches: [...ds] }, task.id) : undefined)
+
 const reviewOf = (task: Task, ds: readonly Dispatch[]): RunReportReview | undefined => {
+  if (task.placement?.review) {
+    const said = evidenceIn(task, ds)?.review
+    return {
+      rounds: said?.rounds ?? 0,
+      passed: said?.verdict === 'accepted',
+      blocking: said?.verdict === 'accepted' ? [] : (task.reviewIssues ?? []).filter((i) => i.blocking).map((i) => i.title),
+      ...(said && said.reviewer !== '' ? { reviewedBy: [{ codex: 'Codex', claude: 'Claude' }[said.reviewer] ?? said.reviewer] } : {})
+    }
+  }
   const reviews = ds.filter((d) => d.review === true)
   if (reviews.length === 0 && task.reviewRequested !== true) return undefined
   const latest = reviews
@@ -52,13 +65,13 @@ const reviewOf = (task: Task, ds: readonly Dispatch[]): RunReportReview | undefi
 }
 
 const checksOf = (task: Task): RunReportCheck[] => {
-  const configured = checkConfigIdsOf(task)
+  const configured = task.placement?.checkIds ?? checkConfigIdsOf(task)
   const ids = [...configured, ...(task.checks ?? []).map((c) => c.configId).filter((id) => !configured.includes(id))]
   return ids.map((id) => {
     const last = task.checks?.find((c) => c.configId === id)
     const history = task.checkHistory?.[id] ?? []
     return {
-      name: last?.name ?? id,
+      name: last?.name ?? task.placement?.names?.[id] ?? id,
       final: last?.status ?? 'not-run',
       failedRounds: history.filter((h) => h === 'failed').length,
       ...(history.length >= HISTORY_MAX ? { atLeast: true as const } : {}),
@@ -73,14 +86,15 @@ const checksOf = (task: Task): RunReportCheck[] => {
 const taskOf = (task: Task, ds: readonly Dispatch[]): RunReportTask => {
   const own = ds.filter((d) => d.review !== true)
   const review = reviewOf(task, ds)
+  const there = evidenceIn(task, ds)?.repairs
   return {
     title: task.title,
     status: task.status,
     ...(task.kind === 'lifecycle' ? { lifecycle: true as const } : {}),
     attempts: own.length,
     repairs: {
-      check: repairCountIn(own.filter((d) => d.repair === 'check-failure')),
-      review: repairCountIn(own.filter((d) => d.repair === 'review-failure'))
+      check: there?.check ?? repairCountIn(own.filter((d) => d.repair === 'check-failure')),
+      review: there?.review ?? repairCountIn(own.filter((d) => d.repair === 'review-failure'))
     },
     grantedExtra: own.filter((d) => d.grantedExtra === true).length,
     checks: checksOf(task),
