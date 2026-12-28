@@ -125,6 +125,30 @@ describe('createWorktree', () => {
     ).rejects.toThrow(/NO_BASE/)
   })
 
+  it('forks from the commit given, records the base ref, and fetches nothing', async () => {
+    const start = gitIn(repo, ['rev-parse', 'HEAD'])
+    await fs.writeFile(path.join(repo, 'later.txt'), 'later')
+    gitIn(repo, ['add', '.'])
+    gitIn(repo, ['commit', '-m', 'later'])
+    // A remote that cannot be fetched from: a fetch would leave its warning
+    gitIn(repo, ['remote', 'add', 'origin', path.join(root, 'no-such-remote')])
+    gitIn(repo, ['update-ref', 'refs/remotes/origin/main', 'HEAD'])
+    const { info, warnings } = await createWorktree({ repoPath: repo, name: 'at', baseRef: 'origin/main', baseCommit: start, registry: reg })
+    expect(gitIn(info.path, ['rev-parse', 'HEAD'])).toBe(start)
+    expect(existsSync(path.join(info.path, 'later.txt'))).toBe(false)
+    expect(info.baseRef).toBe('origin/main')
+    expect(gitIn(repo, ['config', `branch.${info.branch}.base`])).toBe('refs/remotes/origin/main')
+    expect(warnings).toEqual([])
+  })
+
+  it('refuses a commit that is not there, a short id and a name, and makes nothing', async () => {
+    for (const baseCommit of ['1'.repeat(40), gitIn(repo, ['rev-parse', '--short', 'HEAD']), 'HEAD', '--all'])
+      await expect(createWorktree({ repoPath: repo, name: 'at', baseRef: 'main', baseCommit, registry: reg })).rejects.toThrow(/NO_BASE/)
+    expect(reg.list()).toEqual([])
+    expect(await localBranchExists(repo, 'Test-User/at')).toBe(false)
+    expect(await fs.readdir(root)).toEqual([])
+  })
+
   it('baseRef가 없으면 기존 자동 감지를 그대로 쓴다', async () => {
     const { info } = await createWorktree({ repoPath: repo, name: 'auto', registry: reg })
     expect(info.baseRef).toBe('main') // origin이 없는 픽스처 → 로컬 main

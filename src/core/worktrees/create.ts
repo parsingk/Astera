@@ -212,6 +212,10 @@ export async function createWorktree(args: {
   /** The branch to fork from, in short form ('develop' or 'origin/develop'). Optional: the orchestration
    *  path creates worker worktrees without a user in the loop and keeps the automatic detection. */
   baseRef?: string
+  /** The commit to fork from, by its full id, when it is not the one `baseRef` stands on: a Task's worktree starts from a
+   *  commit that joins the work it builds on (exec/startCommit.ts). `baseRef` stays what the worktree is measured against
+   *  (branch.<b>.base, the registry), and is not fetched, since nothing is forked from it. */
+  baseCommit?: string
   registry: WorktreeStore
   /** Test seams: whether a candidate folder is taken (presence.ts), and making the repo's folder
    *  under the root. Default to the process-wide action-lane check and a time-limited mkdir. */
@@ -257,10 +261,17 @@ export async function createWorktree(args: {
   // rendering and the spawn lands on NO_BASE rather than a confusing git error.
   const baseRef = args.baseRef ?? (await detectBaseRef(repo))
   if (!baseRef) throw new Error('NO_BASE: could not find a default branch (origin/HEAD, main or master)')
-  if ((await fetchBaseRef(repo, baseRef, { signal })) === 'stale')
+  if (args.baseCommit === undefined && (await fetchBaseRef(repo, baseRef, { signal })) === 'stale')
     warnings.push({ key: 'worktree.create.fetchFailed', params: { baseRef } })
   const fullBase = await toFullRef(repo, baseRef)
   if (!fullBase) throw new Error(`NO_BASE: cannot resolve the ${baseRef} ref`)
+  if (args.baseCommit !== undefined) {
+    // Only a full id: a name or a short id could come to mean another commit, or an option, by the time `worktree add` reads it
+    const there =
+      /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(args.baseCommit) &&
+      (await git(['rev-parse', '--verify', '--quiet', `${args.baseCommit}^{commit}`], { cwd: repo })).ok
+    if (!there) throw new Error(`NO_BASE: ${args.baseCommit} is not the full id of a commit in this repository`)
+  }
   throwIfCancelled(signal)
 
   // Name-collision avoidance loop: checks the local branch and the path.
@@ -373,7 +384,7 @@ export async function createWorktree(args: {
   try {
     throwIfCancelled(signal)
     report({ stage: 'checkout' })
-    const add = await git(['worktree', 'add', '--no-track', '-b', branch, wtPath, fullBase], {
+    const add = await git(['worktree', 'add', '--no-track', '-b', branch, wtPath, args.baseCommit ?? fullBase], {
       cwd: repo,
       timeoutMs: args.addTimeoutMs ?? WORKTREE_ADD_TIMEOUT_MS,
       signal

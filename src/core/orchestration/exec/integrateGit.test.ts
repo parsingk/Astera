@@ -60,6 +60,26 @@ describe('forkWorktree', SLOW_IO, () => {
     await expect(fs.stat(path.join(wt, 'only-on-feature.txt'))).resolves.toBeTruthy()
     expect(registry.list().map((w) => w.path)).toEqual([wt])
   })
+  it('forks from the root it is given, with the work of the ends in it', async () => {
+    const root = await worked('run')
+    const end = await worked('end')
+    const wt = await forkWorktree({ repoPath: repo, name: 'next', start: { root, ends: [end] } }, { registry, log: logTo() })
+    for (const f of ['run.txt', 'end.txt']) await expect(fs.stat(path.join(wt, f))).resolves.toBeTruthy()
+    const info = registry.list().find((w) => w.path === wt)!
+    expect(info.baseRef).toBe(gitSync(root, ['symbolic-ref', '--short', 'HEAD']))
+    // Neither the root nor the end was moved, and the project folder is as it was
+    expect(gitSync(root, ['log', '--format=%s', '-1'])).toBe('run')
+    expect(status()).toBe('')
+  })
+  it('makes nothing when the ends conflict', async () => {
+    const root = await worked('run', 'same.txt', 'one')
+    const end = await worked('end', 'same.txt', 'two')
+    const before = [registry.list().length, gitSync(repo, ['branch', '--list'])]
+    await expect(forkWorktree({ repoPath: repo, name: 'next', start: { root, ends: [end] } }, { registry, log: logTo() })).rejects.toMatchObject({
+      code: 'START_CONFLICT'
+    })
+    expect([registry.list().length, gitSync(repo, ['branch', '--list'])]).toEqual(before)
+  })
   it('says NO_REPO for a folder that is not a repository', async () => {
     const plain = await tempDir('astera-integrate-plain-')
     await expect(forkWorktree({ repoPath: plain, name: 'a' }, { registry, log: () => {} })).rejects.toThrow(/NO_REPO/)

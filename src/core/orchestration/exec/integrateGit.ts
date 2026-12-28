@@ -16,6 +16,7 @@ import { removeWorktree } from '../../worktrees/remove'
 import { askUntilAnswered, defaultActionPresenceCheck, type CheckResult, type PresenceCheck } from '../../worktrees/presence'
 import type { WorktreeStore } from '../../worktrees/registry'
 import { defaultGateProbe, type Probe } from '../../sessions/pathProbe'
+import { startCommit, type StartFrom } from './startCommit'
 
 /** 프로젝트 폴더가 **서 있는 브랜치**에서 워크트리를 하나 만들고 그 경로를 낸다.
  *
@@ -50,7 +51,13 @@ import { defaultGateProbe, type Probe } from '../../sessions/pathProbe'
  *  조각도 그것과 다르다. 그 판단의 전문은 이 헬퍼를 뽑아 온 자리(git.ts 의 fetchBaseRef 주석)에
  *  있다. */
 export async function forkWorktree(
-  a: { repoPath: string; name?: string },
+  a: {
+    repoPath: string
+    name?: string
+    /** Fork for a Task: from the Run's root instead of the branch the project stands on, with the work in `ends` in it
+     *  (startCommit.ts). Absent for the Run's own worktree. Throws StartRefused, before anything is made. */
+    start?: Pick<StartFrom, 'root' | 'ends'>
+  },
   ctx: {
     registry: WorktreeStore
     log(m: string): void
@@ -65,25 +72,28 @@ export async function forkWorktree(
   // **상한을 넘어서 묻는다**(defaultGateProbe) — createWorktree 가 같은 폴더를 묻는 방식과 같다. 사람이
   // 워커의 워크트리를 기다리고 있으므로, 다른 곳의 죽은 드라이브가 살아 있는 로컬 저장소를 막으면
   // 안 된다(stage 4 최종 리뷰). 그 폴더 자신이 멎어 있으면 여전히 거절된다.
-  const at = await (ctx.probe ?? defaultGateProbe)(a.repoPath)
-  if (at === 'timeout') throw new Error(`REPO_UNREACHABLE: folder not reachable: ${a.repoPath}`)
+  const from = a.start?.root ?? a.repoPath
+  const at = await (ctx.probe ?? defaultGateProbe)(from)
+  if (at === 'timeout') throw new Error(`REPO_UNREACHABLE: folder not reachable: ${from}`)
   if (at === 'absent')
-    throw new Error(workerBaseFailure({ repoPath: a.repoPath, repoReachable: false, onBranch: false, stderr: 'the folder is not there' }) ?? '')
-  const gitDirProbe = await realGit(['rev-parse', '--git-dir'], { cwd: a.repoPath })
+    throw new Error(workerBaseFailure({ repoPath: from, repoReachable: false, onBranch: false, stderr: 'the folder is not there' }) ?? '')
+  const gitDirProbe = await realGit(['rev-parse', '--git-dir'], { cwd: from })
   const head = gitDirProbe.ok
-    ? await realGit(['symbolic-ref', '--quiet', '--short', 'HEAD'], { cwd: a.repoPath })
+    ? await realGit(['symbolic-ref', '--quiet', '--short', 'HEAD'], { cwd: from })
     : { ok: false, stdout: '', stderr: '' }
   const baseFailure = workerBaseFailure({
-    repoPath: a.repoPath,
+    repoPath: from,
     repoReachable: gitDirProbe.ok,
     onBranch: head.ok,
     stderr: gitDirProbe.stderr || gitDirProbe.stdout
   })
   if (baseFailure !== null) throw new Error(baseFailure)
+  const baseCommit = a.start ? await startCommit({ root: from, paths: a.start.ends }, { log: ctx.log }) : undefined
   const r = await createWorktree({
     repoPath: a.repoPath,
     name: a.name,
     baseRef: head.stdout,
+    ...(baseCommit !== undefined ? { baseCommit } : {}),
     registry: ctx.registry,
     ...(ctx.probe ? { repoProbe: ctx.probe } : {})
   })
