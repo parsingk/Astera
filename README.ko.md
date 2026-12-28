@@ -35,9 +35,9 @@
 
 </div>
 
-Astera는 코딩 에이전트를 위한 데스크톱 앱입니다. Claude Code, Codex, Google Antigravity, OpenCode를 비롯한 에이전트 11개를 돌립니다. 여러
-세션을 한 창에 나란히 띄우고, Claude Code나 Codex 세션이 사용량 한도에 걸리면 다음 계정에서 이어 가게 합니다. 여러
-에이전트에 걸친 여러 단계의 Job을 돌리면서 통과할 때까지 검사합니다. 창을 닫아도 작업은 계속됩니다. 다른 컴퓨터에 있는
+Astera는 코딩 에이전트를 위한 데스크톱 앱입니다. Claude Code, Codex, Google Antigravity, OpenCode를 비롯한 에이전트 11개를 쓸 수 있습니다. 여러
+세션을 한 창에 나란히 띄우고, Claude Code나 Codex 세션이 사용량 한도에 걸리면 다음 계정으로 이어서 작업합니다. 큰 작업은
+여러 에이전트가 단계를 나눠 맡고, 검사를 통과할 때까지 고칩니다. 창을 닫아도 작업은 계속됩니다. 다른 컴퓨터에 있는
 프로젝트도 열 수 있습니다.
 
 ## 설치
@@ -49,7 +49,7 @@ Astera는 코딩 에이전트를 위한 데스크톱 앱입니다. Claude Code, 
 | Windows 10 또는 11 | `astera-<version>-setup.exe` |
 | macOS 13 (Ventura) 이상 | `astera-<version>-universal.dmg` |
 | Ubuntu 22.04 / Debian 12 이상 | `astera-<version>-x86_64.AppImage` 또는 `astera-<version>-amd64.deb` |
-| 화면 없는 Linux 서버 | `astera-host_<version>_amd64.deb` 또는 `astera-host-<version>-linux-x64.tar.gz` ([설치 방법](docs/remote-runtime.md#install-on-a-server-with-no-desktop)) |
+| GUI 없는 Linux 서버 | `astera-host_<version>_amd64.deb` 또는 `astera-host-<version>-linux-x64.tar.gz` ([설치 방법](docs/remote-runtime.md#install-on-a-server-with-no-desktop)) |
 
 Astera는 코딩 에이전트를 대체하지 않고 실행만 합니다. [Claude Code](https://claude.com/claude-code), Codex CLI,
 Google Antigravity, GitHub Copilot, Grok Build, Kimi Code, Qwen Code, Pi, DeepSeek Harness, Hermes Agent, OpenCode 가운데 하나 이상을 `PATH`에 두세요.
@@ -94,7 +94,7 @@ Windows는 처음부터, macOS는 1.5.6부터입니다.
 | [이슈에서 풀 리퀘스트까지](https://astera.run/guide.ko.html#github-lifecycle) | GitHub 이슈에서 Job을 시작하면, CI를 통과하고 리뷰에서 병합을 막을 지적이 없는 풀 리퀘스트까지 Astera가 진행합니다. 병합은 직접 결정합니다 |
 | [오케스트레이션](https://astera.run/guide.ko.html#orchestration) | 목표만 주고 `astera-orchestration` 스킬로 에이전트에게 워커 조율을 맡깁니다 |
 | [검토자와 다른 에이전트](https://astera.run/guide.ko.html#reviewers) | 어느 에이전트가 검토할지 앱 전체에 하나로 정하고, OpenCode처럼 직접 등록한 에이전트에게 Task를 맡길 수 있습니다([외부 워커](https://astera.run/guide.ko.html#acp-workers)) |
-| [여러 컴퓨터](docs/remote-runtime.md#use-it-from-the-astera-app) | Job 하나의 Task를 이 컴퓨터와 페어링한 컴퓨터들이 나눠 맡습니다. 결과는 브랜치로 돌아오고, 한 컴퓨터와 연결이 끊겨도 다른 컴퓨터의 Task는 계속됩니다 |
+| [여러 컴퓨터](docs/remote-runtime.md#use-it-from-the-astera-app) | Job 하나의 Task를 이 컴퓨터와 페어링한 컴퓨터들이 나눠 맡습니다. 결과는 브랜치로 받고, 한 대의 연결이 끊겨도 다른 컴퓨터의 Task는 계속됩니다 |
 | [플러그인 검사](https://astera.run/guide.ko.html#completion-plugins) | 플러그인이 Task의 변경을 내가 정한 규칙으로 검사하고 찾은 것을 알려 줍니다 |
 
 <div align="center">
@@ -110,7 +110,7 @@ Windows는 처음부터, macOS는 1.5.6부터입니다.
 | [Slack](https://astera.run/guide.ko.html#slack) | 턴이 끝나거나 한도에 걸리거나 입력이 필요하면 알림이 오고, Slack에서 보낸 답장은 세션으로 들어갑니다 |
 | [Host](https://astera.run/guide.ko.html#host) | 백그라운드 프로세스가 세션과 Job을 맡고 있어서 창을 닫아도 계속 돌아갑니다 |
 | [CLI](https://astera.run/guide.ko.html#headless-cli), [MCP](https://astera.run/guide.ko.html#mcp), [SDK](https://astera.run/guide.ko.html#sdk) | `astera` 명령, MCP, TypeScript SDK로 같은 Job을 터미널, CI, 에이전트, 직접 짠 코드에서 다룹니다 |
-| [원격 Runtime](https://astera.run/guide.ko.html#remote-runtime) | SSH나 내 LAN, VPN, Tailscale로 연결한 다른 컴퓨터의 프로젝트를 엽니다. 파일, Git, 터미널, 실행, 미리보기, 세션, Job이 모두 그 컴퓨터에서 돌아갑니다. 중간에 Astera 클라우드를 거치지 않습니다 |
+| [원격 Runtime](https://astera.run/guide.ko.html#remote-runtime) | SSH나 내 LAN, VPN, Tailscale로 연결한 다른 컴퓨터의 프로젝트를 엽니다. 파일, Git, 터미널, 실행, 미리보기, 세션, Job이 모두 원격 컴퓨터에서 돌아갑니다. 중간에 Astera 클라우드를 거치지 않습니다 |
 
 ### 작업 공간
 
@@ -121,7 +121,7 @@ Windows는 처음부터, macOS는 1.5.6부터입니다.
 | [검색, 문제, 테스트](https://astera.run/guide.ko.html#workspace-search) | 타이틀바 검색창에서 여는 명령 팔레트, 파일로 이동, 파일 내용에서 찾기. 검사와 리뷰, 언어 서버가 찾은 문제와 테스트 결과는 아래쪽 패널에 모입니다([새 기능](https://astera.run/guide.ko.html#development-preview)) |
 | [에이전트 브라우저](https://astera.run/guide.ko.html#optional)와 [에이전트 앱 작업 공간](https://astera.run/guide.ko.html#agent-app) | 에이전트가 개발 서버의 페이지를 열거나 데스크톱 앱을 사람 눈에 띄지 않는 곳에서 실행해 직접 확인합니다 |
 | [Kubernetes](https://astera.run/guide.ko.html#kubernetes) | 매니페스트 옆에 실제 클러스터를 띄우고 Pod 로그와 컨테이너 셸, 포트 포워딩을 씁니다 |
-| [플러그인](https://astera.run/guide.ko.html#plugins) | 알림, 이벤트, Job 소스, 완료 검사로 Astera를 다른 도구와 잇고, 에이전트, 패널, 탭, 사이드바 뷰, 상태 표시줄 항목, 테마를 더합니다 |
+| [플러그인](https://astera.run/guide.ko.html#plugins) | 알림, 이벤트, Job 소스, 완료 검사로 Astera를 다른 도구와 연결하고, 에이전트, 패널, 탭, 사이드바 뷰, 상태 표시줄 항목, 테마를 추가합니다 |
 | [Creative Hub](https://astera.run/guide.ko.html#creative-hub) | 에이전트가 쓰는 크리에이티브 플랫폼의 계정을 Claude Code·Codex 계정과 따로 둡니다. 첫 플랫폼은 Higgsfield입니다 |
 | [Security & Access](https://astera.run/guide.ko.html#security-access) | 에이전트의 도구 호출이 무엇을 했는지 남기는 기록, 세션의 작업을 그 폴더 안에 묶어 두는 [Sandbox](https://astera.run/guide.ko.html#sandbox), 살펴봐야 할 것을 알려 주는 [Findings](https://astera.run/guide.ko.html#findings). 기록과 Sandbox는 기본으로 꺼져 있습니다 |
 | [환경 설정](https://astera.run/guide.ko.html#preferences) | 테마 7개, 한국어·영어·일본어·스페인어 UI, 바꿀 수 있는 단축키, GitHub Releases에서 받는 업데이트 |
