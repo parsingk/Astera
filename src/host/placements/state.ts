@@ -90,7 +90,7 @@ export function newsAfter(s: OrchState, key: string, after?: string): PlacementN
   return said
     .slice(from)
     .slice(-NEWS_MAX)
-    .map((m) => ({ id: m.id, at: m.createdAt, type: m.type as PlacementNews['type'], subject: m.subject.slice(0, NEWS_TEXT_MAX), body: m.body.slice(0, NEWS_TEXT_MAX) }))
+    .map((m) => ({ id: m.id, at: m.createdAt, type: m.type as PlacementNews['type'], subject: m.subject.slice(0, NEWS_TEXT_MAX), body: m.body.slice(0, NEWS_TEXT_MAX), ...(m.replyTo !== undefined ? { replyTo: m.replyTo } : {}) }))
 }
 
 /** What came of finished work, from the records of it and what Git said. */

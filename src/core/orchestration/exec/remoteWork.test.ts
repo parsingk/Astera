@@ -525,6 +525,26 @@ describe('a task’s work on another computer', { timeout: 60_000 }, () => {
     await until(() => expect(box.answers).toEqual([['msg_q1', NO_COORDINATOR_ANSWER, undefined]]))
   })
 
+  it('writes an answer down once: one given here is not told again by the remote, and one given there is', async () => {
+    const answered = (id: string, replyTo: string, body: string): PlacementNews => ({ id, at: LATER, type: 'status', subject: 'the question was answered', body, replyTo })
+    const told = () => state.messages.filter((m) => m.subject === 'the question was answered').map((m) => m.body)
+    works.start({ dispatchId: dispatch().id })
+    await begun()
+    await commitState({ ...state, runs: state.runs.map((r) => ({ ...r, coordinatorSessionId: 'coord' })) })
+    box.work!.state = asks('coordinator', 'msg_q1')
+    await asked('msg_q1')
+    await say('reply', { id: 'msg_q1', body: 'new' }, 'coord')
+    works.resume()
+    await until(() => expect(box.answers).toHaveLength(1))
+    box.work!.news = [answered('msg_a1', 'msg_q1', 'new')]
+    box.work!.state = asks('coordinator', 'msg_q2')
+    await asked('msg_q2')
+    expect(told()).toEqual(['new'])
+    box.work!.news = [...box.work!.news, answered('msg_a2', 'msg_q2', 'old')]
+    box.work!.state = { at: 'working' }
+    await until(() => expect(told()).toEqual(['new', 'old']))
+  })
+
   it('puts a question for a person on the list of questions, which no agent answers', async () => {
     works.start({ dispatchId: dispatch().id })
     await begun()

@@ -601,8 +601,10 @@ export function createRemoteWorks(d: RemoteWorksDeps): RemoteWorks {
     const task = s.tasks.find((y) => y.id === x.taskId)
     const news = Array.isArray(r.news) ? r.news : []
     const had = new Set(s.messages.map((m) => m.id))
+    // An answer given here was written down here. One given there is told by nothing but this
+    const answeredHere = new Set(s.messages.filter((m) => m.type === 'question' && m.answered && (m.answerBody ?? '') !== '').map((m) => m.id))
     const said: Message[] = news
-      .filter((n) => !had.has(n.id) && (n.type === 'status' || n.type === 'escalation'))
+      .filter((n) => !had.has(n.id) && (n.type === 'status' || n.type === 'escalation') && !(n.replyTo !== undefined && answeredHere.has(n.replyTo)))
       .map((n) => ({
         // The remote's own id, so that one read twice is one
         id: n.id,

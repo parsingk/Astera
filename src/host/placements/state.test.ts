@@ -176,6 +176,9 @@ describe('what its worker said since', () => {
     expect(all.map((m) => m.subject)).toEqual(['one', 'help'])
     expect(all[1].body).toHaveLength(4096)
     expect(newsAfter(s, KEY, all[0].id).map((m) => m.subject)).toEqual(['help'])
+    // An answer says to what, so that the one who gave it does not write it down twice
+    expect(all[0]).not.toHaveProperty('replyTo')
+    expect(newsAfter(message(s, { subject: 'answered', replyTo: 'msg_q' }), KEY).at(-1)).toMatchObject({ subject: 'answered', replyTo: 'msg_q' })
     expect(newsAfter(s, KEY, all[1].id)).toEqual([])
     for (let i = 0; i < 250; i++) s = message(s, { subject: `n${i}` })
     expect(newsAfter(s, KEY)).toHaveLength(200)

@@ -64,6 +64,8 @@ export interface PlacementNews {
   type: 'status' | 'escalation'
   subject: string
   body: string
+  /** The question it answers, when it is an answer. */
+  replyTo?: string
 }
 
 /** What `placements-wait` says of one key that changed. The ids are the remote's. */
