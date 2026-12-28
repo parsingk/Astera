@@ -40,7 +40,7 @@ interface WorktreeDep {
  *  report was good and its checks or its review were not), and a later attempt at the same revision succeeded. What the
  *  Task made is that later one's. The commits `d` left are another go at the same thing, so merging both is a conflict
  *  nobody needs to settle; they stay on its branch. A review is no attempt at the work, and says nothing about one. */
-export function overtaken(s: OrchState, d: Dispatch): boolean {
+export function overtaken(s: Pick<OrchState, 'dispatches'>, d: Dispatch): boolean {
   // Moved to another computer: what it did is not taken, whether or not the one after it succeeded
   if (d.superseded === true) return true
   const again = new Set([d.id])
@@ -149,12 +149,26 @@ export function runWorktrees(s: OrchState, runId: string): string[] {
  *  A place where every attempt was overtaken is left out, and with it work the Run did again elsewhere. Deleting the Run
  *  still removes it. */
 export function mergedEnds(s: OrchState, runId: string): End[] {
+  const run = s.runs.find((r) => r.id === runId)
+  if (!run) return []
   const own = new Set(s.tasks.filter((t) => t.runId === runId).map((t) => t.id))
-  const kept = uniqueEnds(s.dispatches.filter((d) => own.has(d.taskId) && !overtaken(s, d)).map(endOf))
-  const root = s.runs.find((r) => r.id === runId)?.worktree
+  return mergedEndsFrom(run, jobOf(s, run)?.cwd, s.dispatches.filter((d) => own.has(d.taskId)))
+}
+
+/** mergedEnds with the Run's Job folder and its Tasks' Dispatches (in state order) already gathered, as
+ *  runWorktreesFrom: the Run's row counts them for the merge window. */
+export function mergedEndsFrom(run: JobRun, jobCwd: string | undefined, dispatches: readonly Dispatch[]): End[] {
+  const byTask = new Map<string, Dispatch[]>()
+  for (const d of dispatches) {
+    const of = byTask.get(d.taskId)
+    if (of) of.push(d)
+    else byTask.set(d.taskId, [d])
+  }
+  const kept = uniqueEnds(dispatches.filter((d) => !overtaken({ dispatches: byTask.get(d.taskId) ?? [] }, d)).map(endOf))
+  const root = run.worktree
   return [
     ...kept.filter((e) => typeof e !== 'string'),
-    ...runWorktrees(s, runId).filter((p) => (root !== undefined && isSamePath(p, root)) || kept.some((e) => sameEnd(e, p)))
+    ...runWorktreesFrom(run, jobCwd, dispatches).filter((p) => (root !== undefined && isSamePath(p, root)) || kept.some((e) => sameEnd(e, p)))
   ]
 }
 

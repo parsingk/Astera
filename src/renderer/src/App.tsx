@@ -312,7 +312,7 @@ import {
   type AgentTerminalTab
 } from './lib/agentTerminals'
 import { agentColorOf } from './lib/agentAccounts'
-import { agentBarOf, agentChipsShown, sessionCountText, sessionFactsOf, type SessionFacts } from './lib/agentStatusBar'
+import { agentBarOf, agentChipsShown, openSessionsText, sessionCountText, sessionFactsOf, type SessionFacts } from './lib/agentStatusBar'
 import {
   acpSendNow,
   agentSendAnswer,
@@ -9971,7 +9971,7 @@ export default function App(): React.JSX.Element {
           </>
         ) : (
           <>
-            <span>{t('session.statusbar.none')}</span>
+            <span>{openSessionsText(t, sessions.length, agentTabs.length + acpTabs.length)}</span>
             <span className="sp">{t('session.statusbar.accountCount', { count: accounts.length + agentAccounts.count })}</span>
           </>
         )}

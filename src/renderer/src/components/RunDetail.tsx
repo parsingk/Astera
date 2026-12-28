@@ -22,7 +22,7 @@ import { canAnswerGate, canStopConvergence, nodeMetaOf, retryingCheckOf } from '
 import { DEFAULT_CONCURRENCY, isGitHubGateKind, type Dispatch } from '../../../core/orchestration/types'
 import type { DiffFinding } from '../../../core/review/types'
 import { runningCount } from '../../../core/orchestration/running'
-import { runIdToMerge } from '../../../core/orchestration/snapshot'
+import { mergeCountOf, runIdToMerge } from '../../../core/orchestration/snapshot'
 import { useI18n } from '../i18n/I18nProvider'
 import { mergeFailure, replyNote, type CheckPluginRow, type OrchDoor } from '../lib/orchDoor'
 import { confirmModal } from '../lib/confirm'
@@ -746,7 +746,7 @@ export function RunDetail({
    *
    *  성공해도 워크트리를 지우지 않는다(명령 쪽 주석). 폴더 정리는 삭제 모달의 체크박스다.
    *
-   *  **`merged` 가 비면 다른 문구를 보인다.** 이 버튼은 `run.worktrees`(발행 cwd 를 센 값, 폴더가
+   *  **`merged` 가 비면 다른 문구를 보인다.** 이 버튼은 `mergeCountOf`(발행 cwd 와 결과 브랜치를 센 값, 폴더가
    *  없어져도 줄지 않는다)로 나타나므로, 예약 회차가 걷혔거나 삭제 때 폴더가 이미 지워진 뒤에도
    *  눌릴 수 있다 — 그때 명령은 200 을 내지만 `merged: []` 다(server.ts 의 run-merge). 아무것도
    *  합치지 않았는데 "합쳤습니다" 토스트를 보이면 그 자체가 결함이다. */
@@ -754,7 +754,7 @@ export function RunDetail({
     // **묻고 나서 합친다.** 이것은 사용자가 체크아웃해 둔 브랜치의 작업 트리를 바꾸는 유일한 버튼이고,
     // 되돌리려면 git 을 직접 써야 한다 — 버튼 하나 거리에 두기에는 너무 먼 결과다. 무엇이 일어나는지
     // (워크트리 몇 개가, 어느 자리로, 푸시는 하지 않는다는 것)를 그 자리에서 말한다.
-    const count = (run?.worktrees ?? []).length
+    const count = mergeCountOf(run)
     if (
       !(await confirmModal({
         title: t('jobs.run.mergeConfirmTitle'),
@@ -1145,11 +1145,11 @@ export function RunDetail({
                     쓰지 않은 Run 에도 없다 — 삭제 모달의 병합 체크박스와 같은 근거를 쓴다. */}
                 {run !== undefined &&
                   run.schedule === undefined &&
-                  (run.worktrees ?? []).length > 0 && (
+                  mergeCountOf(run) > 0 && (
                     <button
                       className="jobs-new"
                       disabled={lockedReason !== undefined || busy === RUN_MERGE}
-                      title={lockedReason ?? t('jobs.run.mergeHint', { count: (run.worktrees ?? []).length })}
+                      title={lockedReason ?? t('jobs.run.mergeHint', { count: mergeCountOf(run) })}
                       onClick={() => void mergeRunNow()}
                     >
                       {t('jobs.run.merge')}

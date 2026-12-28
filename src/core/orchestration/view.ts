@@ -11,7 +11,7 @@
 // "types": ["node"], which loosens the guard that keeps Node globals out of the renderer typecheck.
 import { isSamePath } from '../files/tree'
 import { findProjectByPath } from './projects'
-import { runsWorkingIn, runWorktreesFrom } from './integrate'
+import { mergedEndsFrom, runsWorkingIn, runWorktreesFrom } from './integrate'
 import type { JobRow, JobTask, NeedsPersonKind, OrchSnapshot, WorktreeInfo } from '../types'
 import { repoPathOf } from '../worktrees/repo'
 import { coordinatorStarting, type OrchState, type SilentRemote } from './state'
@@ -449,9 +449,10 @@ export function snapshotFor(
     const rowId = asJob ? job.id : (run?.id ?? job.id)
     const ownedTasks = ix.owned.get(ownerId) ?? []
     const { done, total } = progressOfTasks(ownedTasks)
-    const worktreesOf = (
-      run ? runWorktreesFrom(run, ix.jobById.get(run.jobId)?.cwd, ix.dispatchesByRun.get(run.id) ?? []) : []
-    ).filter(exists)
+    const runCwd = run ? ix.jobById.get(run.jobId)?.cwd : undefined
+    const runDispatches = run ? (ix.dispatchesByRun.get(run.id) ?? []) : []
+    const worktreesOf = (run ? runWorktreesFrom(run, runCwd, runDispatches) : []).filter(exists)
+    const mergeCount = (run ? mergedEndsFrom(run, runCwd, runDispatches) : []).filter((e) => typeof e !== 'string' || exists(e)).length
     // The schedule's own row only, as nextFireAt: it is the plan that waits, not a Run a fire made
     const archived = run === undefined && job.schedule ? archivedOf(job.id) : []
     return {
@@ -494,6 +495,7 @@ export function snapshotFor(
       // 빈 배열은 싣지 않는다 — sameSnapshot 의 문자열을 이유 없이 늘리고, "워크트리를 안 썼다" 와
       // "이 칸이 없다" 가 화면에서 같은 뜻이다(JobRow.children 과 같은 판단)
       ...(worktreesOf.length > 0 ? { worktrees: worktreesOf } : {}),
+      ...(mergeCount > 0 ? { mergeCount } : {}),
       // A Job row folded onto its one Run: name the Run, for run-merge (JobRow.foldedRunId)
       ...(asJob && run !== undefined ? { foldedRunId: run.id } : {}),
       ...(!asJob ? { jobId: job.id } : {}),
