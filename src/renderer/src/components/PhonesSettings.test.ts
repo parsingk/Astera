@@ -11,7 +11,7 @@ import type { PhoneRow } from '../../../core/remote/phoneStatus'
 vi.mock('../i18n/I18nProvider', () => ({ useI18n: () => ({ lang: 'ko', t: (key: MessageKey, params?: Record<string, string | number>) => say('ko', key, params) }) }))
 vi.mock('../lib/toast', () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }))
 
-const { PhoneCard } = await import('./PhonesSettings')
+const { PhoneCard, nextAnswer } = await import('./PhonesSettings')
 const { PairAsk, PairCode } = await import('./PhonePairDialog')
 const { PhoneActions, PhoneProjects } = await import('./PhoneGrantFields')
 const { qrPath } = await import('./PhoneQr')
@@ -102,5 +102,23 @@ describe('the QR code', () => {
     for (const m of d.matchAll(/M(\d+) (\d+)h(\d+)v1h-\d+z/g)) for (let x = 0; x < Number(m[3]); x++) drawn[Number(m[2])][Number(m[1]) + x] = true
     expect(drawnSize).toBe(size)
     expect(drawn).toEqual(data)
+  })
+})
+
+describe('what the page shows after a read', () => {
+  type Answer = Parameters<typeof nextAnswer>[1]
+  const good = (n: number): Answer => ({ ok: true, body: { unsaved: [String(n)] } }) as never
+  const bad: Answer = { ok: false, code: 'TIMEOUT', message: 'x' }
+  it('is the answer, a failed one too', () => {
+    expect(nextAnswer(null, bad, false)).toBe(bad)
+    const newer = good(2)
+    expect(nextAnswer(good(1), newer, true)).toBe(newer)
+    expect(nextAnswer(good(1), bad, false)).toBe(bad)
+  })
+  // The page is what holds the pairing window: replaced by a failure, it took a pairing away half way
+  it('stays as it was while a phone is being paired and one read fails', () => {
+    const was = good(1)
+    expect(nextAnswer(was, bad, true)).toBe(was)
+    expect(nextAnswer(bad, bad, true)).toBe(bad)
   })
 })

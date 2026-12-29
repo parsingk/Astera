@@ -17,6 +17,10 @@ import { Select } from './Select'
 
 type Answer = Awaited<ReturnType<PhonesApi['status']>>
 
+/** The page after a read. One failed read (a Host restarting, a slow moment) does not take away a pairing under way, whose
+ *  window is part of the page. */
+export const nextAnswer = (was: Answer | null, got: Answer, pairing: boolean): Answer => (pairing && !got.ok && was?.ok ? was : got)
+
 /** How often the page asks who is connected. Nothing tells it, and the answer comes from this computer. */
 const EVERY_MS = 3000
 
@@ -84,6 +88,8 @@ export function PhonesSettings(): React.JSX.Element {
   const [openId, setOpenId] = useState<string | null>(null)
   const [switching, setSwitching] = useState(false)
   const [pairing, setPairing] = useState(false)
+  const pairingNow = useRef(pairing)
+  pairingNow.current = pairing
   /** Which read is the latest. A change counts as one: an answer asked for before it would put the switch back. */
   const reads = useRef(0)
 
@@ -91,7 +97,7 @@ export function PhonesSettings(): React.JSX.Element {
     const mine = ++reads.current
     const r = await window.api.phones.status().catch((err: unknown): Answer => ({ ok: false, code: 'FAILED', message: String(err) }))
     if (mine !== reads.current) return
-    setAnswer(r)
+    setAnswer((was) => nextAnswer(was, r, pairingNow.current))
     setNow(Date.now())
   }, [])
   /** Changes on their way. Until the last one is answered, nothing is read: it would show the later ones as not made. */
