@@ -3,7 +3,7 @@
 `@astera-app/client` is versioned apart from the Astera app. [docs/sdk.md](https://github.com/parsingk/Astera/blob/main/docs/sdk.md)
 is the guide.
 
-## Unreleased
+## 0.11.0
 
 - `run.paused` and `run.resumed`: a Run with work left was stopped, or goes on. Both carry the `Run`. A `switch` over every
   event type needs a case for each, and an older Host refuses them in `types`.
