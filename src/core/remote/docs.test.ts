@@ -10,6 +10,8 @@ import { COPIED_FILES, COPIES_KEPT } from '../profile/versionCopies'
 import { logFileOf } from '../log/logFiles'
 import { REVIEW_LOG_KEEP, REVIEW_LOG_MAX_AGE_MS, REVIEW_LOG_MAX_BYTES } from '../orchestration/exec/externalReviewIo'
 import { HOST_STDERR_LIVE_MAX, LSP_LOG_KEEP_MS } from '../../host/logBounds'
+import { PHONE_IDLE_MS, PHONE_OFFER_MS } from '../../host/phones'
+import { PHONE_ACTIONS } from './phoneGrant'
 
 const root = path.join(__dirname, '../../..')
 const read = (f: string): string => readFileSync(path.join(root, f), 'utf8')
@@ -288,6 +290,28 @@ describe('docs/usage-guide.md: a project on a remote computer', () => {
 
 // Remote render and outputs design §10: a remote video or image plays in a tab, a finished run lists what it made, and a
 // path printed on the remote opens. The limits a person meets are named where they are told about the thing
+describe('docs/remote-runtime.md: phones', () => {
+  const s = section(read('docs/remote-runtime.md'), '## Phones (not released yet)')
+  it('says the app is not out and how a release is asked to show the commands', () => {
+    expect(s).toMatch(/phone app is not released yet/)
+    expect(s).toContain('`ASTERA_PHONES=1`')
+  })
+  it('says that letting phones in lets no computer in', () => expect(s).toMatch(/other computers still cannot connect unless Remote\s+is on too/))
+  it('says how long a code and an unused phone last', () => {
+    expect(PHONE_OFFER_MS).toBe(2 * 60_000)
+    expect(PHONE_IDLE_MS).toBe(30 * 24 * 60 * 60_000)
+    expect(s).toMatch(/works once and for two minutes/)
+    expect(s).toMatch(/not used for 30 days/)
+  })
+  it('names each thing a phone may be allowed, with what an answer to a request does', () => {
+    for (const action of PHONE_ACTIONS) expect(s).toContain(`| \`${action}\` |`)
+    expect(s).toMatch(/runs at once on this computer/)
+  })
+  it('names every command that manages phones', () => {
+    for (const cmd of ['on', 'pair', 'approve', 'status', 'set', 'revoke', 'off']) expect(s).toContain(`astera phones ${cmd}`)
+  })
+})
+
 describe("docs/remote-runtime.md: videos, images and a run's outputs", () => {
   const doc = read('docs/remote-runtime.md')
   const part = section(doc, '## Play a video or image on the remote').replace(/\s+/g, ' ')

@@ -1006,6 +1006,55 @@ controller you no longer trust.
 - It reads nothing in the background: a report is read when you open Settings › Remote Runtimes or Findings, press
   Refresh, or run `astera runtimes get`.
 
+## Phones (not released yet)
+
+The Astera phone app is not released yet. The computer's side of it is here first: until the app is out, a release shows
+no page for it in Settings, and `astera phones` answers only with `ASTERA_PHONES=1` in the environment. What follows may
+still change.
+
+A phone connects straight to the computer that does the work, over the same private network and the same port as a
+controller. There is no Astera server between them, so away from home the phone needs a VPN or Tailscale.
+
+It has a switch of its own. Letting phones in lets no computer in: other computers still cannot connect unless Remote
+is on too. A phone cannot reach `127.0.0.1`, so `astera phones on` moves a Runtime that listens only there to a private
+address, and says so; computers paired over SSH go on connecting at `127.0.0.1`.
+
+```text
+astera phones on
+astera phones pair
+astera phones approve 482190 --project shop-api --allow reply,approve
+astera phones status
+astera phones set --id <phone> --allow none
+astera phones revoke --id <phone>
+astera phones off
+```
+
+`pair` draws a QR code that works once and for two minutes. The phone that reads it shows six digits, and so does this
+computer. **Compare them before you approve**: other digits are another phone's. Nothing is paired until a person
+approves it here, in Settings or with `approve`.
+
+The phone makes its key in its own secure store and sends only the public half. It pins this computer's key from the QR
+code and signs a fresh challenge at every sign-in, so nothing kept on the computer can be used to sign in as the phone. A
+phone that is not used for 30 days is unpaired.
+
+A phone sees the projects you choose and no others: their Jobs, Runs, sessions, changes and results. It may do nothing
+else until you allow it.
+
+| `--allow` | What the phone may do |
+|---|---|
+| `reply` | Send a message to a session. A Claude terminal takes one only while it waits for its next message, and a Codex terminal takes none |
+| `approve` | Answer permission requests and questions. A command it allows runs at once on this computer |
+| `control` | Stop and resume a Run, stop a session or its turn |
+| `start` | Start a session in a chosen project, or a Job that is there |
+
+`--names-only` sends the phone names and states only: no code, conversation or log. A phone never gets a terminal, never
+edits a file (it reads pictures and videos only), and never changes settings, accounts or other pairings. It cannot name
+a folder, nor ask for a session without permission checks: whether a session asks first is this computer's own setting.
+
+A change to what a phone may do closes its connection, and it signs in again with the new rules. `revoke` closes it for
+good. What a phone asked to change is in the Host's log, by phone, command and result, never with a text. `astera phones`
+is refused inside an agent session, and to MCP clients and paired computers: letting a phone in is for a person.
+
 ## Keep it running: OS recipes
 
 `astera runtime serve` keeps exactly one Host running on this profile while Remote is on and restarts a Host that
