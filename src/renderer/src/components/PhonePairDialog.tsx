@@ -1,4 +1,4 @@
-// 휴대폰 추가 (Mobile M1 design §6): the QR code, then the phone that read it with the number both show, and what it may do.
+// 모바일 기기 추가 (Mobile M1 design §6): the QR code, then the phone that read it with the number both show, and what it may do.
 // Closing the window at any point takes the code back, and tells a phone that asks no.
 import { useEffect, useRef, useState } from 'react'
 import { Smartphone } from 'lucide-react'

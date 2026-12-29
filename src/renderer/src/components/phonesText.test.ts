@@ -65,7 +65,7 @@ describe('the pairing window', () => {
 describe('what went wrong', () => {
   const ko = (code: string, gateway?: string): string => failureText({ code, message: 'why', ...(gateway ? { gateway } : {}) }, words('ko'))
   // Review focus 5
-  it('an older Host asks for Astera to be started again', () => expect(ko('VERSION_MISMATCH')).toBe('휴대폰을 연결하려면 Astera 를 다시 시작하세요.'))
+  it('an older Host asks for Astera to be started again', () => expect(ko('VERSION_MISMATCH')).toBe('모바일 기기를 연결하려면 Astera 를 다시 시작하세요.'))
   it('has words for what a person can act on, and the message for the rest', () => {
     expect(ko('PHONE_NO_ADDRESS')).toContain('Wi-Fi')
     expect(ko('PHONE_SHUT_DOWN')).toContain('원격 Runtime')

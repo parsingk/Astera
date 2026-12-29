@@ -76,7 +76,7 @@ describe('the pairing window', () => {
   const connect = (text: string): string => text.slice(text.lastIndexOf('<button'))
   it('asks with everything off and nothing chosen, and cannot be answered yes like that', () => {
     const text = html(React.createElement(PairAsk, { step, projects: PROJECTS, busy: false, onAccept: () => {}, onClose: () => {} }))
-    for (const part of ['이 휴대폰을 연결할까요?', 'Pixel 10', '482 190', '휴대폰에도 같은 번호가 보여야 합니다', '보기 외에 허용할 일', '프로젝트를 하나 이상 고르세요']) expect(text).toContain(part)
+    for (const part of ['이 모바일 기기를 연결할까요?', 'Pixel 10', '482 190', '모바일에도 같은 번호가 보여야 합니다', '보기 외에 허용할 일', '프로젝트를 하나 이상 고르세요']) expect(text).toContain(part)
     expect(checkedCount(text)).toBe(0)
     expect(connect(text)).toContain('disabled')
   })
