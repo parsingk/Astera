@@ -122,7 +122,7 @@ describe('the app’s own workflows (spec §4.4)', () => {
     expect((windows?.steps ?? []).find((s) => s.run?.includes('release-check/windows.mjs'))?.run).toContain('--keep')
     const macApp = ci.jobs['app-macos']
     const mac = plays(macApp, 'macos') as Step & { 'timeout-minutes'?: number }
-    expect(macApp.if).toBe("github.event_name == 'workflow_dispatch'")
+    expect(macApp.if).toBe('inputs.mac_app')
     expect(mac['timeout-minutes']).toBeGreaterThan(0)
     for (const job of [app, windows, macApp]) {
       const kept = (job?.steps ?? []).filter((s) => s.uses?.startsWith('actions/upload-artifact@'))

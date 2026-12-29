@@ -523,8 +523,8 @@ Nothing is attached to a release page until every job here is green. A failure s
 macOS files with it, and there is no switch past one: fix what it found, or take a wrong check out in a commit.
 
 The Linux packages ([linux-package.yml](../.github/workflows/linux-package.yml)), on every CI run as well as at a release.
-A CI run also plays the app itself on a remote, from Linux and Windows, and from macOS when it was started by hand
-(`app-macos`, `scripts/app-check/flow.mjs`); a release does not do that again, since it is built from what CI passed.
+A CI run also plays the app itself on a remote, from Linux and Windows (`scripts/app-check/flow.mjs`), and from macOS
+only when it is asked to (`app-macos`: `gh workflow run ci.yml --ref <branch> -f mac_app=true`); a release does not do that again, since it is built from what CI passed.
 
 | Job | What it holds the packages to |
 |---|---|

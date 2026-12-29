@@ -3,7 +3,7 @@
 Astera's remote work was built against 48 promises. This page says what holds each of them. The table is read by
 `scripts/remote-checks.test.mjs`, which fails when a test, a file or a check named here is no longer there.
 
-The short names are checks that run in CI before every merge (on macOS, in a CI run started by hand), on computers of
+The short names are checks that run in CI before every merge (on macOS, only in a CI run asked to with `mac_app`), on computers of
 their own:
 
 - **A**: the app itself, started and driven as a person does (`scripts/app-check/flow.mjs`), on Linux, Windows and macOS.

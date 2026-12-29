@@ -7,6 +7,11 @@ on:
   # Any branch, on demand. The triggers above cover main and PRs, so a feature branch gets no CI run
   # of its own — and Linux support needs the matrix green on the branch before a PR exists.
   workflow_dispatch:
+    inputs:
+      mac_app:
+        description: The app on a remote, on a GitHub Mac too (app-macos). It can wait long for one.
+        type: boolean
+        default: false
 
 # Runs on Windows and Linux, and on macOS outside GitHub: `node scripts/mac-check/ci.mjs`, on a maintainer's own Mac, runs
 # what `build` runs here and leaves the status `mac check` on the commit (scripts/mac-check/ci.md). GitHub had too few Macs
@@ -173,9 +178,10 @@ jobs:
   # (docs/superpowers/specs/2026-12-27-remote-verification-design.md §5). A macOS runner has no Linux beside it, so the
   # remote is the runner itself: a user's own sshd, and this commit's command line in a home and a profile of its own. It
   # changes ~/.ssh/config and Astera's profile and opens the app on the screen, so a person's own Mac is no place for it:
-  # it is the one macOS job left here, in a run started by hand.
+  # it is the one macOS job left here, and runs only when a run started by hand asks for it (`-f mac_app=true`), so that no
+  # other run waits for a Mac.
   app-macos:
-    if: github.event_name == 'workflow_dispatch'
+    if: inputs.mac_app
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
