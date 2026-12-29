@@ -1044,7 +1044,7 @@ else until you allow it.
 
 | `--allow` | What the phone may do |
 |---|---|
-| `reply` | Send a message to a session. A Claude terminal takes one only while it waits for its next message, and a Codex terminal takes none |
+| `reply` | Send a message to a session. A Claude terminal takes one only while it waits for its next message, and a Codex terminal takes none. There, a message that starts with `!` or `/` is a command and needs `approve` too |
 | `approve` | Answer permission requests and questions. A command it allows runs at once on this computer |
 | `control` | Stop and resume a Run, stop a session or its turn |
 | `start` | Start a session in a chosen project, or a Job that is there |

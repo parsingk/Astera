@@ -59,6 +59,8 @@ export function ptyDriver(deps: {
   /** When the session's pty last printed anything (epoch ms), null for never. Given, Enter waits for the quiet after
    *  the text (ENTER_QUIET_MS); left out, it goes ENTER_DELAY_MS after the text as it always did. */
   lastOutputAt?: (sessionId: string) => number | null
+  /** Asked once the text is drawn, right before Enter: false leaves the text in the session's input without one. */
+  mayEnter?: () => Promise<boolean>
 }): SessionDriver {
   const lastOutputAt = deps.lastOutputAt
   return {
@@ -77,6 +79,7 @@ export function ptyDriver(deps: {
             }
           : {})
       })
+      if (deps.mayEnter && !(await deps.mayEnter())) return
       deps.write(sessionId, '\r', by)
     }
   }

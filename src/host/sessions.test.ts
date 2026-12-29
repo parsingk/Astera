@@ -1023,6 +1023,39 @@ describe('registrySessions — sessionTurn', () => {
     expect(await h.sessions.sessionTurn('ses-1')).toEqual({ alive: true, state: 'waiting', prompt: 'permission' })
   })
 
+  // A phone's message (Mobile M1 design §9): the text takes its time to be drawn, and what opens meanwhile would take its Enter
+  describe('the look before Enter', () => {
+    const send = async (meanwhile: (h: ReturnType<typeof withEvents>) => void) => {
+      const h = withEvents()
+      h.event({ hook_event_name: 'Stop' }, Date.now() - 60_000)
+      clock.now = Date.now()
+      const looks: unknown[] = []
+      const refused = { status: 409, body: { error: 'left' } }
+      const sent = h.sessions.sendSession('ses-1', 'go on', true, { person: true }, async (typed) => {
+        looks.push(typed)
+        return typed === undefined || (typed?.state === 'waiting' && typed.prompt === null) ? null : refused
+      })
+      await vi.waitFor(() => expect(h.agent.sent).toEqual(['go on']))
+      meanwhile(h)
+      clock.now = Date.now()
+      h.agent.emit('go on')
+      return { answer: await sent, looks, sent: h.agent.sent, refused }
+    }
+    it('leaves its own typing out: a session that still waits gets the Enter', async () => {
+      const r = await send(() => {})
+      expect(r).toMatchObject({ answer: null, looks: [undefined, { alive: true, state: 'waiting', prompt: null }], sent: ['go on', '\r'] })
+    })
+    it.each([
+      [{ hook_event_name: 'Notification', notification_type: 'permission_prompt' }, { state: 'waiting', prompt: 'permission' }],
+      [{ hook_event_name: 'PreToolUse', tool_name: 'Bash' }, { state: 'working', prompt: null }]
+    ])('sees %j, and no Enter follows the text', async (event, turn) => {
+      const r = await send((h) => h.event(event, Date.now()))
+      expect(r.looks[1]).toMatchObject(turn)
+      expect(r.answer).toEqual(r.refused)
+      expect(r.sent).toEqual(['go on'])
+    })
+  })
+
   it('input after the event leaves it unknown, as state does', async () => {
     const h = withEvents()
     h.event({ hook_event_name: 'Stop' }, 1_000_000)

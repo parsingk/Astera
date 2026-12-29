@@ -3115,7 +3115,8 @@ export function createHostOrch(a: {
         // still the agent's.
         const actor = actorOf({ sessionId, role: from?.role, client: from?.client, remote: from?.remote, principal: from?.principal, plugin: from?.plugin, state: store.get() })
         const r = await handleCommand(depsFor(marks, actor, useOf(from, sessionId), from?.principal?.kind), { sessionId, role: from?.role, principal: from?.principal, ...(from?.byToken === true ? { byToken: true as const } : {}), ...(from?.role === 'cli' && from.agentShell === true ? { agentShell: true as const } : {}) }, cmd, runArgs)
-        const answered = answerOf(r, marks)
+        const whole = answerOf(r, marks)
+        const answered = isPhone(from?.principal) ? await phoneReads.told(cmd, whole, from.principal) : whole
         // **Who drives, on `status`, from the Host and not from `handleCommand`** (R6): the two fields
         // exist only on a Host that drives, and their absence tells a script this one does not.
         // A driver that cannot say costs the two fields, never the status itself.

@@ -24,6 +24,8 @@ let orch: ReturnType<typeof createHostOrch>
 let did: string[]
 /** What a terminal session's turn answers, one look after another; the last one stays. */
 let turns: Array<SessionTurn | null>
+/** Its turn once the text was typed, before Enter. */
+let typed: SessionTurn | null
 let cards: Array<{ id: string; kind: 'approval'; about: { tool: string; lines: string[] }; decisions: string[] }>
 let created: Array<Record<string, unknown>>
 let sessions: HostSession[]
@@ -52,6 +54,7 @@ beforeEach(async () => {
   did = []
   created = []
   turns = [waiting]
+  typed = waiting
   cards = []
   const turn = async (): Promise<SessionTurn | null> => (turns.length > 1 ? turns.shift()! : turns[0])
   const sessionById = async (id: string): Promise<HostSession | null> => sessions.find((s) => s.id === id) ?? null
@@ -88,10 +91,12 @@ beforeEach(async () => {
       listSessions: async () => sessions,
       sessionById,
       readSession: async () => ({ cols: 80, rows: 24, screen: [], scrollback: [] }),
-      sendSession: async (id: string, text: string, enter: boolean, _by: unknown, guard?: () => Promise<unknown>) => {
+      sendSession: async (id: string, text: string, enter: boolean, _by: unknown, guard?: (typed?: SessionTurn | null) => Promise<unknown>) => {
         const held = await guard?.()
         if (held) return held
-        did.push(`type ${id} ${text}${enter ? ' <enter>' : ''}`)
+        const left = await guard?.(typed)
+        did.push(`type ${id} ${text}${enter && !left ? ' <enter>' : ''}`)
+        return left ?? undefined
       },
       readChat: async () => [],
       sendChat: async () => {},
@@ -173,6 +178,15 @@ describe('every change of the phone’s table', () => {
     expect((await ask('runs-resume', { id: MINE.run })).status).toBe(200)
     expect(stateNow()).not.toBe(stopped)
   })
+  // The command's own answer is the whole record: its folder, its Git, what GitHub said of it
+  it('answers a change with the record as this phone reads it', async () => {
+    const names = { ...all, namesOnly: true }
+    for (const grant of [all, names]) {
+      const run = await ask('runs-resume', { id: MINE.run }, grant)
+      expect(run.body).toEqual((await ask('runs-get', { id: MINE.run }, grant)).body)
+      if (grant === names) for (const key of ['git', 'githubState']) expect(run.body, key).not.toHaveProperty(key)
+    }
+  })
   it('reaches a job to run it: this one has a run going', async () => {
     const r = await ask('jobs-run', { id: MINE.job })
     expect([r.status, r.body.error]).toEqual([409, expect.stringContaining('running')])
@@ -211,6 +225,18 @@ describe('a message to a terminal session', () => {
     const again = await ask('sessions-send', { id: MINE.worker, text: 'go on' }, all, { request: 'r-1' })
     expect([again.status, again.replayed]).toEqual([200, undefined])
   })
+  it.each([
+    ['prompt', { alive: true, state: 'waiting', prompt: 'permission' }],
+    ['working', { alive: true, state: 'working', prompt: null }],
+    ['unknown', { alive: false, state: 'unknown', prompt: null }]
+  ] as Array<[string, SessionTurn]>)('says that its text was left without Enter when the session came to be %s meanwhile, and is not typed twice', async (reason, turn) => {
+    typed = turn
+    const go = (): Promise<Answer> => ask('sessions-send', { id: MINE.worker, text: 'go on' }, all, { request: 'r-2' })
+    const r = await go()
+    expect([r.status, code(r), r.body.reason]).toEqual([409, 'SESSION_TEXT_LEFT', reason])
+    expect(await go()).toMatchObject({ status: 409, replayed: true, body: { code: 'SESSION_TEXT_LEFT' } })
+    expect(did).toEqual([`type ${MINE.worker} go on`])
+  })
   // Typed as keys: Shift+Tab turns the permission checks off, and an Enter in the middle is an answer to whatever opens next
   it.each(['\u001b[Z', 'go\u0003', 'yes\r1', 'x\u007f', 'x\u009b1m'])('is refused when it holds a key and not a text: %j', async (text) => {
     const r = await send({ text })
@@ -221,9 +247,10 @@ describe('a message to a terminal session', () => {
     expect((await send({ text: 'one\r\ntwo\n\tthree' })).status).toBe(200)
     expect(did).toEqual([`type ${MINE.worker} one\ntwo\n\tthree <enter>`])
   })
-  // `!` in an agent's terminal runs a command here at once, asked by nobody: what `approve` is for
+  // `!` in an agent's terminal runs a command here at once, asked by nobody, and `/` is a command of the agent's own
+  // (`/logout`, `/permissions`): what `approve` is for
   it('runs no command of this computer without the action to allow one', async () => {
-    for (const text of ['!rm -rf x', '  ! ls']) {
+    for (const text of ['!rm -rf x', '  ! ls', '/logout', '\n/exit']) {
       const r = await send({ text }, without('approve'))
       expect([r.status, code(r)]).toEqual([403, 'PHONE_NOT_ALLOWED'])
     }

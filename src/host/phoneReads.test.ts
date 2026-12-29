@@ -270,6 +270,29 @@ describe('what a phone’s reads say', () => {
       }
     }
   })
+  // A project registered inside another's folder, and another repository's worktree there, are not that project
+  it('reads no picture of another project that lies in its folder', async () => {
+    const tree = path.join(roots.mine, 'trees', SECRET)
+    const own = path.join(roots.mine, 'pictures')
+    for (const at of [tree, own]) {
+      await fs.mkdir(at, { recursive: true })
+      for (const f of ['shot.png', 'clip.mp4']) await fs.writeFile(path.join(at, f), `${at === own ? CONTENT : SECRET} ${f}`)
+    }
+    const read = (cmd: string, p: string): Promise<{ status: number; body: unknown }> =>
+      ask(cmd, { root: MINE.project, path: p, ...(cmd === 'files-chunk' ? { offset: 0, length: 100 } : {}) })
+    for (const [cmd, file, none] of [['files-image', 'shot.png', 'none.png'], ['files-chunk', 'clip.mp4', 'none.mp4'], ['media-probe', 'clip.mp4', 'none.mp4']]) {
+      expect((await read(cmd, `pictures/${file}`)).status, cmd).toBe(200)
+      for (const at of [`${SECRET}-inner`, `trees/${SECRET}`]) {
+        const r = await read(cmd, `${at}/${file}`)
+        // The same words as for one that is not there
+        const gone = JSON.stringify((await read(cmd, `${at}/${none}`)).body).replace(none, file)
+        expect([cmd, r.status, r.body]).toEqual([cmd, 404, JSON.parse(gone)])
+      }
+    }
+    // Given that one too, it is read by its own name
+    const both = { ...all, projects: [MINE.project, NESTED.project] }
+    expect((await ask('files-image', { root: NESTED.project, path: 'shot.png' }, both)).status).toBe(200)
+  })
   it('of a project that is gone, nothing; of the state it never sees, nothing', async () => {
     expect(ids(await ask('jobs-list', {}, { ...all, projects: ['prj_gone'] }))).toEqual([])
     for (const cmd of ['state-get', 'files-read', 'agents-inspect', 'runtime-logs']) expect((await ask(cmd)).status, cmd).toBe(403)

@@ -1329,8 +1329,8 @@ export function hostOrchDeps(a: {
   const sendSession: HostSessions['sendSession'] = (...sent) => {
     const [id, text, enter, by, guard] = sent
     if (!guard) return own('sendSession')(...sent)
-    return a.sessions.sendSession(id, text, enter, by, async () => {
-      const held = await guard()
+    return a.sessions.sendSession(id, text, enter, by, async (typed) => {
+      const held = await guard(typed)
       if (!held) a.onEffect?.()
       return held
     })

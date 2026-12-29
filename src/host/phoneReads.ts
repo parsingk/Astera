@@ -2,11 +2,15 @@
 // answered from the phone's world (core/host/phoneScope.ts), so what it may not see is not there to be answered. A command
 // whose answer comes from elsewhere than the state (a session's file, a figure of the computer) is asked only once its target
 // is found in that world, and what it says is chosen field by field. `phoneGate.ts` has judged the command and its arguments.
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
 import type { ControllerPrincipal } from '../core/host/orchProtocol'
 import { PHONE_COMMANDS } from '../core/host/phoneGate'
 import { phoneHears, phoneReadDeps, phoneSessionRow, phoneTargetIn, phoneWorld } from '../core/host/phoneScope'
 import { mediaKindOf } from '../core/files/media'
+import { notFound, readablePath } from '../core/files/remoteFiles'
 import { handleCommand, type HostSession, type OrchServerDeps } from '../core/orchestration/command'
+import { findProjectByKey } from '../core/orchestration/projects'
 import { sessionProjectId } from '../core/orchestration/sessionProject'
 import type { OrchState } from '../core/orchestration/state'
 import type { RuntimeOverview } from '../core/remote/overview'
@@ -44,6 +48,8 @@ export interface PhoneReadsHost {
 /** Reads of the whole record: the state sent anywhere else leaves out a check's output and a Run's report. */
 const WHOLE: ReadonlySet<string> = new Set(['tasks-check-output', 'runs-report'])
 const FILES: ReadonlySet<string> = new Set(['files-image', 'files-chunk', 'media-probe'])
+/** The changes that answer with a whole record, and the read of it. A question's is answered by phones that read texts only. */
+const RECORD_READS: Readonly<Record<string, string>> = { 'runs-resume': 'runs-get', 'jobs-run': 'runs-get' }
 
 const coded = (status: number, code: string, error: string): Reply => ({ status, body: { error, code } })
 const chosen = (from: unknown, keys: readonly string[]): Args => {
@@ -55,6 +61,8 @@ export interface PhoneReads {
   answer(cmd: string, args: Args, principal: PhonePrincipal): Promise<Reply>
   /** Whether what a command names is in a project this phone may see. */
   reaches(cmd: string, args: Args, grant: PhoneGrant): Promise<boolean>
+  /** What a change is answered with: the command's own answer is the whole record, so the phone's read of it goes instead. */
+  told<R extends Reply>(cmd: string, r: R, principal: PhonePrincipal): Promise<R>
 }
 
 /** What a target the phone may not see answers, and one that is not there. */
@@ -78,6 +86,19 @@ export function createPhoneReads(h: PhoneReadsHost): PhoneReads {
     return target === undefined || phoneTargetIn(target, args, phoneWorld(h.state(), grant), projectOf)
   }
 
+  /** Whether a file is of another project: one registered inside the named project's folder, or the worktree of another
+   *  repository that lies there. A file that cannot be read is the command's to refuse. */
+  const ofAnother = async (root: unknown, rel: string, world: OrchState): Promise<boolean> => {
+    const found = findProjectByKey(world, String(root))
+    if ('error' in found) return false
+    const { id, path: folder } = found.project
+    const real = await readablePath(folder, rel, { credentials: false })
+    if (typeof real !== 'string') return false
+    // Back under the folder's registered name, which the other projects' are written like
+    const cwd = path.join(folder, path.relative(await fs.realpath(folder), real))
+    return sessionProjectId(h.state(), { id: '', cwd }, h.worktrees()) !== id
+  }
+
   const answer = async (cmd: string, args: Args, principal: PhonePrincipal): Promise<Reply> => {
     const grant = principal.phone
     const world = (): OrchState => phoneWorld(h.state(), grant)
@@ -86,7 +107,13 @@ export function createPhoneReads(h: PhoneReadsHost): PhoneReads {
     // A list or a view of one project: its id, looked up here, as the command layer takes a folder
     const project = args.project === undefined ? undefined : world().projects.find((p) => p.id === args.project)
     if (args.project !== undefined && project === undefined) return phoneNotFound(args)
-    if (FILES.has(cmd) && (typeof args.path !== 'string' || mediaKindOf(args.path) === null)) return coded(400, 'NOT_MEDIA', 'a phone reads pictures and videos only')
+    if (FILES.has(cmd)) {
+      if (typeof args.path !== 'string' || mediaKindOf(args.path) === null) return coded(400, 'NOT_MEDIA', 'a phone reads pictures and videos only')
+      if (await ofAnother(args.root, args.path, world())) {
+        const { status, code, message } = notFound(args.path).refused
+        return coded(status, code, message)
+      }
+    }
 
     switch (cmd) {
       case 'jobs-view':
@@ -137,5 +164,12 @@ export function createPhoneReads(h: PhoneReadsHost): PhoneReads {
     return handleCommand(deps, caller, cmd, project ? { ...args, project: project.path } : args)
   }
 
-  return { answer, reaches }
+  const told = async <R extends Reply>(cmd: string, r: R, principal: PhonePrincipal): Promise<R> => {
+    if (r.status !== 200 || !Object.hasOwn(RECORD_READS, cmd)) return r
+    const { id } = r.body as Args
+    const read = await answer(RECORD_READS[cmd], { id }, principal)
+    return { ...r, body: read.status === 200 ? read.body : { id } }
+  }
+
+  return { answer, reaches, told }
 }

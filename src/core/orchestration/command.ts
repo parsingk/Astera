@@ -1237,9 +1237,10 @@ export interface SessionTurn {
   state: SessionState
   prompt: 'permission' | 'question' | null
 }
-/** The last look before a text is typed into a terminal session, asked when the sends before it are done: a reply refuses it
- *  and nothing is typed. */
-export type SendGuard = () => Promise<Reply | null | void>
+/** The looks at a terminal session a text is typed into. The first is asked when the sends before it are done: a reply refuses
+ *  it and nothing is typed. The second, with the turn as the session itself told it since, is asked before Enter: a reply
+ *  leaves the text there without one. */
+export type SendGuard = (typed?: SessionTurn | null) => Promise<Reply | null | void>
 const okBody = (body: unknown): Reply => ({ status: 200, body })
 /** Whether a folder is there, for a person's repair request (taskRepair.ts): read where the command runs, which is the
  *  Host holding the Task's folders. */
@@ -2464,24 +2465,27 @@ const KEYS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/
 /**
  * What a paired phone may type into a terminal session (Mobile M1 design §9), or why not. It is typed as keys, so what is not
  * a text is refused: Shift+Tab changes how the agent asks for permission, and an Enter in the middle would answer whatever
- * opens after the first line. A line that starts with `!` is a command the agent's CLI runs here at once with nobody asked, so
- * it takes the switch that lets a phone allow a command.
+ * opens after the first line. A text that starts with `!` is a command the agent's CLI runs here at once with nobody asked,
+ * and one with `/` a command of the CLI's own (`/logout`, `/permissions`), so both take the switch that lets a phone allow a
+ * command.
  */
 function phoneTextFor(text: string, grant: PhoneGrant): { text: string } | { refused: Reply } {
   const lines = text.replace(/\r\n/g, '\n')
   if (KEYS.test(lines)) return { refused: { status: 400, body: { error: 'a message is text: it holds a control character', code: 'INVALID_ARGUMENT' } } }
-  if (lines.trimStart().startsWith('!') && !grant.actions.includes('approve'))
-    return { refused: { status: 403, body: { error: 'a message that starts with ! runs a command on this computer, which this phone may not allow', code: 'PHONE_NOT_ALLOWED' } } }
+  if (/^\s*[!/]/.test(lines) && !grant.actions.includes('approve'))
+    return { refused: { status: 403, body: { error: 'a message that starts with ! or / is a command on this computer, which this phone may not allow', code: 'PHONE_NOT_ALLOWED' } } }
   return { text: lines }
 }
 
 /** A phone's message goes to a terminal session only while it waits for its next one (the person's rule of 2026-12-29): with
  *  a prompt open the text would answer it, during a turn it would be queued unseen, and a state nobody can tell (a Codex
- *  terminal, a line half written at the desk) may be either. */
-export function phoneSendRefusal(turn: SessionTurn | null, id: string): Reply | null {
+ *  terminal, a line half written at the desk) may be either. `typed`: the text is in the session's input already, and it is
+ *  its Enter that would do so; the answer has a code of its own, for the message must not be sent again as if it were not. */
+export function phoneSendRefusal(turn: SessionTurn | null, id: string, typed = false): Reply | null {
   if (turn?.alive && turn.state === 'waiting' && turn.prompt === null) return null
   const reason = turn?.alive && turn.state === 'working' ? 'working' : turn?.alive && turn.state === 'waiting' ? 'prompt' : 'unknown'
   const why = { working: 'it is in a turn', prompt: 'it waits on a prompt', unknown: 'whether it waits for a message cannot be told' }[reason]
+  if (typed) return { status: 409, body: { error: `the message was typed into ${id} and left there without Enter: ${why}`, code: 'SESSION_TEXT_LEFT', reason } }
   return { status: 409, body: { error: `${id} takes no message from a phone now: ${why}; nothing was sent`, code: 'SESSION_NOT_WAITING', reason } }
 }
 
@@ -8249,7 +8253,7 @@ export async function handleCommand(
       if (session.kind === 'terminal' && phone) {
         const typed = phoneTextFor(text, phone)
         if ('refused' in typed) return typed.refused
-        const look = async (): Promise<Reply | null> => phoneSendRefusal((await deps.sessionTurn?.(id)) ?? null, id)
+        const look: SendGuard = async (after) => (after === undefined ? phoneSendRefusal((await deps.sessionTurn?.(id)) ?? null, id) : phoneSendRefusal(after, id, true))
         return (await look()) ?? (await deps.sendSession(id, typed.text, true, by, look)) ?? okBody({ id, sent: true, enter: true })
       }
       let waitFor: (() => Promise<TurnEnding | null>) | null = null

@@ -279,14 +279,41 @@ export function registrySessions(a: {
     })
     return p
   }
-  const deliver = async (id: string, value: string, enter: boolean, by?: { person: true }): Promise<void> => {
+  const deliver = async (id: string, value: string, enter: boolean, by?: { person: true }, guard?: SendGuard): Promise<Awaited<ReturnType<SendGuard>>> => {
     const pty = ptyOf(id)
-    if (pty === null) return
+    if (pty === null) return null
     const write = (_: string, data: string): void => a.ptys.write(pty, data, by)
     // 붙여 넣고 Enter — 앱의 스케줄러·롤링·Slack 이 쓰는 그 약속 그대로다(ptyDriver). Enter 는 에이전트가 글자를 다
     // 그리고 조용해진 뒤에 간다: Codex 는 긴 글자의 끝 120ms 안에 온 Enter 를 삼킨다(openai/codex#56982).
-    if (enter) await ptyDriver({ write, lastOutputAt: () => a.ptys.lastOutput(pty) }).deliver(id, value)
+    let held: Awaited<ReturnType<SendGuard>> = null
+    const mayEnter = guard && (async () => !(held = (await guard(await turnOf(id, { typed: true }))) ?? null))
+    if (enter) await ptyDriver({ write, lastOutputAt: () => a.ptys.lastOutput(pty), ...(mayEnter ? { mayEnter } : {}) }).deliver(id, value)
     else write(id, value)
+    return held
+  }
+
+  /** How a terminal session's turn stands. `typed`: a text was just typed into it, and what it said for itself is asked,
+   *  where any typing after its last event leaves it unknown. */
+  const turnOf = async (id: string, o: { since?: number; typed?: true } = {}): Promise<SessionTurn | null> => {
+    const { since } = o
+    const all = a.ptys.list().filter((e) => e.meta?.kind === 'session' && e.meta.id === id)
+    const e = all.find((x) => x.alive) ?? all[0]
+    // Not a hook session: an agent terminal's, read from its manager by the same rule for `since`, or nobody's
+    if (!e) return a.agentTerminals?.turnOf(id, since) ?? null
+    if (!e.alive) return { alive: false, state: 'unknown', prompt: null }
+    const last = await latestEvent(hookEventsFileIn(a.hookEventsDir, id))
+    let state = sessionStateOf({ lastLine: last?.line ?? null, eventAt: last?.at ?? null, lastInputAt: o.typed ? null : a.ptys.lastWrite(e.id) })
+    let payload: unknown = null
+    try {
+      payload = last ? JSON.parse(last.line) : null
+    } catch {
+      payload = null
+    }
+    // The capture's own stamp says when the hook ran. One from before the send belongs to the turn
+    // before, even when it landed after the input (the async hooks land out of order).
+    const at = hookEventAt(payload)
+    if (since !== undefined && at !== null && at < since) state = 'unknown'
+    return { alive: true, state, prompt: state === 'waiting' ? (last?.prompt ?? null) : null }
   }
 
   /** A live terminal session's state. Only a pty session has hooks at all — and only a Claude one:
@@ -344,30 +371,10 @@ export function registrySessions(a: {
     },
     sendSession: (id, value, enter, by, guard) =>
       serial(id, async () => {
-        const held = guard ? await guard() : null
-        if (held === null) await deliver(id, value, enter, by)
-        return held
+        const held = guard ? ((await guard()) ?? null) : null
+        return held ?? (await deliver(id, value, enter, by, guard))
       }),
-    sessionTurn: async (id, since) => {
-      const all = a.ptys.list().filter((e) => e.meta?.kind === 'session' && e.meta.id === id)
-      const e = all.find((x) => x.alive) ?? all[0]
-      // Not a hook session: an agent terminal's, read from its manager by the same rule for `since`, or nobody's
-      if (!e) return a.agentTerminals?.turnOf(id, since) ?? null
-      if (!e.alive) return { alive: false, state: 'unknown', prompt: null }
-      const last = await latestEvent(hookEventsFileIn(a.hookEventsDir, id))
-      let state = sessionStateOf({ lastLine: last?.line ?? null, eventAt: last?.at ?? null, lastInputAt: a.ptys.lastWrite(e.id) })
-      let payload: unknown = null
-      try {
-        payload = last ? JSON.parse(last.line) : null
-      } catch {
-        payload = null
-      }
-      // The capture's own stamp says when the hook ran. One from before the send belongs to the turn
-      // before, even when it landed after the input (the async hooks land out of order).
-      const at = hookEventAt(payload)
-      if (since !== undefined && at !== null && at < since) state = 'unknown'
-      return { alive: true, state, prompt: state === 'waiting' ? (last?.prompt ?? null) : null }
-    },
+    sessionTurn: (id, since) => turnOf(id, since === undefined ? {} : { since }),
     readChat: async (id, turns) => {
       const e = chatOf(id)
       if (e === null) return []
