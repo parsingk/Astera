@@ -10,8 +10,8 @@ function Proof() {
   useEffect(() => {
     const show = (l: string): void => setLines((ls) => [...ls, l])
     void Linking.getInitialURL().then((url) => {
-      const [, port, pin] = /^astera:\/\/proof\/(\d+)\/([\w-]+)$/.exec(url ?? '') ?? []
-      return port && pin ? prove({ port: Number(port), pin }, show).catch((e: unknown) => show(`It did not start: ${String(e)}`)) : show('Start it with: node proof/drive.mjs')
+      const [, port, pin, part] = /^astera:\/\/proof\/(\d+)\/([\w-]+)\/(first|again)$/.exec(url ?? '') ?? []
+      return port && pin ? prove({ port: Number(port), pin }, part === 'again', show).catch((e: unknown) => show(`It did not start: ${String(e)}`)) : show('Start it with: node proof/drive.mjs')
     })
   }, [])
   return (

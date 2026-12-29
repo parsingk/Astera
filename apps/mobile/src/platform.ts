@@ -39,8 +39,9 @@ export function createPlatform(): Platform {
     newId: () => Link.newId(),
     now: () => Date.now(),
     after: (ms, run) => {
-      const t = setTimeout(run, ms)
-      return () => clearTimeout(t)
+      let off = false
+      void Link.wait(ms).then(() => off || run())
+      return () => void (off = true)
     },
     shown: {
       is: () => AppState.currentState !== 'background',

@@ -7,12 +7,13 @@ import { createHash, createPublicKey, verify, X509Certificate } from 'node:crypt
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { createServer } from 'node:tls'
 import { parseArgs } from 'node:util'
 
 const { values: o } = parseArgs({ options: { apk: { type: 'string' }, adb: { type: 'string' }, device: { type: 'string' }, cli: { type: 'string' }, keep: { type: 'boolean' } } })
 const APP = 'run.astera.app'
-const LIMIT_MS = 90_000
+const LIMIT_MS = 110_000
 
 const adb = (...a) => execFileSync(o.adb, ['-s', o.device, ...a], { encoding: 'utf8', windowsHide: true })
 const cli = (args) => {
@@ -32,6 +33,7 @@ const pin = createHash('sha256').update(new X509Certificate(cert).publicKey.expo
 
 let secured = 0
 let asked = null
+let failed = 0
 const ends = async (code) => {
   try {
     if (!o.keep) adb('uninstall', APP)
@@ -45,12 +47,35 @@ setTimeout(() => {
   void ends(3)
 }, LIMIT_MS).unref()
 
+/** Not waited for: the app connects while it starts, and this side has to answer it. */
+const start = (part) => spawn(o.adb, ['-s', o.device, 'shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', `astera://proof/${server.address().port}/${pin}/${part}`, APP], { windowsHide: true })
+
 const desk = async (sock, m) => {
   const answer = (v) => sock.write(`${JSON.stringify(v)}\n`)
   if (m.say) {
     console.log(m.say)
-    if (m.say.startsWith('ENDED')) await ends(m.say.includes('failed') ? 1 : 0)
+    if (m.say.startsWith('FAILED')) failed++
+  } else if (m.do === 'end') {
+    console.log(failed ? `ENDED with ${failed} failed` : 'ENDED, all held')
+    await ends(failed ? 1 : 0)
+  } else if (m.do === 'again') {
+    adb('shell', 'am', 'force-stop', APP)
+    start('again')
   } else if (m.do === 'count') answer(secured)
+  else if (m.do === 'threads') answer(adb('shell', `ps -T -p $(pidof ${APP}) -o CMD`).split('\n').filter((l) => l.includes('astera-link')).length)
+  else if (m.do === 'network') {
+    for (const what of ['wifi', 'data']) adb('shell', 'svc', what, m.on ? 'enable' : 'disable')
+    // The system takes seconds over it, and more on the way off than on
+    const there = () => !/Active default network: none/.test(adb('shell', 'dumpsys', 'connectivity'))
+    for (let i = 0; i < 40 && there() !== m.on; i++) await sleep(250)
+    answer(there() === m.on)
+  } else if (m.do === 'home') {
+    adb('shell', 'input', 'keyevent', 'KEYCODE_HOME')
+    await sleep(m.seconds * 1000)
+    const { phones } = await cli('phones status').done
+    start('first')
+    answer(phones.some((p) => p.connected))
+  }
   else if (m.do === 'digest') answer(createHash('sha256').update(m.text, 'utf8').digest('hex'))
   else if (m.do === 'verify') answer(verify('sha256', Buffer.from(m.text, 'utf8'), createPublicKey({ key: Buffer.from(m.publicKey, 'base64url'), format: 'der', type: 'spki' }), Buffer.from(m.signature, 'base64url')))
   else if (m.do === 'pair') {
@@ -64,7 +89,7 @@ const desk = async (sock, m) => {
 
       const port = /:(\d+):[\w-]{22}:/.exec(text)[1]
       adb('reverse', `tcp:${port}`, `tcp:${port}`)
-      answer({ text })
+      answer({ text, emulator: o.device.startsWith('emulator-') })
     }, 100)
   } else if (m.do === 'confirm') {
     const said = await asked.done
@@ -105,7 +130,9 @@ const server = createServer({ key, cert, minVersion: 'TLSv1.3' }, (sock) => {
           line = Buffer.concat([line, Buffer.alloc((1 << 20) - 1 - line.length, 'z')])
           for (let i = 0; i < line.length; i += 7001) sock.write(line.subarray(i, i + 7001))
           sock.write(`\n${createHash('sha256').update(line).digest('hex')}\n`)
-        } else if (want === 'end') sock.write('"bye"\n', () => sock.destroy())
+        } else if (want === 'half') sock.write('"whole"\n"ha', () => sock.destroy())
+        else if (want === 'endless') sock.write('"'.padEnd(3 << 20, 'a'))
+        else if (want === 'end') sock.write('"bye"\n', () => sock.destroy())
       }
     }
   })
@@ -116,6 +143,5 @@ server.listen(0, '127.0.0.1', () => {
   adb('install', '-r', o.apk)
   adb('reverse', `tcp:${port}`, `tcp:${port}`)
   adb('logcat', '-c')
-  // Not waited for: the app connects while it starts, and this side has to answer it
-  spawn(o.adb, ['-s', o.device, 'shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', `astera://proof/${port}/${pin}`, APP], { windowsHide: true })
+  start('first')
 })

@@ -18,10 +18,11 @@ declare class AsteraLinkModule extends NativeModule<Told> {
   makeKey(id: string): Promise<string>
   sign(id: string, text: string): Promise<string>
   dropKey(id: string): Promise<void>
-  keyIsReadable(id: string): Promise<boolean>
   read(name: string): Promise<string | null>
   write(name: string, text: string): Promise<void>
   drop(name: string): Promise<void>
+  /** Off screen too, where `setTimeout` stands still. */
+  wait(ms: number): Promise<void>
   sha256(text: string): Promise<number[]>
   newId(): string
   network(): NetworkKind

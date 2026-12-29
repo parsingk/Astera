@@ -2,6 +2,8 @@ package run.astera.link
 
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
@@ -17,6 +19,7 @@ class AsteraLinkModule : Module() {
   private val links = ConcurrentHashMap<String, Link>()
   private var network: NetworkWatch? = null
   private val store by lazy { Store(context) }
+  private val clock = Handler(Looper.getMainLooper())
 
   override fun definition() = ModuleDefinition {
     Name("AsteraLink")
@@ -27,6 +30,7 @@ class AsteraLinkModule : Module() {
     }
     OnDestroy {
       network?.stop()
+      clock.removeCallbacksAndMessages(null)
       links.values.forEach { it.close() }
       links.clear()
     }
@@ -60,11 +64,13 @@ class AsteraLinkModule : Module() {
     AsyncFunction("makeKey") { id: String -> Keys.make(id) }
     AsyncFunction("sign") { id: String, text: String -> Keys.sign(id, text) }
     AsyncFunction("dropKey") { id: String -> Keys.drop(id) }
-    AsyncFunction("keyIsReadable") { id: String -> Keys.readable(id) }
 
     AsyncFunction("read") { name: String -> store.read(name) }
     AsyncFunction("write") { name: String, text: String -> store.write(name, text) }
     AsyncFunction("drop") { name: String -> store.drop(name) }
+
+    // React Native's own timers stand still while the app is off screen, where the client still has a connection to close
+    AsyncFunction("wait") { ms: Double, promise: Promise -> clock.postDelayed({ promise.resolve(null) }, ms.toLong()) }
 
     AsyncFunction("sha256") { text: String -> Digest.of(text).map { it.toInt() and 0xff } }
     Function("newId") { UUID.randomUUID().toString() }

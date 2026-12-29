@@ -25,7 +25,9 @@ object Keys {
         .setDigests(KeyProperties.DIGEST_SHA256)
         .build()
     )
-    return base64url(maker.generateKeyPair().public.encoded)
+    val pair = maker.generateKeyPair()
+    check(pair.private.encoded == null) { "this phone's key store gives its keys out" }
+    return base64url(pair.public.encoded)
   }
 
   fun sign(id: String, text: String): String {
@@ -38,7 +40,4 @@ object Keys {
 
   /** One that is not there is dropped as well. */
   fun drop(id: String) = store().deleteEntry(alias(id))
-
-  /** Whether the key can be read out of its store: held to false by the proof. */
-  fun readable(id: String): Boolean = (store().getKey(alias(id), null) as? PrivateKey)?.encoded != null
 }
