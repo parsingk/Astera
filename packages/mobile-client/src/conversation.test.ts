@@ -1,4 +1,8 @@
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { readConversationWindow } from '../../../src/core/history/conversationRead'
 import { askedCalls } from '../test/asked'
 import { fakeClock } from '../test/fakes'
 import { openConversation, type Talk } from './conversation'
@@ -61,6 +65,90 @@ describe('a conversation', () => {
     await c.newest().give(page(['d', 'e'], 300))
     expect(c.ids()).toEqual(['a', 'b', 'c', 'd', 'e'])
     expect(c.seen.at(-1)!.value!.more).toBe(false)
+  })
+
+  // The page is a window on the transcript's end: one that begins inside a turn has only the rest of it, under another id
+  describe('whose newest page begins inside a turn that is held', () => {
+    const tool = (id: string, ok: boolean | null = true) => ({ kind: 'tool', id, name: 'Read', target: id, outcome: ok === null ? null : { ok, detail: '' } })
+    const says = (text: string) => ({ kind: 'text', text })
+    const long = (id: string, parts: unknown[], role = 'assistant') => ({ id, role, parts })
+    const of = (turns: unknown[], from: number) => ({ turns, from, more: true, available: true }) as never
+
+    it('goes on from there, with the turn whole and the older ones still before it', async () => {
+      const c = await make(of([turn('c'), long('d', [says('I look'), tool('t1'), tool('t2', null)])], 200))
+      c.talk.heard()
+      await c.newest().give(of([long('d2', [tool('t2'), says('done')]), turn('e')], 900))
+      expect(c.ids()).toEqual(['c', 'd', 'e'])
+      expect(c.seen.at(-1)!.value!.turns[1].parts).toEqual([says('I look'), tool('t1'), tool('t2'), says('done')])
+      void c.talk.older()
+      expect(c.newest().args).toEqual({ id: 's1', before: 200 })
+    })
+
+    it('and once more while the window moves on through it', async () => {
+      const c = await make(of([long('d1', [tool('t1'), tool('t2'), says('on')])], 200))
+      const older = c.talk.older()
+      const page = c.newest()
+      for (const [id, parts] of [['d2', [tool('t2'), says('on'), tool('t3')]], ['d3', [tool('t3'), tool('t4')]]] as const) {
+        c.talk.heard()
+        await c.newest().give(of([long(id, [...parts])], 900))
+      }
+      await page.give(of([turn('b')], 100))
+      expect(await older).toBe(true)
+      expect(c.ids()).toEqual(['b', 'd1'])
+      expect(c.seen.at(-1)!.value!.turns[1].parts).toEqual([tool('t1'), tool('t2'), says('on'), tool('t3'), tool('t4')])
+    })
+
+    it('but not where the rest is of another turn', async () => {
+      for (const other of [long('x', [says('on'), says('else')]), long('x', [tool('t1')]), long('x', [says('done')], 'user'), long('x', [])]) {
+        const c = await make(of([turn('c'), long('d', [tool('t1'), says('on'), says('done')])], 200))
+        c.talk.heard()
+        await c.newest().give(of([other, turn('e')], 900))
+        expect(c.ids()).toEqual(['x', 'e'])
+      }
+    })
+
+    it('as the computer reads a real transcript', async () => {
+      const dir = mkdtempSync(path.join(tmpdir(), 'astera-talk-'))
+      try {
+        const file = path.join(dir, 't.jsonl')
+        const user = (id: string, content: unknown) => `${JSON.stringify({ type: 'user', uuid: id, message: { role: 'user', content } })}\n`
+        const agent = (id: string, block: unknown) => `${JSON.stringify({ type: 'assistant', uuid: id, message: { role: 'assistant', content: [block] } })}\n`
+        const used = (n: number) => agent(`a${n}`, { type: 'tool_use', id: `t${n}`, name: 'Read', input: { file_path: `f${n}` } }) + user(`r${n}`, [{ type: 'tool_result', tool_use_id: `t${n}`, content: 'x'.repeat(2_000) }])
+        writeFileSync(file, user('u1', 'first') + agent('b1', { type: 'text', text: 'yes' }) + user('u2', 'second') + agent('a0', { type: 'text', text: 'I look' }) + used(1) + used(2) + agent('a3', { type: 'text', text: 'done' }))
+        const read = async (before?: number) => {
+          const w = (await readConversationWindow(file, { tailBytes: 1_000, ...(before !== undefined ? { endAt: before } : {}) }))!
+          return { turns: w.turns, from: w.from, more: w.more, available: true } as never
+        }
+        const c = await make(await read())
+        while (c.seen.at(-1)!.value!.more) {
+          void c.talk.older()
+          await c.newest().give(await read(c.newest().args.before as number))
+        }
+        const before = c.seen.at(-1)!.value!.turns
+        expect(before.map((t) => t.role)).toEqual(['user', 'assistant', 'user', 'assistant'])
+        appendFileSync(file, user('u3', 'go on'))
+        const next = (await read()) as { turns: Array<{ id: string }> }
+        expect(next.turns.map((t) => t.id)).toEqual(['a3', 'u3'])
+        c.talk.heard()
+        await c.newest().give(next)
+        expect(c.seen.at(-1)!.value!.turns).toEqual([...before, expect.objectContaining({ id: 'u3' })])
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    })
+  })
+
+  it('stays while the computer has nothing to give for a moment, and says when it cannot read it', async () => {
+    const c = await make()
+    c.talk.heard()
+    await c.newest().give({ turns: [], from: 0, more: false, available: false })
+    expect(c.seen.at(-1)!.value).toMatchObject({ available: false, more: true })
+    expect(c.ids()).toEqual(['c', 'd'])
+    // One line longer than the window is a page of nothing
+    c.talk.heard()
+    await c.newest().give(page([], 900))
+    expect(c.seen.at(-1)!.value).toMatchObject({ available: true })
+    expect(c.ids()).toEqual(['c', 'd'])
   })
 
   it('takes no older page of what it no longer holds', async () => {

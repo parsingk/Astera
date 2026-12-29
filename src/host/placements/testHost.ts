@@ -99,6 +99,10 @@ export interface TestSessions {
   rows: HostSession[]
   typed: string[]
   transcript?: string
+  /** What each has open for a person. */
+  prompt?: SessionTurn['prompt']
+  /** Called once a text is typed and before it is entered. */
+  typing?(): void
 }
 
 /** `cleanups` run last in, first out, after the test. */
@@ -303,7 +307,7 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
   const sessionById = async (id: string): Promise<HostSession | null> => terminals?.rows.find((s) => s.id === id) ?? null
   const sessionTurn = async (id: string): Promise<SessionTurn | null> => {
     const s = await sessionById(id)
-    return s && { alive: s.alive, state: s.state, prompt: null }
+    return s && { alive: s.alive, state: s.state, prompt: terminals?.prompt ?? null }
   }
   const orch = createHostOrch({
     profileDir,
@@ -320,7 +324,10 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
       listSessions: async () => terminals?.rows ?? [], readSession: async () => ({ cols: 80, rows: 24, screen: [], scrollback: [] }),
       // A guarded one is asked for before it is typed and before it is entered, as the real one does
       sendSession: async (id, text, enter, _by, guard) => {
-        const held = (await guard?.()) ?? (await guard?.(await sessionTurn(id)))
+        const refused = await guard?.()
+        if (refused) return refused
+        terminals?.typing?.()
+        const held = await guard?.(await sessionTurn(id))
         if (!held && enter) terminals?.typed.push(text)
         return held
       },

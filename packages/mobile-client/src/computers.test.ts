@@ -146,6 +146,192 @@ describe('the paired computers', () => {
   })
 })
 
+describe('a store that fails', () => {
+  const locked = (at: string) => (what: string) => {
+    if (what === at) throw new Error('locked')
+  }
+
+  it('to give the computers lets none be paired over them, until it was read', async () => {
+    const p = fakePlatform()
+    p.store.kept.set('computers', JSON.stringify({ as: 1, computers: [computer('a')] }))
+    p.keys.add('key_a')
+    p.store.before = locked('get computers')
+    const client = createMobileClient({ platform: p.platform, version: '1.0.0', os: 'android' })
+    await expect(client.load()).rejects.toThrow('locked')
+    const steps: PairStep[] = []
+    expect(await client.pair(code('b'), 'Pixel', (s) => steps.push(s)).done).toEqual({ at: 'failed', why: 'failed' })
+    expect(steps).toEqual([{ at: 'failed', why: 'failed' }])
+    expect([p.wires, [...p.keys]]).toEqual([[], ['key_a']])
+    p.store.before = null
+    await client.load()
+    expect(client.computers().map((x) => x.runtimeId)).toEqual(['rt_a'])
+    expect(JSON.parse(p.store.kept.get('computers')!).computers).toHaveLength(1)
+  })
+
+  it('to give what was sent fails the start, and is told of once it was read', async () => {
+    const p = fakePlatform()
+    p.store.kept.set('changes:rt_a', JSON.stringify([{ id: 'c1', cmd: 'runs-stop', target: 'r1', at: p.clock.now(), boot: 'boot_a', grant: 'g' }]))
+    p.store.before = locked('get changes:rt_a')
+    await expect(make([computer('a')], p)).rejects.toThrow('locked')
+    expect(p.wires).toEqual([])
+    p.store.before = null
+    const c = await make([computer('a')], p)
+    expect(c.at('a').unknown).toMatchObject([{ id: 'c1' }])
+  })
+
+  it('to keep a computer paired again leaves the one it had, also on a screen that looked meanwhile', async () => {
+    const c = await make([computer('a')])
+    let go = (_e: Error): void => {}
+    c.p.store.before = (what) => (what === 'set computers' ? new Promise((_r, no) => (go = no)) : undefined)
+    const { done } = await pair(c, 'vpn', 'rt_a')
+    expect(c.at('a').name).toBe('new name')
+    let told = 0
+    c.client.on(() => void told++)
+    go(new Error('full'))
+    expect((await done).at).toBe('failed')
+    expect([c.at('a').name, told > 0]).toEqual(['pc a', true])
+  })
+
+  it('to answer does not hold a pairing for ever', async () => {
+    const c = await make([])
+    c.p.store.before = (what) => (what === 'set computers' ? new Promise(() => {}) : undefined)
+    const { done } = await pair(c, 'a')
+    await c.p.clock.pass(10_000)
+    expect(await done).toEqual({ at: 'failed', why: 'failed' })
+  })
+})
+
+describe('a store that answers late, or not at all', () => {
+  const holding = (c: Awaited<ReturnType<typeof make>>, at: string): (() => void) => {
+    const held: Array<() => void> = []
+    c.p.store.before = (what) => (what === at ? new Promise((r) => held.push(r)) : undefined)
+    return () => {
+      c.p.store.before = null
+      for (const go of held) go()
+    }
+  }
+
+  it('does not hold a removal, or the same computer paired again, for ever', async () => {
+    for (const at of ['drop key key_a', 'drop names:rt_a', 'drop changes:rt_a']) {
+      const c = await make([computer('a')])
+      holding(c, at)
+      const { done } = await pair(c, 'vpn', 'rt_a')
+      await c.p.clock.pass(10_000)
+      expect((await done).at).toBe('paired')
+      const d = await make([computer('a')])
+      holding(d, at)
+      const removed = d.client.remove('rt_a').then(() => 'removed', (e: Error) => e.message)
+      await d.p.clock.pass(10_000)
+      expect(await removed).toBe('the store did not answer')
+    }
+  })
+
+  it('has what holds at the end, when what was given up is written after all', async () => {
+    const c = await make([computer('a')])
+    const paired = holding(c, 'set computers')
+    const { done } = await pair(c, 'vpn', 'rt_a')
+    await c.p.clock.pass(10_000)
+    expect((await done).at).toBe('failed')
+    paired()
+    await settled()
+    expect(c.kept()).toMatchObject([{ device: 'ph_a', keyId: 'key_a' }])
+    const removing = holding(c, 'set computers')
+    const removed = c.client.remove('rt_a').then(() => 'removed', () => 'failed')
+    await c.p.clock.pass(10_000)
+    expect(await removed).toBe('failed')
+    removing()
+    await settled()
+    expect(c.kept()).toMatchObject([{ keyId: 'key_a' }])
+    expect(c.kept()[0].gone).toBeUndefined()
+  })
+})
+
+describe('what a screen does wrong', () => {
+  it('ends nothing here, and is told to the platform', async () => {
+    const c = await make([computer('a')])
+    const bad = (what: string) => () => {
+      throw new Error(what)
+    }
+    c.client.on(bad('on'))
+    c.at('a').onSettled(bad('settled'))
+    await signIn(c.wire('a'))
+    await fill(c.wire('a'))
+    expect(c.at('a').state.at).toBe('live')
+    // What it watches is read on, for all it throws
+    c.at('a').watch('runs-get', { id: 'r1' }, { read: bad('read'), hears: bad('hears'), onView: bad('view') })
+    c.at('a').conversation('s1', bad('talk'))
+    await give(c.wire('a'), 'runs-get', {})
+    await give(c.wire('a'), 'sessions-facts', { id: 's1', alive: true, status: 'waiting', prompt: null })
+    await give(c.wire('a'), 'sessions-conversation', { turns: [], from: 0, more: false, available: true })
+    await give(c.wire('a'), 'events-poll', { events: [{ type: 'run.started', runId: 'r1' }], cursor: 'c2', gap: false })
+    expect(callOf(c.wire('a'), 'runs-get')).toBeDefined()
+    await c.p.clock.pass(10_000)
+    expect(callOf(c.wire('a'), 'sessions-conversation')).toBeDefined()
+    const run = c.at('a').run('runs-stop', { id: 'r1' })
+    await settled()
+    await give(c.wire('a'), 'runs-stop', {})
+    expect((await run.end).at).toBe('done')
+    c.wire('a').drops()
+    await c.p.clock.pass(2_000)
+    await signIn(c.wire('a'))
+    expect(c.at('a').state.at).toBe('live')
+    expect(new Set(c.p.broken.map((e) => (e as Error).message))).toEqual(new Set(['on', 'settled', 'read', 'hears', 'view', 'talk']))
+  })
+
+  it('does not stop a pairing', async () => {
+    const c = await make([])
+    const { done } = c.client.pair(code('a'), 'Pixel', () => {
+      throw new Error('step')
+    })
+    await settled()
+    c.wire('a').gives({ t: 'phone-waiting', ms: 1_000 })
+    c.wire('a').gives({ t: 'phone-paired', device: 'ph_new', runtimeId: 'rt_a', displayName: 'n', grant })
+    expect((await done).at).toBe('paired')
+    expect((await c.client.pair('no code', 'Pixel', () => {
+      throw new Error('step')
+    }).done).at).toBe('failed')
+    expect(c.p.keys.size).toBe(1)
+  })
+})
+
+describe('a connection that is gone and has not said so', () => {
+  it('ends with what is sent on it, which is asked about on the next', async () => {
+    const c = await make([computer('a')])
+    await signIn(c.wire('a'))
+    c.wire('a').dead = true
+    const run = c.at('a').run('runs-stop', { id: 'r1' })
+    await settled()
+    expect(c.at('a')).toMatchObject({ state: { at: 'waiting' }, unknown: [{ id: run.id }] })
+    await c.p.clock.pass(2_000)
+    await signIn(c.wire('a'))
+    await give(c.wire('a'), 'requests-show', { id: run.id, state: 'completed', response: { status: 200, body: {} } })
+    expect((await run.end).at).toBe('done')
+  })
+
+  it('is left for a new one when the phone is on another network, but not off screen', async () => {
+    const c = await make([computer('a'), computer('b')])
+    await signIn(c.wire('a'))
+    const [a, b] = [c.wire('a'), c.wire('b')]
+    c.p.move()
+    await settled()
+    expect([a.closed, b.closed, c.p.wires.length]).toEqual([true, true, 4])
+    await signIn(c.wire('a'))
+    expect(c.at('a').state.at).toBe('live')
+    c.p.show(false)
+    await c.p.clock.pass(20_000)
+    c.p.move()
+    await settled()
+    expect(c.p.wires).toHaveLength(4)
+    c.p.show(true)
+    await settled()
+    c.client.close()
+    const tried = c.p.wires.length
+    c.p.move()
+    await settled()
+    expect(c.p.wires).toHaveLength(tried)
+  })
+})
+
 describe('two computers with one Job id (AMC-53)', () => {
   const both = async () => {
     const c = await make([computer('a'), computer('b')])
@@ -243,6 +429,17 @@ describe('on screen and off', () => {
     expect(c.p.wires).toHaveLength(1)
   })
 
+  it('loaded twice, connects once', async () => {
+    const c = await make([computer('a')])
+    const a = c.at('a')
+    await Promise.all([c.client.load(), c.client.load()])
+    await settled()
+    expect(c.p.wires).toHaveLength(1)
+    expect(c.at('a')).toBe(a)
+    c.client.close()
+    expect(c.p.wires.map((w) => w.closed)).toEqual([true])
+  })
+
   it('closed, does nothing more', async () => {
     const c = await make([computer('a')])
     await signIn(c.wire('a'))
@@ -314,7 +511,73 @@ describe('a computer that is not paired any more', () => {
   })
 })
 
+describe('a computer whose removal did not get to its end', () => {
+  const kept = (c: Awaited<ReturnType<typeof make>>) => [[...c.p.store.kept.keys()].filter((k) => k.endsWith('rt_a')), c.p.keys.has('key_a')]
+  const full = async () => {
+    const c = await make([computer('a')])
+    await signIn(c.wire('a'))
+    await fill(c.wire('a'), { jobs: [job('job_1', 'of a')] })
+    await c.p.clock.pass(5_000)
+    expect(kept(c)).toEqual([['names:rt_a'], true])
+    return c
+  }
+
+  it('has nothing left after the next start', async () => {
+    const c = await full()
+    // The app is killed before anything was dropped
+    c.p.store.before = (what) => (what.startsWith('drop') ? new Promise(() => {}) : undefined)
+    void c.client.remove('rt_a')
+    await settled()
+    expect(kept(c)).toEqual([['names:rt_a'], true])
+    c.client.close()
+    c.p.store.before = null
+    const next = createMobileClient({ platform: c.p.platform, version: '1.0.0', os: 'android' })
+    await next.load()
+    await settled()
+    expect(kept(c)).toEqual([[], false])
+    expect(next.computers()).toMatchObject([{ state: { at: 'ended', why: 'not-paired' } }])
+  })
+
+  it.each(['drop names:rt_a', 'drop key key_a'])('says so when the store failed (%s), and is removed when asked again', async (at) => {
+    const c = await full()
+    c.p.store.before = (what) => {
+      if (what === at) throw new Error('locked')
+    }
+    await expect(c.client.remove('rt_a')).rejects.toThrow('locked')
+    expect(c.at('a').state).toEqual({ at: 'ended', why: 'not-paired' })
+    c.p.store.before = null
+    await c.client.remove('rt_a')
+    expect([c.client.computers(), c.kept(), ...kept(c)]).toEqual([[], [], [], false])
+  })
+
+  it('is still in the list when the list could not be written at the end, whoever looked meanwhile', async () => {
+    const c = await full()
+    let writes = 0
+    let go = (_e: Error): void => {}
+    c.p.store.before = (what) => (what === 'set computers' && ++writes === 2 ? new Promise((_r, no) => (go = no)) : undefined)
+    const removed = c.client.remove('rt_a')
+    await settled()
+    c.client.computers()
+    go(new Error('full'))
+    await expect(removed).rejects.toThrow('full')
+    expect(c.client.computers()).toMatchObject([{ runtimeId: 'rt_a', state: { at: 'ended', why: 'not-paired' } }])
+  })
+})
+
 describe('the same computer paired again', () => {
+  it('and removed before that was over is not connected to', async () => {
+    const c = await make([computer('a')])
+    let go = (): void => {}
+    c.p.store.before = (what) => (what === 'drop key key_a' ? new Promise((r) => (go = r)) : undefined)
+    const { done } = await pair(c, 'vpn', 'rt_a')
+    const tried = c.p.wires.length
+    await c.client.remove('rt_a')
+    go()
+    await done
+    await c.p.clock.pass(60_000)
+    expect([c.client.computers(), c.p.wires.length]).toEqual([[], tried])
+  })
+
   it('is one, with its new key first and every address it had', async () => {
     const c = await make([computer('a'), computer('b')])
     await signIn(c.wire('a'))

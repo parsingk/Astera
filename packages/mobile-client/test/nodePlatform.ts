@@ -17,8 +17,10 @@ export function nodePlatform() {
   const at = {
     shown: true,
     connects: 0,
-    /** Asked of every frame: true cuts the connection there, and that frame goes no further. */
-    cut: null as null | ((way: 'out' | 'in', f: Frame) => boolean)
+    /** Asked of every frame: true cuts the connection there, and that frame goes no further. With `late` the phone has lost the
+     *  connection and the computer has not: the frame is still on its way, and arrives when `at.late` is called. */
+    cut: null as null | ((way: 'out' | 'in', f: Frame) => boolean | 'late'),
+    late: (): void => {}
   }
   const platform: Platform = {
     connect: async ({ address, port, pin }) => {
@@ -26,22 +28,35 @@ export function nodePlatform() {
       const sock = await connectPinned({ host: address, port, pin }).catch((e: Error & { code?: string }) => {
         throw e.code === 'RUNTIME_IDENTITY_CHANGED' ? Object.assign(new Error(e.message), { code: 'OTHER_COMPUTER' }) : e
       })
+      let line: (l: string) => void = () => {}
+      let end = (): void => {}
+      let left = false
       const cut = (way: 'out' | 'in', f: Frame): boolean => {
-        if (!at.cut?.(way, f)) return false
-        sock.destroy()
+        const how = at.cut?.(way, f)
+        if (!how) return false
+        if (how === true) return void sock.destroy() === undefined
+        left = true
+        sock.on('error', () => {})
+        at.late = () => void (sock.destroyed || sock.write(`${JSON.stringify(f)}\n`))
+        end()
         return true
       }
-      let line: (l: string) => void = () => {}
       sock.setEncoding('utf8')
       sock.on('data', createLineReader({
         maxLine: 2 << 20, onBadLine: () => {}, onHandlerError: () => {}, onOverflow: () => sock.destroy(),
-        onMessage: (v) => void (sock.destroyed || cut('in', v as Frame) || line(JSON.stringify(v)))
+        onMessage: (v) => void (sock.destroyed || left || cut('in', v as Frame) || line(JSON.stringify(v)))
       }))
       return {
         send: (l) => void (sock.destroyed || cut('out', JSON.parse(l) as Frame) || sock.write(`${l}\n`)),
         onLine: (cb) => void (line = cb),
-        onEnd: (cb) => void sock.once('close', () => cb()),
-        close: () => void sock.destroy()
+        onEnd: (cb) => {
+          end = () => {
+            end = () => {}
+            cb()
+          }
+          sock.once('close', () => end())
+        },
+        close: () => void (left || sock.destroy())
       }
     },
     keys: {
@@ -65,7 +80,11 @@ export function nodePlatform() {
       const t = setTimeout(run, ms <= PAUSE_MS ? ms / 50 : ms)
       return () => clearTimeout(t)
     },
-    shown: { is: () => at.shown, on: (cb) => (watching.add(cb), () => void watching.delete(cb)) }
+    shown: { is: () => at.shown, on: (cb) => (watching.add(cb), () => void watching.delete(cb)) },
+    network: { on: () => () => {} },
+    broke: (e) => {
+      throw e
+    }
   }
   return { platform, kept, keys, at }
 }

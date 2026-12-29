@@ -78,15 +78,31 @@ function factsOf(v: unknown): Facts | null {
   }
 }
 
+const samePart = (a: Part, b: Part | undefined): boolean =>
+  a.kind === 'tool' ? b?.kind === 'tool' && a.id === b.id : a.kind === 'text' ? b?.kind === 'text' && a.text === b.text : b?.kind === 'failure' && a.message === b.message
+
+/** A turn that is held, with the rest of it as a page gave it; null where that is of another turn. The page began inside it, so
+ *  what is held of it from there on is what the page begins with. */
+function withRest(held: Turn, rest: Turn): Turn | null {
+  if (held.role !== rest.role) return null
+  const from = held.parts.findIndex((_, i) => held.parts.slice(i).every((p, k) => samePart(p, rest.parts[k])))
+  return from < 0 ? null : { ...held, parts: [...held.parts.slice(0, from), ...rest.parts] }
+}
+
 /** What is held with the newest page joined to it. */
 function joined(held: Page | null, page: Page): Page {
   if (!held) return page
+  // It cannot be read just now, or its last line is longer than a page: no word on what was there
+  if (page.turns.length === 0) return { ...held, available: page.available }
   const at = new Map(held.turns.map((t, i) => [t.id, i]))
   const first = page.turns.findIndex((t) => at.has(t.id))
-  // A page may begin inside a turn that is held whole, and that one has another id in it. More than one nobody knows, or
-  // none anybody does: the two do not meet
-  if (first !== 0 && first !== 1) return page
-  return { ...held, turns: [...held.turns.slice(0, at.get(page.turns[first].id)), ...page.turns.slice(first)], available: page.available }
+  const goesOn = (upTo: number | undefined, turns: Turn[]): Page => ({ ...held, turns: [...held.turns.slice(0, upTo), ...turns], available: page.available })
+  // A page may begin inside a turn that is held whole, and that one has another id in it
+  if (first === 0 || first === 1) return goesOn(at.get(page.turns[first].id), page.turns.slice(first))
+  const last = held.turns.at(-1)
+  const whole = first < 0 && last ? withRest(last, page.turns[0]) : null
+  // More than one that nobody knows: the two do not meet
+  return whole ? goesOn(-1, [whole, ...page.turns.slice(1)]) : page
 }
 
 const WORKING_MS = 3_000

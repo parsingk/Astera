@@ -40,6 +40,14 @@ const ASK_AGAIN_MS = [2_000, 4_000, 8_000, 15_000]
 const SURE_MS = 5_000
 /** The computer keeps a receipt for an hour. */
 const RECEIPT_MS = 55 * 60_000
+/** A store that has not said by then that it wrote something is taken for one that did not. */
+const WRITTEN_MS = 10_000
+
+export const written = (platform: Pick<Platform, 'after'>, write: Promise<unknown>): Promise<void> =>
+  new Promise((ok, no) => {
+    const stop = platform.after(WRITTEN_MS, () => no(new Error('the store did not answer')))
+    write.then(() => ok(), no).finally(stop)
+  })
 
 interface Held extends OpenChange {
   /** Same press, same change. */
@@ -87,6 +95,8 @@ export function createChanges(o: {
   const key = `changes:${o.runtimeId}`
   let held: Held[] = []
   let writes: Promise<unknown> = Promise.resolve()
+  /** How many connections went. */
+  let gone = 0
   const listeners = new Set<(c: OpenChange, e: ChangeEnd) => void>()
 
   /** One write after another, each of what is held by then. */
@@ -136,11 +146,15 @@ export function createChanges(o: {
     if (r.ok === null && r.why !== 'late') return
     const body = r.ok && isRecord(r.body) ? r.body : {}
     if (body.state === 'completed' && isRecord(body.response) && typeof body.response.status === 'number') return settle(h, answered(h, body.response.status, body.response.body))
-    if (body.state !== 'absent') return askAgain(h)
-    const at = o.standing()
+    if (body.state === 'pending') return askAgain(h)
     const age = platform.now() - h.at
+    // It will not say, and by now there would be nothing to say
+    if (body.state !== 'absent') return age >= RECEIPT_MS ? settle(h, { at: 'lost' }) : askAgain(h)
+    const at = o.standing()
+    // The connection went right after it: the next one asks
+    if (!at) return
     // A phone's clock that was set back says nothing of an hour
-    if (!at || at.boot !== h.boot || at.grant !== h.grant || age < 0 || age >= RECEIPT_MS) return settle(h, { at: 'lost' })
+    if (at.boot !== h.boot || at.grant !== h.grant || age < 0 || age >= RECEIPT_MS) return settle(h, { at: 'lost' })
     if (++h.absent > 1) return settle(h, { at: 'not-landed' })
     askLater(h, SURE_MS)
   }
@@ -153,11 +167,14 @@ export function createChanges(o: {
   }
 
   const send = async (h: Held, args: Record<string, unknown>): Promise<void> => {
+    const before = gone
     try {
-      await save()
+      await written(platform, save())
     } catch {
       return settle(h, { at: 'not-sent' })
     }
+    // Nothing waits to be sent on the next connection, however short the time between
+    if (gone !== before) return settle(h, { at: 'not-sent' })
     const r: Reply = await o.calls.call(h.cmd, args, { request: h.id, ms: ANSWER_MS })
     if (r.ok) return settle(h, answered(h, 200, r.body))
     if (r.ok === null) return r.why === 'not-live' ? settle(h, { at: 'not-sent' }) : loseTrack(h)
@@ -182,6 +199,7 @@ export function createChanges(o: {
       for (const h of held) if (h.unknown && !h.asking) void ask(h)
     },
     ended: () => {
+      gone++
       for (const h of held) {
         h.stop()
         h.asks = 0
@@ -189,7 +207,8 @@ export function createChanges(o: {
       }
     },
     load: async () => {
-      const text = await platform.store.get(key).catch(() => null)
+      // One that could not be read is not none: the next change would be written over it
+      const text = await platform.store.get(key)
       let kept: unknown = null
       try {
         kept = JSON.parse(text ?? 'null')
@@ -206,6 +225,7 @@ export function createChanges(o: {
         h.give({ at: 'lost' })
       }
       if (all.length > 0) o.onChange()
+      for (const h of all) for (const cb of [...listeners]) cb(recordOf(h), { at: 'lost' })
       await (writes = writes.catch(() => {}).then(() => platform.store.drop(key)))
     },
     onSettled: (cb) => {

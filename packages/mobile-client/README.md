@@ -7,4 +7,24 @@ It has no Node, no DOM and no React. What it needs of the device (a pinned TLS s
 store, a clock) comes in as one `Platform` (`src/platform.ts`). It imports the few files of `src/core` that the computer uses
 too, and nothing else of the app (`src/fence.test.ts`).
 
+```ts
+const client = createMobileClient({ platform, version, os: 'android' })
+await client.load()                                   // once, before anything else
+client.on(render)                                     // something of client.computers() changed
+const { done, cancel } = client.pair(qrText, 'Pixel', showStep)
+
+const [computer] = client.computers()
+computer.state                                        // of the connection, never of the work there
+computer.jobs.value                                   // what was read last, with `readAt`, `kept` and `problem`
+const { end } = computer.run('sessions-send', { id, text })
+await end                                             // done, refused, answered-before, not-sent, not-landed or lost
+const talk = computer.conversation(id, showTurns)     // until talk.close()
+```
+
+A change is never sent again by itself. `not-sent` and `not-landed` mean that nothing was done; `lost` means that nobody can tell.
+
+`load()` rejects where the store could not be read: call it again, since no computer can be paired until it was. A computer whose
+state is `ended` with `not-paired` says nothing more to what a screen has open of it: close the conversation and show none of it.
+What a callback of the screen throws goes to `platform.broke` and ends nothing here.
+
 It is not published. Its tests run with the app's: `npx vitest run packages/mobile-client`.

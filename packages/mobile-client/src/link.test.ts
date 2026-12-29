@@ -185,6 +185,37 @@ describe('coming back', () => {
     expect(l.p.wires).toHaveLength(2)
   })
 
+  it('leaves the connection it has for a new one when the network is another, and waits from the start again', async () => {
+    const l = await live()
+    const old = l.p.wire()
+    l.link.again()
+    expect(old.closed).toBe(true)
+    await settled()
+    expect(l.p.wires).toHaveLength(2)
+    expect(l.at().at).toBe('signing-in')
+    for (let i = 0; i < 4; i++) {
+      l.p.wire().drops()
+      await l.p.clock.pass(30_000)
+    }
+    l.p.wire().drops()
+    l.link.again()
+    await settled()
+    l.p.wire().drops()
+    expect(l.at()).toEqual({ at: 'waiting', why: 'lost', until: l.p.clock.now() + 1_000 })
+  })
+
+  it('is not brought back by another network while it is off, or once it is not paired', async () => {
+    const off = make()
+    off.link.again()
+    await settled()
+    expect(off.p.wires).toEqual([])
+    const l = await live()
+    l.p.wire().gives({ t: 'closing', code: 'PHONE_NOT_PAIRED' })
+    l.link.again()
+    await settled()
+    expect(l.p.wires).toHaveLength(1)
+  })
+
   it('signs in again at once when its grant was changed, and waits when that goes on', async () => {
     const l = await live()
     l.p.wire().gives({ t: 'closing', code: 'PHONE_GRANT_CHANGED' })

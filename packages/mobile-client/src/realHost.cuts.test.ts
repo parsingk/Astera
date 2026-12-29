@@ -45,6 +45,26 @@ describe('a message whose connection is cut', () => {
     expect([cut.done(), c.sessions.typed]).toEqual([1, []])
   })
 
+  it('and reaches the computer after the phone was told that it did not is not typed', async () => {
+    const { c, p } = await ready()
+    let held = 0
+    p.node.at.cut = (way, f) => (held === 0 && way === 'out' && f.cmd === 'sessions-send' && ++held > 0 ? 'late' : false)
+    expect(await send(p, c)).toEqual({ at: 'not-landed' })
+    p.node.at.late()
+    expect(await p.of(c.h).run('sessions-send', { id: 'ses_studio', text: 'pressed again' }).end).toMatchObject({ at: 'done' })
+    // What was on its way has long arrived by then
+    await new Promise((r) => setTimeout(r, 300))
+    expect([held, c.sessions.typed]).toEqual([1, ['pressed again']])
+  })
+
+  it('after it was left in the input is told so', async () => {
+    const { c, p } = await ready()
+    c.sessions.typing = () => void (c.sessions.prompt = 'permission')
+    const cut = cutAt(p.node, answerTo('sessions-send'))
+    expect(await send(p, c)).toMatchObject({ at: 'refused', said: { say: 'left-in-input' } })
+    expect([cut.done(), c.sessions.typed]).toEqual([1, []])
+  })
+
   it('after it ran is done, and typed once', async () => {
     const { c, p } = await ready()
     const cut = cutAt(p.node, answerTo('sessions-send'))

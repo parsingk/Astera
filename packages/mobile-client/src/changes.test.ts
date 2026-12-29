@@ -108,6 +108,37 @@ describe('a change', () => {
   })
 })
 
+describe('a change that is slow to be written down', () => {
+  it('is not sent on another connection than the one it was pressed on', async () => {
+    const c = await make()
+    let go = (): void => {}
+    c.p.store.before = (what) => (what === `set ${KEY}` ? new Promise((r) => (go = r)) : undefined)
+    const { end } = c.changes.run('runs-stop', { id: 'r1' })
+    await settled()
+    await c.lose()
+    await c.back()
+    c.p.store.before = null
+    go()
+    expect(await now(end)).toEqual({ at: 'not-sent' })
+    expect(c.asked).toEqual([])
+    expect(c.kept()).toEqual([])
+  })
+
+  it('is not sent after 10 seconds, nor is the next one while the store says nothing', async () => {
+    const c = await make()
+    c.p.store.before = () => new Promise(() => {})
+    const first = c.changes.run('runs-stop', { id: 'r1' })
+    await c.p.clock.pass(9_999)
+    expect(await now(first.end)).toBe('open')
+    const next = c.changes.run('runs-stop', { id: 'r2' })
+    await c.p.clock.pass(1)
+    expect(await now(first.end)).toEqual({ at: 'not-sent' })
+    await c.p.clock.pass(10_000)
+    expect(await now(next.end)).toEqual({ at: 'not-sent' })
+    expect(c.asked).toEqual([])
+  })
+})
+
 describe('a change whose answer was lost', () => {
   const lost = async (cmd = 'sessions-send', args: Record<string, unknown> = { id: 's1', text: 'x' }) => {
     const c = await make()
@@ -191,6 +222,30 @@ describe('a change whose answer was lost', () => {
     expect(await c.end).toEqual({ at: 'done', body: {} })
   })
 
+  it('is asked about on the next connection when this one goes with the word that there is no receipt', async () => {
+    const c = await lost()
+    await c.back()
+    c.asked[0].give(shown('absent'))
+    await c.lose()
+    expect(await now(c.end)).toBe('open')
+    await c.back()
+    c.asked[0].give(shown('absent'))
+    await c.p.clock.pass(5_000)
+    c.asked[1].give(shown('absent'))
+    expect(await c.end).toEqual({ at: 'not-landed' })
+  })
+
+  it('by a computer that will not say is one nobody can tell of once a receipt would have run out, unless it still runs', async () => {
+    const c = await lost()
+    await c.back()
+    c.p.clock.sleep(55 * 60_000)
+    c.asked[0].give(shown('pending'))
+    await c.p.clock.pass(2_000)
+    expect(await now(c.end)).toBe('open')
+    c.asked[1].give({ ok: false, status: 500, body: {} })
+    expect(await now(c.end)).toEqual({ at: 'lost' })
+  })
+
   it.each([
     ['the computer started again', (c: { at: { boot: string } }) => void (c.at.boot = 'b2')],
     ['the phone was given another grant', (c: { at: { grant: string } }) => void (c.at.grant = 'g2')],
@@ -248,8 +303,17 @@ describe('a change whose answer was lost', () => {
     await c.changes.clear()
     expect([c.changes.unknown(), c.p.store.kept.has(KEY)]).toEqual([[], false])
     expect(await c.end).toEqual({ at: 'lost' })
+    expect(c.told).toEqual([[c.id, { at: 'lost' }]])
     await c.back()
     expect(c.asked).toEqual([])
+  })
+
+  it('is not taken for none when the store could not be read', async () => {
+    const c = await lost()
+    c.p.store.before = () => {
+      throw new Error('locked')
+    }
+    await expect(make(c.p)).rejects.toThrow('locked')
   })
 
   it('a record nobody can read is none', async () => {

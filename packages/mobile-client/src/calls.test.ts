@@ -71,6 +71,13 @@ describe('a call', () => {
     expect(await now(next)).toBe('open')
   })
 
+  it('whose connection goes while it is sent is answered so at once', async () => {
+    const clock = fakeClock()
+    const calls = createCalls({ platform: clock, send: () => (calls.ended(), true) })
+    expect(await now(calls.call('jobs-list', {}))).toEqual({ ok: null, why: 'ended' })
+    expect(clock.waiting()).toBe(0)
+  })
+
   it('is not sent while there is no connection', async () => {
     const c = make()
     c.at.live = false

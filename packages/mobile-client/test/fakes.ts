@@ -45,13 +45,20 @@ export function fakeStore(did: string[] = []) {
     kept,
     did,
     fails: false,
-    get: async (key: string) => kept.get(key) ?? null,
+    /** Asked before each thing is done, as `set changes:rt_a`: what it gives is waited for, and what it throws is the answer. */
+    before: null as null | ((what: string) => Promise<void> | void),
+    get: async (key: string) => {
+      if (store.before) await store.before(`get ${key}`)
+      return kept.get(key) ?? null
+    },
     set: async (key: string, value: string) => {
+      if (store.before) await store.before(`set ${key}`)
       if (store.fails) throw new Error('the store is full')
       kept.set(key, value)
       did.push(`set ${key}`)
     },
     drop: async (key: string) => {
+      if (store.before) await store.before(`drop ${key}`)
       kept.delete(key)
       did.push(`drop ${key}`)
     }
@@ -66,6 +73,8 @@ export interface FakeWire extends Wire {
   address: string
   sent: Frame[]
   closed: boolean
+  /** It is gone and has not said so: what is sent on it throws. */
+  dead: boolean
   /** From the computer: a frame, or a line as it is. */
   gives(f: unknown): void
   /** The connection goes. */
@@ -81,7 +90,9 @@ export function fakeWire(address = 'a', did: string[] = []): FakeWire {
     address,
     sent: [],
     closed: false,
+    dead: false,
     send: (l) => {
+      if (w.dead) throw new Error('the socket is closed')
       if (w.closed) return
       const f = JSON.parse(l) as Frame
       w.sent.push(f)
@@ -111,6 +122,8 @@ export function fakePlatform(o: { clock?: FakeClock; reach?: (address: string) =
   const wires: FakeWire[] = []
   const keys = new Set<string>()
   const watching = new Set<(shown: boolean) => void>()
+  const moving = new Set<() => void>()
+  const broken: unknown[] = []
   let shown = true
   let ids = 0
   const platform: Platform = {
@@ -129,14 +142,20 @@ export function fakePlatform(o: { clock?: FakeClock; reach?: (address: string) =
         if (!keys.has(id)) throw new Error('no such key')
         return `signed_${text.split('\n').filter(Boolean).at(-1)}`
       },
-      drop: async (id) => void (keys.delete(id), did.push(`drop key ${id}`))
+      drop: async (id) => {
+        if (store.before) await store.before(`drop key ${id}`)
+        keys.delete(id)
+        did.push(`drop key ${id}`)
+      }
     },
     sha256: async () => new Uint8Array([0, 0, 0, 7]),
     store,
     newId: () => `id${++ids}`,
     now: clock.now,
     after: clock.after,
-    shown: { is: () => shown, on: (cb) => (watching.add(cb), () => void watching.delete(cb)) }
+    shown: { is: () => shown, on: (cb) => (watching.add(cb), () => void watching.delete(cb)) },
+    network: { on: (cb) => (moving.add(cb), () => void moving.delete(cb)) },
+    broke: (e) => void broken.push(e)
   }
   return {
     platform,
@@ -145,6 +164,12 @@ export function fakePlatform(o: { clock?: FakeClock; reach?: (address: string) =
     did,
     wires,
     keys,
+    /** What the platform was told that a screen's callback threw. */
+    broken,
+    /** The phone is on another network. */
+    move: () => {
+      for (const cb of [...moving]) cb()
+    },
     /** The newest connection. */
     wire: () => wires.at(-1)!,
     show: (on: boolean) => {

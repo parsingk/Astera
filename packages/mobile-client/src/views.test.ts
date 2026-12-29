@@ -28,6 +28,10 @@ const filled = async (p?: FakePlatform) => {
 }
 
 describe('the lists', () => {
+  it('have a title of 120 letters at most, as the computer gives one where it gives names only', () => {
+    expect(jobRows([job('job_1', { objective: '가'.repeat(5_000) })])![0].title).toBe('가'.repeat(120))
+  })
+
   it('are read all at once, and each shows when it was', async () => {
     const v = await make()
     expect(v.views.jobs()).toEqual({ value: null, readAt: null, kept: false, problem: null })

@@ -3,9 +3,11 @@
 
 /** One connection, a line at a time. Nothing comes after `onEnd`. */
 export interface Wire {
+  /** May throw where the connection is gone, which ends it. */
   send(line: string): void
   onLine(cb: (line: string) => void): void
   onEnd(cb: () => void): void
+  /** Never throws, and may be called again. */
   close(): void
 }
 
@@ -18,10 +20,12 @@ export interface Platform {
     make(id: string): Promise<{ publicKey: string }>
     /** ECDSA over SHA-256 of the text's UTF-8, DER, base64url. */
     sign(id: string, text: string): Promise<string>
+    /** One that is not there is dropped as well. */
     drop(id: string): Promise<void>
   }
   sha256(text: string): Promise<Uint8Array>
-  /** Small records only this app reads: the paired computers, changes with no known answer, the last names and states. */
+  /** Records only this app reads: the paired computers, changes with no known answer, the last names and states. No key and no
+   *  words of a conversation are in them, and those of a computer with many Jobs may come to some hundred KB. */
   store: {
     get(key: string): Promise<string | null>
     set(key: string, value: string): Promise<void>
@@ -34,4 +38,8 @@ export interface Platform {
   after(ms: number, run: () => void): () => void
   /** Whether the app is on screen, and each change of it. */
   shown: { is(): boolean; on(cb: (shown: boolean) => void): () => void }
+  /** Told when the phone is on another network than before: a connection made over that one may be dead and not say so. */
+  network: { on(cb: () => void): () => void }
+  /** What a callback of the screen threw. It ends nothing here, and is the app's to see. */
+  broke(e: unknown): void
 }

@@ -43,6 +43,7 @@ export type Phone = ReturnType<typeof phone>
 
 /** The person compares the digits on both screens and lets it in. */
 export async function pair(p: Phone, c: Furnished, grant = all(c.project)): Promise<void> {
+  await p.client.load()
   const { id, text } = c.h.qr()
   const steps: PairStep[] = []
   const pairing = p.client.pair(text, 'Pixel', (s) => steps.push(s))

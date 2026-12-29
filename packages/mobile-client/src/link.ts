@@ -30,6 +30,8 @@ export interface Link {
   stop(): void
   /** Tries at once instead of at the next wait's end, or again where it had ended and an update may have helped. */
   now(): void
+  /** Leaves the connection it has, or waits for, for a new one: the phone is on another network. */
+  again(): void
   state(): LinkState
   /** Whether it went: only while it is live. */
   send(f: ControllerFrame): boolean
@@ -149,6 +151,11 @@ export function createLink(o: {
     },
     now: () => {
       if (state.at === 'waiting' || (state.at === 'ended' && state.why !== 'not-paired')) void connect()
+    },
+    again: () => {
+      if (state.at === 'off' || (state.at === 'ended' && state.why === 'not-paired')) return
+      tries = 0
+      void connect()
     },
     state: () => state,
     send: (f) => {

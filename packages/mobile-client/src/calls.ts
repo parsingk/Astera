@@ -30,14 +30,15 @@ export function createCalls(o: { send(f: ControllerFrame): boolean; platform: Pi
       new Promise((give) => {
         // Never the same twice, so an answer of the connection before is nobody's on this one
         const id = `k${++seq}`
-        if (!o.send({ t: 'call', id, cmd, args, ...(request !== undefined ? { request } : {}) })) return give({ ok: null, why: 'not-live' })
         const end = (r: Reply): void => {
           stop()
           open.delete(id)
           give(r)
         }
         const stop = o.platform.after(ms, () => end({ ok: null, why: 'late' }))
+        // Open before it is sent: the connection may go with it
         open.set(id, end)
+        if (!o.send({ t: 'call', id, cmd, args, ...(request !== undefined ? { request } : {}) })) end({ ok: null, why: 'not-live' })
       }),
     frame: (f) => {
       if (f.t === 'result') open.get(f.id)?.(f.status === 200 ? { ok: true, body: f.body } : { ok: false, status: f.status, body: isRecord(f.body) ? f.body : {} })

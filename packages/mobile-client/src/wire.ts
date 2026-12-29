@@ -102,6 +102,13 @@ export function openConn(o: { wire: Wire; platform: Pick<Platform, 'after'>; onF
     stopSilence()
     stopSilence = o.platform.after(SILENCE_MS, () => end({ why: 'silent' }))
   }
+  const put = (text: string): void => {
+    try {
+      o.wire.send(text)
+    } catch {
+      end({ why: 'lost' })
+    }
+  }
   const line = (text: string): void => {
     let v: unknown
     try {
@@ -110,7 +117,7 @@ export function openConn(o: { wire: Wire; platform: Pick<Platform, 'after'>; onF
       return
     }
     if (!isRecord(v)) return
-    if (v.t === 'ping') return o.wire.send('{"t":"pong"}')
+    if (v.t === 'ping') return put('{"t":"pong"}')
     if (v.t === 'chunk') {
       if (!str(v.ref) || !num(v.i) || !num(v.n) || !str(v.data)) return
       const whole = join.add({ ref: v.ref, i: v.i, n: v.n, data: v.data })
@@ -129,7 +136,7 @@ export function openConn(o: { wire: Wire; platform: Pick<Platform, 'after'>; onF
   o.wire.onEnd(() => end({ why: 'lost' }))
   return {
     send: (f) => {
-      if (open) o.wire.send(JSON.stringify(f))
+      if (open) put(JSON.stringify(f))
     },
     close
   }

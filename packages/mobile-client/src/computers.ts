@@ -3,14 +3,14 @@
 // the app is on screen all of them are connected; off it none is, after a short while.
 import { savedGrant, type PhoneGrant } from '../../../src/core/remote/phoneGrant'
 import { createCalls } from './calls'
-import { createChanges, type ChangeEnd, type Changes, type OpenChange } from './changes'
+import { createChanges, written, type ChangeEnd, type Changes, type OpenChange } from './changes'
 import { openConversation, type Conversation, type Talk } from './conversation'
 import { createFollow, type Heard } from './follow'
 import { createLink, type LinkState, type Ready } from './link'
 import { startPairing, type Computer, type PairStep } from './pair'
 import type { Platform } from './platform'
 import { mayAsk, type Said } from './says'
-import { createViews, type JobRow, type ProjectRow, type QuestionRow, type SessionRow, type View, type Views } from './views'
+import { createViews, type JobRow, type ProjectRow, type QuestionRow, type SessionRow, type View, type Views, type Watch } from './views'
 import { isRecord } from './wire'
 
 /** One computer as a screen shows it. The same object while nothing of it changed. */
@@ -39,23 +39,37 @@ export interface ComputerView {
 }
 
 export interface MobileClient {
-  /** What was kept of the last time. Before anything else, and again where it failed: the store could not be read. */
+  /** What was kept of the last time. Before anything else, and again where it failed: the store could not be read, and until it
+   *  is no computer can be paired. */
   load(): Promise<void>
   computers(): readonly ComputerView[]
   pair(text: string, name: string, onStep: (s: PairStep) => void): { cancel(): void; done: Promise<PairStep> }
-  /** Forgets a computer and all that was kept of it. Rejects where the store would not let it go. */
+  /** Forgets a computer and all that was kept of it. Rejects where the store would not let it go: it is still listed then, and
+   *  may be removed again. */
   remove(runtimeId: string): Promise<void>
   on(cb: () => void): () => void
   close(): void
 }
 
-/** `gone`: the computer said that this phone is not paired any more. It is listed until the person removes it. */
+/** `gone`: this phone is not paired there any more, by the computer's word or the person's. It is listed until it is removed. */
 type Kept = Computer & { gone?: true }
 
 const KEY = 'computers'
 const KEPT_AS = 1
 /** Off screen for so long, and the connections are closed: a look at another app is not worth a new sign-in. */
 const OFF_SCREEN_MS = 20_000
+
+/** A callback of the screen, so that what it throws is told and ends nothing here; `other` is what it is taken to have said. */
+const guarded =
+  <A extends unknown[], R>(platform: Pick<Platform, 'broke'>, run: (...a: A) => R, other: R) =>
+  (...a: A): R => {
+    try {
+      return run(...a)
+    } catch (e) {
+      platform.broke(e)
+      return other
+    }
+  }
 
 function keptOf(v: unknown): Kept | null {
   if (!isRecord(v)) return null
@@ -74,7 +88,11 @@ interface Unit {
   /** Connects, and at once where it waits to. */
   connect(): void
   disconnect(): void
-  /** Drops its key and all that was kept of it, but for its record. */
+  /** Connects anew, whatever connection it has. */
+  again(): void
+  /** The person removes it: its record says that it is gone, so that a start after this one drops what this one could not. */
+  leave(on: boolean): void
+  /** Drops its key and all that was kept of it, but for its record. Rejects where some of it is still there. */
   clear(): Promise<void>
 }
 
@@ -84,6 +102,7 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
   let record = kept
   let view: ComputerView | null = null
   let ready: Ready | null = null
+  let leaving = false
   const talks = new Map<Conversation, string>()
 
   const changed = (): void => {
@@ -116,10 +135,14 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
   })
 
   const clear = async (): Promise<void> => {
+    record = { ...record, gone: true }
     link.stop()
     for (const talk of talks.keys()) talk.close()
     talks.clear()
-    await Promise.all([platform.keys.drop(keyId), views.clear(), changes.clear()].map((p) => p.catch(() => {})))
+    changed()
+    const all = await Promise.allSettled([platform.keys.drop(keyId), views.clear(), changes.clear()].map((p) => written(platform, p)))
+    const failed = all.find((r) => r.status === 'rejected')
+    if (failed) throw failed.reason
   }
   const onState = (s: LinkState): void => {
     if (ready && s.at !== 'live') {
@@ -140,7 +163,8 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
     if (s.at === 'ended' && s.why === 'not-paired') {
       // Written first: a start after this one must not ask with a key that is gone
       keep({ gone: true })
-      void clear()
+      // What is still there after this goes at the next start
+      void clear().catch(() => {})
     }
     changed()
   }
@@ -154,9 +178,10 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
   const own = {
     may: (cmd: string) => mayAsk(cmd, record.grant),
     run: changes.run,
-    watch: views.watch,
+    watch: <T>(cmd: string, args: Record<string, unknown>, w: Watch<T>) =>
+      views.watch<T>(cmd, args, { read: guarded(platform, w.read, null), hears: guarded(platform, w.hears, true), onView: guarded(platform, w.onView, undefined) }),
     conversation: (id: string, onView: (v: View<Talk>) => void) => {
-      const talk = openConversation({ id, calls, platform, onView })
+      const talk = openConversation({ id, calls, platform, onView: guarded(platform, onView, undefined) })
       talks.set(talk, id)
       return {
         older: talk.older,
@@ -170,25 +195,28 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
       if (ready) readAll()
       else if (!record.gone) link.now()
     },
-    onSettled: changes.onSettled
+    onSettled: (cb: (c: OpenChange, e: ChangeEnd) => void) => changes.onSettled(guarded(platform, cb, undefined))
   }
   return {
-    record: () => record,
+    record: () => (leaving ? { ...record, gone: true } : record),
     view: () =>
       (view ??= {
         runtimeId, name: record.name, grant: record.grant, state: record.gone ? { at: 'ended', why: 'not-paired' } : link.state(),
         projects: views.projects(), jobs: views.jobs(), questions: views.questions(), sessions: views.sessions(), unknown: changes.unknown(), ...own
       }),
     load: async () => {
-      if (!record.gone) await Promise.all([views.load(), changes.load()])
+      if (record.gone) void clear().catch(() => {})
+      else await Promise.all([views.load(), changes.load()])
       view = null
     },
     connect: () => {
-      if (record.gone) return
+      if (record.gone || leaving) return
       link.start()
       link.now()
     },
     disconnect: link.stop,
+    again: link.again,
+    leave: (on) => void (leaving = on),
     clear
   }
 }
@@ -197,6 +225,9 @@ export function createMobileClient(o: { platform: Platform; version: string; os:
   const { platform } = o
   let units: Unit[] = []
   let list: readonly ComputerView[] | null = null
+  let loading: Promise<void> | null = null
+  /** Which computers there are is known. */
+  let loaded = false
   let writes: Promise<unknown> = Promise.resolve()
   const listeners = new Set<() => void>()
   /** Connections are to be up. */
@@ -210,7 +241,9 @@ export function createMobileClient(o: { platform: Platform; version: string; os:
   }
   /** One write after another, each of what there is by then. */
   const save = (): Promise<unknown> => (writes = writes.catch(() => {}).then(() => platform.store.set(KEY, JSON.stringify({ as: KEPT_AS, computers: units.map((u) => u.record()) }))))
-  const unitOf = (kept: Kept): Unit => createUnit(kept, { platform, version: o.version, onChange: changed, onRecord: () => void save().catch(() => {}) })
+  /** After a write that failed as well: one that was given up may still be made, and what holds comes after it. */
+  const saveSoon = (): void => void save().catch(() => {})
+  const unitOf = (kept: Kept): Unit => createUnit(kept, { platform, version: o.version, onChange: changed, onRecord: saveSoon })
   const find = (runtimeId: string): number => units.findIndex((u) => u.record().runtimeId === runtimeId)
 
   const connect = (): void => {
@@ -233,6 +266,9 @@ export function createMobileClient(o: { platform: Platform; version: string; os:
     hiddenAt = null
     connect()
   })
+  const unmove = platform.network.on(() => {
+    if (up) for (const u of units) u.again()
+  })
 
   /** Takes a computer in, in the place of its earlier self where it was paired before. */
   const add = async (computer: Computer): Promise<void> => {
@@ -241,34 +277,51 @@ export function createMobileClient(o: { platform: Platform; version: string; os:
     const unit = unitOf(old ? { ...computer, addresses: [...new Set([...computer.addresses, ...old.record().addresses])] } : computer)
     units = old ? units.map((u) => (u === old ? unit : u)) : [...units, unit]
     try {
-      await save()
+      await written(platform, save())
     } catch (e) {
       units = old ? units.map((u) => (u === unit ? old : u)) : units.filter((u) => u !== unit)
+      saveSoon()
+      changed()
       throw e
     }
     // Both keep their names and changes in one place: the old one is out of it before the new one begins
-    await old?.clear()
+    await old?.clear().catch(() => {})
     if (up) unit.connect()
     changed()
   }
 
+  const load = async (): Promise<void> => {
+    const text = await platform.store.get(KEY)
+    let kept: unknown = null
+    try {
+      kept = JSON.parse(text ?? 'null')
+    } catch {
+      /* what nobody can read is nothing */
+    }
+    const rows = isRecord(kept) && Array.isArray(kept.computers) ? kept.computers : []
+    const all = rows.map(keptOf).filter((k) => k !== null).map(unitOf)
+    await Promise.all(all.map((u) => u.load()))
+    units = all
+    loaded = true
+    if (up) connect()
+    changed()
+  }
+
   return {
-    load: async () => {
-      const text = await platform.store.get(KEY)
-      let kept: unknown = null
-      try {
-        kept = JSON.parse(text ?? 'null')
-      } catch {
-        /* what nobody can read is nothing */
-      }
-      const rows = isRecord(kept) && Array.isArray(kept.computers) ? kept.computers : []
-      units = rows.map(keptOf).filter((k) => k !== null).map(unitOf)
-      await Promise.all(units.map((u) => u.load()))
-      if (up) connect()
-      changed()
-    },
+    load: () =>
+      (loading ??= load().catch((e: unknown) => {
+        loading = null
+        throw e
+      })),
     computers: () => (list ??= units.map((u) => u.view())),
-    pair: (text, name, onStep) => {
+    pair: (text, name, step) => {
+      const onStep = guarded(platform, step, undefined)
+      if (!loaded) {
+        // It would be written over the ones that could not be read
+        const s: PairStep = { at: 'failed', why: 'failed' }
+        onStep(s)
+        return { cancel: () => {}, done: Promise.resolve(s) }
+      }
       const pairing = startPairing({ text, name, os: o.os, platform, onStep: (s) => s.at !== 'paired' && onStep(s) })
       const done = pairing.done.then(async (s): Promise<PairStep> => {
         if (s.at !== 'paired') return s
@@ -285,25 +338,38 @@ export function createMobileClient(o: { platform: Platform; version: string; os:
       return { cancel: pairing.cancel, done }
     },
     remove: async (runtimeId) => {
-      const at = find(runtimeId)
-      if (at < 0) return
-      const unit = units[at]
-      units = units.filter((u) => u !== unit)
+      const unit = units[find(runtimeId)]
+      if (!unit) return
+      unit.leave(true)
       try {
-        await save()
+        await written(platform, save())
       } catch (e) {
-        units = [...units.slice(0, at), unit, ...units.slice(at)]
+        unit.leave(false)
+        saveSoon()
         throw e
       }
       await unit.clear()
+      const at = units.indexOf(unit)
+      if (at < 0) return
+      units = units.filter((u) => u !== unit)
       changed()
+      try {
+        await written(platform, save())
+      } catch (e) {
+        units = [...units.slice(0, at), unit, ...units.slice(at)]
+        saveSoon()
+        changed()
+        throw e
+      }
     },
     on: (cb) => {
-      listeners.add(cb)
-      return () => void listeners.delete(cb)
+      const one = guarded(platform, cb, undefined)
+      listeners.add(one)
+      return () => void listeners.delete(one)
     },
     close: () => {
       unwatch()
+      unmove()
       stopTimer()
       disconnect()
     }

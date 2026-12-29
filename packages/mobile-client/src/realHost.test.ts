@@ -54,6 +54,19 @@ describe('a phone and a computer', () => {
     expect(c.sessions.typed).toEqual(['go on'])
   })
 
+  it('is not typed into while it asks for something, and left without its Enter when it began to meanwhile', async () => {
+    const c = await furnished('studio')
+    const p = phone()
+    await pair(p, c)
+    const send = () => p.of(c.h).run('sessions-send', { id: 'ses_studio', text: 'yes' }).end
+    c.sessions.prompt = 'permission'
+    expect(await send()).toMatchObject({ at: 'refused', said: { say: 'not-waiting', reason: 'prompt' } })
+    c.sessions.prompt = null
+    c.sessions.typing = () => void (c.sessions.prompt = 'permission')
+    expect(await send()).toMatchObject({ at: 'refused', said: { say: 'left-in-input' } })
+    expect(c.sessions.typed).toEqual([])
+  })
+
   it('removed on the computer, ends there and keeps nothing', async () => {
     const c = await furnished('studio')
     const p = phone()

@@ -56,6 +56,9 @@ const rows =
   (body: unknown): T[] | null =>
     Array.isArray(body) ? body.flatMap((v) => (isRecord(v) && text(v.id) ? (row(v) ?? []) : [])) : null
 
+/** As the computer gives a Job's name where it gives names only: one written in a single line is no name to keep whole. */
+const TITLE_MAX = 120
+
 export const projectRows = rows<ProjectRow>((v) => (text(v.name) ? { id: v.id as string, name: v.name } : null))
 
 export const jobRows = rows<JobRow>((v) => {
@@ -63,7 +66,7 @@ export const jobRows = rows<JobRow>((v) => {
   const progress = isRecord(v.progress) ? v.progress : {}
   return {
     id: v.id as string,
-    title: v.objective.trim().split('\n')[0].trim(),
+    title: v.objective.trim().split('\n')[0].trim().slice(0, TITLE_MAX),
     ...(text(v.projectId) ? { projectId: v.projectId } : {}),
     createdAt: v.createdAt,
     outcome: oneOf(v.outcome, ['running', 'completed', 'failed', 'paused', 'pending'], 'unknown'),
@@ -226,7 +229,7 @@ export function createViews(o: { runtimeId: string; calls: Pick<Calls, 'call'>; 
       for (const w of watched) w.reader.clear()
       watched.clear()
       o.onChange()
-      await (writes = writes.then(() => platform.store.drop(key)))
+      await (writes = writes.catch(() => {}).then(() => platform.store.drop(key)))
     }
   }
 }

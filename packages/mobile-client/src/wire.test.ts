@@ -68,6 +68,15 @@ describe('one connection', () => {
     expect(c.ends).toEqual([])
   })
 
+  it('is over when what is sent on it throws, an answer to a ping too', () => {
+    for (const send of [(c: ReturnType<typeof open>) => c.conn.send({ t: 'ping' }), (c: ReturnType<typeof open>) => c.wire.gives({ t: 'ping' })]) {
+      const c = open()
+      c.wire.dead = true
+      send(c)
+      expect([c.ends, c.wire.closed, c.clock.waiting()]).toEqual([[{ why: 'lost' }], true, 0])
+    }
+  })
+
   it('is silent once it was closed from here', async () => {
     const c = open()
     c.conn.close()
