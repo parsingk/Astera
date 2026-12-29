@@ -16,7 +16,8 @@ describe('the Host offers its runs to a paired computer', () => {
     expect(index).toMatch(/const serverRuns = createServerRuns\(\{[\s\S]*?loginPath,/)
     expect(index).toMatch(/capabilities: \[[^\]]*SERVER_RUN_CAPABILITY/)
     expect(index).toMatch(/serverRuns,/)
-    expect(orch).toMatch(/SERVER_RUN_COMMANDS\.has\(cmd\)[\s\S]*?from\?\.role !== 'controller'[\s\S]*?serverRunCommand\(\{[\s\S]*?appAttached: \(\) => a\.hasApp\(\)/)
+    expect(orch).toMatch(/SERVER_RUN_COMMANDS\.has\(cmd\)[\s\S]*?from\?\.role !== 'controller'[\s\S]*?await serverRun\(cmd, args, from\.principal, store\.get\(\)\)/)
+    expect(orch).toMatch(/const serverRun = async [\s\S]*?serverRunCommand\(\{[\s\S]*?appAttached: \(\) => a\.hasApp\(\)/)
   })
 })
 

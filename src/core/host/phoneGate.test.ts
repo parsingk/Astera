@@ -1,0 +1,71 @@
+import { describe, expect, it } from 'vitest'
+import type { ControllerPrincipal } from './orchProtocol'
+import type { PhoneGrant } from '../remote/phoneGrant'
+import { CONTROLLER_CONTROL_COMMANDS, CONTROLLER_FULL_READS, CONTROLLER_READ_COMMANDS, controllerRefusal } from './controllerGate'
+import { PHONE_CLOSED, PHONE_COMMANDS, phoneRefusal } from './phoneGate'
+
+const all: PhoneGrant = { actions: ['reply', 'approve', 'control', 'start'], projects: ['p1'], namesOnly: false }
+const seeOnly: PhoneGrant = { ...all, actions: [] }
+const code = (r: ReturnType<typeof phoneRefusal>): unknown => r && [r.status, r.body.code]
+
+describe('the phone’s table', () => {
+  it('says of every command a paired computer may send whether a phone may', () => {
+    const computers = [...CONTROLLER_READ_COMMANDS, ...CONTROLLER_FULL_READS, ...CONTROLLER_CONTROL_COMMANDS]
+    const open = new Set(Object.keys(PHONE_COMMANDS))
+    const closed = new Set<string>(PHONE_CLOSED)
+    // A command added for computers is named here until somebody decides about phones
+    expect(computers.filter((c) => !open.has(c) && !closed.has(c))).toEqual([])
+    expect([...open].filter((c) => closed.has(c))).toEqual([])
+    expect(PHONE_CLOSED.length).toBe(closed.size)
+  })
+  it('opens nothing that types into a terminal, reads a whole file or writes one', () => {
+    for (const c of ['sessions-input', 'sessions-resize', 'terminals-open', 'files-read', 'files-list', 'files-write', 'git-push', 'state-get', 'sessions-read', 'accounts-list', 'run-configs-set', 'runtime-stop-all'])
+      expect(PHONE_COMMANDS, c).not.toHaveProperty(c)
+  })
+})
+
+describe('phoneRefusal', () => {
+  it('lets a phone see names and states whatever it was allowed', () => {
+    expect(phoneRefusal('jobs-list', {}, seeOnly)).toBeNull()
+    expect(phoneRefusal('jobs-list', {}, { ...seeOnly, namesOnly: true })).toBeNull()
+    expect(phoneRefusal('runs-diff', { id: 'r', file: 'f' }, seeOnly)).toBeNull()
+  })
+  it('refuses a command that is not in the table, and a name that every object has', () => {
+    for (const c of ['files-read', 'subscribe', 'constructor', '__proto__', 'toString', '']) expect(code(phoneRefusal(c, {}, all)), c).toEqual([403, 'PHONE_NOT_ALLOWED'])
+  })
+  it('refuses an argument its row does not name, and says which', () => {
+    const r = phoneRefusal('sessions-create', { project: 'p1', cwd: 'D:/elsewhere' }, all)
+    expect(r?.status).toBe(400)
+    expect(r?.body.error).toContain('cwd')
+    expect(phoneRefusal('sessions-create', { project: 'p1', bypassPermissions: true }, all)?.body.error).toContain('bypassPermissions')
+    expect(phoneRefusal('sessions-send', { id: 's', text: 't', noEnter: true }, all)?.status).toBe(400)
+    // Named even when it carries nothing
+    expect(phoneRefusal('jobs-get', { id: 'j', cwd: undefined }, all)?.status).toBe(400)
+  })
+  it('refuses an action that is not switched on for this phone', () => {
+    const asked = { reply: 'sessions-send', approve: 'questions-answer', control: 'runs-stop', start: 'jobs-run' } as const
+    for (const [action, cmd] of Object.entries(asked)) {
+      const without = { ...all, actions: all.actions.filter((a) => a !== action) }
+      expect(code(phoneRefusal(cmd, { id: 'x' }, without)), cmd).toEqual([403, 'PHONE_NOT_ALLOWED'])
+      expect(phoneRefusal(cmd, { id: 'x' }, { ...seeOnly, actions: [action as 'reply'] }), cmd).toBeNull()
+    }
+  })
+  it('names and states only: content, and answers to what cannot be read, are closed', () => {
+    const names = { ...all, namesOnly: true }
+    for (const [cmd, row] of Object.entries(PHONE_COMMANDS)) {
+      const shut = row.content === true || row.action === 'reply' || row.action === 'approve'
+      expect(code(phoneRefusal(cmd, {}, names)), cmd).toEqual(shut ? [403, 'NAMES_ONLY'] : null)
+    }
+  })
+})
+
+describe('a phone at the controllers’ gate', () => {
+  const phone: ControllerPrincipal = { clientId: 'ph_1', name: 'phone', permission: 'read-only', kind: 'person', phone: seeOnly }
+  it('is judged by its own table, never by the computers’ lists', () => {
+    expect(controllerRefusal('files-read', { ...phone, phone: undefined })).toBeNull()
+    expect(controllerRefusal('files-read', phone)?.body.code).toBe('PHONE_NOT_ALLOWED')
+    expect(controllerRefusal('state-get', phone)?.status).toBe(403)
+    expect(controllerRefusal('jobs-get', phone, { id: 'j', cwd: 'x' })?.status).toBe(400)
+    expect(controllerRefusal('jobs-get', phone, { id: 'j' })).toBeNull()
+  })
+})

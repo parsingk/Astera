@@ -1,0 +1,223 @@
+// What a paired phone reads through this Host's own commands (Mobile M1 design §8), every row of its table over a state of
+// two projects: one it was given, and one whose every text, id and path carries SECRET-B.
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { HostSession } from '../core/orchestration/command'
+import type { PhoneGrant } from '../core/remote/phoneGrant'
+import { PHONE_COMMANDS } from '../core/host/phoneGate'
+import { CONTENT, MINE, NESTED, phoneTestState, SECRET, THEIRS, type Side } from '../core/host/phoneTestState'
+import { removeFixture } from '../core/testFixtures'
+import { tempDir } from '../core/worktrees/testRepo'
+import { createHostOrch } from './orch'
+
+const NOW = '2026-12-29T00:00:00.000Z'
+const all: PhoneGrant = { actions: ['reply', 'approve', 'control', 'start'], projects: [MINE.project], namesOnly: false }
+const names: PhoneGrant = { ...all, namesOnly: true }
+
+let dir: string
+let roots: { mine: string; theirs: string }
+let orch: ReturnType<typeof createHostOrch>
+let asked: string[]
+
+const row = (id: string, cwd: string | null, over: Partial<HostSession> = {}): HostSession => ({ id, kind: 'terminal', title: `${cwd} title`, accountId: 'acc_1', cwd, alive: true, state: 'waiting', ptyId: `pty_${id}`, ...over })
+
+beforeEach(async () => {
+  dir = await tempDir('astera-phone-reads-')
+  roots = { mine: path.join(dir, 'a'), theirs: path.join(dir, SECRET) }
+  for (const [root, text] of [[roots.mine, CONTENT], [roots.theirs, SECRET], [path.join(roots.mine, `${SECRET}-inner`), SECRET]] as const) {
+    await fs.mkdir(root, { recursive: true })
+    for (const f of ['shot.png', 'clip.mp4', 'notes.ts', '.env']) await fs.writeFile(path.join(root, f), `${text} ${f}`)
+  }
+  await fs.writeFile(path.join(dir, 'orchestration.json'), JSON.stringify(phoneTestState(roots)))
+  const sessions = [
+    row(MINE.worker, 'E:/wt/one'),
+    row(MINE.coordinator, roots.mine),
+    row('term_plain_a', roots.mine),
+    row('term_tree_a', path.join(dir, 'trees', 'a')),
+    row(THEIRS.worker, roots.theirs),
+    row(`term_tree_${SECRET}`, path.join(roots.mine, 'trees', SECRET)),
+    row(`term_nested_${SECRET}`, path.join(roots.mine, `${SECRET}-inner`)),
+    row(`term_nowhere_${SECRET}`, 'E:/nowhere'),
+    row(`term_homeless_${SECRET}`, null)
+  ]
+  asked = []
+  orch = createHostOrch({
+    profileDir: dir,
+    version: '9.9.9',
+    now: () => NOW,
+    hostStartedAt: () => NOW,
+    runningSessions: () => sessions.length,
+    aliveSessionIds: () => new Set(sessions.map((s) => s.id)),
+    act: async () => ({}),
+    hasApp: () => false,
+    onState: () => {},
+    log: () => {},
+    sessions: {
+      listSessions: async () => sessions,
+      sessionById: async (id: string) => sessions.find((s) => s.id === id) ?? null,
+      readSession: async () => ({ cols: 80, rows: 24, screen: [SECRET], scrollback: [] }),
+      sendSession: async () => {},
+      readChat: async () => [],
+      sendChat: async () => {},
+      serial: (_id: string, run: () => Promise<unknown>) => run(),
+      sessionTurn: async () => ({ alive: true, state: 'waiting', prompt: 'permission' })
+    } as never,
+    worktrees: {
+      call: async () => ({ status: 501, body: {} }),
+      list: () => [
+        { id: 'w1', repoPath: roots.mine, path: path.join(dir, 'trees', 'a'), name: 'a', branch: 'x/a', baseRef: 'main', createdAt: NOW },
+        { id: 'w2', repoPath: roots.theirs, path: path.join(roots.mine, 'trees', SECRET), name: SECRET, branch: `x/${SECRET}`, baseRef: 'main', createdAt: NOW }
+      ]
+    } as never,
+    remoteSessions: {
+      read: async (cmd: string, args: Record<string, unknown>) => {
+        asked.push(`${cmd} ${args.id}`)
+        return cmd === 'sessions-facts'
+          ? { status: 200, body: { id: args.id, alive: true, status: 'waiting', prompt: 'permission', usage: null, model: 'opus', sources: { status: 'hooks' }, requests: [{ id: 'q1', kind: 'approval', title: `${CONTENT} command`, decisions: ['allow', 'deny'] }], acp: { cwd: SECRET } } }
+          : { status: 200, body: { turns: [{ role: 'user', text: `${CONTENT} said` }], from: 0, more: false, available: true } }
+      },
+      change: async () => null,
+      dispose: () => {}
+    } as never,
+    changes: {
+      read: async (repo: string) => [{ id: 'f1', path: repo === roots.mine ? `${CONTENT}.ts` : `${SECRET}.ts`, status: 'modified', added: 1, removed: 0 }] as never,
+      diff: async () => ({ diff: `+${CONTENT}`, truncated: false }),
+      isAncestor: async () => true
+    },
+    journal: { committed: () => {}, loaded: () => {}, append: () => {}, reload: async () => {}, timeline: (id: string) => [{ at: NOW, kind: 'note', text: `${id === MINE.run ? CONTENT : SECRET} journal` }] } as never,
+    spentTokens: () => [],
+    holdNow: async () => ({ hold: null, held: { [MINE.run]: 1, [THEIRS.run]: 2 }, n: 3, away: [MINE.run, THEIRS.run] }),
+    blockedSessions: () => new Map([[THEIRS.worker, { reason: 'login' as never, since: NOW }]]),
+    overview: async () => ({ at: 1, startedAt: NOW, platform: 'win32', cpu: { percent: 3, cores: 8 }, memory: { total: 2, available: 1 }, disk: { free: 1, total: 2, where: 'astera' }, jobContinuity: true, appAttached: true, counts: { runs: 1 }, rowUsage: true, rows: [{ title: SECRET }], checks: [{ text: SECRET }], waiting: { n: 4, hold: null }, logs: { bytes: 9 } }) as never,
+    serverRuns: { runs: {}, tests: {}, loginPath: {}, probe: { probe: async () => ({ duration: 1, width: 2, height: 3 }) } } as never
+  })
+})
+afterEach(() => removeFixture(dir))
+
+const from = (grant: PhoneGrant) => ({ role: 'controller' as const, principal: { clientId: 'ph_1', name: 'phone', permission: 'read-only' as const, kind: 'person' as const, phone: grant }, toOthers: () => {} })
+const ask = (cmd: string, args: Record<string, unknown> = {}, grant = all, over: Record<string, unknown> = {}): Promise<{ status: number; body: unknown }> => orch.call({ cmd, args, sessionId: '', from: from(grant), ...over })
+
+/** For every read of the table: what it is asked with, for one project's records. `null` when it names none. */
+const READS: Record<string, ((s: Side) => Record<string, unknown>) | null> = {
+  'projects-list': null,
+  'jobs-list': (s) => ({ project: s.project }),
+  'jobs-get': (s) => ({ id: s.job }),
+  'jobs-view': (s) => ({ project: s.project }),
+  'runs-list': (s) => ({ job: s.job }),
+  'runs-get': (s) => ({ id: s.run }),
+  'runs-timeline': (s) => ({ runId: s.run }),
+  'runs-completion': (s) => ({ id: s.run }),
+  'runs-checks': (s) => ({ id: s.run }),
+  'tasks-list': (s) => ({ run: s.run }),
+  'tasks-get': (s) => ({ id: s.task }),
+  'questions-list': (s) => ({ run: s.run }),
+  'questions-get': (s) => ({ id: s.question }),
+  'sessions-list': (s) => ({ project: s.project }),
+  'sessions-facts': (s) => ({ id: s.worker }),
+  'requests-show': null,
+  'runtime-overview': null,
+  'runs-report': (s) => ({ id: s.run }),
+  'runs-changed-files': (s) => ({ id: s.run }),
+  'runs-diff': (s) => ({ id: s.run, file: 'f1' }),
+  'tasks-result': (s) => ({ id: s.task }),
+  'tasks-check-output': (s) => ({ id: s.task }),
+  'sessions-conversation': (s) => ({ id: s.worker }),
+  'files-image': (s) => ({ root: s.project, path: 'shot.png' }),
+  'files-chunk': (s) => ({ root: s.project, path: 'clip.mp4', offset: 0, length: 100 }),
+  'media-probe': (s) => ({ root: s.project, path: 'clip.mp4' })
+}
+const reads = Object.entries(PHONE_COMMANDS).filter(([, c]) => c.action === 'see')
+const wholly = (cmd: string): Record<string, unknown> => (cmd === 'requests-show' ? { id: 'r-1' } : {})
+/** An answer without the ids the phone itself sent, which a refusal says back. */
+const without = (body: unknown, args: Record<string, unknown>): string => Object.values(args).reduce<string>((t, v) => (typeof v === 'string' ? t.replaceAll(v, '<asked>') : t), JSON.stringify(body))
+
+describe('every read of the phone’s table', () => {
+  it('is asked here', () => {
+    expect(Object.keys(READS).sort()).toEqual(reads.map(([cmd]) => cmd).sort())
+  })
+  it.each(reads.map(([cmd]) => cmd))('%s answers of the project it was given, and holds nothing of another', async (cmd) => {
+    const args = READS[cmd]?.(MINE) ?? wholly(cmd)
+    const r = await ask(cmd, args)
+    expect([cmd, r.status, JSON.stringify(r.body).slice(0, 300)]).toEqual([cmd, 200, expect.any(String)])
+    expect(JSON.stringify(r.body)).not.toContain(SECRET)
+  })
+  it.each(reads.filter(([cmd]) => READS[cmd]).map(([cmd]) => cmd))('%s says of another project’s what it says of nothing', async (cmd) => {
+    const args = READS[cmd]!(THEIRS)
+    const nothing = Object.fromEntries(Object.entries(args).map(([k, v]) => [k, typeof v === 'string' && v.includes(SECRET) ? 'none_such' : v]))
+    const theirs = await ask(cmd, args)
+    const none = await ask(cmd, nothing)
+    expect(theirs.status).toBe(404)
+    expect(none.status).toBe(404)
+    expect(without(theirs.body, args)).toBe(without(none.body, nothing))
+    expect(without(theirs.body, args)).not.toContain(SECRET)
+  })
+  it.each(reads.filter(([, c]) => !c.content).map(([cmd]) => cmd))('%s with names and states only holds no text', async (cmd) => {
+    const r = await ask(cmd, READS[cmd]?.(MINE) ?? wholly(cmd), names)
+    expect(r.status).toBe(200)
+    expect(JSON.stringify(r.body)).not.toContain(CONTENT)
+    expect(JSON.stringify(r.body)).not.toContain(SECRET)
+  })
+  it.each(reads.map(([cmd]) => cmd))('%s takes no request id: it changes nothing', async (cmd) => {
+    const r = await ask(cmd, READS[cmd]?.(MINE) ?? wholly(cmd), all, { request: 'r-9' })
+    // `requests-show` reads a receipt, so it may be asked under an id as anybody may
+    expect(r.status).toBe(cmd === 'requests-show' ? 200 : 400)
+  })
+})
+
+describe('what a phone’s reads say', () => {
+  const ids = (r: { body: unknown }): string[] => (r.body as { id: string }[]).map((x) => x.id).sort()
+  it('lists only its projects’ records when it names none', async () => {
+    expect(ids(await ask('projects-list'))).toEqual([MINE.project])
+    expect(ids(await ask('jobs-list'))).toEqual([MINE.job])
+    expect(ids(await ask('runs-list'))).toEqual([MINE.run])
+    expect(ids(await ask('tasks-list'))).toEqual([MINE.task])
+    expect(ids(await ask('questions-list'))).toEqual([MINE.question])
+  })
+  it('lists the sessions of its projects, each with the project it is in, and none that is in no project', async () => {
+    const r = await ask('sessions-list')
+    expect(ids(r)).toEqual([MINE.coordinator, 'term_plain_a', 'term_tree_a', MINE.worker].sort())
+    expect((r.body as { projectId: string }[]).every((s) => s.projectId === MINE.project)).toBe(true)
+    expect(JSON.stringify(r.body)).not.toContain('pty_')
+    expect(ids(await ask('sessions-list', { status: 'ended' }))).toEqual([])
+  })
+  it('sees both projects when it was given both, each session in its own', async () => {
+    const both = { ...all, projects: [MINE.project, NESTED.project] }
+    expect(ids(await ask('jobs-list', {}, both))).toEqual([MINE.job, NESTED.job].sort())
+    expect(ids(await ask('sessions-list', { project: NESTED.project }, both))).toEqual([`term_nested_${SECRET}`])
+    expect(ids(await ask('sessions-list', { project: MINE.project }, both))).not.toContain(`term_nested_${SECRET}`)
+  })
+  it('never asks a session of another project for its conversation', async () => {
+    await ask('sessions-conversation', { id: THEIRS.worker })
+    await ask('sessions-facts', { id: `term_homeless_${SECRET}` })
+    expect(asked).toEqual([])
+  })
+  it('gives a session’s facts without how the Host reads them, and with names only without its card', async () => {
+    const r = await ask('sessions-facts', { id: MINE.worker })
+    expect(r.body).toMatchObject({ id: MINE.worker, status: 'waiting', prompt: 'permission', requests: [{ id: 'q1' }] })
+    expect(r.body).not.toHaveProperty('sources')
+    expect((await ask('sessions-facts', { id: MINE.worker }, names)).body).toEqual({ id: MINE.worker, alive: true, status: 'waiting', prompt: 'permission', usage: null, model: 'opus' })
+  })
+  it('gives the figures of the computer and nothing of what runs there', async () => {
+    expect(Object.keys((await ask('runtime-overview')).body as object).sort()).toEqual(['at', 'cpu', 'disk', 'memory', 'platform', 'startedAt', 'version'])
+  })
+  it('keeps the check output for the one read that is for it', async () => {
+    expect(JSON.stringify((await ask('tasks-check-output', { id: MINE.task })).body)).toContain(`${CONTENT} tail`)
+    expect(JSON.stringify((await ask('runs-checks', { id: MINE.run })).body)).not.toContain(`${CONTENT} tail`)
+    expect(JSON.stringify((await ask('runs-report', { id: MINE.run })).body)).toContain(`${CONTENT} report`)
+    expect(JSON.stringify((await ask('jobs-get', { id: MINE.job })).body)).not.toContain(`${CONTENT} report`)
+  })
+  it('reads pictures and videos, and no other file', async () => {
+    for (const p of ['notes.ts', '.env', 'shot.png/../notes.ts', '../SECRET-B/clip.mp4']) {
+      for (const cmd of ['files-chunk', 'files-image', 'media-probe']) {
+        const r = await ask(cmd, { root: MINE.project, path: p, ...(cmd === 'files-chunk' ? { offset: 0, length: 100 } : {}) })
+        expect([cmd, p, r.status >= 400], JSON.stringify(r.body)).toEqual([cmd, p, true])
+        expect(JSON.stringify(r.body)).not.toContain(CONTENT)
+      }
+    }
+  })
+  it('of a project that is gone, nothing; of the state it never sees, nothing', async () => {
+    expect(ids(await ask('jobs-list', {}, { ...all, projects: ['prj_gone'] }))).toEqual([])
+    for (const cmd of ['state-get', 'files-read', 'events-poll', 'runtime-logs']) expect((await ask(cmd)).status, cmd).toBe(403)
+  })
+})
