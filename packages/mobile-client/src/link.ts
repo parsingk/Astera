@@ -19,8 +19,9 @@ export type LinkState =
   | { at: 'ended'; why: 'not-paired' | 'phone-older' | 'computer-older' | 'other-computer' }
 
 const WAITS_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000]
-/** A connection that held this long was a good one, and the waits start over. */
-const HELD_MS = 60_000
+/** A connection that held this long was a good one, and the waits start over: one that is lost on the way every minute, as in
+ *  a train, is not made to wait longer each time. */
+const HELD_MS = 10_000
 const SIGN_IN_MS = 30_000
 
 export interface Link {

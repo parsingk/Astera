@@ -156,9 +156,9 @@ describe('coming back', () => {
     expect(l.at()).toMatchObject({ until: l.p.clock.now() + ms })
   })
 
-  it('starts over at one second once it held for a minute, and not before', async () => {
+  it('starts over at one second once it held for 10 seconds, and not before', async () => {
     const l = await live()
-    for (const [held, wait] of [[1_000, 1_000], [1_000, 2_000], [30_000, 4_000]] as const) {
+    for (const [held, wait] of [[1_000, 1_000], [1_000, 2_000], [9_999, 4_000]] as const) {
       await l.p.clock.pass(held)
       l.p.wire().drops()
       expect(l.at()).toMatchObject({ at: 'waiting', why: 'lost', until: l.p.clock.now() + wait })
@@ -166,10 +166,7 @@ describe('coming back', () => {
       await signIn(l.p.wire())
       expect(l.at().at).toBe('live')
     }
-    for (let i = 0; i < 4; i++) {
-      await l.p.clock.pass(15_000)
-      l.p.wire().gives({ t: 'ping' })
-    }
+    await l.p.clock.pass(10_000)
     l.p.wire().drops()
     expect(l.at()).toMatchObject({ until: l.p.clock.now() + 1_000 })
   })
