@@ -5,6 +5,7 @@
 import type { HostSession, OrchServerDeps } from '../orchestration/command'
 import { jobInProject } from '../orchestration/projects'
 import type { OrchState } from '../orchestration/state'
+import type { AsteraEvent } from '../publicContract'
 import type { CheckResult, Dispatch, Gate, Job, JobRun, Message, Task } from '../orchestration/types'
 import type { PhoneGrant } from '../remote/phoneGrant'
 import type { PhoneTarget } from './phoneGate'
@@ -63,6 +64,15 @@ export function phoneWorld(s: OrchState, grant: PhoneGrant): OrchState {
     deliveries,
     gates: gates.map(gateNames)
   }
+}
+
+/** Whether a phone may be told of an event: of a Job by the rule its lists go by, of a session by the project the event names.
+ *  Judged on the whole state as it is now, so a Job made while a phone waits is heard of. */
+export function phoneHears(s: OrchState, e: Pick<AsteraEvent, 'jobId' | 'projectId'>, grant: PhoneGrant): boolean {
+  const mine = s.projects.filter((p) => grant.projects.includes(p.id))
+  if (e.jobId === undefined) return mine.some((p) => p.id === e.projectId)
+  const job = s.jobs.find((j) => j.id === e.jobId)
+  return job !== undefined && mine.some((p) => jobInProject(s, job, p))
 }
 
 /** A session as a phone lists it: what it is called, where it belongs and how it is. Not how this computer holds it. */

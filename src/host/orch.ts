@@ -84,6 +84,7 @@ import type { HostJournal } from './hostJournal'
 import type { RunReportPoster } from './runReportPost'
 import type { HostEventLog } from './eventLog'
 import { pollEvents } from './eventsPoll'
+import type { AccountsUsage } from './accountsUsage'
 import { NOT_WRITER, type HostUnderstanding } from './hostUnderstanding'
 import type { HostWorkUnits } from './hostWorkUnits'
 import { ensureProject, findProject } from '../core/orchestration/projects'
@@ -792,6 +793,8 @@ export function createHostOrch(a: {
    *  accepted `state-put` with a base included, and read by `events-poll`. Absent: no events are kept, and
    *  `events-poll` answers 501. */
   events?: Pick<HostEventLog, 'committed' | 'read' | 'tail' | 'next'> | null
+  /** What the accounts have used, for a paired phone (accountsUsage.ts). Absent: `accounts-usage` answers 501. */
+  accountsUsage?: AccountsUsage | null
   /** How It Works in the Host (hostUnderstanding.ts, E1 §3, §4): handed every Run a commit finishes, and
    *  the app's `understanding-unit` and the app's and MCP's `understanding-regenerate`. Absent: this Host
    *  records no Run, and both calls answer 501. */
@@ -1895,6 +1898,8 @@ export function createHostOrch(a: {
       (await a.remoteSessions?.read(cmd, args, await remoteCallerOf('', { role: 'controller', principal, toOthers: () => {} }))) ?? { status: 501, body: { error: `${cmd} is not answered by this Host` } },
     media: (args, state, principal) => serverRun('media-probe', args, principal, state),
     overview: (principal) => a.overview?.({ rows: false, checks: false, caller: { clientId: principal.clientId, permission: principal.permission } }) ?? null,
+    events: a.events ?? null,
+    accountsUsage: a.accountsUsage ?? null,
     version: a.version
   })
 

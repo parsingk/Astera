@@ -1,6 +1,6 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import type { RateLimitPeak, RateLimitUsage, RateLimitWindow } from '../core/types'
+import type { RateLimitPeak, RateLimitUsage, RateLimitWindow } from '../types'
 
 /** A peak that carries its reset time. RateLimitPeak's nullable `resetsAt` is refused on the way in:
  *  §3.2 discards a reading past that instant, and with no instant there is no arithmetic to run —

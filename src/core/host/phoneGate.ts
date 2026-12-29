@@ -37,6 +37,11 @@ export const PHONE_COMMANDS: Readonly<Record<string, PhoneCommand>> = {
   'requests-show': { action: 'see', args: ['id'] },
   // The computer's own figures; its rows, checks and counts speak of every project (host/phoneReads.ts)
   'runtime-overview': { action: 'see', args: [] },
+  // Types, times and ids of what happened in its projects, with nothing the event carries (host/phoneReads.ts)
+  'events-poll': { action: 'see', args: ['after', 'types', 'limit', 'waitMs', 'tail'] },
+  // What it may name when it starts a session: an account, with how much it has used, or a registered agent
+  'accounts-usage': { action: 'see', args: [] },
+  'agents-list': { action: 'see', args: [] },
 
   'runs-report': { action: 'see', content: true, args: ['id'] },
   'runs-changed-files': { action: 'see', content: true, args: ['id', 'taskId', 'dispatchId', 'attribution'] },

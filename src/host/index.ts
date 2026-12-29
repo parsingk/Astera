@@ -178,6 +178,9 @@ import { createHostExits, ptyHeldBy, type HostExits } from './exits'
 import { registrySessions } from './sessions'
 import { hookEventsDirIn } from '../core/hooks/sessionState'
 import { readAccountEntries } from '../core/accounts/accountsFile'
+import { CodexUsageFetcher } from '../core/usage/codexUsage'
+import { RateLimitFetcher } from '../core/usage/rateLimitFetcher'
+import { createAccountsUsage } from './accountsUsage'
 import { providerOf } from '../core/providers/meta'
 import { readAgentPermissionMode } from '../core/settings/agentPermissionMode'
 import { announceChatProc, createHostSessionStarter } from './sessionCreate'
@@ -1892,6 +1895,12 @@ async function main(): Promise<void> {
   const orch = createHostOrch({
     profileDir,
     overview,
+    accountsUsage: createAccountsUsage({
+      accounts: () => readAccountEntries(path.join(profileDir, 'accounts.json')),
+      claude: new RateLimitFetcher(),
+      codex: new CodexUsageFetcher(),
+      file: path.join(profileDir, 'account-usage.json')
+    }),
     // Stop-all (design §7.9): the runs through this Host's own `runs-stop`, over a worker's hold; the sessions through its
     // own `sessions-stop`; the server runs and terminals through their services
     stopAll: () =>

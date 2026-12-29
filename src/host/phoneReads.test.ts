@@ -9,6 +9,7 @@ import { PHONE_COMMANDS } from '../core/host/phoneGate'
 import { CONTENT, MINE, NESTED, phoneTestState, SECRET, THEIRS, type Side } from '../core/host/phoneTestState'
 import { removeFixture } from '../core/testFixtures'
 import { tempDir } from '../core/worktrees/testRepo'
+import { createEventRing, type EventRing } from '../core/events/eventRing'
 import { createHostOrch } from './orch'
 
 const NOW = '2026-12-29T00:00:00.000Z'
@@ -19,6 +20,7 @@ let dir: string
 let roots: { mine: string; theirs: string }
 let orch: ReturnType<typeof createHostOrch>
 let asked: string[]
+let ring: EventRing
 
 const row = (id: string, cwd: string | null, over: Partial<HostSession> = {}): HostSession => ({ id, kind: 'terminal', title: `${cwd} title`, accountId: 'acc_1', cwd, alive: true, state: 'waiting', ptyId: `pty_${id}`, ...over })
 
@@ -42,6 +44,16 @@ beforeEach(async () => {
     row(`term_homeless_${SECRET}`, null)
   ]
   asked = []
+  ring = createEventRing({ boot: '0123456789ab', retainEvents: 100, retainChars: 1_000_000 })
+  ring.append(
+    [
+      { type: 'question.created', projectId: MINE.project, jobId: MINE.job, runId: MINE.run, taskId: MINE.task, payload: { question: `${CONTENT} asks` } },
+      { type: 'session.input_needed', projectId: MINE.project, sessionId: MINE.worker, payload: { session: { id: MINE.worker, title: `${CONTENT} title` } } },
+      { type: 'run.started', projectId: THEIRS.project, jobId: THEIRS.job, runId: THEIRS.run, payload: { id: THEIRS.run } },
+      { type: 'session.input_needed', sessionId: `term_homeless_${SECRET}`, payload: {} }
+    ],
+    NOW
+  )
   orch = createHostOrch({
     profileDir: dir,
     version: '9.9.9',
@@ -87,6 +99,22 @@ beforeEach(async () => {
     },
     journal: { committed: () => {}, loaded: () => {}, append: () => {}, reload: async () => {}, timeline: (id: string) => [{ at: NOW, kind: 'note', text: `${id === MINE.run ? CONTENT : SECRET} journal` }] } as never,
     spentTokens: () => [],
+    events: { ...ring, committed: () => {} },
+    accountsUsage: { read: async () => ({ accounts: [{ id: 'acc_1', name: 'work', provider: 'claude' as const, session: { usedPercent: 10, resetsAt: null }, weekly: null, readAt: NOW }] }) },
+    agents: {
+      command: async ({ withState }: { withState?: boolean }) => ({
+        status: 200,
+        body: [
+          { agentId: 'claude', name: 'Claude Code', path: `C:/${SECRET}`, instances: [{ kind: 'account', provider: 'claude', accountIds: ['acc_1'] }] },
+          {
+            agentId: 'copilot',
+            name: 'GitHub Copilot',
+            path: `C:/${SECRET}/copilot`,
+            instances: [{ kind: 'external', id: 'ext_0000a9a9', name: 'My Copilot', command: `C:/${SECRET}/copilot`, args: [SECRET], env: [{ name: SECRET, secret: true }], trusted: true, ...(withState ? { state: 'ready' } : {}) }]
+          }
+        ]
+      })
+    } as never,
     holdNow: async () => ({ hold: null, held: { [MINE.run]: 1, [THEIRS.run]: 2 }, n: 3, away: [MINE.run, THEIRS.run] }),
     blockedSessions: () => new Map([[THEIRS.worker, { reason: 'login' as never, since: NOW }]]),
     overview: async () => ({ at: 1, startedAt: NOW, platform: 'win32', cpu: { percent: 3, cores: 8 }, memory: { total: 2, available: 1 }, disk: { free: 1, total: 2, where: 'astera' }, jobContinuity: true, appAttached: true, counts: { runs: 1 }, rowUsage: true, rows: [{ title: SECRET }], checks: [{ text: SECRET }], waiting: { n: 4, hold: null }, logs: { bytes: 9 } }) as never,
@@ -117,6 +145,9 @@ const READS: Record<string, ((s: Side) => Record<string, unknown>) | null> = {
   'sessions-facts': (s) => ({ id: s.worker }),
   'requests-show': null,
   'runtime-overview': null,
+  'events-poll': null,
+  'accounts-usage': null,
+  'agents-list': null,
   'runs-report': (s) => ({ id: s.run }),
   'runs-changed-files': (s) => ({ id: s.run }),
   'runs-diff': (s) => ({ id: s.run, file: 'f1' }),
@@ -201,6 +232,29 @@ describe('what a phone’s reads say', () => {
   it('gives the figures of the computer and nothing of what runs there', async () => {
     expect(Object.keys((await ask('runtime-overview')).body as object).sort()).toEqual(['at', 'cpu', 'disk', 'memory', 'platform', 'startedAt', 'version'])
   })
+  it('hears what happened in its projects, as types, times and ids, and moves on past the rest', async () => {
+    const r = await ask('events-poll')
+    expect(r.body).toEqual({
+      events: [
+        { id: 'ev_0123456789ab_1', type: 'question.created', sequence: 1, occurredAt: NOW, projectId: MINE.project, jobId: MINE.job, runId: MINE.run, taskId: MINE.task },
+        { id: 'ev_0123456789ab_2', type: 'session.input_needed', sequence: 2, occurredAt: NOW, projectId: MINE.project, sessionId: MINE.worker }
+      ],
+      cursor: 'ev_0123456789ab_4',
+      gap: false
+    })
+    expect((await ask('events-poll', { after: 'ev_0123456789ab_2' })).body).toEqual({ events: [], cursor: 'ev_0123456789ab_4', gap: false })
+  })
+  it('hears of a Job made while it waits', async () => {
+    const waiting = ask('events-poll', { after: ring.tail(), waitMs: 5_000 })
+    const made = await orch.call({ cmd: 'jobs-create', args: { objective: 'made meanwhile', cwd: roots.mine }, sessionId: '', from: { role: 'cli', toOthers: () => {} } as never })
+    expect(made.status, JSON.stringify(made.body)).toBe(200)
+    const id = (made.body as { id: string }).id
+    ring.append([{ type: 'job.created', projectId: MINE.project, jobId: id, payload: {} }], NOW)
+    expect((await waiting).body).toMatchObject({ events: [{ type: 'job.created', jobId: id }] })
+  })
+  it('reads the agents it may start by id and name, without where or how they run', async () => {
+    expect((await ask('agents-list')).body).toEqual([{ id: 'ext_0000a9a9', agentId: 'copilot', name: 'My Copilot', state: 'ready' }])
+  })
   it('keeps the check output for the one read that is for it', async () => {
     expect(JSON.stringify((await ask('tasks-check-output', { id: MINE.task })).body)).toContain(`${CONTENT} tail`)
     expect(JSON.stringify((await ask('runs-checks', { id: MINE.run })).body)).not.toContain(`${CONTENT} tail`)
@@ -218,6 +272,6 @@ describe('what a phone’s reads say', () => {
   })
   it('of a project that is gone, nothing; of the state it never sees, nothing', async () => {
     expect(ids(await ask('jobs-list', {}, { ...all, projects: ['prj_gone'] }))).toEqual([])
-    for (const cmd of ['state-get', 'files-read', 'events-poll', 'runtime-logs']) expect((await ask(cmd)).status, cmd).toBe(403)
+    for (const cmd of ['state-get', 'files-read', 'agents-inspect', 'runtime-logs']) expect((await ask(cmd)).status, cmd).toBe(403)
   })
 })

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { HostSession } from '../orchestration/command'
 import type { PhoneGrant } from '../remote/phoneGrant'
-import { phoneSessionRow, phoneTargetIn, phoneWorld } from './phoneScope'
+import { phoneHears, phoneSessionRow, phoneTargetIn, phoneWorld } from './phoneScope'
 import { sessionProjectId } from '../orchestration/sessionProject'
 import { CONTENT, MINE, NESTED, phoneTestState, SECRET, THEIRS } from './phoneTestState'
 
@@ -101,5 +101,25 @@ describe('phoneTargetIn', () => {
     expect(await phoneTargetIn(target, theirs, world, projectOf)).toBe(false)
     expect(await phoneTargetIn(target, {}, world, projectOf)).toBe(false)
     expect(await phoneTargetIn(target, { id: 7, project: 7 }, world, projectOf)).toBe(false)
+  })
+})
+
+describe('phoneHears', () => {
+  const s = phoneTestState()
+  const inner = { ...grant, projects: [NESTED.project] }
+  it('hears what happens to its projects’ Jobs, also of one that is in a project by its folder alone', () => {
+    expect(phoneHears(s, { jobId: MINE.job, projectId: MINE.project }, grant)).toBe(true)
+    expect(phoneHears(s, { jobId: NESTED.job }, inner)).toBe(true)
+    expect(phoneHears(s, { jobId: NESTED.job }, grant)).toBe(false)
+    expect(phoneHears(s, { jobId: THEIRS.job, projectId: THEIRS.project }, grant)).toBe(false)
+  })
+  it('hears of a session by its project, and of one in no project not at all', () => {
+    expect(phoneHears(s, { projectId: MINE.project }, grant)).toBe(true)
+    expect(phoneHears(s, { projectId: THEIRS.project }, grant)).toBe(false)
+    expect(phoneHears(s, {}, grant)).toBe(false)
+  })
+  it('of a Job or a project that is gone, nothing', () => {
+    expect(phoneHears(s, { jobId: 'job_gone', projectId: MINE.project }, grant)).toBe(false)
+    expect(phoneHears(s, { projectId: 'prj_gone' }, { ...grant, projects: ['prj_gone'] })).toBe(false)
   })
 })

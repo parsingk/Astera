@@ -1,7 +1,7 @@
 import type { Account, AccountUsage, RateLimitUsage } from '../core/types'
 import { providerOf } from '../core/providers/meta'
 import { TTL_OK_MS } from '../core/usage/usageCache'
-import type { AccountUsageStore } from './accountUsageStore'
+import type { AccountUsageStore } from '../core/usage/accountUsageStore'
 
 /** The tick is exactly the fetcher's own success TTL, so every tick is the first ask its cache will
  *  not serve — nothing is spent re-fetching what is already held, and nothing sits staler than the
@@ -20,7 +20,7 @@ export interface AccountUsageDeps {
   /** RateLimitFetcher, reused unchanged. It already carries the 5-minute success cache, the capped
    *  15-minute 429 back-off, and in-flight coalescing per configDir. */
   fetcher: UsageFetcher
-  /** CodexUsageFetcher — the same policy against codex's own endpoint (main/codexUsage.ts). Separate
+  /** CodexUsageFetcher — the same policy against codex's own endpoint (core/usage/codexUsage.ts). Separate
    *  rather than one fetcher that branches, because the branch is about credentials and endpoints and
    *  belongs on the provider's side of the line, not here. */
   codexFetcher: UsageFetcher
@@ -53,7 +53,7 @@ export interface AccountUsageService {
  *
  * Both providers are asked. Codex was out of scope when this was written (§1) because the only
  * endpoint on hand was Anthropic's; codex has one of its own, answering the same two windows
- * (main/codexUsage.ts), so a codex row now draws the same meter as a claude row.
+ * (core/usage/codexUsage.ts), so a codex row now draws the same meter as a claude row.
  */
 export function createAccountUsage(deps: AccountUsageDeps): AccountUsageService {
   // The configDirs whose most recent attempt actually reached the API and produced a reading the

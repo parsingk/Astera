@@ -32,6 +32,24 @@ describe('events-poll', () => {
     expect(out.body).toMatchObject({ events: [{ id: `ev_${A}_2` }], cursor: `ev_${A}_2`, gap: false })
   })
 
+  // Mobile M1 design §10
+  it('for one who may hear only some: passes over the others, moves on past them, keeps waiting, and gives no payload', async () => {
+    vi.useFakeTimers()
+    const r = ring()
+    const mine = { only: (e: { runId?: string }) => e.runId === 'run_2', bare: true }
+    r.append([draft('run.started'), { ...draft('task.started'), runId: 'run_2', taskId: 't1', projectId: 'p2' }], 'T')
+    const now = await pollEvents(r, { after: `ev_${A}_0` }, mine)
+    expect(now.body).toEqual({ events: [{ id: `ev_${A}_2`, type: 'task.started', sequence: 2, occurredAt: 'T', projectId: 'p2', runId: 'run_2', taskId: 't1' }], cursor: `ev_${A}_2`, gap: false })
+    let answered = false
+    const later = pollEvents(r, { after: r.tail(), waitMs: 10_000 }, mine).then((x) => ((answered = true), x))
+    r.append([draft('run.completed')], 'T')
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(answered).toBe(false)
+    r.append([draft('run.completed')], 'T')
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect((await later).body).toEqual({ events: [], cursor: `ev_${A}_4`, gap: false })
+  })
+
   it('refuses arguments it cannot use', async () => {
     const r = ring()
     for (const args of [

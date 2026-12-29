@@ -23,9 +23,9 @@ import { HistoryIndex } from '../core/history/index'
 import { SessionCwdCache } from '../core/history/sessionCwdCache'
 import { ProjectSettings } from '../core/projects/settings'
 import { StatusLineManager, resolveNodePath, withUseReports } from '../core/sessions/statusline'
-import { RateLimitFetcher } from '../core/usage/rateLimitFetcher'
-import { CodexUsageFetcher } from './codexUsage'
-import { AccountUsageStore } from './accountUsageStore'
+import { RateLimitFetcher, type FetchLike } from '../core/usage/rateLimitFetcher'
+import { CodexUsageFetcher } from '../core/usage/codexUsage'
+import { AccountUsageStore } from '../core/usage/accountUsageStore'
 import { parseStatusLinePayload } from '../core/usage/statusline'
 import { defaultAccountIdOf } from '../core/accounts/defaultAccount'
 import { RollConfigStore } from '../core/rolling/config'
@@ -552,10 +552,9 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
   const appSettings = new AppSettingsStore(path.join(userDataDir, 'app-settings.json'))
   await appSettings.load()
   // electron's net.fetch, not Node's: it honours the system proxy and certificate store (S6 design §2.2).
-  const usageFetcher = new RateLimitFetcher(undefined, undefined, undefined, undefined, undefined, (u, i) =>
-    net.fetch(u, i) as unknown as ReturnType<import('../core/usage/rateLimitFetcher').FetchLike>
-  )
-  const codexUsageFetcher = new CodexUsageFetcher()
+  const appFetch: FetchLike = (u, i) => net.fetch(u, i) as unknown as ReturnType<FetchLike>
+  const usageFetcher = new RateLimitFetcher(undefined, undefined, undefined, undefined, undefined, appFetch)
+  const codexUsageFetcher = new CodexUsageFetcher(undefined, appFetch)
   const accountUsage = new AccountUsageStore(path.join(userDataDir, 'account-usage.json'))
   // A cache, so a failed load is an empty cache and nothing more — there is no recovered flag to
   // report and nothing for the caller to decide.

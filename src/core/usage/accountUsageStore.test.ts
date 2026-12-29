@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import type { RateLimitUsage } from '../core/types'
+import type { RateLimitUsage } from '../types'
 import { AccountUsageStore } from './accountUsageStore'
 
 let dir = ''

@@ -4,7 +4,7 @@
 // is found in that world, and what it says is chosen field by field. `phoneGate.ts` has judged the command and its arguments.
 import type { ControllerPrincipal } from '../core/host/orchProtocol'
 import { PHONE_COMMANDS } from '../core/host/phoneGate'
-import { phoneReadDeps, phoneSessionRow, phoneTargetIn, phoneWorld } from '../core/host/phoneScope'
+import { phoneHears, phoneReadDeps, phoneSessionRow, phoneTargetIn, phoneWorld } from '../core/host/phoneScope'
 import { mediaKindOf } from '../core/files/media'
 import { handleCommand, type HostSession, type OrchServerDeps } from '../core/orchestration/command'
 import { sessionProjectId } from '../core/orchestration/sessionProject'
@@ -13,6 +13,10 @@ import type { RuntimeOverview } from '../core/remote/overview'
 import type { PhoneGrant } from '../core/remote/phoneGrant'
 import { sanitizeForController } from '../core/remote/sanitize'
 import type { WorktreeInfo } from '../core/types'
+import type { AgentRow } from '../core/agents/view'
+import type { AccountsUsage } from './accountsUsage'
+import type { HostEventLog } from './eventLog'
+import { pollEvents } from './eventsPoll'
 
 type Reply = { status: number; body: unknown }
 type Args = Record<string, unknown>
@@ -32,6 +36,8 @@ export interface PhoneReadsHost {
   /** `media-probe` over the state given (runs/serverCommands.ts). */
   media(args: Args, state: OrchState, principal: PhonePrincipal): Promise<Reply>
   overview(principal: PhonePrincipal): Promise<RuntimeOverview> | null
+  events: Pick<HostEventLog, 'read' | 'tail' | 'next'> | null
+  accountsUsage: AccountsUsage | null
   version: string
 }
 
@@ -100,10 +106,21 @@ export function createPhoneReads(h: PhoneReadsHost): PhoneReads {
         if (!o) return coded(501, 'NOT_OFFERED', 'this Host does not answer runtime-overview')
         return { status: 200, body: { ...chosen(o, ['at', 'startedAt', 'platform', 'cpu', 'memory', 'disk']), version: h.version } }
       }
+      case 'events-poll':
+        return pollEvents(h.events, args, { only: (e) => phoneHears(h.state(), e, grant), bare: true })
+      case 'accounts-usage':
+        return h.accountsUsage ? { status: 200, body: await h.accountsUsage.read() } : coded(501, 'NOT_OFFERED', 'this Host does not answer accounts-usage')
     }
 
     const deps = phoneReadDeps(h.deps(), WHOLE.has(cmd) ? world : shown)
     const caller = { sessionId: '', role: 'controller' as const, principal }
+    if (cmd === 'agents-list') {
+      const r = await handleCommand(deps, caller, cmd, {})
+      if (r.status !== 200) return r
+      // The registrations a session may name; an account's agent is named by its account
+      const rows = (r.body as AgentRow[]).flatMap((row) => row.instances.flatMap((i) => (i.kind === 'external' ? [{ id: i.id, agentId: row.agentId, name: i.name, state: i.state }] : [])))
+      return { status: 200, body: rows }
+    }
     if (cmd === 'sessions-list') {
       // Not the command's own `--project`: it does not know a worktree outside every project
       const r = await handleCommand(deps, caller, cmd, chosen(args, ['status']))

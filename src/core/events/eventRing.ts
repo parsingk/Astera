@@ -27,7 +27,8 @@ export interface EventRing {
   append(drafts: readonly EventDraft[], occurredAt: string): Array<{ event: AsteraEvent; line: string }>
   /** The events the files held, oldest first. Called once, before any append. */
   restore(entries: ReadonlyArray<{ event: AsteraEvent; line: string }>): void
-  read(q: { after?: string; types?: ReadonlySet<string>; limit: number }): RingRead | { error: string }
+  /** `types` and `only` pass over events, and the cursor moves on past those. */
+  read(q: { after?: string; types?: ReadonlySet<string>; only?: (e: AsteraEvent) => boolean; limit: number }): RingRead | { error: string }
   /** A cursor that reads only what comes after now. */
   tail(): string
   /** Settles at the next append, or after `ms`. */
@@ -140,7 +141,7 @@ export function createEventRing(a: {
       for (let i = start; i < entries.length && events.length < q.limit; i++) {
         scanned = i
         const e = entries[i].event
-        if (q.types === undefined || q.types.has(e.type)) events.push(e)
+        if ((q.types === undefined || q.types.has(e.type)) && (q.only === undefined || q.only(e))) events.push(e)
       }
       // Nothing looked at: the ring ends at `start`, so the event before it (or the tail) is where to read on from
       const cursor = scanned >= 0 ? entries[scanned].event.id : start > 0 ? entries[start - 1].event.id : tail()
