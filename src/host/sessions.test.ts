@@ -728,6 +728,25 @@ describe('registrySessions — send', () => {
     }
   })
 
+  // A phone's message (Mobile M1 design §9): looked at once more in the session's own queue, right before the first byte
+  it('asks its guard after the send before it, and types nothing when it refuses', async () => {
+    vi.useFakeTimers()
+    try {
+      const { sessions, agent } = harness()
+      const seen: string[][] = []
+      const refused = { status: 409, body: { error: 'not now' } }
+      const a = sessions.sendSession('ses-1', 'a', true)
+      const b = sessions.sendSession('ses-1', 'b', true, undefined, async () => (seen.push([...agent.sent]), refused))
+      const c = sessions.sendSession('ses-1', 'c', false, undefined, async () => null)
+      await vi.advanceTimersByTimeAsync(ENTER_MAX_WAIT_MS * 2)
+      expect(await Promise.all([a, b, c])).toEqual([null, refused, null])
+      expect(seen).toEqual([['a', '\r']])
+      expect(agent.sent).toEqual(['a', '\r', 'c'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   // One send that throws must not wedge every later send to that session.
   it('a failed send does not hold up the next one', async () => {
     const { sessions, agent } = harness()

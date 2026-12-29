@@ -34,7 +34,7 @@
 // `turn/start`). Whether the Host writes it at all, or the app does, is orchDeps' decision (`chatSend`).
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
-import type { AgentTerminalsPort, HostSession, SessionScreen, SessionSources } from '../core/orchestration/command'
+import type { AgentTerminalsPort, HostSession, SendGuard, SessionScreen, SessionSources } from '../core/orchestration/command'
 import { TERMINAL_PRESETS } from '../core/agentTerminals/ids'
 import type { TerminalLaunch } from '../core/agentTerminals/launch'
 import type { PresetKey } from '../core/settings/externalReviewers'
@@ -60,8 +60,9 @@ export interface HostSessions {
   sessionById?(id: string): Promise<HostSession | null>
   readSession(id: string, lines: number): Promise<SessionScreen>
   /** `by.person`: a person sent it (a person's `sessions send`), written as a person's, so its Enter is a person's
-   *  prompt (observe deferred fix round 2, Minor b); otherwise it is the Host's own typing. */
-  sendSession(id: string, text: string, enter: boolean, by?: { person: true }): Promise<void>
+   *  prompt (observe deferred fix round 2, Minor b); otherwise it is the Host's own typing. `guard` is asked when the
+   *  sends before this one are done, right before the first byte: what it answers is given back and nothing is typed. */
+  sendSession(id: string, text: string, enter: boolean, by?: { person: true }, guard?: SendGuard): ReturnType<SendGuard>
   /** A chat session's last `turns` turns, oldest first; `[]` when there is no file to read yet. */
   readChat(id: string, turns: number): Promise<ChatTurn[]>
   /** One turn written to a chat session's process, in the bytes the app's adapter writes. **Not
@@ -341,7 +342,12 @@ export function registrySessions(a: {
             return entry?.meta?.kind === 'agent' ? redactedScreen(screen) : screen
           })
     },
-    sendSession: (id, value, enter, by) => serial(id, () => deliver(id, value, enter, by)),
+    sendSession: (id, value, enter, by, guard) =>
+      serial(id, async () => {
+        const held = guard ? await guard() : null
+        if (held === null) await deliver(id, value, enter, by)
+        return held
+      }),
     sessionTurn: async (id, since) => {
       const all = a.ptys.list().filter((e) => e.meta?.kind === 'session' && e.meta.id === id)
       const e = all.find((x) => x.alive) ?? all[0]

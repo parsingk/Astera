@@ -56,8 +56,9 @@ export const PHONE_COMMANDS: Readonly<Record<string, PhoneCommand>> = {
   'runs-resume': { action: 'control', args: ['id'], target: 'run' },
   'sessions-cancel': { action: 'control', args: ['id'], target: 'session' },
   'sessions-stop': { action: 'control', args: ['id'], target: 'session' },
-  // The folder is the project's, and how checks are asked is the computer's own setting: neither is the phone's to say
-  'sessions-create': { action: 'start', args: ['project', 'account', 'agent', 'agentProfile', 'prompt', 'title'], target: 'project' },
+  // The folder is the project's, and how checks are asked is the computer's own setting: neither is the phone's to say, nor
+  // an agent profile, which may start a session with no checks
+  'sessions-create': { action: 'start', args: ['project', 'account', 'agent', 'prompt', 'title'], target: 'project' },
   'jobs-run': { action: 'start', args: ['id'], target: 'job' }
 }
 

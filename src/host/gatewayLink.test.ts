@@ -822,6 +822,36 @@ describe('phones on the link', () => {
     expect(s.frames.filter((f) => f.t === 'result')).toEqual([])
   })
 
+  // Mobile M1 design §8: which phone, which command, which target, what came of it. Never a text.
+  it('writes one line for each change a phone asked for, also when its answer reaches nobody', async () => {
+    const held: Array<() => void> = []
+    const s = await link({
+      orch: async (c) => {
+        if (c.cmd === 'runs-stop') await new Promise<void>((res) => held.push(res))
+        return c.args.id === 'gone' ? { status: 404, body: { code: 'NOT_FOUND', error: 'SECRET' } } : { status: 200, body: { said: 'SECRET' } }
+      }
+    })
+    const id = await s.pair()
+    await s.signIn('c1', id)
+    s.logs.length = 0
+    s.send({ t: 'call', conn: 'c1', id: '1', cmd: 'jobs-list', args: {} })
+    s.send({ t: 'call', conn: 'c1', id: '2', cmd: 'sessions-send', args: { id: 'term_1', text: 'SECRET' } })
+    s.send({ t: 'call', conn: 'c1', id: '3', cmd: 'sessions-create', args: { project: 'p1', prompt: 'SECRET' } })
+    s.send({ t: 'call', conn: 'c1', id: '4', cmd: 'questions-answer', args: { id: 'gone', answer: 'SECRET' } })
+    s.send({ t: 'call', conn: 'c1', id: '5', cmd: 'runs-stop', args: { id: 'run\n1' } })
+    await s.settle()
+    await s.phones.revoke(id)
+    held[0]()
+    await s.settle()
+    expect(s.logs.filter((l) => !l.includes('removed'))).toEqual([
+      `phones: "Pixel" (${id}) sent sessions-send for "term_1": 200`,
+      `phones: "Pixel" (${id}) sent sessions-create for "p1": 200`,
+      `phones: "Pixel" (${id}) sent questions-answer for "gone": 404 NOT_FOUND`,
+      `phones: "Pixel" (${id}) sent runs-stop for "run\\n1": 200`
+    ])
+    expect(s.logs.join('\n')).not.toContain('SECRET')
+  })
+
   it('lets every phone of a link go with it', async () => {
     const s = await link()
     const id = await s.pair()

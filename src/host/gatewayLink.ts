@@ -15,6 +15,7 @@ import { createLineReader } from './framing'
 import type { ControllerRegistry } from './controllers'
 import type { PhoneAsked, PhoneRegistry } from './phones'
 import type { ControllerPrincipal, OrchCall } from '../core/host/orchProtocol'
+import { PHONE_COMMANDS } from '../core/host/phoneGate'
 import { createLaneWriter } from '../core/remote/lanes'
 import { shellOwnerOf } from '../core/remote/serverShells'
 import { FRAME_CAP, parseLinkFrame, type GatewayLinkFrame, type HelloFrame, type HostLinkFrame, type PhoneRefusal, type PhoneServerFrame } from '../core/remote/frames'
@@ -54,6 +55,15 @@ export const LINK_OUTPUT_MAX = 32 << 20
 /** Large replies together may have waiting on the link, in their pieces (security audit SEC-1): two of the largest a
  *  reply may be, as base64. Past it a result is answered RUNTIME_BUSY, and the link stays up. */
 export const LINK_REPLY_MAX = 128 << 20
+
+/** The Host's log line for a change a phone asked for (Mobile M1 design §8), or null for a read: who, what, on which target and
+ *  what came of it. Never a text, which the names an answer and a refusal carry could be. */
+const phoneChangeLine = (p: ControllerPrincipal, cmd: string, args: Record<string, unknown>, r: { status: number; body: unknown; replayed?: unknown }): string | null => {
+  if (!p.phone || !Object.hasOwn(PHONE_COMMANDS, cmd) || PHONE_COMMANDS[cmd].action === 'see') return null
+  const name = (v: unknown): string => JSON.stringify(String(v ?? '').slice(0, 80))
+  const code = r.status === 200 ? undefined : (r.body as { code?: unknown } | null)?.code
+  return `phones: ${name(p.name)} (${p.clientId}) sent ${cmd} for ${name(args.id ?? args.project)}: ${r.status}${typeof code === 'string' ? ` ${code}` : ''}${r.replayed ? ', from its receipt' : ''}`
+}
 
 /** What a phone is told when its pairing ended without it. */
 const ASKED_REFUSAL: Record<Exclude<PhoneAsked, { ok: true }>['reason'], PhoneRefusal> = {
@@ -303,6 +313,8 @@ export function attachGatewayLink(o: {
           ...(f.request !== undefined ? { request: f.request } : {}),
           ...(f.retry ? { retry: true as const } : {})
         })
+        const line = phoneChangeLine(principal, f.cmd, f.args, r)
+        if (line !== null) o.log(line)
         // Revoked or closed while it ran: the work may have happened, but this connection gets no reply (§3.3).
         if (!stillBound(f.conn, principal)) return
         return send({

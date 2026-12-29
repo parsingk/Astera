@@ -1325,6 +1325,17 @@ export function hostOrchDeps(a: {
     }) as HostSessions[K]
   }
 
+  /** A send with a guard (a phone's) acts only once the guard let it through: a refusal typed nothing and leaves no receipt. */
+  const sendSession: HostSessions['sendSession'] = (...sent) => {
+    const [id, text, enter, by, guard] = sent
+    if (!guard) return own('sendSession')(...sent)
+    return a.sessions.sendSession(id, text, enter, by, async () => {
+      const held = await guard()
+      if (!held) a.onEffect?.()
+      return held
+    })
+  }
+
   /** HOST_LOCAL: the spawner's answer when it owns this call, otherwise the route the name had before
    *  S2. A local `RepairNeeded` is flagged with its file the way a propagating forward is flagged, a
    *  `HostRetiring` with `retry`, and a local `AppUnreachable` as it is — only for the names that
@@ -1693,7 +1704,7 @@ export function hostOrchDeps(a: {
     backup: a.backup,
     listSessions: own('listSessions'),
     readSession: own('readSession'),
-    sendSession: own('sendSession'),
+    sendSession,
     readChat: own('readChat'),
     ...(a.sessions.sessionTurn ? { sessionTurn: own('sessionTurn') } : {}),
     discardRunWorktree,

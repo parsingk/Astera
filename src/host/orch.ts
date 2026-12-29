@@ -42,7 +42,7 @@ import type { ControllerKind, ControllerPrincipal, OrchCall, OrchCaller } from '
 import { mcpRefusal } from '../core/host/mcpGate'
 import { controllerRefusal } from '../core/host/controllerGate'
 import { PHONE_COMMANDS } from '../core/host/phoneGate'
-import { createPhoneReads, type PhonePrincipal } from './phoneReads'
+import { createPhoneReads, phoneNotFound, phoneSessionArgs, type PhonePrincipal } from './phoneReads'
 import type { ControlPlaneReport } from '../core/controlPlane/report'
 import { PLUGIN_COMMAND_PERMISSIONS, PLUGIN_SENSITIVE_COMMANDS, pluginRefusal } from '../core/host/pluginGate'
 import type { PluginAudit } from '../core/plugins/pluginAudit'
@@ -1763,10 +1763,13 @@ export function createHostOrch(a: {
   }
 
   /** Whose receipts these are (remote runtime design §3.9, N11): a controller by the client the Host bound it to,
-   *  everyone else by the session they sent, as before. A NUL cannot occur in either. */
+   *  everyone else by the session they sent, as before. A NUL cannot occur in either. A phone's are its grant's too (Mobile M1
+   *  design §8): once a person changes what it may see, what it was answered before is not its to read again. */
   const receiptCaller = (sessionId: string, from: OrchCaller | undefined): string =>
     from?.role === 'controller' && from.principal
-      ? `controller:${from.principal.clientId}`
+      ? from.principal.phone
+        ? `phone:${from.principal.clientId}:${JSON.stringify(from.principal.phone)}`
+        : `controller:${from.principal.clientId}`
       : from?.role === 'plugin' && from.plugin
         ? `plugin:${from.plugin.id}`
         : sessionId
@@ -2320,10 +2323,10 @@ export function createHostOrch(a: {
           const refused = controllerRefusal(cmd, from.principal, args)
           if (refused) return refused
           // **A phone's reads leave here** (Mobile M1 design §8), answered from its own world alone: nothing below knows
-          // which projects it may see. A receipt is its own, so `requests-show` goes on.
+          // which projects it may see. A receipt is its own, so `requests-show` goes on, and so does a change, whose target
+          // is looked for in that world below the receipt line.
           const { principal } = from
-          if (isPhone(principal) && cmd !== 'requests-show') {
-            if (PHONE_COMMANDS[cmd].action !== 'see') return { status: 403, body: { error: `${cmd} is not available to a phone yet`, code: 'PHONE_NOT_ALLOWED' } }
+          if (isPhone(principal) && cmd !== 'requests-show' && PHONE_COMMANDS[cmd].action === 'see') {
             if (request !== undefined) return { status: 400, body: { error: `${cmd} does not take a request id` } }
             await ready()
             return await phoneReads.answer(cmd, args, principal)
@@ -2764,6 +2767,13 @@ export function createHostOrch(a: {
             observing = { key: held.observe.key, fp: held.observe.fp, recorded: held.observe.recorded }
             runArgs = held.observe.args
           } else claimed = held
+        }
+        // **A phone's change finds its target in the phone's own world first** (Mobile M1 design §8), and then runs as anybody's.
+        // Below the receipt line, so a call sent again is answered though what it stopped is gone since.
+        if (isPhone(from?.principal) && cmd !== 'requests-show') {
+          await ready()
+          if (!(await phoneReads.reaches(cmd, args, from.principal.phone))) return claimed === null ? phoneNotFound(args) : settleRequest(claimed, cmd, marks, phoneNotFound(args))
+          if (cmd === 'sessions-create') runArgs = phoneSessionArgs(args, store.get())
         }
         // **Answered by the Host, below the receipt line (plan ruling P2).** The CLI puts an id on every
         // call, so a command above the line would refuse `astera app js` outright.

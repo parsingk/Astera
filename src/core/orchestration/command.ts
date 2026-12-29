@@ -85,6 +85,7 @@ import type { ServerShellCommand, ServerShellsPort } from '../remote/serverShell
 import type { GitWriteReply } from '../git/panelTypes'
 import { SERVER_GIT_WRITES, type NoGit as ServerNoGit, type ServerGitCommand, type ServerGitPort, type ServerGitRefusal } from '../remote/serverGit'
 import { SESSION_INPUT_MAX } from '../remote/sessions'
+import type { PhoneGrant } from '../remote/phoneGrant'
 import { SESSION_BY_HERE, SESSION_BY_NOBODY } from '../remote/overview'
 import { admit, type GateFigures } from '../remote/limits'
 import { holdRefusal } from '../remote/holdText'
@@ -987,8 +988,8 @@ export interface OrchServerDeps {
   /** Types into a terminal session by the app's session id, then presses Enter when `enter` once the session has
    *  shown the text and gone quiet (ptyDriver's convention), one delivery at a time per session. A write to one that has
    *  ended is dropped by the registry, as every write is. `by.person`: a person sent it, written marked as a person's
-   *  (observe deferred fix round 2, Minor b). */
-  sendSession?(id: string, text: string, enter: boolean, by?: { person: true }): Promise<void>
+   *  (observe deferred fix round 2, Minor b). `guard`: see SendGuard; what it refused with is answered. */
+  sendSession?(id: string, text: string, enter: boolean, by?: { person: true }, guard?: SendGuard): ReturnType<SendGuard>
   /** A chat session's last `turns` turns, oldest first, from the transcript or rollout file its agent
    *  CLI writes (core/sessions/chatRead.ts). Host-injected, beside the three above. */
   readChat?(id: string, turns: number): Promise<ChatTurn[]>
@@ -1045,11 +1046,7 @@ export interface OrchServerDeps {
    *  `sessions list` reads, with the prompt a `waiting` is. `since` is when the send began; an event
    *  stamped before it reads `unknown`. null for a session the Host does not hold. Host-injected, beside
    *  `listSessions`. */
-  sessionTurn?(id: string, since?: number): Promise<{
-    alive: boolean
-    state: SessionState
-    prompt: 'permission' | 'question' | null
-  } | null>
+  sessionTurn?(id: string, since?: number): Promise<SessionTurn | null>
   /** The agent sessions whose screen waits on a person now, by session id (headless runtime design §4,
    *  host/blockedSessions.ts): a map in the Host's memory, read on every probe of `runs wait` and `runs follow`, so it
    *  is synchronous. Host-injected; absent, nothing is blocked. */
@@ -1234,6 +1231,15 @@ export interface SessionCreate {
 }
 
 type Reply = { status: number; body: unknown }
+/** Where a terminal session's turn is (OrchServerDeps.sessionTurn). */
+export interface SessionTurn {
+  alive: boolean
+  state: SessionState
+  prompt: 'permission' | 'question' | null
+}
+/** The last look before a text is typed into a terminal session, asked when the sends before it are done: a reply refuses it
+ *  and nothing is typed. */
+export type SendGuard = () => Promise<Reply | null | void>
 const okBody = (body: unknown): Reply => ({ status: 200, body })
 /** Whether a folder is there, for a person's repair request (taskRepair.ts): read where the command runs, which is the
  *  Host holding the Task's folders. */
@@ -2450,6 +2456,33 @@ export async function promptRefusal(
       `${id} is waiting on ${now.prompt === 'permission' ? 'a permission prompt' : 'a question'}, and text sent from ${from} would answer it; nothing was sent. Read it with \`astera sessions read --id ${id}\` and tell the person what it is waiting on`
     )
   )
+}
+
+/** Characters a terminal takes as keys: every control character but a tab and a line's end. */
+const KEYS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/
+
+/**
+ * What a paired phone may type into a terminal session (Mobile M1 design §9), or why not. It is typed as keys, so what is not
+ * a text is refused: Shift+Tab changes how the agent asks for permission, and an Enter in the middle would answer whatever
+ * opens after the first line. A line that starts with `!` is a command the agent's CLI runs here at once with nobody asked, so
+ * it takes the switch that lets a phone allow a command.
+ */
+function phoneTextFor(text: string, grant: PhoneGrant): { text: string } | { refused: Reply } {
+  const lines = text.replace(/\r\n/g, '\n')
+  if (KEYS.test(lines)) return { refused: { status: 400, body: { error: 'a message is text: it holds a control character', code: 'INVALID_ARGUMENT' } } }
+  if (lines.trimStart().startsWith('!') && !grant.actions.includes('approve'))
+    return { refused: { status: 403, body: { error: 'a message that starts with ! runs a command on this computer, which this phone may not allow', code: 'PHONE_NOT_ALLOWED' } } }
+  return { text: lines }
+}
+
+/** A phone's message goes to a terminal session only while it waits for its next one (the person's rule of 2026-12-29): with
+ *  a prompt open the text would answer it, during a turn it would be queued unseen, and a state nobody can tell (a Codex
+ *  terminal, a line half written at the desk) may be either. */
+export function phoneSendRefusal(turn: SessionTurn | null, id: string): Reply | null {
+  if (turn?.alive && turn.state === 'waiting' && turn.prompt === null) return null
+  const reason = turn?.alive && turn.state === 'working' ? 'working' : turn?.alive && turn.state === 'waiting' ? 'prompt' : 'unknown'
+  const why = { working: 'it is in a turn', prompt: 'it waits on a prompt', unknown: 'whether it waits for a message cannot be told' }[reason]
+  return { status: 409, body: { error: `${id} takes no message from a phone now: ${why}; nothing was sent`, code: 'SESSION_NOT_WAITING', reason } }
 }
 
 /** The commands whose work starts in the sandbox when a sandboxed session asks (final fix pass, C3): a session, a Job
@@ -8211,6 +8244,13 @@ export async function handleCommand(
       if (session.kind === 'terminal' && fromAgent && !resuming && deps.sessionTurn) {
         const refused = await promptRefusal(deps.sessionTurn, caller, id)
         if (refused) return refused
+      }
+      const phone = caller.principal?.phone
+      if (session.kind === 'terminal' && phone) {
+        const typed = phoneTextFor(text, phone)
+        if ('refused' in typed) return typed.refused
+        const look = async (): Promise<Reply | null> => phoneSendRefusal((await deps.sessionTurn?.(id)) ?? null, id)
+        return (await look()) ?? (await deps.sendSession(id, typed.text, true, by, look)) ?? okBody({ id, sent: true, enter: true })
       }
       let waitFor: (() => Promise<TurnEnding | null>) | null = null
       if (wait) {

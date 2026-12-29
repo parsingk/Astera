@@ -53,6 +53,13 @@ export interface PhoneReads {
 /** What a target the phone may not see answers, and one that is not there. */
 export const phoneNotFound = (args: Args): Reply => coded(404, 'NOT_FOUND', `there is no ${JSON.stringify(args.id ?? args.project ?? null)} this phone may see`)
 
+/** `sessions-create` as the command layer takes it, for a project found in the phone's world. An account's session is a chat:
+ *  its permission prompts are cards a phone can answer, where a terminal draws them on a screen it does not see. */
+export function phoneSessionArgs(args: Args, state: OrchState): Args {
+  const { project, ...rest } = args
+  return { ...rest, kind: 'chat', cwd: state.projects.find((p) => p.id === project)?.path }
+}
+
 export function createPhoneReads(h: PhoneReadsHost): PhoneReads {
   const projectOf = async (id: string): Promise<string | undefined> => {
     const session = await h.session(id)
