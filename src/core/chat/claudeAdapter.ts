@@ -20,7 +20,7 @@
 // Lives in core/chat since the chat takeover (Task 1), so the Host runs the same adapters the app does.
 import type { ProcLike } from '../sessions/proc'
 import type { ChatAdapter, ChatAnswer, PermissionMode } from './types'
-import { isPermissionMode } from './types'
+import { shownPermissionModeOf } from './types'
 import type { ModelDescriptor } from '../models/types'
 import type { SlashRow } from '../commands/slashFilter'
 import { CLAUDE_DEFAULT_TERMINAL_COMMANDS, claudeCommandRows } from './claudeCommands'
@@ -285,11 +285,8 @@ export function createClaudeAdapter(deps: ClaudeAdapterDeps): ChatAdapter {
       core.patch({
         model: {
           ...core.state.model,
-          // Same narrowing the wire's own frames get (modeOf, core/chat/claudeProtocol.ts): a session
-          // started in bypassPermissions reads as default rather than as a mode the menu cannot show.
-          permissionMode: isPermissionMode(response.current_permission_mode)
-            ? response.current_permission_mode
-            : 'default'
+          // As the wire's own frames (core/chat/claudeProtocol.ts)
+          permissionMode: shownPermissionModeOf(response.current_permission_mode)
         }
       })
       if (a.resumeThreadId !== undefined) {

@@ -4,7 +4,7 @@
 // dropped). A file is named by an id, never by a path the caller sends, as for a Run's changed files (changes.ts).
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { git } from '../worktrees/git'
+import { PLAIN_WORDS, git } from '../worktrees/git'
 import type { GitRun } from './range'
 import { DIFF_MAX_BYTES, PLAIN, QUOTEPATH_OFF, boundedDiff, fileIdOf, readChanges, readFileDiff, totalOf } from './changes'
 import { CHANGES_MAX_FILES, type ChangedFile } from './changedFile'
@@ -35,7 +35,7 @@ interface Entry {
 }
 
 async function placeOf(root: string, run: GitRun): Promise<Place | NoGit> {
-  const where = await run(['rev-parse', '--show-toplevel', '--show-prefix'], { cwd: root, timeoutMs: TIMEOUT_MS, trim: false })
+  const where = await run(['rev-parse', '--show-toplevel', '--show-prefix'], { cwd: root, timeoutMs: TIMEOUT_MS, trim: false, env: PLAIN_WORDS })
   if (!where.ok)
     return { git: null, reason: /not a git repository/i.test(where.stderr) ? 'not-a-repository' : 'git-failed' }
   const [top, prefix = ''] = where.stdout.split('\n')

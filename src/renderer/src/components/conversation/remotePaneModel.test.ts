@@ -43,6 +43,13 @@ describe("ModelControl's mode pill", () => {
     expect(pressed(pill('acceptEdits'))).toBe('true')
   })
 
+  it('names a mode its menu does not offer, and offers it no more for that', () => {
+    const html = pill('bypassPermissions', { permissionModeName: 'No permission checks' })
+    expect(html).toContain('No permission checks')
+    expect(pressed(html)).toBe('true')
+    expect(pill('plan', { permissionModeName: 'No permission checks' })).toContain('Plan')
+  })
+
   it('modeLit, when given, decides aria-pressed instead', () => {
     expect(pressed(pill('build', { modeLit: false }))).toBe('false')
     expect(pressed(pill('default', { modeLit: true }))).toBe('true')

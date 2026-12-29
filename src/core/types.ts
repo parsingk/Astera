@@ -941,6 +941,10 @@ export interface JobRow {
    *  경로들을 히스토리 숨김 목록에 넣는다. 비어 있으면 그 Run 은 프로젝트 폴더에서만 일했다
    *  (동시 실행 1 의 배치 규칙). */
   worktrees?: string[]
+  /** How many places run-merge takes this Run's work from (integrate.ts mergedEnds): the worktrees above that still hold
+   *  its result, and the branches the results of other computers came back on. Absent for none, and in a row an older
+   *  Host made (snapshot.ts mergeCountOf). */
+  mergeCount?: number
   /** The Run id of a Job row that shows its one Run (not nested): the row's id is the Job's, but its
    *  progress and `worktrees` are that Run's. run-merge knows Run ids only, so the detail window's merge
    *  button sends this. Absent on a nested Job row and on a Run row (whose id is already the Run's). */

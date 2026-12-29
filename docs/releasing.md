@@ -39,8 +39,10 @@ Releases, and installed apps then update themselves through `electron-updater`.
    git commit -am "chore: v1.0.1"
    ```
 
-4. **Tag and push.** The tag must be `v` plus the `package.json` version, **exactly**. Push main first, and the
-   tag once main's CI is green on all three platforms:
+4. **Tag and push.** The tag must be `v` plus the `package.json` version, **exactly**. GitHub's CI runs on Windows and
+   Linux; the macOS part runs on a maintainer's Mac, with `node scripts/mac-check/ci.mjs`, and leaves the status
+   `mac check` on the commit ([scripts/mac-check/ci.md](../scripts/mac-check/ci.md), in Korean). Push main first, and the
+   tag once CI and `mac check` are green on what is released:
    ```bash
    git push origin main
    git tag v1.0.1
@@ -221,7 +223,7 @@ that for a workflow on the default branch, main, only, so it becomes available o
 ## Plugin compatibility
 
 [plugin-compat.yml](../.github/workflows/plugin-compat.yml) shows that each official plugin installs and runs on the
-Astera versions it claims. It packs every plugin once from the commit, then on Windows, macOS and Ubuntu runs
+Astera versions it claims. It packs every plugin once from the commit, then on Windows and Ubuntu runs
 [scripts/plugin-smoke.mjs](../scripts/plugin-smoke.mjs) with the shipped CLI on a scratch profile: `host start`, the
 catalog's automatic check off, then per plugin `plugins install --file`, its placeholder settings when it needs them
 (`plugins/<folder>/test/smoke-settings.json`, never a secret), a wait of up to 60 seconds until it runs (a plugin held
@@ -239,9 +241,13 @@ that does not exist yet fails its cell, "not run: vX.Y.Z is not released", rathe
 run is never counted as passed. So before a release the
 tag cells are red by design, and the develop cells are what tells.
 
-It runs inside every CI run started by hand (`ci.yml` calls it, beside the six build jobs develop's ruleset requires;
-its jobs are not required), never on a pull request or a push to main, so main's CI before an app release is the six
-build jobs alone; and before each plugin release (`plugin-release.yml` waits for it). GitHub starts a
+On macOS the same is done by `node scripts/mac-check/ci.mjs`, for every plugin at once: run it on the commit before its
+plugin tags are pushed, since `plugin-release.yml` does not wait for it. A minimum that is not released yet is told as
+"not run" there, and is no pass: run it again once it is.
+
+It runs inside every CI run started by hand (`ci.yml` calls it, beside the four build jobs develop's ruleset requires;
+its jobs are not required), never on a pull request or a push to main, so main's CI before an app release has the four
+build jobs and no smoke; and before each plugin release (`plugin-release.yml` waits for it). GitHub starts a
 workflow by hand only from the default branch, so `plugin-compat.yml` gets its own **Run workflow** button once it
 reaches main.
 
@@ -517,13 +523,13 @@ Nothing is attached to a release page until every job here is green. A failure s
 macOS files with it, and there is no switch past one: fix what it found, or take a wrong check out in a commit.
 
 The Linux packages ([linux-package.yml](../.github/workflows/linux-package.yml)), on every CI run as well as at a release.
-A CI run also plays the app itself on a remote, from Linux, Windows and macOS (`scripts/app-check/flow.mjs`); a release
-does not do that again, since it is built from what CI passed.
+A CI run also plays the app itself on a remote, from Linux and Windows, and from macOS when it was started by hand
+(`app-macos`, `scripts/app-check/flow.mjs`); a release does not do that again, since it is built from what CI passed.
 
 | Job | What it holds the packages to |
 |---|---|
 | `build` | the packages, their feed and their sums against each other, and the Host package's SBOM against what it ships |
-| `verify` | both debs install in clean containers, the Host package's by the commands docs/remote-runtime.md gives, which refuse one with a byte changed; and every ELF file finds its libraries |
+| `verify` | both debs install in clean containers, the Host package's by the commands docs/remote-runtime.md gives, which refuse one with a byte changed; every ELF file finds its libraries; and the installed app runs what it holds ([packaged-app.mjs](../scripts/packaged-app.mjs), below) |
 | `service` | the Host package under a real systemd, on Ubuntu 22.04 and 24.04: turned on, logged out of, killed, rebooted, changed to a newer version with a Job at work, refused as an older one, gone back from, removed; and the last release's records opened by the next version, and this build's as they will be once it is the last release |
 | `windows-client` | a real Windows pairs over SSH with an Ubuntu in WSL2 and works on it: files, Git, a Job, a lost link, a reboot, a changed host key |
 | `not-x64` | a real ARM computer is told that the package is for x64 |
@@ -532,10 +538,22 @@ The jobs of a release alone ([release.yml](../.github/workflows/release.yml)):
 
 | Job | What it does |
 |---|---|
+| `windows`, `macos` | build and sign the app, then run what was packaged ([packaged-app.mjs](../scripts/packaged-app.mjs), below) |
 | `sign-linux` | signs the Host package's `SHA256SUMS` |
 | `check` | every file there and none beside, each feed against the bytes it names, the sums, and the signature by `docs/keys/astera-linux-signing.asc` alone ([release-assets.mjs](../scripts/release-assets.mjs)); the two jobs below take only the files it names by hash |
 | `attest` | a public statement, signed through GitHub, of which commit and workflow each file came from, and of what is in the Host package |
 | `publish` | makes the draft, compares GitHub's digest of each file with the one that was checked, and only then makes it public |
+
+`packaged-app.mjs` is run by the packaged app's own executable, on all three systems. Every program the build makes must be
+in the app, and on Windows every file the Host runtime lists. Then a Host is started from that app and must run from the
+program it should, a terminal must open, and the ACP adapter must answer. It uses a profile and a home of its own, so it
+can be run on your computer beside your Astera, on a build made with `npm run dist` or on an installed one:
+
+```bash
+ELECTRON_RUN_AS_NODE=1 dist-installer/win-unpacked/Astera.exe scripts/packaged-app.mjs                      # Git Bash
+ELECTRON_RUN_AS_NODE=1 dist-installer/mac-universal/Astera.app/Contents/MacOS/Astera scripts/packaged-app.mjs
+ELECTRON_RUN_AS_NODE=1 /opt/Astera/astera scripts/packaged-app.mjs
+```
 
 To run the Linux ones on a branch before there is a tag:
 

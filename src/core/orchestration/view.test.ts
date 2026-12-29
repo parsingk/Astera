@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { jobsForProject, progressOf, outcomeOf, snapshotFor, sameSnapshot } from './view'
+import { mergeCountOf } from './snapshot'
 import { emptyState } from './state'
 import { ensureProject } from './projects'
 import type { OrchState } from './state'
@@ -777,6 +778,34 @@ describe('snapshotFor — 이 Run 이 쓴 워크트리', () => {
     expect('worktrees' in byId.get('job_r2')!).toBe(false)
     // The merge button shows for these worktrees and sends this Run id: both come from Run r1
     expect(byId.get('job_r1')!.foldedRunId).toBe('r1')
+  })
+
+  // What run-merge takes (mergedEnds): the branches other computers' results came back on are not among the folders here,
+  // so a window that counted `worktrees` said 3 and the merge answered 6
+  it('counts for the merge the branches results came back on beside the worktrees', () => {
+    const wt = absPath('wt', 'a')
+    const s: OrchState = {
+      ...withRuns([run('r1', absPath('proj'))], [task('t1', 'r1', 'completed'), task('t2', 'r1', 'completed')]),
+      dispatches: [
+        { ...dispatch('d1', 't1', 'sess1', '2026-08-18T00:00:00.000Z'), cwd: wt },
+        {
+          ...dispatch('d2', 't2', 'sess2', '2026-08-18T00:00:00.000Z'),
+          remote: { runtimeId: 'rt_1', phase: 'done', branch: 'me/part', result: { head: 'd'.repeat(40) } } as unknown as Dispatch['remote']
+        }
+      ]
+    }
+    const row = snapshotFor(s, absPath('proj'), anySession, noWorktrees, noFires, allExist).runs[0]
+    expect(row.worktrees).toEqual([wt])
+    expect(row.mergeCount).toBe(2)
+    expect(mergeCountOf(row)).toBe(2)
+    // A folder that is gone is not merged from, and not counted
+    const without = snapshotFor(s, absPath('proj'), anySession, noWorktrees, noFires, (p) => p !== wt).runs[0]
+    expect(without.mergeCount).toBe(1)
+  })
+
+  it('counts the worktrees of a row an older Host made', () => {
+    expect(mergeCountOf({ worktrees: ['/wt/a', '/wt/b'] })).toBe(2)
+    expect(mergeCountOf({})).toBe(0)
   })
 
   // The Job row's id is the Job's, but its worktrees are its one Run's: the detail window's merge button

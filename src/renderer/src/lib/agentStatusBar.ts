@@ -42,6 +42,11 @@ export function sessionCountText(t: Words, claudeCodex: number, agents: number):
   return t('session.statusbar.countWithAgents', { count: claudeCodex + agents, agents })
 }
 
+/** The bar with no session's tab to describe: how many are open all the same, and "no sessions" only at none. */
+export function openSessionsText(t: Words, claudeCodex: number, agents: number): string {
+  return claudeCodex + agents > 0 ? sessionCountText(t, claudeCodex, agents) : t('session.statusbar.none')
+}
+
 /** Whether an agent tab shows usage chips: only where the Host says agy's statusLine fills its usage (an Antigravity
  *  terminal). Hidden, with no word said, for OpenCode, a chat session, and before any facts are read. */
 export function agentChipsShown(facts: SessionFacts | null): boolean {

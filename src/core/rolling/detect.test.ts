@@ -303,3 +303,10 @@ describe('findWaitChoice', () => {
     expect(findWaitChoice('  10. Wait for ' + 'limit to reset')).toBe(10)
   })
 })
+
+// Claude Code 2.1.358 asks before an account goes on with another account's conversation (sessions/ownerAnswer.ts). In
+// pieces: whole, this file on an agent's screen would read as that dialog (repoSelfTrigger.test.ts)
+it('looksLikeChoicePrompt knows a dialog whose way out is Exit', () => {
+  expect(looksLikeChoicePrompt('  enter to ' + 'confirm · esc to ' + 'exit')).toBe(true)
+  expect(looksLikeChoicePrompt('  esc to ' + 'exit')).toBe(false)
+})

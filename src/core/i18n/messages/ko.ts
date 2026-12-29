@@ -4256,6 +4256,8 @@ export const ko = {
   'chat.mode.acceptEdits': '편집 자동 승인',
   'chat.mode.plan': '플랜',
   'chat.mode.auto': '자동',
+  // A session that asks for nothing: shown on the button, never offered in its menu
+  'chat.mode.bypassPermissions': '권한 확인 없이 실행',
   'remote.session.readOnly': '읽기 전용으로 페어링된 Runtime 이라 이 세션에 입력할 수 없습니다.',
   'remote.session.reconnecting': 'Runtime 에 다시 연결하는 중입니다. 세션은 그쪽에서 계속 돌고 있습니다.',
   'remote.session.hostOff': '원격 Astera 가 꺼져 있어 이 세션에 닿지 않습니다.',

@@ -124,6 +124,17 @@ describe('createClaudeAdapter — handshake', () => {
     expect(a.state().model.permissionMode).toBe('plan')
   })
 
+  it('a handshake answered in bypassPermissions says so, whoever chose it', async () => {
+    const { p, a } = fresh()
+    const starting = a.start({ cwd: 'D:/x', bypass: false })
+    await tick()
+    const recorded = (JSON.parse(F.INITIALIZE_RESPONSE) as { response: { response: Record<string, unknown> } }).response.response
+    p.feed(okReply(p, 'initialize', { ...recorded, current_permission_mode: 'bypassPermissions' }))
+    await starting
+    expect(a.state().model.permissionMode).toBe('bypassPermissions')
+    expect((await a.listPermissionModes()).map((c) => c.key)).not.toContain('bypassPermissions')
+  })
+
   it('state() hands out a copy of the model, so a caller cannot write into the session', async () => {
     const { p, a } = await started()
     p.feed(F.SYSTEM_INIT)

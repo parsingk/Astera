@@ -311,13 +311,18 @@ function once<T>(make: () => Promise<T>): () => Promise<T> {
 export function hostPtyFactory(a: { registry: PtyRegistry; onOpened(entry: PtyEntry): void }): PtyFactory {
   const dataCbs = new Map<string, Array<(data: string) => void>>()
   const exitCbs = new Map<string, Array<(e: { exitCode: number }) => void>>()
+  const sizeCbs = new Map<string, Array<(size: { cols: number; rows: number }) => void>>()
   a.registry.onData((id, data) => {
     for (const cb of dataCbs.get(id) ?? []) cb(data)
+  })
+  a.registry.onSize((id, size) => {
+    for (const cb of sizeCbs.get(id) ?? []) cb(size)
   })
   a.registry.onExit((id, exitCode) => {
     const cbs = exitCbs.get(id) ?? []
     dataCbs.delete(id)
     exitCbs.delete(id)
+    sizeCbs.delete(id)
     for (const cb of cbs) cb({ exitCode })
   })
   const add = <T>(m: Map<string, T[]>, id: string, cb: T): void => {
@@ -343,6 +348,7 @@ export function hostPtyFactory(a: { registry: PtyRegistry; onOpened(entry: PtyEn
       onExit: (cb) => add(exitCbs, id, cb),
       write: (d) => a.registry.write(id, d),
       resize: (c, r) => a.registry.resize(id, c, r),
+      onResize: (cb) => add(sizeCbs, id, cb),
       kill: () => a.registry.kill(id),
       pause: () => a.registry.pause(id),
       resume: () => a.registry.resume(id),
@@ -499,6 +505,7 @@ export function createHostSpawner(d: HostSpawnerDeps): HostSpawner | null {
   const spawnedCbs: Array<(info: SessionInfo, account: Account) => void> = []
   const locatedCbs: Array<(sessionId: string, codexSessionId: string, rolloutPath: string) => void> = []
   const busyCbs: Array<(sessionId: string, busy: boolean) => void> = []
+  const ownerQuestionCbs: Array<(e: { sessionId: string; asked: boolean }) => void> = []
   /** Each listener on its own: one that throws must not keep the others from hearing, nor fail a spawn
    *  whose pty is already running. */
   const tell = <A extends unknown[]>(what: string, cbs: Array<(...a: A) => void>, ...a: A): void => {
@@ -645,6 +652,7 @@ export function createHostSpawner(d: HostSpawnerDeps): HostSpawner | null {
   sessions.onExit = (e) => {
     sessions.forget(e.sessionId)
   }
+  sessions.onOwnerQuestion = (e) => tell('owner-question', ownerQuestionCbs, e)
 
   // Output taps. Keyed by the session id in the note, which is what the tails and the busy verdict
   // are asked by. Neither can throw, and the registry isolates its listeners anyway.
@@ -1256,6 +1264,9 @@ export function createHostSpawner(d: HostSpawnerDeps): HostSpawner | null {
     },
     onBusyChanged: (cb) => {
       busyCbs.push(cb)
+    },
+    onOwnerQuestion: (cb) => {
+      ownerQuestionCbs.push(cb)
     },
     retarget: ({ dispatchId, sessionId, previousSessionId }) => {
       setBounded(startedOn, dispatchId, sessionId, STARTED_ON_KEPT)

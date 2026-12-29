@@ -1,7 +1,7 @@
 name: Plugin compatibility
 
 # The official plugins' compatibility smoke (PE-J design §3, docs/releasing.md "Plugin compatibility"). Each plugin is
-# packed once from this commit, then, on Windows, macOS and Ubuntu, installed into a scratch Host with the shipped CLI,
+# packed once from this commit, then, on Windows and Ubuntu (macOS: scripts/mac-check/ci.mjs), installed into a scratch Host with the shipped CLI,
 # waited on until it runs, tested in Astera's plugin runtime and removed (scripts/plugin-smoke.mjs). It is installed
 # into two Asteras: this commit's own build, raised to the plugins' minimum version when that is higher (the next
 # release is this commit; the job summary says "develop built as"), and the release that minimum names. A cell whose
@@ -95,7 +95,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest]
         cell: ${{ fromJSON(needs.pack.outputs.cells) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45

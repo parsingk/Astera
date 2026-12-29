@@ -4056,6 +4056,8 @@ export const es: Catalog = {
   'chat.mode.acceptEdits': 'Aceptar ediciones',
   'chat.mode.plan': 'Plan',
   'chat.mode.auto': 'Automático',
+  // A session that asks for nothing: shown on the button, never offered in its menu
+  'chat.mode.bypassPermissions': 'Sin comprobar permisos',
   'remote.session.readOnly': 'Este Runtime está emparejado en solo lectura, así que esta sesión no acepta entrada desde aquí.',
   'remote.session.reconnecting': 'Reconectando con el Runtime. La sesión sigue en marcha allí.',
   'remote.session.hostOff': 'El Astera del servidor está apagado, así que esta sesión no se puede alcanzar.',

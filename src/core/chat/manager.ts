@@ -21,7 +21,7 @@ import type { ProcFactory, ProcLike } from '../sessions/proc'
 import { cliEnvFor } from '../sessions/cliEnv'
 import { EXITED_SESSIONS_KEPT, prependToPath } from '../sessions/manager'
 import type { CapabilitySource } from '../extensions/capabilityCache'
-import { gatewayTokenEnv, sandboxedCodexApprovals } from '../extensions/resolve'
+import { gatewayTokenEnv, claudeAskArgs, sandboxedCodexApprovals } from '../extensions/resolve'
 import { applyHiding, type HidingSource } from '../credentials/hiding'
 import { isObserving } from '../audit/policy'
 import { enforceUnavailable, type EnforceStart } from '../audit/enforce'
@@ -550,7 +550,7 @@ export class ChatSessionManager {
     const settingsArgs = claudeScope ? (this.deps.claudeSandbox?.chatArgs(enforced, claudeScope) ?? null) : enforceArgs
     if (settingsArgs === null) throw sandboxUnavailable('not-prepared')
     // A sandboxed Codex approves its shared servers' tools, as the bypass the sandbox stands for does (resolve.ts)
-    const extraArgs = [...(caps?.args ?? []), ...(sandboxedCodex ? sandboxedCodexApprovals(caps?.given ?? []) : []), ...settingsArgs]
+    const extraArgs = [...(caps?.args ?? []), ...(sandboxedCodex ? sandboxedCodexApprovals(caps?.given ?? []) : []), ...settingsArgs, ...claudeAskArgs(caps, provider, bypass)]
     const { file, args } =
       provider === 'claude'
         ? buildClaudeChatCommand(this.deps.platform, { resumeSessionId: resumeThreadId, bypass, model: opts.model, extraArgs })

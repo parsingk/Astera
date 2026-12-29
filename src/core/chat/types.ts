@@ -24,13 +24,17 @@ export type ChatAnswer =
  *  collaboration mode; the three here are the ones both the composer's control offers and this app
  *  knows how to ask for. Claude's own `bypassPermissions` is deliberately not among them — it is
  *  chosen when the session is made, and a live switch into it belongs to that decision, not to a
- *  menu beside the composer. A session already running in it reads as `default`, which is the
- *  honest neutral: picking `default` there really does step the CLI down.
+ *  menu beside the composer. A session already running in it is shown as such (ShownPermissionMode).
  *
  *  `auto` (Claude only) is among them because it can be a session's starting mode without anyone
  *  picking it here: Claude Code 2.1.288 starts in `permissions.defaultMode`, and `auto` is a value of
  *  it. Folded onto `default`, the button read 기본 while the CLI acted without asking. */
 export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'auto'
+
+/** The mode a session is in, as the composer names it: one of the above, or `bypassPermissions`, which a session is
+ *  started in, or gets from the person's own Claude settings (`permissions.defaultMode`) with nobody choosing it here.
+ *  Folded onto `default`, the button read 기본 while the CLI ran commands without asking. */
+export type ShownPermissionMode = PermissionMode | 'bypassPermissions'
 
 /** One row of the composer's mode menu.
  *
@@ -47,6 +51,11 @@ export function isPermissionMode(v: unknown): v is PermissionMode {
   return v === 'default' || v === 'acceptEdits' || v === 'plan' || v === 'auto'
 }
 
+/** The wire's mode as it is shown; one this build does not know reads as `default`. */
+export function shownPermissionModeOf(v: unknown): ShownPermissionMode {
+  return isPermissionMode(v) || v === 'bypassPermissions' ? v : 'default'
+}
+
 /** What a chat session does with a permission prompt while the Host is its writer and nobody answers
  *  (chat takeover C3). 'hold' waits; 'deny-after-60s' answers deny once 60 s have passed. */
 export type UnattendedPermission = 'hold' | 'deny-after-60s'
@@ -58,7 +67,7 @@ export function isUnattendedPermission(v: unknown): v is UnattendedPermission {
 export interface ChatModel {
   model: string | null
   effort: string | null
-  permissionMode: PermissionMode
+  permissionMode: ShownPermissionMode
 }
 
 export interface ChatState {

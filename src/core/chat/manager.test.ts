@@ -1316,6 +1316,21 @@ describe('ChatSessionManager — what a takeover reads (chat takeover Task 2)', 
     expect(factory.mock.calls[1][2].env.LINEAR_API_KEY).toBeUndefined()
   })
 
+  // The user's ruling of 2026-12-29: a profile that asks wins over the person's own defaultMode in Claude's settings
+  it('starts a Claude chat whose agent profile asks in the mode that asks', () => {
+    const start = (permission: 'ask' | 'inherit', bypassPermissions: boolean): string[] => {
+      const factory = vi.fn((_f: string, _a: string[], _o: ProcSpawnOptions) => new FakeProc())
+      const context = { kind: 'explicit' as const, id: 'ap_1', displayName: 'P', accounts: ['acc-cl'], mcpExclude: [], permission, policyMode: 'compatibility' as const, executionMode: 'managed' as const }
+      const capabilities = { get: () => ({ context, args: [], env: {}, given: [], gatewayGrant: [], skipped: [] }), refresh: async () => {} }
+      new ChatSessionManager({ factory, descriptors: makeDescriptors('linux'), homeDir: '/home/t', platform: 'linux', version: '1', log: () => {}, createAdapter: makeAdapterFactory().createAdapter, linkLook: null, capabilities })
+        .spawn({ account: claudeAccount, cwd: '/p', agentProfileId: 'ap_1', bypassPermissions })
+      return factory.mock.calls[0][1]
+    }
+    expect(start('ask', false).slice(-2)).toEqual(['--permission-mode', 'default'])
+    expect(start('ask', true).filter((a) => a === '--permission-mode')).toHaveLength(1)
+    expect(start('inherit', false)).not.toContain('--permission-mode')
+  })
+
   it('reads the capabilities resolved for the session’s agent profile', () => {
     const seen: Array<string | undefined> = []
     const factory = vi.fn((_f: string, _a: string[], _o: ProcSpawnOptions) => new FakeProc())

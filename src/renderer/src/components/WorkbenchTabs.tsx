@@ -12,7 +12,7 @@ import type { SidebarIconName } from '../../../core/plugins/sidebarIcons'
 import { SandboxMarker } from './SandboxMarker'
 import type { AgentBadgeKind } from '../lib/agentStatusBar'
 import { endRenameOnce } from '../lib/renameOnce'
-import { renamesOnDoubleClick, scrollThumb, tabFloor, wheelShift } from './tabStrip'
+import { renamesOnDoubleClick, tabFloor, thumbOf, wheelShift } from './tabStrip'
 
 /** File viewer tab. Renderer-only — unlike sessions, main is not involved. id = `file:${path}`.
  *  (FileTabs.tsx가 이 탭 줄로 대체되면서 타입만 여기로 옮겨 왔다) */
@@ -695,7 +695,7 @@ function StripThumb({ strip }: { strip: React.RefObject<HTMLDivElement | null> }
     if (!el) return
     let hide: ReturnType<typeof setTimeout> | undefined
     const onScroll = (): void => {
-      setThumb(scrollThumb(el.scrollLeft, el.scrollWidth, el.clientWidth))
+      setThumb(thumbOf(el))
       setShown(true)
       clearTimeout(hide)
       hide = setTimeout(() => setShown(false), 800)

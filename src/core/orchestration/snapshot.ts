@@ -32,6 +32,11 @@ export function runIdToMerge(row: JobRow | undefined, openedId: string): string 
   return row?.foldedRunId ?? openedId
 }
 
+/** How many places a merge of this row's Run takes its work from, for the words that say so before it is done. */
+export function mergeCountOf(row: Pick<JobRow, 'mergeCount' | 'worktrees'> | undefined): number {
+  return row?.mergeCount ?? row?.worktrees?.length ?? 0
+}
+
 /** What an open Run detail is read again on (performance audit R5): its own row in the project's snapshot, not the
  *  whole snapshot, which a push of any other Run replaces. A snapshot not there yet, and a Run not in it, are keys of
  *  their own. `sessions`: the ids of the sessions this app holds, since the detail's events link to them and one

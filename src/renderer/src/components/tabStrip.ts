@@ -44,3 +44,12 @@ export function scrollThumb(
     width: (clientWidth / scrollWidth) * clientWidth
   }
 }
+
+/** scrollThumb for the bar itself. `clientWidth` is rounded, up as often as down, and a thumb measured by a width rounded
+ *  up reaches past the bar, which gives the window a sideways scrollbar: it is kept inside the bar's own width. */
+export function thumbOf(
+  el: Pick<HTMLElement, 'scrollLeft' | 'scrollWidth' | 'clientWidth'> & { getBoundingClientRect(): { width: number } }
+): { left: number; width: number } | null {
+  if (el.scrollWidth <= el.clientWidth) return null
+  return scrollThumb(el.scrollLeft, el.scrollWidth, Math.min(el.clientWidth, Math.floor(el.getBoundingClientRect().width)))
+}

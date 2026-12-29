@@ -290,6 +290,14 @@ jobs:
 
       # Publishing happens in the publish job, once it has both platforms' assets. This job only
       # hands its assets off.
+      # The app as it was packaged, run: every program and every file of the Host runtime is in it, and a Host, a terminal
+      # and the ACP adapter start from it (scripts/packaged-app.mjs). Everything above looks at what goes in, and
+      # v1.4.16 to v1.5.11 went out with a Host runtime the app refused. bash, because PowerShell neither waits for a
+      # program of the window kind nor reads its exit code.
+      - name: Run what was packaged
+        shell: bash
+        run: ELECTRON_RUN_AS_NODE=1 dist-installer/win-unpacked/Astera.exe scripts/packaged-app.mjs
+
       - name: Upload release assets
         uses: actions/upload-artifact@v7
         with:
@@ -391,6 +399,14 @@ jobs:
             codesign -dvv "$app" 2>&1 >&2
             exit 1
           fi
+
+      # The app as it was packaged and signed, run: its programs are there, and a Host, a terminal and the ACP adapter start
+      # from it (scripts/packaged-app.mjs), under the hardened runtime a person's Mac holds it to.
+      - name: Run what was packaged
+        run: |
+          app=$(find dist-installer -maxdepth 2 -name 'Astera.app' -print -quit)
+          if [ -z "$app" ]; then echo "Astera.app not found in dist-installer" >&2; exit 1; fi
+          ELECTRON_RUN_AS_NODE=1 "$app/Contents/MacOS/Astera" scripts/packaged-app.mjs
 
       # A copy installed on a macOS this release no longer opens on (Electron 44 dropped macOS 12) still reads
       # latest-mac.yml. Without a minimum there, it would install the update and then fail to open. The minimum is read

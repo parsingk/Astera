@@ -12,7 +12,7 @@ export const WATCH_ROUND_TIMEOUT_MS = 5_000
  *  하나마다 값을 매기는 Windows 에서 그 수가 곧 회차의 비용이다. */
 export type GitRun = (
   args: string[],
-  opts: { cwd: string; timeoutMs: number; trim?: boolean }
+  opts: { cwd: string; timeoutMs: number; trim?: boolean; env?: Record<string, string> }
 ) => Promise<GitResult>
 
 /**

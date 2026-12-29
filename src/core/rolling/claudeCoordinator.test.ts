@@ -289,6 +289,56 @@ describe('RollingCoordinator', () => {
     expect(h.written.filter((w) => w.id === 's2')).toEqual([{ id: 's2', data: '\x1b[B' }, { id: 's2', data: '\r' }])
   })
 
+  // Claude Code 2.1.358 asks before an account carries on another account's conversation. The session that was started
+  // with the resume answers it and says so (SessionManager.onOwnerQuestion); the chain keeps its prompt back meanwhile
+  describe('the question whose conversation it is', () => {
+    const DIALOG = 'Copy this session to person@example.com?  Continue  ❯ Go Back  enter to confirm · esc to cancel'
+    const rolled = async (): Promise<ReturnType<typeof harness>> => {
+      const h = harness()
+      h.payloads.set('s1', payload(97))
+      h.coord.register(h.info1)
+      h.coord.handleData({ sessionId: 's1', data: LIMIT_TEXT })
+      await flush()
+      return h
+    }
+    const typed = (h: ReturnType<typeof harness>): string[] => h.written.filter((w) => w.id === 's2').map((w) => w.data)
+
+    it('takes the banner back from the trust question', async () => {
+      const h = await rolled()
+      h.coord.handleData({ sessionId: 's2', data: 'Do you trust the files in this folder?' })
+      await vi.advanceTimersByTimeAsync(400)
+      h.coord.handleOwnerQuestion({ sessionId: 's2', asked: true })
+      const states = h.sent.filter((s) => s.channel === 'session:rollState').map((s) => s.payload)
+      expect(states.at(-1)).toMatchObject({ sessionId: 's2', state: 'switching', reattach: true, accountLabel: '계정B' })
+      expect(typed(h)).toEqual(['\r']) // the trust's own Enter, nothing for this question
+    })
+
+    it('never types the carry-on prompt into it while it stays, whatever words the screen wrote, and calls a person', async () => {
+      const h = await rolled()
+      h.coord.handleOwnerQuestion({ sessionId: 's2', asked: true })
+      h.coord.handleData({ sessionId: 's2', data: 'ontinue G Back' })
+      await vi.advanceTimersByTimeAsync(125_000)
+      expect(typed(h)).toEqual([])
+      expect(h.sent.some((s) => s.channel === 'session:rollState' && s.payload.state === 'stalled')).toBe(true)
+    })
+
+    it('goes on without a statusline once it is gone, its words no longer read as a dialog', async () => {
+      const h = await rolled()
+      h.coord.handleOwnerQuestion({ sessionId: 's2', asked: true })
+      h.coord.handleData({ sessionId: 's2', data: DIALOG })
+      h.coord.handleOwnerQuestion({ sessionId: 's2', asked: false })
+      await vi.advanceTimersByTimeAsync(35_000)
+      expect(typed(h)).toEqual(['이어서 작업 진행해 줘', '\r'])
+    })
+
+    it('is nothing to a session that rolls in no chain', async () => {
+      const h = await rolled()
+      const before = h.sent.length
+      h.coord.handleOwnerQuestion({ sessionId: 'nobody', asked: true })
+      expect(h.sent).toHaveLength(before)
+    })
+  })
+
   it('awaitingReady 구간에서는 forceRoll도 재롤하지 않는다 — 신뢰 타이머는 살아있는 세션에 정상 발화한다 (리뷰 Finding 2)', async () => {
     const h = harness()
     h.payloads.set('s1', payload(97))

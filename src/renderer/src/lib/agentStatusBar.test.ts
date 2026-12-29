@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CATALOGS, LANGS, t as translate, type MessageKey, type MessageParams } from '../../../core/i18n'
-import { agentBadgeKindOf, agentBarOf, agentChipsShown, sessionCountText, sessionFactsOf, type SessionFacts } from './agentStatusBar'
+import { agentBadgeKindOf, agentBarOf, agentChipsShown, openSessionsText, sessionCountText, sessionFactsOf, type SessionFacts } from './agentStatusBar'
 import type { AgentTerminalTab } from './agentTerminals'
 import { acpRowsOf, acpTabOf, sameAcpTab, type AcpTabRef } from './acpSessions'
 
@@ -37,6 +37,13 @@ describe('the session count', () => {
   it('counts the agent tabs in, and says how many of them are agents', () => {
     expect(sessionCountText(ko, 2, 2)).toBe('세션 4 (에이전트 2)')
     expect(sessionCountText(ko, 0, 1)).toBe('세션 1 (에이전트 1)')
+  })
+
+  it('is "세션 없음" only at none, whatever kind is open', () => {
+    expect(openSessionsText(ko, 0, 0)).toBe('세션 없음')
+    expect(openSessionsText(ko, 6, 0)).toBe('세션 6')
+    expect(openSessionsText(ko, 6, 1)).toBe('세션 7 (에이전트 1)')
+    expect(openSessionsText(ko, 0, 1)).toBe('세션 1 (에이전트 1)')
   })
 
   it('has its words in en, ko, ja and es, with both numbers, no sentence dash and no CLI', () => {
@@ -253,9 +260,10 @@ describe('App.tsx’s status bar', () => {
     expect(bar).not.toContain("t('session.statusbar.count'")
   })
 
-  it('keeps the "세션 없음" bar, counting what the sidebar’s account list counts', () => {
+  // Reached with sessions open too: after a restart with a file's tab in front, no session has been on screen yet
+  it('says "세션 없음" only while no session is open, counting what the sidebar’s account list counts', () => {
     const none = bar.slice(bar.lastIndexOf(') : ('))
-    expect(none).toContain("<span>{t('session.statusbar.none')}</span>")
+    expect(none).toContain('<span>{openSessionsText(t, sessions.length, agentTabs.length + acpTabs.length)}</span>')
     expect(none).toContain("<span className=\"sp\">{t('session.statusbar.accountCount', { count: accounts.length + agentAccounts.count })}</span>")
     expect(none).not.toContain('sessionCountText')
   })

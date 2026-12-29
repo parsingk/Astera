@@ -85,6 +85,8 @@ export interface HostRollSpawner {
   rollSpawn(opts: RollSpawnOpts): SessionInfo
   /** The session's last statusline capture, or null when there is none. */
   statusLinePayload(sessionId: string): Promise<unknown | null>
+  /** Claude's question whose conversation it is, up or gone in a session this Host started (SessionManager.onOwnerQuestion). */
+  onOwnerQuestion?(cb: (e: { sessionId: string; asked: boolean }) => void): void
 }
 
 export interface HostRollingDeps {
@@ -451,6 +453,7 @@ export function createHostRolling(d: HostRollingDeps): HostRolling {
       })
     ) ?? null
 
+  d.spawner.onOwnerQuestion?.((e) => claude.handleOwnerQuestion(e))
   // Session ptys, by the session id in the note (chat procs come in through the chat feed above).
   d.registry.onData((ptyId, data) => {
     const m = d.registry.metaOf(ptyId)

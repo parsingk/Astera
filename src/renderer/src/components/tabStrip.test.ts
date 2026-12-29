@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { scrollThumb, tabFloor, wheelShift } from './tabStrip'
+import { scrollThumb, tabFloor, thumbOf, wheelShift } from './tabStrip'
 
 describe('tabFloor', () => {
   // The icon, the close button and the padding never shrink; only the name gives way. Halving the
@@ -45,5 +45,20 @@ describe('scrollThumb', () => {
 
   it('reaches the right edge when scrolled to the end', () => {
     expect(scrollThumb(750, 1000, 250)).toEqual({ left: 187.5, width: 62.5 })
+  })
+})
+
+// clientWidth is a whole number: a bar 795.6 px wide says 796, and a thumb measured by it stood 0.4 px past the window's
+// right edge, which gave the whole window a sideways scrollbar
+describe('thumbOf', () => {
+  it('stays inside a bar whose width is not a whole number', () => {
+    const bar = { scrollLeft: 1204, scrollWidth: 2000, clientWidth: 796, getBoundingClientRect: () => ({ width: 795.6 }) }
+    const thumb = thumbOf(bar)!
+    expect(thumb.left + thumb.width).toBeLessThanOrEqual(795.6)
+    expect(thumb.left + thumb.width).toBeGreaterThan(794)
+  })
+
+  it('draws nothing while every tab fits', () => {
+    expect(thumbOf({ scrollLeft: 0, scrollWidth: 796, clientWidth: 796, getBoundingClientRect: () => ({ width: 795.6 }) })).toBeNull()
   })
 })
