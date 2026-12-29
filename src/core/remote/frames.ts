@@ -27,7 +27,8 @@ export type PhoneFrame =
   | { t: 'phone-proof'; signature: string; client: { version?: string } }
 
 /** Why a phone was refused, or its connection closed. `PHONE_OFF` is the switch, not an end of the pairing: the phone keeps
- *  its key and tries again. `PHONE_GRANT_CHANGED` too: it signs in again and learns the new one. */
+ *  its key and tries again. `PHONE_GRANT_CHANGED` too: it signs in again and learns the new one. `PHONE_FAILED` at a sign-in:
+ *  this computer cannot read its paired phones just now, and the phone tries again. */
 export type PhoneRefusal =
   | 'PHONE_OFF'
   | 'PHONE_NOT_PAIRED'
