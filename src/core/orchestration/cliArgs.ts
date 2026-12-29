@@ -223,6 +223,9 @@ export const NOUNS = {
   // **Remote Runtime on this machine** (remote runtime design §2.9, plan ruling P1): answered in the CLI process,
   // which writes remote-runtime.json and the identity and asks the Host only what it holds (cli/runtime/commands.ts).
   runtime: ['start', 'stop', 'shutdown', 'status', 'limits', 'update', 'restore', 'logs', 'diagnose', 'serve', 'pair', 'clients', 'revoke'],
+  // **The paired phones of this machine** (Mobile M1 design §11, cli/phones.ts). Named by nothing until the phone app is out
+  // (core/remote/phonesReleased.ts).
+  phones: ['on', 'off', 'status', 'pair', 'approve', 'set', 'revoke'],
   // **The paired Runtimes of this machine** (remote runtime design §4.4): answered in the CLI process from
   // <profile>/runtimes (cli/runtimes.ts). `add` pairs, `remove` forgets without revoking. `get` and `ping` ask the
   // Runtime itself, and `expect` edits what this machine expects there (remote governance design §10.2).
@@ -293,7 +296,8 @@ export const NOUNS = {
 export const OPERANDS: Readonly<Record<string, string>> = {
   'agent-profiles-audit-ignore': 'key',
   'agent-profiles-audit-unignore': 'key',
-  'plugins-init': 'name'
+  'plugins-init': 'name',
+  'phones-approve': 'digits'
 }
 
 /** The argument `cmd` takes as its one loose word, or undefined. Guarded like `verbsOf`: the name is whatever was typed. */

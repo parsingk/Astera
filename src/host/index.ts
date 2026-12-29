@@ -152,6 +152,7 @@ import { chatNewsPort } from './chatNewsPort'
 import { chatSlotHolders, watchChatCoordinators, type ChatCoordinatorWatch } from './chatCoordinatorWatch'
 import { composeHostDriving } from './drivingWiring'
 import { createRemoteComputers } from './remoteComputers'
+import { createRemoteAccess } from './remoteAccess'
 import { createRemoteLinks } from './remoteLinks'
 import { offerAuthSock } from '../core/remote/sshTransport'
 import { composeHostRolling } from './rollingWiring'
@@ -181,6 +182,8 @@ import { readAccountEntries } from '../core/accounts/accountsFile'
 import { CodexUsageFetcher } from '../core/usage/codexUsage'
 import { RateLimitFetcher } from '../core/usage/rateLimitFetcher'
 import { createAccountsUsage } from './accountsUsage'
+import { createPhoneAdmin } from './phoneAdmin'
+import { createPhoneRegistry, phoneRecordsFile } from './phones'
 import { providerOf } from '../core/providers/meta'
 import { readAgentPermissionMode } from '../core/settings/agentPermissionMode'
 import { announceChatProc, createHostSessionStarter } from './sessionCreate'
@@ -219,7 +222,8 @@ import { auditWriteTargets } from '../core/review/auditWrites'
 import { createMcpHttpSupervisor } from './mcpHttp'
 import { createGatewaySupervisor } from './gatewaySupervisor'
 import { attachGatewayLink } from './gatewayLink'
-import { readRemoteSettings, remoteOpen, writeLimits } from '../core/remote/settings'
+import { privateIPv4s } from '../core/remote/addresses'
+import { readRemoteSettings, writeLimits } from '../core/remote/settings'
 import { UPDATE_CAPABILITY } from '../core/remote/update'
 import { createHostUpdater, type HostUpdater } from './update/updater'
 import { workingReader } from './update/wiring'
@@ -1286,30 +1290,36 @@ async function main(): Promise<void> {
     records: controllerRecordsFile(openSecretStore({ dir: path.join(profileDir, 'remote'), profileDir }))
   })
   controllers.load().catch((e: unknown) => log.write(`remote clients: ${e instanceof Error ? e.message : String(e)}`))
+  // The paired phones (Mobile M1 design §6), beside them in `remote/phones.json` and by the same rules
+  const phones = createPhoneRegistry({
+    fingerprint: () => remoteIdentity?.spkiSha256 ?? null,
+    records: phoneRecordsFile(openSecretStore({ dir: path.join(profileDir, 'remote'), profileDir }))
+  })
+  phones.load().catch((e: unknown) => log.write(`phones: ${e instanceof Error ? e.message : String(e)}`))
 
   // The Remote Gateway (remote runtime design §2.3, §2.4): started, watched and stopped by remote-runtime.json, read
   // once the server listens, at each app greeting and on `runtime-reload`. Each generation's pipes become a link
   // (gatewayLink.ts) to the same registry and orchestration local clients use. Reading the settings also refreshes
-  // two things the rest of the Host reads synchronously: whether Remote holds the Host up (N3), and the identity the
-  // link's hello names.
+  // two things the rest of the Host reads synchronously: who may connect, which also holds the Host up (N3), and the
+  // identity the link's hello names.
   const remoteStore = openSecretStore({ dir: path.join(profileDir, 'remote'), profileDir })
-  let remoteEnabled = false
+  const remoteAccess = createRemoteAccess({ controllers, phones, close: (conns, code) => gateway.link()?.closeConns(conns, code) })
   /** What this Runtime holds back for when it runs short (remote short resources design §5.1), as last read. */
   let runtimeLimits: RuntimeLimits = { ...LIMIT_DEFAULTS }
-  remoteOpenNow = () => remoteEnabled
+  remoteOpenNow = remoteAccess.computers
   let remoteIdentity: RuntimeIdentity | null = null
   const gateway = createGatewaySupervisor({
     settings: async () => {
       const s = await readRemoteSettings(profileDir)
       // A Runtime shut down from another computer is closed as one with Remote off is (remote status design §7.10): no
       // Gateway, and Remote does not hold this Host from leaving idle
-      const before = { open: remoteEnabled, limits: runtimeLimits }
-      remoteEnabled = remoteOpen(s)
+      const before = { open: remoteAccess.computers(), limits: runtimeLimits }
+      remoteAccess.apply(s)
       // The limits as the file now has them (`astera runtime limits` writes it and asks for this read). The loop is
       // woken when they, or whether they apply at all, changed: work that waited for the old ones may start now
       runtimeLimits = limitsOf(s.limits)
-      if (holdRulesChanged(before, { open: remoteEnabled, limits: runtimeLimits })) wiring?.driving.kick('the limits changed')
-      if (s.enabled) remoteIdentity = await loadIdentity(remoteStore).catch(() => null)
+      if (holdRulesChanged(before, { open: remoteAccess.computers(), limits: runtimeLimits })) wiring?.driving.kick('the limits changed')
+      if (s.enabled || s.phones) remoteIdentity = await loadIdentity(remoteStore).catch(() => null)
       return s
     },
     cli: ((): HostCliPaths | null => {
@@ -1325,6 +1335,8 @@ async function main(): Promise<void> {
         input: child.stdout,
         output: child.stdin,
         controllers,
+        phones: { registry: phones, on: remoteAccess.phones },
+        computersOn: remoteAccess.computers,
         orch,
         hello: () => ({
           runtimeId: remoteIdentity?.runtimeId ?? '',
@@ -1755,7 +1767,7 @@ async function main(): Promise<void> {
   // Only while other computers may connect (design §3): the figures are the sampler's own, shared with every status
   // asked within two seconds, and nothing is measured on a timer
   const hostAdmission = (admission = createHostAdmission({
-    remote: async () => ({ open: remoteEnabled, limits: runtimeLimits }),
+    remote: async () => ({ open: remoteAccess.computers(), limits: runtimeLimits }),
     disk: () => overviewSampler.disk(),
     memory: () => overviewSampler.memory(),
     state: () => orch.state()
@@ -2194,6 +2206,19 @@ async function main(): Promise<void> {
     // `runtime-reload` and `runtime-status`, and revocation closing live connections (remote runtime design §2.9, §3.3).
     gateway,
     closeControllerConns: (conns) => gateway.link()?.closeConns(conns),
+    phoneAdmin: createPhoneAdmin({
+      phones,
+      on: remoteAccess.phones,
+      gateway: () => gateway.status(),
+      addresses: () => privateIPv4s(os.networkInterfaces()).map((a) => a.address),
+      self: () => remoteIdentity,
+      projects: async () => {
+        await orch.ready()
+        return orch.state().projects.map((p) => ({ id: p.id, name: p.name }))
+      },
+      close: (conns, code) => gateway.link()?.closeConns(conns, code),
+      log: (m) => log.write(m)
+    }),
     // The agents check of `runtime status` (headless Host package design §4): what this Host, and the workers it
     // starts, find on its own PATH. Windows keeps its own lookup and is outside that check.
     lookupTools: process.platform === 'win32' ? undefined : () => lookupTools(process.env.PATH ?? '', defaultProbe)
@@ -2469,7 +2494,7 @@ async function main(): Promise<void> {
         runs: orch.runningRuns(),
         // Remote on: the Host waits for controllers instead of leaving idle (remote runtime N3). A Job that waits for another
         // computer needs it the other way round.
-        remote: remoteEnabled || waitsOnRemotes(orch.state(), Date.now())
+        remote: remoteAccess.open() || waitsOnRemotes(orch.state(), Date.now())
       }),
       orch,
       // Announced only when there is a spawner, so an app can tell a Host that starts sessions itself,
@@ -2555,7 +2580,7 @@ async function main(): Promise<void> {
   // G6 (design §6.3 S5): a Remote Host with no app attached loads its state by itself, so its CI waits resume after a
   // restart with no client (host/earlyLoad.ts). Armed once the server listens, so `hasApp` has a server to ask, and
   // cancelled when the Host leaves (G6 final review M2).
-  earlyLoad = armEarlyLoad({ remoteEnabled: () => remoteEnabled, hasApp: () => server.hasApp(), load: () => orch.loadUnattended(), log: (m) => log.write(m) })
+  earlyLoad = armEarlyLoad({ remoteEnabled: remoteAccess.open, hasApp: () => server.hasApp(), load: () => orch.loadUnattended(), log: (m) => log.write(m) })
   // And the enabled plugins (plugin runtime design P11), once the orch that answers them listens. Never rejects.
   void plugins.startAll()
   // And the shared skills, commands and agents, into every account as it is now (design §4.6). A profile that shares

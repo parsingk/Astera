@@ -3,7 +3,7 @@
 // the internet, and a person choosing from a list should not be one click from it.
 import { describe, it, expect } from 'vitest'
 import type { NetworkInterfaceInfo } from 'node:os'
-import { listenChoices, privateIPv4s } from './addresses'
+import { listenChoices, listenForPhones, phoneAddress, privateIPv4s } from './addresses'
 
 const nic = (address: string, o: Partial<NetworkInterfaceInfo> = {}): NetworkInterfaceInfo =>
   ({ address, family: 'IPv4', internal: false, netmask: '255.255.255.0', mac: '00:00:00:00:00:00', cidr: null, ...o }) as NetworkInterfaceInfo
@@ -51,5 +51,35 @@ describe('listenChoices', () => {
     expect(choices.map((c) => c.address)).toEqual(['192.168.0.235', '100.101.102.103', '10.0.0.5', '172.20.1.2', '127.0.0.1'])
     expect(choices.find((c) => c.address === '127.0.0.1')?.local).toBe(true)
     expect(choices.some((c) => c.address === '0.0.0.0' || c.address === '::')).toBe(false)
+  })
+})
+
+// Mobile M1 design §5: one address for computers and phones, and never one a phone cannot reach
+describe('an address for phones', () => {
+  const HERE = ['192.168.0.10', '100.64.0.5']
+  const at = (listen: string, enabled = false): Parameters<typeof listenForPhones>[0] => ({ enabled, listen })
+  it('keeps the one there is when it is this computer’s and private', () => {
+    expect(listenForPhones(at('100.64.0.5'), HERE)).toBe('100.64.0.5')
+    expect(listenForPhones(at('100.64.0.5', true), HERE)).toBe('100.64.0.5')
+  })
+  it('moves from this computer alone to its first private one, whoever else uses it', () => {
+    for (const only of ['127.0.0.1', 'localhost', '::1', '127.0.0.9']) for (const enabled of [true, false]) expect(listenForPhones(at(only, enabled), HERE), only).toBe('192.168.0.10')
+  })
+  it('keeps what a person chose for their computers, and takes over nothing left from when they had it on', () => {
+    for (const chosen of ['0.0.0.0', '::', 'build-box.lan', '192.168.7.7']) {
+      expect(listenForPhones(at(chosen, true), HERE), chosen).toBe(chosen)
+      expect(listenForPhones(at(chosen), HERE), chosen).toBe('192.168.0.10')
+    }
+  })
+  it('has none on a computer with no private address', () => {
+    expect(listenForPhones(at('127.0.0.1'), [])).toBeNull()
+    expect(listenForPhones(at('0.0.0.0'), [])).toBeNull()
+  })
+  it('puts in the QR code what the Gateway listens at, and never every address or this computer alone', () => {
+    expect(phoneAddress('192.168.0.10', HERE)).toBe('192.168.0.10')
+    expect(phoneAddress('build-box.lan', HERE)).toBe('build-box.lan')
+    expect(phoneAddress('0.0.0.0', HERE)).toBe('192.168.0.10')
+    expect(phoneAddress('::', [])).toBeNull()
+    for (const only of ['127.0.0.1', 'localhost', '::1']) expect(phoneAddress(only, HERE), only).toBeNull()
   })
 })

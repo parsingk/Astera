@@ -14,7 +14,7 @@ import { execFile, spawn } from 'node:child_process'
 import os, { homedir } from 'node:os'
 import { leadingGlobals, parseArgs } from '../core/orchestration/cliArgs'
 import { publicFor } from '../core/orchestration/cliPublic'
-import { spelledCommand, unknownFlagError, usageFor } from '../core/orchestration/cliUsage'
+import { PHONES_NOT_OUT, spelledCommand, unknownFlagError, usageFor } from '../core/orchestration/cliUsage'
 import { humanFor, jsonSafe, quietFor, terminalSafe } from '../core/orchestration/cliHuman'
 import { answerFromFile, fileAnswerable, readStateFile } from '../core/orchestration/stateFile'
 import { CONTROLLER_READ_COMMANDS } from '../core/host/controllerGate'
@@ -23,6 +23,7 @@ import { connectLoopback, loopbackUrl } from '../core/publicContract'
 import { HOST_FEATURE_ORCH, HOST_FEATURE_PING, HOST_FEATURE_REQUESTS, HOST_FEATURE_REQUEST_RETRY, HOST_PROTOCOL } from '../core/host/protocol'
 import { hostStderr } from '../core/host/spawn'
 import { privateIPv4s } from '../core/remote/addresses'
+import { phonesShown } from '../core/remote/phonesReleased'
 import { cliHostTarget, hostSpawnPlanFor, impostorError, ownPackageVersion, ownRoot, textOrNull, logToStderr, otherProtocolHost, retireHost, runHostCommand, siblingHostError, workloadTokenFor } from './host'
 import { installedAt } from '../core/runtime/installed'
 import { runUpdate, type UpdateDeps } from './runtime/update'
@@ -43,6 +44,7 @@ import { readExtensionRegistry } from '../core/extensions/registry'
 import { serveMcp } from './mcp/server'
 import { runMcpHttp } from './mcp/http'
 import { runRuntimeGateway } from './runtime/gateway'
+import { runPhonesCommand } from './phones'
 import { runRuntimeCommand, type RuntimeCommandDeps } from './runtime/commands'
 import { probeDepsFor, probeLocal, probeService } from '../core/runtime/statusProbe'
 import { portTaken } from '../core/runtime/portTaken'
@@ -817,7 +819,8 @@ export function callHost(a: {
 
 /** A private IPv4 of this machine (RFC 1918 or the 100.64/10 range Tailscale uses), for a pairing string while the
  *  Gateway listens on every interface. */
-const privateAddress = (): string | null => privateIPv4s(os.networkInterfaces())[0]?.address ?? null
+const privateAddresses = (): string[] => privateIPv4s(os.networkInterfaces()).map((a) => a.address)
+const privateAddress = (): string | null => privateAddresses()[0] ?? null
 
 const realpathOrNull = (p: string): string | null => {
   try {
@@ -1426,7 +1429,9 @@ export async function main(): Promise<void> {
     await new Promise((r) => process.stdout.write('', () => r(undefined)))
     process.exit(code)
   }
-  const help = usageFor(argv, sessionUsage)
+  // out/main/cli.js of a source tree has the build's own configuration two folders up; an installed Astera has not
+  const phones = phonesShown({ env: process.env, packaged: !existsSync(path.join(path.dirname(process.argv[1] ?? ''), '..', '..', 'electron.vite.config.ts')) })
+  const help = usageFor(argv, sessionUsage, phones)
   if (help !== null) {
     if ('error' in help) {
       out(errorOutput(help.error, 'INVALID_ARGUMENTS'))
@@ -1748,6 +1753,25 @@ export async function main(): Promise<void> {
             : parsed.cmd === 'runtime-logs'
               ? await runLogs({ ...parsed.args, json: parsed.json }, logsDeps(on))
               : await runRuntimeCommand(parsed.cmd, parsed.args, runtimeDeps(on))
+    if (!done.ok) fail(done.error)
+    out(renderOk(parsed.cmd, done.body, mode))
+    process.exit(0)
+  }
+
+  // The phones (Mobile M1 design §11), for the same reasons: the switch is in remote-runtime.json, and the code is for the
+  // person's terminal alone
+  if (parsed.cmd.startsWith('phones-')) {
+    if (!phones) fail({ code: 'INVALID_ARGUMENTS', message: PHONES_NOT_OUT })
+    if (presented)
+      fail({
+        code: 'INVALID_ARGUMENTS',
+        message: `${spelledCommand(parsed.cmd)} does not go through the Host's command layer, so it cannot carry a request id`
+      })
+    const done = await runPhonesCommand(parsed.cmd, parsed.args, {
+      ...runtimeDeps({ env: process.env, platform: process.platform, home: homedir(), noKeepalive: parsed.noKeepalive }),
+      privateAddresses,
+      say: (text) => void process.stderr.write(`${text}\n`)
+    })
     if (!done.ok) fail(done.error)
     out(renderOk(parsed.cmd, done.body, mode))
     process.exit(0)

@@ -8,7 +8,11 @@ import { takeFileLock } from '../fileLock'
 import { limitsOf, limitsProblem, limitsSet, type RuntimeLimits } from './limits'
 
 export interface RemoteSettings {
+  /** Whether other computers may connect. */
   enabled: boolean
+  /** Whether paired phones may connect (Mobile M1 design §5): apart from `enabled`, so a person who wants only a phone
+   *  does not open this computer to other computers. In the file only while it is true. */
+  phones?: boolean
   listen: string
   port: number
   /** A person shut this Runtime down from another computer (remote status design §7.10): `astera runtime shutdown`
@@ -23,14 +27,18 @@ export interface RemoteSettings {
 }
 
 /** Whether other computers may connect: Remote is on and the Runtime was not shut down. */
-export function remoteOpen(s: RemoteSettings): boolean {
-  return s.enabled === true && s.shutDown !== true
-}
+export const computersOpen = (s: RemoteSettings): boolean => s.enabled === true && s.shutDown !== true
 
-/** Only `true` is the mark. A hand-edited "yes" or 1 is not: a mark nobody wrote must not close a Runtime. */
+/** Whether paired phones may connect. */
+export const phonesOpen = (s: RemoteSettings): boolean => s.phones === true && s.shutDown !== true
+
+/** Whether anybody may: the Gateway runs, and the Host stays up for them. */
+export const remoteOpen = (s: RemoteSettings): boolean => computersOpen(s) || phonesOpen(s)
+
+/** Only `true` is a mark. A hand-edited "yes" or 1 is not: a mark nobody wrote must not close a Runtime, or open one. */
 const marked = (s: RemoteSettings): RemoteSettings => {
-  const { shutDown, ...rest } = s
-  return shutDown === true ? { ...rest, shutDown: true } : rest
+  const { shutDown, phones, ...rest } = s
+  return { ...rest, ...(phones === true ? { phones: true } : {}), ...(shutDown === true ? { shutDown: true } : {}) }
 }
 
 /** Off by default, and loopback when on until a private address is chosen (§4.3); the port is DC-10's. */

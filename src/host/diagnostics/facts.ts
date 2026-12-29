@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { Part, ReportFacts } from '../../core/diagnostics/report'
 import type { ScrubNames } from '../../core/diagnostics/scrub'
-import { readRemoteSettings, remoteOpen } from '../../core/remote/settings'
+import { computersOpen, phonesOpen, readRemoteSettings } from '../../core/remote/settings'
 import type { InternetCheck } from '../../core/runtime/internet'
 import type { StatusCheck } from '../../core/runtime/statusChecks'
 import { readSettingsSummary } from '../../core/settings/headlessSettings'
@@ -52,7 +52,7 @@ export async function gatherFacts(
     part(() => readSettingsSummary(path.join(d.profileDir, 'app-settings.json'))),
     part(async () => {
       const s = await readRemoteSettings(d.profileDir)
-      return { enabled: remoteOpen(s), port: s.port, beyond: !ownAddress(s.listen), paired: await d.paired().catch(() => null) }
+      return { enabled: computersOpen(s), ...(phonesOpen(s) ? { phones: true } : {}), port: s.port, beyond: !ownAddress(s.listen), paired: await d.paired().catch(() => null) }
     }),
     part(d.limits),
     d.counts === null ? null : part(d.counts),

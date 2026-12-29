@@ -17,6 +17,15 @@ describe('redactSecrets (remote runtime design §4.7)', () => {
     expect(redactSecrets('pair: astera-pair:v1:10.0.0.2:47831:ABCDE23456:' + 'f'.repeat(43))).not.toContain('ABCDE23456')
     expect(redactSecrets(`bad token ${TOKEN} refused`)).not.toContain(TOKEN)
   })
+  // Mobile M1 design §6: whoever reads the one-time part of a QR code can ask to pair; the digits are what the person compares
+  it('removes what a phone pairs with: the text of the QR code, the offer and the digits', () => {
+    const offer = 'AbCdEfGhIjKlMnOpQrStUv'
+    const text = `astera-phone:v1:192.168.0.10:47831:${offer}:${'f'.repeat(43)}:rt_1:1-1`
+    expect(redactSecrets(`pair with ${text} now`)).toBe('pair with astera-phone:[redacted] now')
+    expect(redactSecrets(`{"t":"phone-pair","offer":"${offer}","digits":"482190"}`)).not.toMatch(/AbCd|482190/)
+    expect(redactSecrets(`Error: x { offer: '${offer}', digits: '482190' }`)).not.toMatch(/AbCd|482190/)
+    expect(unfinishedSecretAt(`see ${text.slice(0, 40)}`)).toBe(4)
+  })
   it('leaves an ordinary line alone', () => {
     const line = 'gateway: listening on 127.0.0.1:47831 (3 clients)'
     expect(redactSecrets(line)).toBe(line)

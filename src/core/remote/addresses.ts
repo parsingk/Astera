@@ -24,3 +24,23 @@ export function privateIPv4s(interfaces: Interfaces): Array<{ address: string; i
 export function listenChoices(interfaces: Interfaces): Array<{ address: string; iface: string | null; local: boolean }> {
   return [...privateIPv4s(interfaces).map((a) => ({ ...a, local: false })), { address: '127.0.0.1', iface: null, local: true }]
 }
+
+const LOCAL = /^(127\.\d+\.\d+\.\d+|localhost|::1)$/i
+const EVERY: ReadonlySet<string> = new Set(['0.0.0.0', '::'])
+
+/** Whether only this computer can connect to it. */
+export const isLocalListen = (listen: string): boolean => LOCAL.test(listen)
+
+/** Where to listen once phones are let in (Mobile M1 design §5), or null when no phone could reach this computer. One
+ *  address serves computers and phones, so what a person chose for their computers stays; 127.0.0.1 is no choice a phone
+ *  can live with, and an address of a Remote that is off is nobody's. `here` is `privateIPv4s`, in its order. */
+export function listenForPhones(s: { enabled: boolean; listen: string }, here: string[]): string | null {
+  if (here.includes(s.listen) || (s.enabled && !isLocalListen(s.listen))) return s.listen
+  return here[0] ?? null
+}
+
+/** The address a QR code names for a Gateway that listens at `listen`, or null when it has none a phone can use. */
+export function phoneAddress(listen: string, here: string[]): string | null {
+  if (isLocalListen(listen)) return null
+  return EVERY.has(listen) ? (here[0] ?? null) : listen
+}

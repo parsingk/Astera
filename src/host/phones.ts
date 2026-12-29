@@ -98,6 +98,8 @@ export interface PhoneRegistry {
   offer(): { id: string; offer: string; expiresAt: string } | { error: string }
   cancelOffer(id: string): void
   offerState(id: string): PhoneOfferState
+  /** The newest QR code, whatever it came to; null when there is none, or it was taken back. */
+  current(): ({ id: string } & PhoneOfferState) | null
   /** Its state once it is another than `seen`, or after `ms`. */
   waitOffer(id: string, seen: PhoneOfferState['state'], ms: number): Promise<PhoneOfferState>
   /** A phone that read the QR code. `waiting` is called once the person is asked, with how long they have; the promise
@@ -273,6 +275,7 @@ export function createPhoneRegistry(deps: {
     },
     dropOffers: drop,
     offerState: stateOf,
+    current: () => (held ? { id: held.id, ...stateOf(held.id) } : null),
     waitOffer: (id, last, ms) =>
       new Promise((resolve) => {
         const done = (): void => {

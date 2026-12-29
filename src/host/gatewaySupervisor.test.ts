@@ -121,6 +121,22 @@ describe('the Gateway supervisor (remote runtime design §2.3)', () => {
     expect(r.sup.status()).toMatchObject({ state: 'disabled' })
     expect(r.children).toHaveLength(0)
   })
+  // Mobile M1 design §5
+  it('runs for phones alone, and is left running while either switch is turned', async () => {
+    const r = rig({ settings: on({ enabled: false, phones: true }) })
+    await r.sup.reload()
+    expect(r.children).toHaveLength(1)
+    r.set(on({ enabled: true, phones: true }))
+    await r.sup.reload()
+    r.set(on({ enabled: true }))
+    await r.sup.reload()
+    expect(r.children).toHaveLength(1)
+    expect(r.last().exited).toBe(false)
+    r.set(on({ enabled: false }))
+    await r.sup.reload()
+    expect(r.last().exited).toBe(true)
+    expect(r.sup.status()).toEqual({ state: 'disabled' })
+  })
   it('starts the Gateway on the reload after the mark is cleared', async () => {
     const r = rig({ settings: on({ shutDown: true }) })
     await r.sup.reload()

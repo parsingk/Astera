@@ -36,6 +36,7 @@
 //
 // The text is plain, not JSON, and no part of it needs a Host. `--help` is for a person, and a
 // person asking what the commands are must get an answer with nothing running.
+import { PHONES_RELEASED } from '../remote/phonesReleased'
 import { APP_VERBS, BROWSER_VERBS, NOUNS, camel, leadingGlobals, operandOf, renamedTo, verbsOf } from './cliArgs'
 import { AUDIT_ACTIONS } from '../audit/policy'
 
@@ -330,6 +331,55 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'runtime-revoke': {
     summary: 'unpair a controller and close its connections now',
     flags: [ID('<clientId>', 'the controller to unpair (from `runtime clients`)')]
+  },
+  'phones-on': {
+    summary: 'let phones pair with this machine and connect to it',
+    detail:
+      'Apart from `runtime start`: other computers still cannot connect unless Remote Runtime is on too. A phone needs an address of this machine it can reach, so listening on 127.0.0.1 moves to the first private address (Wi-Fi, LAN or Tailscale), and the answer says so (movedFrom); computers paired over SSH go on connecting at 127.0.0.1. Makes this machine’s identity the first time, starts a Host if none runs, and waits until the Gateway listens. Refused in an agent session, as every phones command is.',
+    flags: [
+      { name: 'listen', value: '<addr>', about: 'the private address to listen on (default: the one in use, else the first)' },
+      { name: 'port', value: '<n>', about: 'the TCP port (default 47831)' }
+    ]
+  },
+  'phones-off': {
+    summary: 'let no phone connect; the phones stay paired',
+    detail: 'Closes the phones that are connected and ends a code that waits. Computers are not affected: `runtime stop` is their switch.'
+  },
+  'phones-status': {
+    summary: 'whether phones are let in, the paired phones and what each may do, and a phone that asks to pair',
+    detail:
+      'phones[].grant holds the actions allowed (reply, approve, control, start), the projects it may see, and namesOnly. A phone not used for 30 days is unpaired by itself (endsAt). offer is the newest pairing: its state, and while a phone asks, its name and digits.'
+  },
+  'phones-pair': {
+    summary: 'show a QR code, wait for a phone to read it, and print its name and digits',
+    detail:
+      'The code goes to stderr, works once and for two minutes. The answer is the phone that read it (name, platform, digits) and the projects there are. Compare the digits with the ones on the phone, then run `phones approve`: nothing is paired before that. Digits that differ are another phone’s; run this again.'
+  },
+  'phones-approve': {
+    summary: 'pair the phone that asks, by the six digits it shows',
+    detail: 'It may see the projects named, and nothing else until --allow names it. What it runs, runs on this machine.',
+    operand: { name: 'digits', value: '<digits>', about: 'the six digits on the phone’s own screen' },
+    flags: [
+      { name: 'project', value: '<id,…>', required: true, about: 'the projects it may see, by id or name' },
+      { name: 'allow', value: '<reply,approve,control,start>', about: 'what it may do besides: send replies, answer permission requests, pause and resume, start sessions and Jobs (default: none)' },
+      { name: 'names-only', about: 'send it names and states only: no code, conversation or log' },
+      { name: 'name', value: '<n>', about: 'what to call it (default: the name it gives)' }
+    ]
+  },
+  'phones-set': {
+    summary: 'change a phone’s name or what it may do; it connects again by itself',
+    detail: 'What is not named stays as it is.',
+    flags: [
+      ID('<phone>', 'the phone to change (from `phones status`)'),
+      { name: 'name', value: '<n>', about: 'what to call it' },
+      { name: 'project', value: '<id,…>', about: 'the projects it may see, in place of the ones before' },
+      { name: 'allow', value: '<reply,approve,control,start|none>', about: 'what it may do besides seeing, in place of what it might before' },
+      { name: 'names-only', value: '<on|off>', about: 'whether it is sent names and states only' }
+    ]
+  },
+  'phones-revoke': {
+    summary: 'unpair a phone and close its connections now',
+    flags: [ID('<phone>', 'the phone to unpair (from `phones status`)')]
   },
   'runtimes-add': {
     summary: 'pair this machine with a Runtime: over SSH with --ssh, or from the string `astera runtime pair` printed there',
@@ -1802,14 +1852,20 @@ function wrapped(text: string): string[] {
   return lines.map((l) => `  ${l}`)
 }
 
+const isPhones = (cmd: string): boolean => cmd.startsWith('phones-')
+/** The public commands docs/cli.md and `agent-context` name: all but the phones' until the phone app is out. */
+export const documentedCommands = (): PublicCommand[] => (Object.keys(USAGE) as PublicCommand[]).filter((c) => PHONES_RELEASED || !isPhones(c))
+/** What is said of a phones command where they are not shown. */
+export const PHONES_NOT_OUT = 'the phones commands come with the Astera phone app, which is not out yet'
+
 /** Level 1: every public command, one line each. */
-export function rootUsage(): string {
+export function rootUsage(phones = PHONES_RELEASED): string {
   const row = (cmd: PublicCommand): Row => [spelledCommand(cmd), USAGE[cmd].summary]
   const blocks: Row[][] = [
     TOP.map(row),
-    ...Object.entries(NOUNS as Record<string, readonly string[]>).map(([noun, verbs]) =>
-      verbs.map((verb) => row(`${noun}-${verb}` as PublicCommand))
-    ),
+    ...Object.entries(NOUNS as Record<string, readonly string[]>)
+      .filter(([noun]) => phones || noun !== 'phones')
+      .map(([noun, verbs]) => verbs.map((verb) => row(`${noun}-${verb}` as PublicCommand))),
     BROWSER_VERBS.map((verb) => row(`browser-${verb}` as PublicCommand))
   ]
   const width = Math.max(...blocks.flat().map(([left]) => left.length))
@@ -1931,7 +1987,9 @@ export function usageFor(
   argv: string[],
   /** The usage of a session-only command, by name (cliAgentContext's `sessionUsage`). Passed in rather
    *  than imported, because cliAgentContext.ts imports this file. */
-  sessionUsage: (name: string) => CommandUsage | undefined = () => undefined
+  sessionUsage: (name: string) => CommandUsage | undefined = () => undefined,
+  /** Whether the phones commands are named (`phonesShown`). */
+  phones = PHONES_RELEASED
 ): { text: string } | { error: string } | null {
   if (!argv.some((t) => HELP_TOKENS.has(t))) return null
   // The mode flags a line may start with (`astera --verbose jobs list --help`) are skipped, so the
@@ -1947,7 +2005,8 @@ export function usageFor(
   // The word a command takes besides its flags (`audit-ignore <key> --help`) is the command's, not a third word of the line
   const extra = second !== undefined && operandOf(`${first}-${second}`) !== undefined ? rest.slice(1) : rest
   if (extra.length > 0) return { error: `unexpected argument: ${extra[0]}` }
-  if (first === undefined) return { text: rootUsage() }
+  if (first === undefined) return { text: rootUsage(phones) }
+  if (first === 'phones' && !phones) return { error: PHONES_NOT_OUT }
   // **The rename hint is checked here too, and for the same reason it exists at all.** It is aimed
   // at an agent carrying the old vocabulary, and an agent that reads `astera help` every time it
   // starts is exactly the caller likely to ask for help on the name it remembers. Answering

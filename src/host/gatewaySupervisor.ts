@@ -45,7 +45,7 @@ export interface GatewaySpawnOptions {
 
 /** What the Host's link gives back for one Gateway generation. */
 export interface GatewayLinkLike {
-  closeConns(conns: Array<{ linkGen: number; conn: string }>): void
+  closeConns(conns: Array<{ linkGen: number; conn: string }>, code?: string): void
   detach(): void
 }
 
@@ -286,7 +286,7 @@ export function createGatewaySupervisor(d: {
           d.log(`remote: remote-runtime.json could not be read; keeping what runs: ${e instanceof Error ? e.message : String(e)}`)
           return
         }
-        // Off, or shut down from another computer (remote status design §7.10): closed either way
+        // Off for computers and phones alike, or shut down from another computer (remote status design §7.10): closed
         if (!remoteOpen(s)) {
           await stopChild()
           applied = null

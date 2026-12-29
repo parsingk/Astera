@@ -33,7 +33,7 @@
 // **A local read.** No Host, no state file, exit 0 — the same footing as `--help`. A caller asking
 // what the commands are must get an answer with nothing running.
 import { CLI_ERROR_CODES, CLI_PROTOCOL, exitCodeFor, type CliErrorCode } from './cliOutput'
-import { USAGE, invocationLine, type CommandUsage, type PublicCommand, type UsageFlag } from './cliUsage'
+import { USAGE, documentedCommands, invocationLine, type CommandUsage, type PublicCommand, type UsageFlag } from './cliUsage'
 
 /** `--id <jobId>` where the placeholder names a Task. Repeated often enough to be worth a name. */
 const req = (name: string, value: string, about: string): UsageFlag => ({
@@ -678,6 +678,13 @@ const NOT_SWITCHED = [
   'runtime-diagnose',
   'runtime-status',
   'runtime-serve',
+  'phones-on',
+  'phones-off',
+  'phones-status',
+  'phones-pair',
+  'phones-approve',
+  'phones-set',
+  'phones-revoke',
   'runtime-pair',
   'runtime-clients',
   'runtime-revoke',
@@ -957,7 +964,7 @@ const entryFor = (name: string, entry: CommandUsage, isPublic: boolean): AgentCo
  */
 export function agentContext(): AgentContext {
   const commands = [
-    ...Object.entries(USAGE).map(([name, entry]) => entryFor(name, entry, true)),
+    ...documentedCommands().map((name) => entryFor(name, USAGE[name], true)),
     ...Object.entries(SESSION as Record<string, CommandUsage>).map(([name, entry]) =>
       entryFor(name, entry, false)
     )

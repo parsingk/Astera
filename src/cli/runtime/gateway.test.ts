@@ -168,6 +168,16 @@ describe('startGateway (remote runtime design §2.3, §3.1, §3.2)', () => {
     const l = await g.connect()
     await expect(l.auth('t', {})).rejects.toMatchObject({ code: 'RUNTIME_BUSY' })
   })
+  // Mobile M1 design §5: with only phones let in, the Gateway runs while Remote is off for computers. One that was told its
+  // token is no good would give up for good (link.ts FINAL)
+  it('says Remote is off as RUNTIME_OFFLINE, which a paired computer tries again after', async () => {
+    const g = await start({}, (f, reply) => {
+      if (f.t === 'auth') reply({ t: 'authed', conn: f.conn, ok: false, code: 'RUNTIME_OFFLINE' })
+      if (f.t === 'redeem') reply({ t: 'redeemed', conn: f.conn, ok: false, reason: 'off' })
+    })
+    await expect((await g.connect()).auth('t', {})).rejects.toMatchObject({ code: 'RUNTIME_OFFLINE', message: expect.stringContaining('off') })
+    await expect((await g.connect()).redeem('ABC', 'x', {})).rejects.toMatchObject({ code: 'RUNTIME_OFFLINE' })
+  })
   it('closes a peer that never speaks, and frees its slot (Review Focus 5)', async () => {
     const g = await start({ connections: 1, firstFrameMs: 100 })
     const silent = await g.connect()
@@ -714,5 +724,52 @@ describe('a phone at the Gateway', () => {
     p.computer = { port: g.gw.port, pin: 'A'.repeat(43) }
     await expect(p.signIn()).rejects.toThrow('different identity')
     expect(g.seen.filter((f) => f.t !== 'gateway-ready')).toEqual([])
+  })
+})
+
+// Mobile M1 design §5: one address for phones and computers. Moving it from 127.0.0.1 to one a phone can reach would cut off
+// the computers that come through SSH, whose connections arrive at 127.0.0.1
+describe('listening beside 127.0.0.1', () => {
+  const at = async (listen: string, port = 0) => {
+    const said: string[] = []
+    const gw = await startGateway({ identity, listen, port, link: { input: new PassThrough(), output: new PassThrough() }, log: (m) => said.push(m) })
+    if ('error' in gw) throw new Error(gw.error.message)
+    open.push({ gw, links: [] })
+    return { gw, said }
+  }
+  const reaches = async (host: string, port: number): Promise<boolean> => {
+    try {
+      const l = await connectRuntime({ host, port, pin: identity.spkiSha256 })
+      l.close()
+      return true
+    } catch {
+      return false
+    }
+  }
+  // macOS answers only at 127.0.0.1 unless an alias is made by hand
+  it.skipIf(process.platform === 'darwin')('answers at its address and at 127.0.0.1, on one port', async () => {
+    const { gw } = await at('127.0.0.2')
+    expect(gw.address).toBe('127.0.0.2')
+    expect(await reaches('127.0.0.2', gw.port)).toBe(true)
+    expect(await reaches('127.0.0.1', gw.port)).toBe(true)
+    await gw.close()
+    expect(await reaches('127.0.0.1', gw.port)).toBe(false)
+  })
+  it.skipIf(process.platform === 'darwin')('runs all the same when another program has that port at 127.0.0.1, and says so', async () => {
+    const taken = net.createServer()
+    await new Promise<void>((r) => taken.listen(0, '127.0.0.1', r))
+    const port = (taken.address() as net.AddressInfo).port
+    try {
+      const { gw, said } = await at('127.0.0.2', port)
+      expect(await reaches('127.0.0.2', gw.port)).toBe(true)
+      expect(said).toEqual([expect.stringContaining('127.0.0.1')])
+    } finally {
+      await new Promise((r) => taken.close(r))
+    }
+  })
+  it('opens nothing more when it listens at 127.0.0.1 already', async () => {
+    const { gw, said } = await at('127.0.0.1')
+    expect(await reaches('127.0.0.1', gw.port)).toBe(true)
+    expect(said).toEqual([])
   })
 })

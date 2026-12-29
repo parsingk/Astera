@@ -26,8 +26,8 @@ export interface ReportFacts {
   checks: Part<Array<Omit<StatusCheck, 'id'> & { id: string }>>
   tools: Part<Array<{ name: string; version: string | null }>>
   settings: Part<{ permissionMode: string; jobContinuity: boolean }>
-  /** `beyond`: it listens on more than this computer's own address. */
-  remote: Part<{ enabled: boolean; port: number; beyond: boolean; paired: number | null }>
+  /** `enabled`: for computers; `phones`: for phones. `beyond`: it listens on more than this computer's own address. */
+  remote: Part<{ enabled: boolean; phones?: boolean; port: number; beyond: boolean; paired: number | null }>
   limits: Part<RuntimeLimits> | null
   counts: Part<{ jobs: number; sessions: number; runs: number; terminals: number | null }> | null
   plugins: Part<Array<{ id: string; version: string; state: string }>>
@@ -64,9 +64,11 @@ export function reportText(f: ReportFacts, at: Date): string {
     ].join('; ')
   )
   part('Settings', f.settings, '', (s) => `permission mode ${s.permissionMode}, Job Continuity ${s.jobContinuity ? 'on' : 'off'}`)
-  part('Remote', f.remote, '', (r) =>
-    r.enabled ? `on, port ${r.port}, ${r.beyond ? 'listens beyond this computer' : 'listens on this computer only'}, ${r.paired === null ? 'pairings not read' : `${r.paired} paired`}` : 'off'
-  )
+  part('Remote', f.remote, '', (r) => {
+    const where = `port ${r.port}, ${r.beyond ? 'listens beyond this computer' : 'listens on this computer only'}`
+    if (r.enabled) return `on, ${where}, ${r.paired === null ? 'pairings not read' : `${r.paired} paired`}${r.phones ? '; phones too' : ''}`
+    return r.phones ? `off for computers, on for phones: ${where}` : 'off'
+  })
   part('Limits', f.limits, 'not known', (l) => LIMIT_KEYS.map((k) => `${k} ${l[k]}`).join(', '))
   part('Running', f.counts, 'not known', (c) => `${c.jobs} Jobs, ${c.sessions} sessions, ${c.runs} runs${c.terminals === null ? '' : `, ${c.terminals} terminals`}`)
   list('Checks', f.checks, (c) => `  [${c.status}] ${c.id}: ${c.message}${c.fix ? `\n         fix: ${c.fix}` : ''}`)

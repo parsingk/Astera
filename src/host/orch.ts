@@ -85,6 +85,7 @@ import type { RunReportPoster } from './runReportPost'
 import type { HostEventLog } from './eventLog'
 import { pollEvents } from './eventsPoll'
 import type { AccountsUsage } from './accountsUsage'
+import { isPhoneAdminCommand, type PhoneAdmin } from './phoneAdmin'
 import { NOT_WRITER, type HostUnderstanding } from './hostUnderstanding'
 import type { HostWorkUnits } from './hostWorkUnits'
 import { ensureProject, findProject } from '../core/orchestration/projects'
@@ -795,6 +796,8 @@ export function createHostOrch(a: {
   events?: Pick<HostEventLog, 'committed' | 'read' | 'tail' | 'next'> | null
   /** What the accounts have used, for a paired phone (accountsUsage.ts). Absent: `accounts-usage` answers 501. */
   accountsUsage?: AccountsUsage | null
+  /** What a person manages their phones with (phoneAdmin.ts). Absent: this Host keeps no phones, and `phones-*` answers 501. */
+  phoneAdmin?: PhoneAdmin
   /** How It Works in the Host (hostUnderstanding.ts, E1 §3, §4): handed every Run a commit finishes, and
    *  the app's `understanding-unit` and the app's and MCP's `understanding-regenerate`. Absent: this Host
    *  records no Run, and both calls answer 501. */
@@ -2738,6 +2741,13 @@ export function createHostOrch(a: {
           }
           // The name too, for the CLI's line: the record is gone once revoked, and the CLI cannot look it up (ruling R8-3)
           return { status: 200, body: { revoked: true, clientId: id, name, ...paused } }
+        }
+        // **The phones, for a person on this computer only** (Mobile M1 design §11): reading them too, since what they answer
+        // holds the text of a QR code and the digits a person compares
+        if (isPhoneAdminCommand(cmd)) {
+          if ((from?.role !== 'app' && from?.role !== 'cli') || agentShell(from, sessionId)) return { status: 403, body: { error: AGENT_REFUSAL(cmd) } }
+          if (!a.phoneAdmin) return { status: 501, body: { error: 'this Host keeps no phones' } }
+          return await a.phoneAdmin(cmd, args)
         }
         if (cmd === 'workspace-list' || cmd === 'workspace-stop' || cmd === 'workspace-close' || cmd === 'workspace-size') {
           if (from?.role !== 'app') return { status: 403, body: { error: `${cmd} is the app’s to send` } }

@@ -2,6 +2,7 @@
 // TLS, untrusted parsing, per-connection budgets and heartbeat, and speaks to the Host over its own stdin and stdout
 // (the link). It decides nothing about who a controller is: it hashes the token it was shown and the Host answers.
 // Nothing here writes a frame, a token or a code to a log.
+import net from 'node:net'
 import tls, { type TLSSocket } from 'node:tls'
 import path from 'node:path'
 import { loadIdentity } from '../../core/remote/identity'
@@ -118,6 +119,12 @@ export const bindCode = (e: NodeJS.ErrnoException): string => {
   return 'BIND_ADDRESS'
 }
 
+const REMOTE_OFF = 'Remote is off on this Runtime'
+/** The addresses that already take what comes to 127.0.0.1, and the one that is this computer's alone. Any other is served
+ *  at 127.0.0.1 too: a computer paired over SSH connects there (`ssh -W`), and an address chosen for a phone, or for the
+ *  computers of one's own network, must not cut it off. */
+const HAS_LOOPBACK: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost', '::1', '0.0.0.0', '::'])
+
 export async function startGateway(o: {
   identity: GatewayIdentity
   listen: string
@@ -130,6 +137,8 @@ export async function startGateway(o: {
   localPeer?(address: string): boolean
   /** The link can no longer be read (an over-cap line). The command exits non-zero; the supervisor restarts it. */
   onLinkBroken?(): void
+  /** What went less than well without ending the Gateway: a line for its diagnostics. */
+  log?(message: string): void
 }): Promise<GatewayHandle | { error: { code: string; message: string } }> {
   const lim = { ...GATEWAY_LIMITS, ...o.limits }
   const now = o.now ?? Date.now
@@ -298,12 +307,14 @@ export async function startGateway(o: {
       case 'authed':
         if (c.state !== 'authing') return
         if (f.code === 'RUNTIME_BUSY') return refuse(c, 'RUNTIME_BUSY', 'this pairing already has as many connections open as it may')
+        if (f.code === 'RUNTIME_OFFLINE') return refuse(c, 'RUNTIME_OFFLINE', REMOTE_OFF)
         if (!f.ok || !f.hello) return refuse(c, 'RUNTIME_AUTH_FAILED', 'this token is not paired with this Runtime')
         if (full(c)) return
         c.state = 'ready'
         return sendTo(c, f.hello)
       case 'redeemed':
         if (c.state !== 'redeeming') return
+        if (!f.ok && f.reason === 'off') return refuse(c, 'RUNTIME_OFFLINE', REMOTE_OFF)
         if (!f.ok || !f.clientId || !f.token) return refuse(c, 'RUNTIME_AUTH_FAILED', `pairing refused (${f.reason ?? 'unknown'})`)
         // The token goes to this controller once and is not kept here; it reconnects with `auth`.
         sendTo(c, { t: 'paired', clientId: f.clientId, token: f.token })
@@ -510,16 +521,29 @@ export async function startGateway(o: {
       server.off('error', onError)
       server.on('error', () => {})
       const port = (server.address() as { port: number }).port
-      toHost({ t: 'gateway-ready', port, address: o.listen, fingerprint: o.identity.spkiSha256 })
-      resolve({
-        address: o.listen,
-        port,
-        close: () =>
-          new Promise<void>((done) => {
+      const ready = (local: net.Server | null): void => {
+        toHost({ t: 'gateway-ready', port, address: o.listen, fingerprint: o.identity.spkiSha256 })
+        resolve({
+          address: o.listen,
+          port,
+          close: async () => {
             for (const c of conns.values()) c.sock.destroy()
-            server.close(() => done())
-          }),
-        stats: () => ({ redeemAddresses: redeems.size })
+            await Promise.all([server, ...(local ? [local] : [])].map((s) => new Promise<void>((done) => s.close(() => done()))))
+          },
+          stats: () => ({ redeemAddresses: redeems.size })
+        })
+      }
+      if (HAS_LOOPBACK.has(o.listen)) return ready(null)
+      // What arrives there is served as what arrives at the address: the TLS server takes a plain socket as a connection
+      const local = net.createServer((raw) => server.emit('connection', raw))
+      local.once('error', (e: NodeJS.ErrnoException) => {
+        o.log?.(`gateway: cannot also listen on 127.0.0.1:${port} (${bindCode(e)}); computers that come through SSH cannot connect`)
+        ready(null)
+      })
+      local.listen(port, '127.0.0.1', () => {
+        local.removeAllListeners('error')
+        local.on('error', () => {})
+        ready(local)
       })
     })
   })
@@ -569,6 +593,7 @@ export async function runRuntimeGateway(o: {
     identity,
     listen,
     port,
+    log: (m) => void process.stderr.write(`${m}\n`),
     link: { input: o.stdin, output: o.stdout },
     onLinkBroken: () => {
       broken = true

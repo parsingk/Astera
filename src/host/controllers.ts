@@ -53,6 +53,8 @@ export function controllerRecordsFile(store: SecretStore): ControllerRecordsFile
 export interface ControllerRegistry {
   /** Reads the records file into memory. Writes wait for it, so none can save a set missing the loaded clients. */
   load(): Promise<void>
+  /** Lets every connection go and names them, to be closed: Remote is turned off while the Gateway runs on for phones. */
+  closeAll(): Array<{ linkGen: number; conn: string }>
   /** The load that is running, settling either way; null when none is (second pass RR-7). */
   loading(): Promise<void> | null
   /** A one-time code for `astera runtime pair`. Only its hash is kept; the code itself goes to the caller alone. `id`
@@ -119,6 +121,10 @@ export function createControllerRegistry(
   /** `${linkGen}\u0000${conn}` to its client and what that client said when this connection signed in. */
   const bindings = new Map<string, { clientId: string; client?: ClientInfo }>()
   const bindKey = (linkGen: number, conn: string): string => `${linkGen}\u0000${conn}`
+  const connOf = (k: string): { linkGen: number; conn: string } => {
+    const [gen, conn] = k.split('\u0000')
+    return { linkGen: Number(gen), conn }
+  }
 
   const newCode = (): string => {
     const bytes = random(CODE_LENGTH)
@@ -235,6 +241,11 @@ export function createControllerRegistry(
         ...(b.client?.version !== undefined ? { clientVersion: b.client.version } : {})
       }
     },
+    closeAll: () => {
+      const conns = [...bindings.keys()].map(connOf)
+      bindings.clear()
+      return conns
+    },
     stillBound: (linkGen, conn, clientId) => bindings.get(bindKey(linkGen, conn))?.clientId === clientId && records.has(clientId),
     unbind: (linkGen, conn) => {
       bindings.delete(bindKey(linkGen, conn))
@@ -250,8 +261,7 @@ export function createControllerRegistry(
       for (const [k, b] of [...bindings]) {
         if (b.clientId !== clientId) continue
         bindings.delete(k)
-        const [gen, conn] = k.split('\u0000')
-        conns.push({ linkGen: Number(gen), conn })
+        conns.push(connOf(k))
       }
       // The connections to close are answered even when the file could not be written: the client is already refused
       // for this Host's life, and its open connections must still go (design §3.3).

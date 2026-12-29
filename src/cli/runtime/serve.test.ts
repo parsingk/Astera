@@ -8,6 +8,7 @@ import type { RemoteSettings } from '../../core/remote/settings'
  */
 const rig = (o: {
   enabled?: boolean
+  phones?: boolean
   /** Whether each read of the settings finds the shut-down mark; the last one repeats. */
   shut?: boolean[]
   /** How many of the first reads fail. */
@@ -34,7 +35,7 @@ const rig = (o: {
     settings: async (): Promise<RemoteSettings> => {
       if (unreadable-- > 0) throw new Error('remote-runtime.json is not JSON')
       const marked = shut.length > 1 ? shut.shift()! : (shut[0] ?? false)
-      return { enabled: o.enabled ?? true, listen: '127.0.0.1', port: 47831, ...(marked ? { shutDown: true } : {}) }
+      return { enabled: o.enabled ?? true, listen: '127.0.0.1', port: 47831, ...(o.phones ? { phones: true } : {}), ...(marked ? { shutDown: true } : {}) }
     },
     hold: () => (o.holds && o.holds.length > 0 ? o.holds.shift()! : (o.hold ?? false)),
     hostAnswers: async () => answers.shift() ?? false,
@@ -77,6 +78,12 @@ describe('astera runtime serve (remote runtime design §2.9, X1-13)', () => {
     expect(await runServe(r.deps)).toBe(0)
     expect(r.children()).toBe(0)
     expect(r.waits).toEqual([10_000, 10_000, 10_000])
+  })
+  // Mobile M1 design §5: a phone finds nobody at home without a Host
+  it('keeps a Host running for phones alone', async () => {
+    const r = rig({ enabled: false, phones: true, stopAfter: 1, exits: [1] })
+    await runServe(r.deps)
+    expect(r.children()).toBe(1)
   })
   // Remote status design §7.10: a person shut this Runtime down from another computer. The service keeps running and
   // starts nothing, looking every 2 s so that `astera runtime start` is picked up soon

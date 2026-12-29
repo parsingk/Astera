@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { CLI_ERROR_CODES, exitCodeFor, nextStepsFor } from './cliOutput'
-import { USAGE } from './cliUsage'
+import { USAGE, documentedCommands } from './cliUsage'
+import { PHONES_RELEASED } from '../remote/phonesReleased'
 import { agentContext } from './cliAgentContext'
 
 const ctx = agentContext()
@@ -12,7 +13,7 @@ const names = ctx.commands.map((c) => c.name)
 describe('agent-context — 무엇이 실리는가', () => {
   it('공개 명령과 세션 전용 명령이 함께 실리고, 칸 하나가 그것을 가른다', () => {
     const publicNames = ctx.commands.filter((c) => c.public).map((c) => c.name).sort()
-    expect(publicNames).toEqual(Object.keys(USAGE).sort())
+    expect(publicNames).toEqual(documentedCommands().sort())
     // 이 파일이 있는 이유가 이쪽이다 — 공개 표면 밖의 명령은 가이드의 산문에만 있었다
     for (const cmd of ['send', 'ask', 'check', 'worker-start', 'task-create', 'handoff'])
       expect(names, cmd).toContain(cmd)
@@ -181,6 +182,7 @@ const NOT_SWITCHED = [
   'runtime-pair',
   'runtime-clients',
   'runtime-revoke',
+  ...(PHONES_RELEASED ? ['phones-on', 'phones-off', 'phones-status', 'phones-pair', 'phones-approve', 'phones-set', 'phones-revoke'] : []),
   'runtimes-add',
   'runtimes-list',
   'runtimes-remove',
@@ -272,7 +274,7 @@ describe('agent-context — 명령 집합은 handleCommand 가 실제로 가르�
   // 단언이 잡으려는 결함과 같은 모양의 거짓 경보다.
   it('CLI 나 Host 가 직접 답한다는 열넷은 네 파일의 코드에서 비교된다', () => {
     const here = path.dirname(fileURLToPath(import.meta.url))
-    const stripped = ['../../cli/run.ts', '../../cli/host.ts', './command.ts', '../../host/orch.ts', '../../cli/runtime/commands.ts', '../../cli/runtimes.ts', '../../cli/settings.ts', '../../cli/accountsEdit.ts', '../../host/plugins/commands.ts', './commandSources.ts', './commandPluginTools.ts', '../../cli/agentProfiles.ts', '../../cli/modelProfiles.ts', '../../host/agentProfiles/commands.ts', '../../host/audit/auditCommands.ts', '../../host/audit/policyCommands.ts', '../../host/credentials/commands.ts', '../../host/findings/commands.ts', '../../host/remoteSessions.ts']
+    const stripped = ['../../cli/run.ts', '../../cli/host.ts', './command.ts', '../../host/orch.ts', '../../cli/runtime/commands.ts', '../../cli/runtimes.ts', '../../cli/phones.ts', '../../cli/settings.ts', '../../cli/accountsEdit.ts', '../../host/plugins/commands.ts', './commandSources.ts', './commandPluginTools.ts', '../../cli/agentProfiles.ts', '../../cli/modelProfiles.ts', '../../host/agentProfiles/commands.ts', '../../host/audit/auditCommands.ts', '../../host/audit/policyCommands.ts', '../../host/credentials/commands.ts', '../../host/findings/commands.ts', '../../host/remoteSessions.ts']
       .map((rel) => readFileSync(path.resolve(here, rel), 'utf8'))
       // 블록 주석을 먼저 걷고 줄 주석을 걷는다 — 줄 끝에 붙은 `// 'doctor'` 도 함께 사라진다.
       .map((src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, ''))

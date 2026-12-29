@@ -265,6 +265,15 @@ const asList = (data: Record<string, unknown>, key: string): Record<string, unkn
   return Array.isArray(v) ? (v as Record<string, unknown>[]) : []
 }
 
+/** A phone's six digits as both screens show them. */
+const digitsText = (v: unknown): string => str(v).replace(/^(\d{3})(\d{3})$/, '$1 $2')
+
+/** What a phone may do, and the projects it may see, by name where the project is still there. */
+const grantText = (v: unknown, names: ReadonlyMap<unknown, string>): [string, string] => {
+  const g = (v ?? {}) as { actions?: unknown[]; projects?: unknown[]; namesOnly?: unknown }
+  return [`${['sees', ...(g.actions ?? [])].join(', ')}${g.namesOnly === true ? ' (names only)' : ''}`, (g.projects ?? []).map((p) => names.get(p) ?? str(p)).join(', ')]
+}
+
 /** A report's Observe history as sent; one that does not read as one is off with no days, as an unread one reads. */
 const observeOf = (v: unknown): ObserveHistory => {
   const o = v !== null && typeof v === 'object' ? (v as { on?: unknown; days?: unknown }) : {}
@@ -791,7 +800,11 @@ export function humanFor(
       const burned = health && typeof health.burnedCodes === 'number' ? health.burnedCodes : 0
       const unsaved = health && Array.isArray(health.unsavedRevocations) ? health.unsavedRevocations.length : 0
       const lines = [
-        data.enabled === true ? `remote: on, listening on ${str(data.listen)}:${str(data.port)}` : 'remote: off',
+        data.enabled === true
+          ? `remote: on, listening on ${str(data.listen)}:${str(data.port)}${data.phones === true ? ', phones too' : ''}`
+          : data.phones === true
+            ? `remote: off for computers; phones connect at ${str(data.listen)}:${str(data.port)}`
+            : 'remote: off',
         // Remote status design §7.10: shut down from another computer
         ...(data.shutDown === true ? ['shut down: nothing connects and the service starts no Host until `astera runtime start`'] : []),
         ...(typeof data.runtimeId === 'string' ? [`runtime: ${str(data.displayName)} (${data.runtimeId}), fingerprint ${str(data.fingerprint)}`] : []),
@@ -827,6 +840,43 @@ export function humanFor(
       )
       return [head, ...refused].join('\n')
     }
+    // Mobile M1 design §11
+    case 'phones-on':
+      return [
+        `phones: on, listening on ${str(data.listen)}:${str(data.port)}`,
+        ...(typeof data.movedFrom === 'string' ? [`it listened on ${data.movedFrom} before, where no phone can reach it; computers paired over SSH go on connecting there`] : []),
+        'pair one: astera phones pair'
+      ].join('\n')
+    case 'phones-off':
+      return ['phones: off', ...(data.enabled === true ? [`other computers still connect at ${str(data.listen)}:${str(data.port)} (astera runtime stop)`] : [])].join('\n')
+    case 'phones-pair':
+      return [
+        `${str(data.name)} asks to pair: ${digitsText(data.digits)}`,
+        'only if the phone shows the same digits, and with the projects it may see:',
+        `  astera phones approve ${str(data.digits)} --project <id,…>`,
+        ...(asList(data, 'projects').length > 0 ? ['', columns(asList(data, 'projects').map((p) => [str(p.id), str(p.name)]))] : [])
+      ].join('\n')
+    case 'phones-status': {
+      const names = new Map(asList(data, 'projects').map((p) => [p.id, str(p.name)]))
+      const gw = (data.gateway ?? null) as Record<string, unknown> | null
+      const offer = (data.offer ?? null) as Record<string, unknown> | null
+      const phones = asList(data, 'phones')
+      return [
+        data.on === true ? `phones: on, listening on ${str(data.listen)}:${str(data.port)}` : 'phones: off',
+        `host: ${str(data.host)}${gw && data.on === true ? `, gateway ${gw.state === 'failed' ? `failed: ${str(gw.code)}: ${str(gw.message)}` : str(gw.state)}` : ''}`,
+        ...(offer?.state === 'asked' ? [`asks to pair now: ${str(offer.name)}, ${digitsText(offer.digits)}`] : []),
+        ...(Array.isArray(data.phones)
+          ? [phones.length === 0 ? 'none paired' : columns(phones.map((p) => [str(p.id), str(p.name), p.connected === true ? 'connected' : p.lastSeenAt ? `last seen ${localTimesIn(str(p.lastSeenAt))}` : 'never connected', ...grantText(p.grant, names)]))]
+          : [])
+      ].join('\n')
+    }
+    case 'phones-approve':
+    case 'phones-set': {
+      const phone = (data.phone ?? {}) as Record<string, unknown>
+      return `${cmd === 'phones-set' ? 'changed' : 'paired'} ${str(phone.name)} (${str(phone.id)}): ${grantText(phone.grant, new Map())[0]}`
+    }
+    case 'phones-revoke':
+      return `unpaired ${str(data.name)} (${str(data.id)})`
     case 'runtimes-get':
       return runtimeDetailText(data as unknown as RuntimeDetail)
     // Remote governance design §10.2: the lines Settings › Remote Runtimes says after a Ping
@@ -1576,6 +1626,9 @@ export function quietFor(data: Record<string, unknown>, cmd?: string): string {
     return asList(data, 'agents')
       .flatMap((a) => (typeof a.agentId === 'string' ? [a.agentId] : []))
       .join('\n')
+  // The phones, not the projects beside them; and nothing for `pair`, whose digits a person compares before anything is run
+  if (cmd === 'phones-status') return asList(data, 'phones').map((p) => str(p.id)).join('\n')
+  if (cmd === 'phones-pair') return ''
   if (cmd === 'computers-list' || cmd === 'jobs-computers')
     return asList(data, 'remotes')
       .flatMap((c) => (typeof c.runtimeId === 'string' ? [c.runtimeId] : []))

@@ -18,18 +18,20 @@ import { connectRuntime } from '../../core/remote/client'
 import { loadOrCreateIdentity } from '../../core/remote/identity'
 import { LIMIT_DEFAULTS } from '../../core/remote/limits'
 import { openRemoteLink } from '../../core/remote/link'
+import type { GatewayState } from '../../core/remote/gatewayState'
 import { GIB } from '../../core/remote/overview'
 import { formatPairing } from '../../core/remote/pairing'
 import { formatPhoneOffer, PHONE_PROTOCOL } from '../../core/remote/phoneText'
 import { PLACEMENTS_CAPABILITY } from '../../core/remote/placements'
 import { openSecretStore } from '../../core/secrets/secretStore'
 import { removeFixture } from '../../core/testFixtures'
-import { gitSync, tempDir } from '../../core/worktrees/testRepo'
+import { gitSync, makeRepo, tempDir } from '../../core/worktrees/testRepo'
 import { createHostAdmission } from '../admission'
 import { controllerRecordsFile, createControllerRegistry } from '../controllers'
 import { composeHostDriving } from '../drivingWiring'
 import { attachGatewayLink, type GatewayLinkHandle } from '../gatewayLink'
 import { createHostOrch, type HostOrch } from '../orch'
+import { createPhoneAdmin } from '../phoneAdmin'
 import { createPhoneRegistry, phoneRecordsFile } from '../phones'
 import { ProcRegistry } from '../procRegistry'
 import { PtyRegistry, type RegistryPty } from '../registry'
@@ -226,8 +228,8 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
   await controllers?.load()
   const phones = identity ? createPhoneRegistry({ fingerprint: () => identity.spkiSha256, records: phoneRecordsFile(store) }) : null
   await phones?.load()
-  /** Who may reach it, as Settings has it. */
-  const lets = { phones: true, computers: true }
+  /** Who may reach it, as Settings has it, and what a phone is told of where. The Gateway itself is at 127.0.0.1. */
+  const lets: { phones: boolean; computers: boolean; listen: string; gateway?: GatewayState } = { phones: true, computers: true, listen: '192.168.0.10' }
   let link: GatewayLinkHandle | null = null
   const links = o.remotes ? createRemoteLinks({ profileDir, version: '9.9.9', open: (a) => openRemoteLink({ ...a, reconnectForMs: 200 }) }) : null
 
@@ -300,6 +302,23 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
     blockedSessions: () => new Map([...blocked].map((id) => [id, { reason: 'consent' as const, since: NOW }])),
     placements: { runtimeId: () => runtimeId, pollMs: 10 },
     ...(controllers ? { controllers, closeControllerConns: (conns) => link?.closeConns(conns) } : {}),
+    ...(phones && identity
+      ? {
+          phoneAdmin: createPhoneAdmin({
+            phones,
+            on: () => lets.phones,
+            gateway: () => lets.gateway ?? { state: 'ready', listen: lets.listen, port: port!, fingerprint: identity.spkiSha256 },
+            addresses: () => ['192.168.0.10'],
+            self: () => ({ runtimeId, displayName: o.name, spkiSha256: identity.spkiSha256 }),
+            projects: async () => {
+              await orchOf().ready()
+              return orchOf().state().projects.map((p) => ({ id: p.id, name: p.name }))
+            },
+            close: (conns, code) => link?.closeConns(conns, code),
+            log
+          })
+        }
+      : {}),
     ...(links ? { computers: createRemoteComputers({ links, keptByApp: () => false, log }) } : {}),
     ...wiring.orchHooks
   })
@@ -397,6 +416,12 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
     },
     closeConns: (conns: Array<{ linkGen: number; conn: string }>, code?: string) => link?.closeConns(conns, code),
     state: () => orch.state(),
+    /** A repository of its own, gone with the Host. */
+    repo: async (name: string): Promise<string> => {
+      const dir = await makeRepo(`astera-host-${name}-`)
+      cleanups.unshift(() => removeFixture(dir))
+      return dir
+    },
     /** Registers a repository; answers its project's id. */
     addProject: async (dir: string): Promise<string> => {
       await ok('projects-add', { path: dir })

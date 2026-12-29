@@ -784,7 +784,8 @@ describe('phones on the link', () => {
     on.computers = false
     s.send({ t: 'auth', conn: 'd', tokenHash: sha256Base64url(pc.token) })
     await s.settle()
-    expect(s.frames.at(-1)).toEqual({ t: 'authed', conn: 'd', ok: false })
+    // Off is not "no longer paired": a computer told that would stop trying, and stay away once it is on again
+    expect(s.frames.at(-1)).toEqual({ t: 'authed', conn: 'd', ok: false, code: 'RUNTIME_OFFLINE' })
     s.send({ t: 'redeem', conn: 'e', code: s.controllers.createPairing({ permission: 'full-control' }).code, name: 'x' })
     await s.settle()
     expect(s.frames.at(-1)).toMatchObject({ t: 'redeemed', conn: 'e', ok: false })
