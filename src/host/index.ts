@@ -144,6 +144,7 @@ import { readHostMerges, hostMergesPathIn } from '../core/git/hostMerges'
 import { readFileRetrying } from '../core/renameRetry'
 import { waitsOnRemotes } from '../core/orchestration/remotePlacement'
 import { outcomeOf } from '../core/orchestration/running'
+import { sessionProjectId } from '../core/orchestration/sessionProject'
 import { makeDescriptors } from '../core/providers/descriptor'
 import { readRange } from '../core/git/range'
 import { createHostOrch } from './orch'
@@ -1192,6 +1193,10 @@ async function main(): Promise<void> {
   sessionEvents = createHostSessionEvents({
     record: (drafts) => eventLog.recorded(drafts),
     sessionById: async (id) => (await hostSessions.sessionById?.(id)) ?? acp.rows().find((r) => r.id === id) ?? null,
+    projectOf: async (session) => {
+      await orch.ready()
+      return sessionProjectId(orch.state(), session, worktrees.list())
+    },
     registry,
     procs,
     chats: rollingWiring?.chats ?? null,

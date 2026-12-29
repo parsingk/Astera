@@ -517,6 +517,7 @@ outlives a Host restart, and `events` reads it. An event:
 |---|---|---|
 | `job.created`, `job.updated` | a Job is made; one of its own fields changes (not its outcome or progress) | `Job` |
 | `run.started` | a Run is made | `Run` |
+| `run.paused`, `run.resumed` | a Run with work left is stopped; it goes on | `Run` |
 | `run.completed`, `run.failed` | its Tasks' outcome leaves `running` | `Run` |
 | `task.started` | a worker starts on a Task (a retry or a repair included), once it has its session | `Task` |
 | `task.completed`, `task.failed` | a Task completes; fails (a failure it will retry included) | `Task` |
@@ -619,7 +620,10 @@ handled, and, while you are not handling one, the subscription's own `cursor`. T
 read a gap. Saved while you handle an event, it is where that event's page was read from, so that page comes again.
 [notify-webhook.ts](../examples/sdk/notify-webhook.ts) does both, posting to a webhook.
 
-Not produced yet: `run.cancelled` (a Run has no cancel; a stop pauses) and `runtime.*`.
+Not produced yet: `run.cancelled` (a Run has no cancel; a stop pauses, which is `run.paused`) and `runtime.*`.
+
+`run.paused` and `run.resumed` came after Astera 1.5.13 and client 0.10.0, and so did `projectId` on a session event (the
+project its Job or its folder is in). An older Host refuses the two types in `types` with `INVALID_ARGUMENTS`.
 
 ## Errors
 

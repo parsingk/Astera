@@ -163,12 +163,15 @@ export function derivePublicEvents(prev: OrchState, next: OrchState): EventDraft
   const runsBefore = prev.runs === next.runs ? null : new Set(prev.runs.map((r) => r.id))
   if (runsBefore !== null) for (const run of next.runs) if (!runsBefore.has(run.id)) runEvent('run.started', run)
 
+  /** The Runs of both states that were stopped or let go on in this commit. */
+  const pauseMoved: JobRun[] = []
   if (prev.runs !== next.runs) {
     const runBefore = byId(prev.runs)
     for (const run of next.runs) {
       const was = runBefore.get(run.id)
       if (was === run) continue
       for (const type of githubEventsOf(was?.githubState, run.githubState)) runEvent(type, run)
+      if (was !== undefined && (was.paused === true) !== (run.paused === true)) pauseMoved.push(run)
     }
   }
 
@@ -247,6 +250,14 @@ export function derivePublicEvents(prev: OrchState, next: OrchState): EventDraft
       if (was === undefined && g.status === 'open') push('question.created', idsOf(g.runId, g.taskId), g)
       if (g.status === 'resolved' && was?.status !== 'resolved') push('question.answered', idsOf(g.runId, g.taskId), g)
     }
+  }
+
+  // Only a Run with work left: a paused schedule marks every Run it ever made (pauseSchedule), and one that ends while it
+  // is paused has its ending to tell, not that it went on (Mobile M1 design §10).
+  if (pauseMoved.length > 0) {
+    const tasksNow = groupBy(next.tasks, (t) => t.runId)
+    for (const run of pauseMoved)
+      if (outcomeOfTasks(tasksNow.get(run.id) ?? []) === 'running') runEvent(run.paused === true ? 'run.paused' : 'run.resumed', run)
   }
 
   // Last, so a Run's ending follows the Task events that ended it. Only a Run in both states: one new in this commit

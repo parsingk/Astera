@@ -59,6 +59,8 @@ type ChatSignal = { type: 'status'; status: Attention } | { type: 'request'; req
 export function createHostSessionEvents(d: {
   record(drafts: EventDraft[]): void
   sessionById(id: string): Promise<HostSession | null>
+  /** The project a session is in, by its id and folder (sessionProject.ts). */
+  projectOf(session: { id: string; cwd: string | null }): Promise<string | undefined>
   registry: Pick<PtyRegistry, 'onExit' | 'metaOf' | 'sessionPty'>
   procs: Pick<ProcRegistry, 'onExit' | 'list'>
   chats: Pick<HostChats, 'subscribe' | 'has'> | null
@@ -110,12 +112,22 @@ export function createHostSessionEvents(d: {
     }
   }
 
+  const projectOf = async ({ id, cwd }: SignalSession): Promise<string | undefined> => {
+    try {
+      return await d.projectOf({ id, cwd: cwd ?? null })
+    } catch (err) {
+      log(`the project of session ${id} could not be read: ${String(err)}`)
+      return undefined
+    }
+  }
+
   /** Queued behind the events before it; what the session is known by is taken now, before anything can forget it. */
   const record = (sessionId: string, type: EventType, rest: Record<string, unknown>, fallback = told.get(sessionId), kind = kinds.get(sessionId)): void => {
     queue = queue.then(async () => {
       const session = await sessionOf(sessionId, fallback, kind)
+      const projectId = await projectOf(session)
       try {
-        d.record([{ type, sessionId, payload: { session, ...rest } }])
+        d.record([{ type, ...(projectId !== undefined ? { projectId } : {}), sessionId, payload: { session, ...rest } }])
       } catch (err) {
         log(`${type} of ${sessionId} could not be recorded: ${String(err)}`)
       }

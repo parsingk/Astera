@@ -40,6 +40,7 @@ describe('session events, from the signals to an SDK page', () => {
     const events = createHostSessionEvents({
       record: (drafts) => log.recorded(drafts),
       sessionById: async (id) => (id === 's1' ? build : null),
+      projectOf: async (s) => (s.cwd !== null ? 'prj_1' : undefined),
       registry: { onExit: () => () => {}, metaOf: () => null, sessionPty: () => null },
       procs: { onExit: () => () => {}, list: () => [] },
       chats: { subscribe: () => () => {}, has: () => false },
@@ -63,7 +64,7 @@ describe('session events, from the signals to an SDK page', () => {
     const page = publicFor('events-poll', reply.body) as { events: unknown[]; gap: boolean }
     expect(page.gap).toBe(false)
     expect(page.events).toEqual([
-      { id: 'ev_0123456789ab_1', type: 'session.input_needed', sequence: 1, occurredAt: 'T', sessionId: 's1', payload: { session: { id: 's1', kind: 'terminal', title: 'Build', provider: 'claude', cwd: 'D:\\p' }, prompt: 'permission' } },
+      { id: 'ev_0123456789ab_1', type: 'session.input_needed', sequence: 1, occurredAt: 'T', projectId: 'prj_1', sessionId: 's1', payload: { session: { id: 's1', kind: 'terminal', title: 'Build', provider: 'claude', cwd: 'D:\\p' }, prompt: 'permission' } },
       { id: 'ev_0123456789ab_2', type: 'session.input_needed', sequence: 2, occurredAt: 'T', sessionId: 'c1', payload: { session: { id: 'c1', kind: 'chat', title: 'Chat' }, prompt: 'question' } },
       { id: 'ev_0123456789ab_3', type: 'session.limit_waiting', sequence: 3, occurredAt: 'T', sessionId: 's2', payload: { session: { id: 's2', kind: 'terminal' }, nextRetryAt: 'R' } }
     ])

@@ -249,6 +249,33 @@ describe('derivePublicEvents', () => {
     expect(types(es)).toEqual(['task.failed', 'run.failed'])
   })
 
+  // Mobile M1 design §10
+  it('run.paused when a Run is stopped, and run.resumed when it goes on', () => {
+    const going = state({ tasks: [task('t1', 'dispatched')], dispatches: [dispatch('d1', 't1')] })
+    const stopped = { ...going, runs: [{ ...run, paused: true }], dispatches: [dispatch('d1', 't1', { endedAt: NOW, closedBy: 'stop', workerState: 'stopped' })] }
+    const paused = derivePublicEvents(going, stopped)
+    expect(types(paused)).toEqual(['run.paused'])
+    expect(paused[0]).toMatchObject({ runId: 'run_1', jobId: 'job_1', projectId: 'proj_1', payload: { id: 'run_1', paused: true } })
+    const resumed = derivePublicEvents(stopped, { ...stopped, runs: [run], tasks: [task('t1', 'ready')] })
+    expect(types(resumed)).toEqual(['run.resumed'])
+    expect(resumed[0].payload).not.toHaveProperty('paused')
+    // Another field of a paused Run moves: it is no second pause
+    expect(derivePublicEvents(stopped, { ...stopped, runs: [{ ...run, paused: true, coordinatorStopPending: { sessionId: 's', at: NOW } as never }] })).toEqual([])
+  })
+
+  it('a Run that has ended, or ends while it is paused, neither pauses nor resumes', () => {
+    // A schedule that is paused marks every Run it ever made (pauseSchedule)
+    const over = state({ runs: [run, { ...run, id: 'run_2', ordinal: 2 }], tasks: [task('t1', 'completed'), task('t2', 'dispatched', { runId: 'run_2' })] })
+    const held = { ...over, runs: over.runs.map((r) => ({ ...r, paused: true })) }
+    expect(derivePublicEvents(over, held).map((e) => [e.type, e.runId])).toEqual([['run.paused', 'run_2']])
+    const ended = { ...held, runs: over.runs, tasks: [task('t1', 'completed'), task('t2', 'completed', { runId: 'run_2' })] }
+    expect(types(derivePublicEvents(held, ended))).toEqual(['task.completed', 'completion.converged', 'run.completed'])
+  })
+
+  it('a Run new in this commit that is already paused has its start alone', () => {
+    expect(types(derivePublicEvents(state({ runs: [] }), state({ runs: [{ ...run, paused: true }] })))).toEqual(['run.started'])
+  })
+
   // Final review Minor 5: a start commits a `pending:` placeholder Dispatch first and its real session after; a start
   // that fails rolls both back. Nothing has started until a worker has a session.
   it('task.started waits for the worker’s real session, and a start rolled back says nothing', () => {

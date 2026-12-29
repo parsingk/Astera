@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { HostSession } from '../orchestration/command'
 import type { PhoneGrant } from '../remote/phoneGrant'
-import { phoneSessionProject, phoneSessionRow, phoneTargetIn, phoneWorld } from './phoneScope'
+import { phoneSessionRow, phoneTargetIn, phoneWorld } from './phoneScope'
+import { sessionProjectId } from '../orchestration/sessionProject'
 import { CONTENT, MINE, NESTED, phoneTestState, SECRET, THEIRS } from './phoneTestState'
 
 const grant: PhoneGrant = { actions: [], projects: [MINE.project], namesOnly: false }
@@ -48,7 +49,7 @@ describe('phoneWorld', () => {
 
 describe('the project of a session', () => {
   const s = phoneTestState()
-  const at = (x: HostSession, worktrees: { path: string; repoPath: string }[] = []): string | undefined => phoneSessionProject(s, x, worktrees)
+  const at = (x: HostSession, worktrees: { path: string; repoPath: string }[] = []): string | undefined => sessionProjectId(s, x, worktrees)
   it('a worker’s and a coordinator’s by their Job, wherever they run', () => {
     expect(at(session(MINE.worker, 'E:/wt/one'))).toBe(MINE.project)
     expect(at(session(THEIRS.coordinator, 'D:/a'))).toBe(THEIRS.project)
@@ -86,7 +87,7 @@ describe('phoneTargetIn', () => {
   ])
   const projectOf = async (id: string): Promise<string | undefined> => {
     const row = rows.get(id)
-    return row && phoneSessionProject(s, row, [])
+    return row && sessionProjectId(s, row, [])
   }
   const cases = [
     ['session', { id: MINE.worker }, { id: THEIRS.worker }],

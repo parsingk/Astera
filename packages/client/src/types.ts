@@ -859,11 +859,13 @@ export interface ListResult<T> {
 
 /** What the Host's public event log records (SDK spec §6, the session events of plugin Phase 3, and the GitHub
  *  lifecycle's `github.*` from Astera 1.4.15). `run.cancelled` and `runtime.*` are not produced: a Run has no cancel (a
- *  stop pauses), and a Runtime's presence does not move the state. */
+ *  stop pauses: `run.paused`), and a Runtime's presence does not move the state. */
 export type EventType =
   | 'job.created'
   | 'job.updated'
   | 'run.started'
+  | 'run.paused'
+  | 'run.resumed'
   | 'run.completed'
   | 'run.failed'
   | 'task.started'
@@ -1006,6 +1008,8 @@ export interface EventPayloads {
   readonly 'job.created': Job
   readonly 'job.updated': Job
   readonly 'run.started': Run
+  readonly 'run.paused': Run
+  readonly 'run.resumed': Run
   readonly 'run.completed': Run
   readonly 'run.failed': Run
   readonly 'task.started': Task

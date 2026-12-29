@@ -2,13 +2,11 @@
 // the parts of the command layer its reads may use. The cut is one place, before any command runs, so an answer cannot carry
 // what its command does not have. **The world is for reading only**: a change runs on the whole state, or the projects left
 // out would be written away with it, and its target is looked up in the world first (`phoneTargetIn`).
-import { isPathWithin } from '../files/tree'
-import { projectOfSession, type HostSession, type OrchServerDeps } from '../orchestration/command'
-import { findProjectContaining, jobInProject } from '../orchestration/projects'
+import type { HostSession, OrchServerDeps } from '../orchestration/command'
+import { jobInProject } from '../orchestration/projects'
 import type { OrchState } from '../orchestration/state'
 import type { CheckResult, Dispatch, Gate, Job, JobRun, Message, Task } from '../orchestration/types'
 import type { PhoneGrant } from '../remote/phoneGrant'
-import type { WorktreeInfo } from '../types'
 import type { PhoneTarget } from './phoneGate'
 
 /** The longest name a Job's objective gives. */
@@ -65,17 +63,6 @@ export function phoneWorld(s: OrchState, grant: PhoneGrant): OrchState {
     deliveries,
     gates: gates.map(gateNames)
   }
-}
-
-/** The project a session is in, by its id: its Job's, else the one whose root is nearest above its folder. A worktree is
- *  the repository it was made from, wherever it lies, also inside another project's folder. `s` is the whole state. */
-export function phoneSessionProject(s: OrchState, session: HostSession, worktrees: readonly Pick<WorktreeInfo, 'path' | 'repoPath'>[]): string | undefined {
-  const { cwd } = session
-  const tree = cwd === null ? undefined : worktrees.filter((w) => isPathWithin(w.path, cwd)).sort((a, b) => b.path.length - a.path.length)[0]
-  const root = tree && findProjectContaining(s, cwd as string)?.path
-  // A project registered inside the worktree is nearer than the worktree is
-  const nearer = tree !== undefined && root !== undefined && isPathWithin(tree.path, root)
-  return projectOfSession(s, tree && !nearer ? { ...session, cwd: tree.repoPath } : session)?.id
 }
 
 /** A session as a phone lists it: what it is called, where it belongs and how it is. Not how this computer holds it. */

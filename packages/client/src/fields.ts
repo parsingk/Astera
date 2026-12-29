@@ -263,6 +263,8 @@ const EVENT_TYPE_SET = {
   'job.created': true,
   'job.updated': true,
   'run.started': true,
+  'run.paused': true,
+  'run.resumed': true,
   'run.completed': true,
   'run.failed': true,
   'task.started': true,

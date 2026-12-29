@@ -38,6 +38,7 @@ function rig(
     heldChains?: string[]
     lookup?: (id: string) => Promise<HostSession | null>
     record?: (d: EventDraft[]) => void
+    projectOf?: (s: { id: string; cwd: string | null }) => Promise<string | undefined>
     /** The Host's ACP session manager as a source (S5 Task 8). */
     acp?: boolean
     /** The Host's agent terminal sessions as a source (S5b Task 5): `true` for a fake feed, or the manager itself. */
@@ -62,6 +63,7 @@ function rig(
   const events = createHostSessionEvents({
     record: o.record ?? ((d) => drafts.push(...d)),
     sessionById: o.lookup ?? (async (id) => o.rows?.[id] ?? null),
+    projectOf: o.projectOf ?? (async () => undefined),
     registry: {
       onExit: (cb) => (exits.add(cb), () => exits.delete(cb)),
       metaOf: (id) => metas.get(id) ?? null,
@@ -161,6 +163,34 @@ describe('the Host session events', () => {
     r.events.onHookEvent('s1', permissionPrompt)
     await r.events.settled()
     expect(r.drafts).toEqual([{ type: 'session.input_needed', sessionId: 's1', payload: { session, prompt: 'permission' } }])
+  })
+
+  // Mobile M1 design §10: a phone is told only of its projects' events
+  it('names the project of the session, from its row or from what the app told, and none when there is none', async () => {
+    const asked: unknown[] = []
+    const r = rig({
+      rows: { s1: row('s1') },
+      projectOf: async (s) => {
+        asked.push(s)
+        return s.cwd === 'D:\\proj' ? 'prj_1' : undefined
+      }
+    })
+    r.events.onHookEvent('s1', { hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'm' })
+    r.events.forwarded({ kind: 'chat', session: { id: 'c1', kind: 'chat', cwd: 'D:\\proj' }, event: { type: 'status', status: 'waiting' } })
+    r.events.forwarded({ kind: 'chat', session: { id: 'c2', kind: 'chat' }, event: { type: 'status', status: 'waiting' } })
+    await r.events.settled()
+    expect(r.drafts.map((d) => [d.sessionId, d.projectId])).toEqual([['s1', 'prj_1'], ['c1', 'prj_1'], ['c2', undefined]])
+    expect(asked).toEqual([{ id: 's1', cwd: 'D:\\proj' }, { id: 'c1', cwd: 'D:\\proj' }, { id: 'c2', cwd: null }])
+    expect(r.drafts[2]).not.toHaveProperty('projectId')
+  })
+
+  it('is recorded without a project when the state cannot say it', async () => {
+    const r = rig({ rows: { s1: row('s1') }, projectOf: async () => { throw new Error('no state') } })
+    r.events.onHookEvent('s1', { hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'm' })
+    await r.events.settled()
+    expect(r.drafts).toMatchObject([{ type: 'session.input_needed', sessionId: 's1' }])
+    expect(r.drafts[0]).not.toHaveProperty('projectId')
+    expect(r.logged.join()).toContain('no state')
   })
 
   it('says question for an AskUserQuestion that waits', async () => {

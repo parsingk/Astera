@@ -4,9 +4,10 @@
 // is found in that world, and what it says is chosen field by field. `phoneGate.ts` has judged the command and its arguments.
 import type { ControllerPrincipal } from '../core/host/orchProtocol'
 import { PHONE_COMMANDS } from '../core/host/phoneGate'
-import { phoneReadDeps, phoneSessionProject, phoneSessionRow, phoneTargetIn, phoneWorld } from '../core/host/phoneScope'
+import { phoneReadDeps, phoneSessionRow, phoneTargetIn, phoneWorld } from '../core/host/phoneScope'
 import { mediaKindOf } from '../core/files/media'
 import { handleCommand, type HostSession, type OrchServerDeps } from '../core/orchestration/command'
+import { sessionProjectId } from '../core/orchestration/sessionProject'
 import type { OrchState } from '../core/orchestration/state'
 import type { RuntimeOverview } from '../core/remote/overview'
 import type { PhoneGrant } from '../core/remote/phoneGrant'
@@ -63,7 +64,7 @@ export function phoneSessionArgs(args: Args, state: OrchState): Args {
 export function createPhoneReads(h: PhoneReadsHost): PhoneReads {
   const projectOf = async (id: string): Promise<string | undefined> => {
     const session = await h.session(id)
-    return session ? phoneSessionProject(h.state(), session, h.worktrees()) : undefined
+    return session ? sessionProjectId(h.state(), session, h.worktrees()) : undefined
   }
 
   const reaches = async (cmd: string, args: Args, grant: PhoneGrant): Promise<boolean> => {
@@ -111,7 +112,7 @@ export function createPhoneReads(h: PhoneReadsHost): PhoneReads {
       const state = h.state()
       const trees = h.worktrees()
       const rows = (r.body as HostSession[]).flatMap((s) => {
-        const id = phoneSessionProject(state, s, trees)
+        const id = sessionProjectId(state, s, trees)
         return id !== undefined && seen.has(id) && (project === undefined || id === project.id) ? [phoneSessionRow(s, id)] : []
       })
       return { status: 200, body: rows }

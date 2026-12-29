@@ -662,11 +662,13 @@ describe('publicFor runs-completion', () => {
 // SDK 1d: the public events (SDK spec §6). The envelope is an allowlist like any answer, and the payload is the public
 // DTO of its type, shaped by the same rules as the read that returns that object.
 describe('the event types', () => {
-  it('are the twenty-seven the Host produces, once each, frozen', () => {
+  it('are the twenty-nine the Host produces, once each, frozen', () => {
     expect(pkg.EVENT_TYPES).toEqual([
       'job.created',
       'job.updated',
       'run.started',
+      'run.paused',
+      'run.resumed',
       'run.completed',
       'run.failed',
       'task.started',

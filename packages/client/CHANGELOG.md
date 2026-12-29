@@ -3,6 +3,12 @@
 `@astera-app/client` is versioned apart from the Astera app. [docs/sdk.md](https://github.com/parsingk/Astera/blob/main/docs/sdk.md)
 is the guide.
 
+## Unreleased
+
+- `run.paused` and `run.resumed`: a Run with work left was stopped, or goes on. Both carry the `Run`. A `switch` over every
+  event type needs a case for each, and an older Host refuses them in `types`.
+- A session event names its project (`projectId`), when the session is in one.
+
 ## 0.10.0
 
 For Astera 1.5.12. Everything new is optional to read, and an older Host simply leaves it out.

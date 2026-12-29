@@ -2500,7 +2500,7 @@ function sessionInSandbox(deps: Pick<OrchServerDeps, 'sessionSandboxed'>, sessio
 /** The project a session works in (plugin agent tools design §2): a worker's or a coordinator's is its Run's Job's
  *  project, wherever its worktree is (the `sessions-list --project` rule); any other session's is the project holding its
  *  folder. Undefined when none does. */
-export function projectOfSession(s: OrchState, session: HostSession): Project | undefined {
+export function projectOfSession(s: OrchState, session: Pick<HostSession, 'id' | 'cwd'>): Project | undefined {
   const dispatch = s.dispatches.find((d) => d.sessionId === session.id)
   const runId = dispatch !== undefined ? s.tasks.find((t) => t.id === dispatch.taskId)?.runId : s.runs.find((r) => r.coordinatorSessionId === session.id)?.id
   const run = runId !== undefined ? s.runs.find((r) => r.id === runId) : undefined
