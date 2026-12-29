@@ -5,6 +5,7 @@
 //
 // `server.ts` calls only `OrchCall.call`, which is why swapping the stub below for that did not
 // change a line of its routing.
+import type { PhoneGrant } from '../remote/phoneGrant'
 import { HOST_PROTOCOL, type HostMessage } from './protocol'
 
 /** An action could not be put to the app: none is attached, the one that was went away, or it held
@@ -100,6 +101,9 @@ export interface ControllerPrincipal {
   kind?: ControllerKind
   surface?: 'desktop' | 'cli' | 'mcp'
   clientVersion?: string
+  /** Only for a phone (Mobile M1 design §8): what it was allowed. Its calls pass the phone's own table (core/host/phoneGate.ts)
+   *  and its `permission` stays `read-only`, so whatever asks for full control refuses a phone too. */
+  phone?: PhoneGrant
 }
 
 /** The client behind one `orch-call`. Supplied by `server.ts`, which is the only place that knows
