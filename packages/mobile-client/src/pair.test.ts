@@ -86,6 +86,12 @@ describe('pairing', () => {
     expect([none, other, odd].map((x) => x.p.keys.size)).toEqual([0, 0, 0])
   })
 
+  it('gives up an address that never answers after 10 seconds', async () => {
+    const { p, pairing } = start({}, fakePlatform({ reach: () => new Promise(() => {}) }))
+    await p.clock.pass(10_000)
+    expect(await pairing.done).toEqual(failed('unreachable'))
+  })
+
   it('ends with the connection, and when nobody answers it', async () => {
     const lost = start()
     await settled()

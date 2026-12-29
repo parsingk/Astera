@@ -58,6 +58,26 @@ export function readFrame(v: unknown): PhoneIn | null {
   }
 }
 
+/** How long an address has to answer: one of a computer that sleeps, or of another network, may never. */
+export const REACH_MS = 10_000
+
+/** A connection to one address, or why there is none. One that opens after it was given up is closed. */
+export function reach(platform: Pick<Platform, 'connect' | 'after'>, at: { address: string; port: number; pin: string }): Promise<Wire | 'other-computer' | 'unreachable'> {
+  return new Promise((give) => {
+    let open = true
+    const end = (r: Wire | 'other-computer' | 'unreachable'): void => {
+      open = false
+      stop()
+      give(r)
+    }
+    const stop = platform.after(REACH_MS, () => end('unreachable'))
+    platform.connect(at).then(
+      (wire) => (open ? end(wire) : wire.close()),
+      (e: unknown) => open && end((e as { code?: unknown } | null)?.code === 'OTHER_COMPUTER' ? 'other-computer' : 'unreachable')
+    )
+  })
+}
+
 export interface Conn {
   send(f: ControllerFrame): void
   /** Closes it from here: nothing of it is heard after, its end included. */

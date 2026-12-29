@@ -4,7 +4,7 @@
 import type { PhoneGrant } from '../../../src/core/remote/phoneGrant'
 import { digitsOfHash, parsePhoneOffer, PHONE_PROTOCOL, phoneCodeText, phonePairText, pickProtocol, type PhoneOffer, type ProtocolRange } from '../../../src/core/remote/phoneText'
 import type { Platform } from './platform'
-import { openConn, type Conn, type PhoneIn } from './wire'
+import { openConn, reach, type Conn, type PhoneIn } from './wire'
 
 /** A computer this phone is paired with, as it is kept. */
 export interface Computer {
@@ -34,8 +34,6 @@ export type PairStep =
 
 /** Which side has to be updated, where the two know no version of the protocol in common. */
 export const olderSide = (theirs: ProtocolRange, ours: ProtocolRange = PHONE_PROTOCOL): 'phone-older' | 'computer-older' => (theirs.min > ours.max ? 'phone-older' : 'computer-older')
-
-export const isOtherComputer = (e: unknown): boolean => (e as { code?: unknown } | null)?.code === 'OTHER_COMPUTER'
 
 const REFUSED: Readonly<Record<string, PairFailure>> = { PHONE_OFF: 'off', PHONE_OFFER_USED: 'used', PHONE_OFFER_ENDED: 'ended', PHONE_REFUSED: 'refused' }
 
@@ -67,8 +65,8 @@ export function startPairing(o: { text: string; name: string; os: 'ios' | 'andro
     const digits = digitsOfHash(await platform.sha256(phoneCodeText(parts)))
     // Called off meanwhile: the key it made after that goes too
     if (over) return platform.keys.drop(keyId)
-    const wire = await platform.connect({ address: offer.address, port: offer.port, pin: offer.fingerprint }).catch((e: unknown) => fail(isOtherComputer(e) ? 'other-computer' : 'unreachable'))
-    if (!wire) return
+    const wire = await reach(platform, { address: offer.address, port: offer.port, pin: offer.fingerprint })
+    if (typeof wire === 'string') return fail(wire)
     if (over) return wire.close()
     const onFrame = (f: PhoneIn): void => {
       if (f.t === 'phone-waiting') return o.onStep({ at: 'confirm', digits, until: platform.now() + f.ms })
