@@ -1,0 +1,109 @@
+import { describe, expect, it } from 'vitest'
+import { chunksOf } from '../../../src/core/remote/chunks'
+import { fakeClock, fakeWire } from '../test/fakes'
+import { openConn, readFrame, type End, type PhoneIn } from './wire'
+
+const grant = { actions: ['reply'], projects: ['p1'], namesOnly: false }
+const ready = {
+  t: 'phone-ready', protocol: 1, runtimeId: 'rt_1', displayName: 'studio', version: '1.6.0', bootId: 'b1', platform: 'win32',
+  serverTime: '2026-12-30T00:00:00.000Z', device: { id: 'ph_1', name: 'Pixel' }, grant
+}
+
+const open = () => {
+  const clock = fakeClock()
+  const wire = fakeWire()
+  const got: PhoneIn[] = []
+  const ends: End[] = []
+  const conn = openConn({ wire, platform: clock, onFrame: (f) => got.push(f), onEnd: (e) => ends.push(e) })
+  return { clock, wire, got, ends, conn }
+}
+const result = (id: string, body: unknown = {}) => ({ t: 'result', id, status: 200, body })
+
+describe('one connection', () => {
+  it('answers a ping, and nobody else hears of it', () => {
+    const c = open()
+    c.wire.gives({ t: 'ping' })
+    c.wire.gives({ t: 'pong' })
+    expect(c.wire.sent).toEqual([{ t: 'pong' }])
+    expect(c.got).toEqual([])
+  })
+
+  it('gives an answer in pieces as one', () => {
+    const c = open()
+    const f = result('k1', { text: '가'.repeat(400_000) })
+    for (const p of chunksOf('h1', JSON.stringify(f))) c.wire.gives(p)
+    expect(c.got).toEqual([f])
+  })
+
+  it('ends when nothing was heard for 45 seconds, and only then', async () => {
+    const c = open()
+    await c.clock.pass(44_000)
+    c.wire.gives({ t: 'ping' })
+    await c.clock.pass(44_000)
+    expect(c.ends).toEqual([])
+    await c.clock.pass(1_000)
+    expect(c.ends).toEqual([{ why: 'silent' }])
+    expect(c.wire.closed).toBe(true)
+    expect(c.clock.waiting()).toBe(0)
+  })
+
+  it('says why the computer closed it, once', async () => {
+    const c = open()
+    c.wire.gives({ t: 'closing', code: 'PHONE_NOT_PAIRED' })
+    expect(c.ends).toEqual([{ why: 'closed', code: 'PHONE_NOT_PAIRED' }])
+    c.wire.drops()
+    await c.clock.pass(100_000)
+    expect(c.ends).toHaveLength(1)
+    const lost = open()
+    lost.wire.drops()
+    expect(lost.ends).toEqual([{ why: 'lost' }])
+  })
+
+  it('passes over what it cannot read, and reads on', () => {
+    const c = open()
+    for (const odd of ['not json', '[]', 'null', '7', {}, { t: 'made-up' }, { t: 'result', id: 'k1' }, { t: 'result', status: 200 }, { t: 'chunk', ref: 'h', i: 5, n: 6, data: '' }, { t: 'chunk' }, { t: 'phone-ready' }]) c.wire.gives(odd)
+    expect(c.got).toEqual([])
+    c.wire.gives(result('k2'))
+    expect(c.got).toEqual([result('k2')])
+    expect(c.ends).toEqual([])
+  })
+
+  it('is silent once it was closed from here', async () => {
+    const c = open()
+    c.conn.close()
+    expect(c.wire.closed).toBe(true)
+    c.conn.send({ t: 'ping' })
+    c.wire.gives(result('k1'))
+    c.wire.drops()
+    await c.clock.pass(100_000)
+    expect([c.got, c.ends, c.wire.sent]).toEqual([[], [], []])
+  })
+})
+
+describe('a frame', () => {
+  it('is read field by field, and what it does not know goes no further', () => {
+    expect(readFrame({ ...ready, token: 'x', grant: { ...grant, more: 1 } })).toEqual(ready)
+    expect(readFrame({ t: 'phone-waiting', ms: 120_000 })).toEqual({ t: 'phone-waiting', ms: 120_000 })
+    expect(readFrame({ t: 'phone-challenge', nonce: 'n', protocol: 1 })).toEqual({ t: 'phone-challenge', nonce: 'n', protocol: 1 })
+    expect(readFrame({ t: 'phone-paired', device: 'ph_1', runtimeId: 'rt_1', displayName: 's', grant })).toEqual({ t: 'phone-paired', device: 'ph_1', runtimeId: 'rt_1', displayName: 's', grant })
+    expect(readFrame({ t: 'phone-refused', code: 'PHONE_PROTOCOL', protocol: { min: 2, max: 3 } })).toEqual({ t: 'phone-refused', code: 'PHONE_PROTOCOL', protocol: { min: 2, max: 3 } })
+    // A refusal of a later Astera is a refusal
+    expect(readFrame({ t: 'phone-refused', code: 'PHONE_NEW', protocol: 'x' })).toEqual({ t: 'phone-refused', code: 'PHONE_NEW' })
+    expect(readFrame({ t: 'error', code: 'RUNTIME_BUSY', message: 'm', id: 'k1' })).toEqual({ t: 'error', code: 'RUNTIME_BUSY', message: 'm', id: 'k1' })
+    expect(readFrame({ ...result('k1', null), replayed: true })).toEqual({ ...result('k1', null), replayed: true })
+  })
+
+  it.each([
+    ['no grant', { ...ready, grant: undefined }],
+    ['a grant that is none', { ...ready, grant: { actions: [], projects: [] } }],
+    ['no device', { ...ready, device: null }],
+    ['a boot that is a number', { ...ready, bootId: 7 }],
+    ['a wait that is none', { t: 'phone-waiting', ms: '2' }],
+    ['no nonce', { t: 'phone-challenge', protocol: 1 }],
+    ['a refusal with no code', { t: 'phone-refused' }]
+  ])('with %s is none', (_what, f) => expect(readFrame(f)).toBeNull())
+
+  it('that is ready says a grant with an action of a later Astera, without it', () => {
+    expect(readFrame({ ...ready, grant: { ...grant, actions: ['reply', 'fly'] } })).toEqual(ready)
+  })
+})

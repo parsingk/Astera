@@ -1,0 +1,116 @@
+// One connection to a computer (Mobile M2 design §5): its lines read as frames, its pings answered, and one end, said once.
+// What comes is not believed to be what this version expects: a frame is read field by field, and one that is not understood
+// is passed over, so that a later Astera may say more.
+import type { ControllerFrame, PhoneServerFrame, ServerFrame } from '../../../src/core/remote/frames'
+import { savedGrant } from '../../../src/core/remote/phoneGrant'
+import type { ProtocolRange } from '../../../src/core/remote/phoneText'
+import { createJoiner } from './bytes'
+import type { Platform, Wire } from './platform'
+
+/** What the computer sends that somebody here waits for. */
+export type PhoneIn = Extract<ServerFrame, { t: 'result' | 'error' | 'closing' }> | (Exclude<PhoneServerFrame, { t: 'phone-refused' }> | { t: 'phone-refused'; code: string; protocol?: ProtocolRange })
+
+/** How a connection ended: the computer said why, it went, or nothing was heard for too long. */
+export type End = { why: 'closed'; code: string } | { why: 'lost' } | { why: 'silent' }
+
+/** The computer pings every 15 seconds; three of them unheard is a connection that is gone, as it has it too. */
+export const SILENCE_MS = 45_000
+
+export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+const str = (v: unknown): v is string => typeof v === 'string'
+const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+
+const range = (v: unknown): ProtocolRange | undefined => (isRecord(v) && num(v.min) && num(v.max) ? { min: v.min, max: v.max } : undefined)
+
+export function readFrame(v: unknown): PhoneIn | null {
+  if (!isRecord(v)) return null
+  switch (v.t) {
+    case 'result':
+      return str(v.id) && num(v.status) ? { t: 'result', id: v.id, status: v.status, body: v.body, ...(v.replayed === true ? { replayed: true } : {}) } : null
+    case 'error':
+      return str(v.code) ? { t: 'error', code: v.code, message: str(v.message) ? v.message : '', ...(str(v.id) ? { id: v.id } : {}) } : null
+    case 'closing':
+      return str(v.code) ? { t: 'closing', code: v.code } : null
+    case 'phone-waiting':
+      return num(v.ms) ? { t: 'phone-waiting', ms: v.ms } : null
+    case 'phone-challenge':
+      return str(v.nonce) && num(v.protocol) ? { t: 'phone-challenge', nonce: v.nonce, protocol: v.protocol } : null
+    case 'phone-refused': {
+      const protocol = range(v.protocol)
+      return str(v.code) ? { t: 'phone-refused', code: v.code, ...(protocol ? { protocol } : {}) } : null
+    }
+    case 'phone-paired': {
+      const grant = savedGrant(v.grant)
+      return str(v.device) && str(v.runtimeId) && str(v.displayName) && grant ? { t: 'phone-paired', device: v.device, runtimeId: v.runtimeId, displayName: v.displayName, grant } : null
+    }
+    case 'phone-ready': {
+      const grant = savedGrant(v.grant)
+      const d = v.device
+      if (!grant || !isRecord(d) || !str(d.id) || !str(d.name) || !num(v.protocol)) return null
+      if (!str(v.runtimeId) || !str(v.displayName) || !str(v.version) || !str(v.bootId) || !str(v.platform) || !str(v.serverTime)) return null
+      return {
+        t: 'phone-ready', protocol: v.protocol, runtimeId: v.runtimeId, displayName: v.displayName, version: v.version, bootId: v.bootId,
+        platform: v.platform, serverTime: v.serverTime, device: { id: d.id, name: d.name }, grant
+      }
+    }
+    default:
+      return null
+  }
+}
+
+export interface Conn {
+  send(f: ControllerFrame): void
+  /** Closes it from here: nothing of it is heard after, its end included. */
+  close(): void
+}
+
+export function openConn(o: { wire: Wire; platform: Pick<Platform, 'after'>; onFrame(f: PhoneIn): void; onEnd(e: End): void }): Conn {
+  const join = createJoiner()
+  let open = true
+  let stopSilence = (): void => {}
+  const close = (): void => {
+    open = false
+    stopSilence()
+    o.wire.close()
+  }
+  const end = (e: End): void => {
+    if (!open) return
+    close()
+    o.onEnd(e)
+  }
+  const heard = (): void => {
+    stopSilence()
+    stopSilence = o.platform.after(SILENCE_MS, () => end({ why: 'silent' }))
+  }
+  const line = (text: string): void => {
+    let v: unknown
+    try {
+      v = JSON.parse(text)
+    } catch {
+      return
+    }
+    if (!isRecord(v)) return
+    if (v.t === 'ping') return o.wire.send('{"t":"pong"}')
+    if (v.t === 'chunk') {
+      if (!str(v.ref) || !num(v.i) || !num(v.n) || !str(v.data)) return
+      const whole = join.add({ ref: v.ref, i: v.i, n: v.n, data: v.data })
+      return str(whole) ? line(whole) : undefined
+    }
+    const f = readFrame(v)
+    if (f?.t === 'closing') return end({ why: 'closed', code: f.code })
+    if (f) o.onFrame(f)
+  }
+  heard()
+  o.wire.onLine((text) => {
+    if (!open) return
+    heard()
+    line(text)
+  })
+  o.wire.onEnd(() => end({ why: 'lost' }))
+  return {
+    send: (f) => {
+      if (open) o.wire.send(JSON.stringify(f))
+    },
+    close
+  }
+}
