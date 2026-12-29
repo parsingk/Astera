@@ -1,6 +1,8 @@
 import type { DiagnosticsReply, LogAsk, LogList, LogPage } from './diagnostics/types'
 import type { PanelAnswer, PanelAsk } from './plugins/broker'
 import type { Hold } from './remote/limits'
+import type { PhoneGrant } from './remote/phoneGrant'
+import type { PhoneOfferState, PhoneRow, PhonesStatus } from './remote/phoneStatus'
 import type { ModelBillingKind } from './modelProfiles/types'
 import type { RerunScope, RerunWhy, TestRunResult } from './tests/model'
 import type { LanguageServerSettings, LspInstalled, LspOpenFile, LspServerStatus } from './lsp/model'
@@ -3076,6 +3078,28 @@ export interface RemoteApi {
 /** An answer from This computer's controls (main/remote/thisMachineControl.ts). */
 export type RemoteControlAnswer = { ok: true; body: Record<string, unknown> } | { ok: false; code: string; message: string }
 
+/** An answer from Settings › Phones' controls (main/remote/phonesControl.ts). `gateway`: why it could not listen. */
+export type PhonesAnswer<T = Record<string, unknown>> = { ok: true; body: T } | { ok: false; code: string; message: string; gateway?: string }
+
+/** Settings › Phones (Mobile M1 design §11): letting phones connect to this computer, pairing one, and what each may do. */
+export interface PhonesApi {
+  /** Whether this Astera names phones at all (core/remote/phonesReleased.ts). */
+  shown(): Promise<boolean>
+  /** `addresses`: the ones a phone could reach. `computers`: other computers connect to the same address. */
+  status(): Promise<PhonesAnswer<PhonesStatus & { listen: string; computers: boolean; addresses: Array<{ address: string; iface: string }> }>>
+  /** Lets phones connect, at `listen` when it is given. */
+  on(listen?: string): Promise<PhonesAnswer>
+  off(): Promise<PhonesAnswer>
+  /** A new QR code. `text` is what it holds: shown to the person and kept nowhere. */
+  offer(): Promise<PhonesAnswer<{ id: string; text: string; expiresAt: string }>>
+  /** What became of it, once that is another than `seen`, or after a while. */
+  offerWait(id: string, seen: PhoneOfferState['state']): Promise<PhonesAnswer<PhoneOfferState>>
+  cancel(id: string): Promise<PhonesAnswer>
+  answer(a: { id: string; digits: string; accept: false } | { id: string; digits: string; accept: true; grant: PhoneGrant }): Promise<PhonesAnswer<{ phone?: PhoneRow }>>
+  set(id: string, to: { name?: string; grant?: Partial<PhoneGrant> }): Promise<PhonesAnswer<{ phone: PhoneRow }>>
+  revoke(id: string): Promise<PhonesAnswer>
+}
+
 /** A remote session tab's pty stream (Phase 9b): its output arrives on the session bus under the tab's key. */
 export interface RemoteSessionsApi {
   /** false when the Runtime cannot be reached for it (a `session:remote-gone` says why). */
@@ -3186,6 +3210,7 @@ export type RendererApi = CoreApi & {
   orch: OrchApi
   /** Remote Runtimes (remote runtime design Phase 6): Settings › Remote Runtimes and the Jobs view's selectors. */
   remote: RemoteApi
+  phones: PhonesApi
   /** Server file downloads (server file operations design). */
   serverFiles: ServerFilesApi
   plugins: PluginsApi & PluginPanelsApi

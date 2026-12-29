@@ -6,6 +6,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import type { ControllerPrincipal } from '../core/host/orchProtocol'
 import { savedGrant, type PhoneGrant } from '../core/remote/phoneGrant'
+import type { PhoneOfferState, PhonePlatform, PhoneRow } from '../core/remote/phoneStatus'
 import { phoneAuthText, phonePairText } from '../core/remote/phoneText'
 import { LAST_SEEN_EVERY_MS } from '../core/runtimes/registry'
 import type { SecretStore } from '../core/secrets/secretStore'
@@ -19,21 +20,11 @@ const CHALLENGE_MS = 30_000
 /** A phone not connected for this long has to be paired again. */
 export const PHONE_IDLE_MS = 30 * 24 * 60 * 60_000
 
-export type PhonePlatform = 'ios' | 'android'
-
-export interface PhoneRecord {
-  /** `ph_` and a hash of the key: a phone whose "paired" answer was lost on the way still knows its own id, and one that
-   *  pairs again with its key is the same phone. */
-  id: string
-  name: string
+/** Its id is a hash of its key: a phone whose "paired" answer was lost on the way still knows its own id, and one that pairs
+ *  again with its key is the same phone. */
+export type PhoneRecord = Omit<PhoneRow, 'connected' | 'endsAt'> & {
   /** Its public key: SPKI DER, base64url. Nothing here is a secret. */
   key: string
-  platform?: PhonePlatform
-  /** The app's version, as it said at its last sign-in. */
-  version?: string
-  addedAt: string
-  lastSeenAt: string | null
-  grant: PhoneGrant
 }
 
 export interface PhoneRecordsFile {
@@ -73,21 +64,11 @@ export function phoneRecordsFile(store: SecretStore): PhoneRecordsFile {
   }
 }
 
-/** What an offer has come to. `gone`: replaced, cancelled, or of a Host that ended. */
-export type PhoneOfferState =
-  | { state: 'waiting'; expiresAt: string }
-  | { state: 'asked'; name: string; platform?: PhonePlatform; digits: string; until: string }
-  | { state: 'paired'; phone: string }
-  | { state: 'refused' | 'left' | 'expired' | 'failed' | 'gone' }
-
 export type PhoneAsked = { ok: true; phone: PhoneRecord } | { ok: false; reason: 'unknown' | 'used' | 'expired' | 'key' | 'refused' | 'left' | 'failed' }
 
 export type PhoneAnswered = { ok: true; phone: string | null } | { ok: false; reason: 'not-asked' | 'digits' | 'left' | 'failed'; message?: string }
 
 type Conns = Array<{ linkGen: number; conn: string }>
-
-/** One phone as the person sees it. */
-export type PhoneRow = Omit<PhoneRecord, 'key'> & { connected: boolean; endsAt: string }
 
 export interface PhoneRegistry {
   /** Reads the records file into memory. Writes wait for it, so none can save a set missing the loaded phones. */

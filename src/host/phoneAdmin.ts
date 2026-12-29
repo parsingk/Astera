@@ -4,8 +4,9 @@
 import { phoneAddress } from '../core/remote/addresses'
 import type { GatewayState } from '../core/remote/gatewayState'
 import { grantOf, type PhoneGrant } from '../core/remote/phoneGrant'
+import type { PhoneOfferState, PhonesStatus } from '../core/remote/phoneStatus'
 import { formatPhoneOffer, PHONE_PROTOCOL } from '../core/remote/phoneText'
-import type { PhoneOfferState, PhoneRegistry } from './phones'
+import type { PhoneRegistry } from './phones'
 
 export const PHONE_ADMIN_COMMANDS = ['phones-status', 'phones-offer', 'phones-offer-wait', 'phones-offer-cancel', 'phones-answer', 'phones-set', 'phones-revoke'] as const
 export type PhoneAdminCommand = (typeof PHONE_ADMIN_COMMANDS)[number]
@@ -114,7 +115,7 @@ export function createPhoneAdmin(d: {
         phones: d.phones.list(),
         projects: await d.projects(),
         unsaved: d.phones.health().unsaved
-      })
+      } satisfies PhonesStatus)
     if (cmd === 'phones-offer') return offer()
     if (cmd === 'phones-answer') return await answer(args)
     const { id, seen, waitMs } = args

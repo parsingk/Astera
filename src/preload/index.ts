@@ -708,6 +708,18 @@ const api = {
       }
     }
   },
+  phones: {
+    shown: invoke('phones.shown'),
+    status: invoke('phones.status'),
+    on: invoke('phones.on'),
+    off: invoke('phones.off'),
+    offer: invoke('phones.offer'),
+    offerWait: invoke('phones.offerWait'),
+    cancel: invoke('phones.cancel'),
+    answer: invoke('phones.answer'),
+    set: invoke('phones.set'),
+    revoke: invoke('phones.revoke')
+  },
   remote: {
     list: invoke('remote.list'),
     add: invoke('remote.add'),

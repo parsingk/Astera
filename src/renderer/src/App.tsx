@@ -112,6 +112,7 @@ import { GeneratorSettings } from './components/GeneratorSettings'
 import { CliSettings } from './components/CliSettings'
 import { McpSettings } from './components/McpSettings'
 import { RemoteRuntimesSettings } from './components/RemoteRuntimesSettings'
+import { PhonesSettings } from './components/PhonesSettings'
 import { PluginsSettings } from './components/PluginsSettings'
 import { ExtensionsSettings } from './components/ExtensionsSettings'
 import { AgentProfilesSettings } from './components/AgentProfilesSettings'
@@ -1128,6 +1129,7 @@ export default function App(): React.JSX.Element {
     | 'kubernetes'
     | 'lsp'
     | 'remote'
+    | 'phones'
     | 'plugins'
     | 'extensions'
     | 'agentProfiles'
@@ -1142,6 +1144,11 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     if (!showSettings) setAuditRun(null)
   }, [showSettings])
+  /** Whether this Astera names phones at all: a release from before the phone app does not. */
+  const [phonesShown, setPhonesShown] = useState(false)
+  useEffect(() => {
+    void window.api.phones.shown().then(setPhonesShown, () => {})
+  }, [])
   /** The profiles a finding's button opened Settings › Agent profiles for (lifecycle design §7), highlighted there until
    *  the tab changes or Settings closes. */
   const [profileFocus, setProfileFocus] = useState<string[] | null>(null)
@@ -10201,6 +10208,8 @@ export default function App(): React.JSX.Element {
                     ['cli', 'CLI'],
                     // Remote Runtimes (remote runtime design Phase 6): pairing with another computer, and this one as a Runtime.
                     ['remote', t('settings.tab.remote')],
+                    // Phones (Mobile M1 design §11), once there is an app for them (core/remote/phonesReleased.ts).
+                    ...(phonesShown ? ([['phones', t('settings.tab.phones')]] as const) : []),
                     // Plugins (plugin runtime design slice 2d, spec §30): beside the other ways in to the Host.
                     ['plugins', t('settings.tab.plugins')],
                     // Shared extensions (Agent Control Plane release 1): what every account gets, next to the plugins.
@@ -10692,6 +10701,7 @@ export default function App(): React.JSX.Element {
                     {...(toConnect ? { toConnect: true } : {})}
                   />
                 )}
+                {settingsTab === 'phones' && <PhonesSettings />}
                 {settingsTab === 'plugins' && <PluginsSettings hasRemote={pairedRuntimes.length > 0} rail={{ views: railOrdered, hidden: pluginRail.hidden, onToggle: togglePluginRailView, onMove: movePluginRailView, focus: railFocus }} />}
                 {settingsTab === 'extensions' && <ExtensionsSettings accounts={accounts} />}
                 {settingsTab === 'agentProfiles' && (

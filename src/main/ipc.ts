@@ -23,7 +23,9 @@ import { accountDirOf } from '../core/agents/agentAccount'
 import { programLine } from '../core/agents/programLine'
 import { HOME_PRESETS } from '../core/agents/homeAgents'
 import { homeOf } from '../core/agents/homeSignIn'
-import { createThisMachineControl } from './remote/thisMachineControl'
+import { createThisMachineControl, type ThisMachineDeps } from './remote/thisMachineControl'
+import { createPhonesControl } from './remote/phonesControl'
+import { phonesShown } from '../core/remote/phonesReleased'
 import { readRemoteSettings, writeRemoteSettings } from '../core/remote/settings'
 import { loadIdentity, loadOrCreateIdentity } from '../core/remote/identity'
 import { openSecretStore } from '../core/secrets/secretStore'
@@ -5951,7 +5953,7 @@ export function registerIpc(
   })
   // This computer as a Runtime, switched from Settings (thisMachineControl.ts): the CLI's own runtime commands, on this
   // profile's settings and identity and its Host. A person's clicks: never an agent session.
-  const thisMachine = createThisMachineControl({
+  const thisMachineDeps: ThisMachineDeps = {
     readSettings: () => readRemoteSettings(app.getPath('userData')),
     writeSettings: (p) => writeRemoteSettings(app.getPath('userData'), p),
     ensureIdentity: (san) =>
@@ -5960,18 +5962,31 @@ export function registerIpc(
         ...(san === '0.0.0.0' || san === '::' ? {} : { san })
       }),
     loadIdentity: () => loadIdentity(openSecretStore({ dir: path.join(app.getPath('userData'), 'remote'), profileDir: app.getPath('userData') })),
-    call: async (cmd, args) => {
-      const r = await orchCall({ cmd, args, sessionId: '' })
+    call: async (cmd, args, o) => {
+      const r = await orchCall({ cmd, args, sessionId: '', ...o })
       return { status: r.status, body: r.body }
     },
     interfaces: () => os.networkInterfaces(),
     hostname: () => os.hostname()
-  })
+  }
+  const thisMachine = createThisMachineControl(thisMachineDeps)
   ipcMain.handle('remote.addresses', () => thisMachine.addresses())
   ipcMain.handle('remote.start', (_e, listen: unknown) => thisMachine.start(listen))
   ipcMain.handle('remote.stop', () => thisMachine.stop())
   ipcMain.handle('remote.pair', (_e, o: unknown) => thisMachine.pair(o))
   ipcMain.handle('remote.revoke', (_e, id: unknown) => thisMachine.revoke(id))
+  // Settings › Phones (Mobile M1 design §11), on the same settings, identity and Host. A person's clicks, as above.
+  const phones = createPhonesControl(thisMachineDeps)
+  ipcMain.handle('phones.shown', () => phonesShown({ env: process.env, packaged: app.isPackaged }))
+  ipcMain.handle('phones.status', () => phones.status())
+  ipcMain.handle('phones.on', (_e, listen?: unknown) => phones.on(listen))
+  ipcMain.handle('phones.off', () => phones.off())
+  ipcMain.handle('phones.offer', () => phones.offer())
+  ipcMain.handle('phones.offerWait', (_e, id: unknown, seen: unknown) => phones.offerWait(id, seen))
+  ipcMain.handle('phones.cancel', (_e, id: unknown) => phones.cancel(id))
+  ipcMain.handle('phones.answer', (_e, a: unknown) => phones.answer(a))
+  ipcMain.handle('phones.set', (_e, id: unknown, to: unknown) => phones.set(id, to))
+  ipcMain.handle('phones.revoke', (_e, id: unknown) => phones.revoke(id))
   // This computer as a Runtime: the local Host's own answer (runtime-status), or null when it cannot say.
   ipcMain.handle('remote.thisMachine', async () => {
     try {
