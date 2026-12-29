@@ -1,0 +1,199 @@
+import { createMobileClient, type ComputerView, type PairStep, type Talk, type Wire } from '../../../packages/mobile-client/src'
+import Link from '../modules/astera-link'
+import { createPlatform } from '../src/platform'
+
+const HOST = '127.0.0.1'
+/** Nothing here takes as long: a case that waits longer has failed. */
+const LONGEST_MS = 20_000
+
+export async function prove(at: { port: number; pin: string }, show: (line: string) => void): Promise<void> {
+  const platform = createPlatform()
+  const to = (over: { port?: number; pin?: string } = {}): Promise<Wire> => platform.connect({ address: HOST, ...at, ...over })
+  const hex = async (text: string): Promise<string> => [...(await platform.sha256(text))].map((b) => b.toString(16).padStart(2, '0')).join('')
+
+  /** Reads a connection one line at a time. */
+  const reader = (wire: Wire) => {
+    const lines: string[] = []
+    let ends = 0
+    let look = (): void => {}
+    wire.onEnd(() => (ends++, look()))
+    wire.onLine((l) => (lines.push(l), look()))
+    const when = <T>(what: string, read: () => T | undefined): Promise<T> =>
+      new Promise((give, fail) => {
+        const late = setTimeout(() => fail(new Error(`waited for ${what}: ${lines.length} lines, ${ends} ends`)), LONGEST_MS)
+        look = () => {
+          const v = read()
+          if (v === undefined) return
+          clearTimeout(late)
+          look = () => {}
+          give(v)
+        }
+        look()
+      })
+    return { lines, ends: () => ends, next: () => when('a line', () => lines.shift()), when }
+  }
+  /** Asks the computer's side for one kind of connection. */
+  const ask = async (want: object): Promise<{ wire: Wire } & ReturnType<typeof reader>> => {
+    const wire = await to()
+    const r = reader(wire)
+    wire.send(JSON.stringify(want))
+    return { wire, ...r }
+  }
+  const code = (p: Promise<unknown>): Promise<unknown> => p.then(() => 'connected', (e: { code?: string }) => e.code)
+  const same = (is: unknown, want: unknown): void => {
+    if (JSON.stringify(is) !== JSON.stringify(want)) throw new Error(`${JSON.stringify(is)}, not ${JSON.stringify(want)}`)
+  }
+  const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+
+  // Who this app reports to, and asks for what only a computer can do
+  const desk = await ask({ want: 'desk' })
+  const say = (line: string): void => {
+    show(line)
+    desk.wire.send(JSON.stringify({ say: line }))
+  }
+  const done = async (does: object): Promise<any> => {
+    desk.wire.send(JSON.stringify(does))
+    return JSON.parse(await desk.next())
+  }
+  let failed = 0
+  const held = async (name: string, run: () => Promise<string | void>): Promise<void> => {
+    const from = Date.now()
+    try {
+      const more = await run()
+      say(`OK ${name}${more ? `: ${more}` : ''} (${Date.now() - from} ms)`)
+    } catch (e) {
+      failed++
+      say(`FAILED ${name}: ${(e as Error)?.message ?? String(e)}`)
+    }
+  }
+
+  await held('Object.hasOwn is there', async () => same([Object.hasOwn({ a: 1 }, 'a'), Object.hasOwn({}, 'toString')], [true, false]))
+  await held('another key is refused before anything is sent', async () => {
+    const before = await done({ do: 'count' })
+    same(await code(to({ pin: 'A'.repeat(43) })), 'OTHER_COMPUTER')
+    await pause(300)
+    same(await done({ do: 'count' }), before)
+  })
+  await held('nobody at the port', async () => same(await code(to({ port: 1 })), 'UNREACHABLE'))
+  await held('2,000 lines come in order', async () => {
+    const c = await ask({ want: 'lines', n: 2000 })
+    await c.when('2,000 lines', () => (c.lines.length === 2000 ? true : undefined))
+    same(c.lines.findIndex((l, i) => l !== `{"i":${i}}`), -1)
+    c.wire.close()
+  })
+  await held('the longest line, its letters cut between reads', async () => {
+    const c = await ask({ want: 'long' })
+    const line = await c.next()
+    same(await hex(line), await c.next())
+    c.wire.close()
+    return `${line.length} letters`
+  })
+  await held('what is sent arrives in order, long lines too', async () => {
+    const c = await ask({ want: 'echo' })
+    const sent = [...Array.from({ length: 1000 }, (_, i) => `"${i}"`), `"${'가'.repeat(300_000)}"`, '"last"']
+    for (const l of sent) c.wire.send(l)
+    await c.when('its echo', () => (c.lines.length === sent.length ? true : undefined))
+    same(c.lines.findIndex((l, i) => l !== sent[i]), -1)
+    c.wire.close()
+  })
+  await held('an end is told once, after the lines before it', async () => {
+    const c = await ask({ want: 'end' })
+    await c.when('its end', () => (c.ends() ? true : undefined))
+    await pause(300)
+    same([c.lines, c.ends()], [['"bye"'], 1])
+    c.wire.send('"to nobody"')
+    c.wire.close()
+    c.wire.close()
+  })
+  await held('nothing is told of one closed from here', async () => {
+    const c = await ask({ want: 'lines', n: 1_000_000 })
+    await c.when('some lines', () => (c.lines.length > 50 ? true : undefined))
+    c.wire.close()
+    const had = c.lines.length
+    await pause(500)
+    same([c.lines.length - had, c.ends()], [0, 0])
+  })
+  await held('a key signs, cannot be read out, and is dropped', async () => {
+    const { publicKey } = await platform.keys.make('proof')
+    const text = 'nonce 한글'
+    same(await done({ do: 'verify', publicKey, text, signature: await platform.keys.sign('proof', text) }), true)
+    same(await Link.keyIsReadable('proof'), false)
+    await platform.keys.drop('proof')
+    await platform.keys.drop('proof')
+    same(await platform.keys.sign('proof', text).then(() => 'signed', () => 'refused'), 'refused')
+  })
+  await held('records are kept whole', async () => {
+    const { store } = platform
+    const text = '이름과 상태 '.repeat(50_000)
+    same(await store.get('proof:a/b'), null)
+    await store.set('proof:a/b', text)
+    await store.set('proof:c', 'other')
+    same((await store.get('proof:a/b')) === text, true)
+    await store.set('proof:a/b', 'short')
+    same(await store.get('proof:a/b'), 'short')
+    for (const k of ['proof:a/b', 'proof:c', 'proof:c']) await store.drop(k)
+    same([await store.get('proof:a/b'), await store.get('proof:c')], [null, null])
+  })
+  await held('a digest is that of the UTF-8', async () => same(await hex('한글 ok 👍'), await done({ do: 'digest', text: '한글 ok 👍' })))
+  await held('ids differ', async () => same(new Set(Array.from({ length: 1000 }, () => platform.newId())).size, 1000))
+
+  const pairing = await done({ do: 'pair' })
+  if (pairing) {
+    // The cable's way to the computer: `adb reverse` opens its port on this phone
+    const cabled = { ...platform, connect: (o: Parameters<typeof platform.connect>[0]) => platform.connect({ ...o, address: HOST }) }
+    const client = createMobileClient({ platform: cabled, version: '0.1.0', os: 'android' })
+    const until = <T>(what: string, read: (c: ComputerView | undefined) => T | undefined | false | null): Promise<T> =>
+      new Promise((give, fail) => {
+        const now = (): string => JSON.stringify(client.computers().map((c) => [c.state, c.jobs.problem, c.sessions.problem]))
+        const late = setTimeout(() => (off(), fail(new Error(`waited for ${what}: ${now()}`))), LONGEST_MS)
+        const look = (): void => {
+          const v = read(client.computers()[0])
+          if (!v) return
+          clearTimeout(late)
+          off()
+          give(v)
+        }
+        const off = client.on(look)
+        look()
+      })
+    await held('it pairs with an Astera', async () => {
+      await client.load()
+      for (const c of client.computers()) await client.remove(c.runtimeId)
+      const steps: PairStep[] = []
+      const { done: end } = client.pair(pairing.text, Link.phoneName(), (s) => {
+        steps.push(s)
+        if (s.at === 'confirm') desk.wire.send(JSON.stringify({ do: 'confirm', digits: s.digits }))
+      })
+      same((await end).at, 'paired')
+      return steps.map((s) => s.at).join(', ')
+    })
+    await held('it is connected and its lists are read', async () => {
+      await until('live', (c) => c?.state.at === 'live')
+      const c = await until('lists', (c) => c?.projects.value && c.jobs.value && c.sessions.value && c)
+      return `${c.projects.value!.length} projects, ${c.jobs.value!.length} jobs, ${c.sessions.value!.length} sessions`
+    })
+    await held('a conversation is read', async () => {
+      const c = await until('a session', (c) => (c?.sessions.value?.length ? c : undefined))
+      const talk = await new Promise<Talk>((give, fail) => {
+        setTimeout(() => fail(new Error('no turns')), LONGEST_MS)
+        c.conversation(c.sessions.value![0].id, (v) => v.value?.turns.length && give(v.value))
+      })
+      return `${talk.turns.length} turns`
+    })
+    await held('it signs in again after its app is started anew', async () => {
+      client.close()
+      const again = createMobileClient({ platform: cabled, version: '0.1.0', os: 'android' })
+      await again.load()
+      await new Promise<void>((give, fail) => {
+        setTimeout(() => fail(new Error(JSON.stringify(again.computers().map((c) => c.state)))), LONGEST_MS)
+        const look = (): void => void (again.computers()[0]?.state.at === 'live' && give())
+        again.on(look)
+        look()
+      })
+      await again.remove(again.computers()[0].runtimeId)
+      same(again.computers().length, 0)
+      again.close()
+    })
+  }
+  say(failed ? `ENDED with ${failed} failed` : 'ENDED, all held')
+}

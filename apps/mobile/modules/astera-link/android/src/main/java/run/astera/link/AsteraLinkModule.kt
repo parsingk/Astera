@@ -1,0 +1,75 @@
+package run.astera.link
+
+import android.content.Context
+import android.os.Build
+import android.provider.Settings
+import expo.modules.kotlin.Promise
+import expo.modules.kotlin.exception.CodedException
+import expo.modules.kotlin.exception.Exceptions
+import expo.modules.kotlin.modules.Module
+import expo.modules.kotlin.modules.ModuleDefinition
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+/** What the client's Platform needs of the phone (Mobile M3a design §4). `src/platform.ts` is the other half. */
+class AsteraLinkModule : Module() {
+  private val context: Context get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+  private val links = ConcurrentHashMap<String, Link>()
+  private var network: NetworkWatch? = null
+  private val store by lazy { Store(context) }
+
+  override fun definition() = ModuleDefinition {
+    Name("AsteraLink")
+    Events("line", "end", "network")
+
+    OnCreate {
+      network = NetworkWatch(context) { kind -> sendEvent("network", mapOf("kind" to kind)) }.also { it.start() }
+    }
+    OnDestroy {
+      network?.stop()
+      links.values.forEach { it.close() }
+      links.clear()
+    }
+
+    // On a thread of its own: an address nobody answers at holds it for seconds, and the module's one queue with it
+    AsyncFunction("connect") { id: String, address: String, port: Int, pin: String, promise: Promise ->
+      val link = Link(
+        onLine = { text -> sendEvent("line", mapOf("id" to id, "text" to text)) },
+        onEnd = {
+          links.remove(id)
+          sendEvent("end", mapOf("id" to id))
+        }
+      )
+      links[id] = link
+      Thread({
+        try {
+          link.open(address, port, pin)
+          promise.resolve(null)
+        } catch (e: Throwable) {
+          links.remove(id)
+          val other = generateSequence(e) { it.cause }.any { it is OtherComputer }
+          promise.reject(CodedException(if (other) "OTHER_COMPUTER" else "UNREACHABLE", e.message ?: e.javaClass.simpleName, e))
+        }
+      }, "astera-link-open").start()
+    }
+    // Lines are read from here, once somebody listens
+    Function("start") { id: String -> links[id]?.start() }
+    Function("send") { id: String, line: String -> links[id]?.send(line) }
+    Function("close") { id: String -> links.remove(id)?.close() }
+
+    AsyncFunction("makeKey") { id: String -> Keys.make(id) }
+    AsyncFunction("sign") { id: String, text: String -> Keys.sign(id, text) }
+    AsyncFunction("dropKey") { id: String -> Keys.drop(id) }
+    AsyncFunction("keyIsReadable") { id: String -> Keys.readable(id) }
+
+    AsyncFunction("read") { name: String -> store.read(name) }
+    AsyncFunction("write") { name: String, text: String -> store.write(name, text) }
+    AsyncFunction("drop") { name: String -> store.drop(name) }
+
+    AsyncFunction("sha256") { text: String -> Digest.of(text).map { it.toInt() and 0xff } }
+    Function("newId") { UUID.randomUUID().toString() }
+    Function("network") { network?.kind() ?: "none" }
+    /** What the person calls this phone, else its model: how the computer lists it. */
+    Function("phoneName") { Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL }
+  }
+}

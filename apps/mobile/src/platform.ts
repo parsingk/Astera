@@ -1,0 +1,61 @@
+// The client's Platform on a phone (Mobile M3a design §4): its socket, keys, records and network are the native module's.
+import { AppState } from 'react-native'
+import type { Platform } from '../../../packages/mobile-client/src'
+import Link from '../modules/astera-link'
+
+export function createPlatform(): Platform {
+  let connections = 0
+  return {
+    connect: async ({ address, port, pin }) => {
+      const id = `c${++connections}`
+      await Link.connect(id, address, port, pin)
+      const heard: Array<{ remove(): void }> = []
+      const deaf = (): void => void heard.splice(0).forEach((h) => h.remove())
+      return {
+        send: (l) => Link.send(id, l),
+        onEnd: (cb) => void heard.push(Link.addListener('end', (e) => {
+          if (e.id !== id) return
+          deaf()
+          cb()
+        })),
+        onLine: (cb) => {
+          heard.push(Link.addListener('line', (e) => void (e.id === id && cb(e.text))))
+          // Nothing is read before somebody listens
+          Link.start(id)
+        },
+        close: () => {
+          deaf()
+          Link.close(id)
+        }
+      }
+    },
+    keys: {
+      make: async (id) => ({ publicKey: await Link.makeKey(id) }),
+      sign: (id, text) => Link.sign(id, text),
+      drop: (id) => Link.dropKey(id)
+    },
+    sha256: async (text) => new Uint8Array(await Link.sha256(text)),
+    store: { get: (k) => Link.read(k), set: (k, v) => Link.write(k, v), drop: (k) => Link.drop(k) },
+    newId: () => Link.newId(),
+    now: () => Date.now(),
+    after: (ms, run) => {
+      const t = setTimeout(run, ms)
+      return () => clearTimeout(t)
+    },
+    shown: {
+      is: () => AppState.currentState !== 'background',
+      on: (cb) => {
+        const s = AppState.addEventListener('change', (to) => cb(to !== 'background'))
+        return () => s.remove()
+      }
+    },
+    network: {
+      on: (cb) => {
+        // With no network at all there is nothing to connect over yet: the one that comes is told of
+        const s = Link.addListener('network', (e) => void (e.kind !== 'none' && cb()))
+        return () => s.remove()
+      }
+    },
+    broke: (e) => console.error(e)
+  }
+}

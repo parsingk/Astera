@@ -1,0 +1,7 @@
+# Made by Expo from app.config.ts
+/android/
+/ios/
+/.expo/
+/dist/
+expo-env.d.ts
+modules/*/android/build/
