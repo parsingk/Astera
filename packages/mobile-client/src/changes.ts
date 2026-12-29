@@ -17,7 +17,7 @@ export type ChangeEnd =
   | { at: 'answered-before'; answer?: string }
   /** There was no connection, or no way to write it down. */
   | { at: 'not-sent' }
-  /** It was sent and never reached the computer. */
+  /** It was sent and nothing was done with it: it never reached the computer, or was refused there. */
   | { at: 'not-landed' }
   /** Nobody can tell any more whether it ran. */
   | { at: 'lost' }

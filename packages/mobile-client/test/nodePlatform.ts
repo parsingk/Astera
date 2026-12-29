@@ -1,0 +1,72 @@
+// The platform of the tests against a real Host: a real socket to a pinned key, real P-256 keys, a store in memory, and a
+// clock whose short waits are shorter still. The connection can be cut at a chosen frame, on its way out or in.
+import { createHash, generateKeyPairSync, randomUUID, sign, type KeyObject } from 'node:crypto'
+import { connectPinned } from '../../../src/core/remote/pin'
+import { createLineReader } from '../../../src/host/framing'
+import type { Platform } from '../src/platform'
+
+type Frame = Record<string, unknown> & { t: string }
+
+/** Waits up to this are the client's pauses between two tries; anything longer is a limit, and stays as it is. */
+const PAUSE_MS = 8_000
+
+export function nodePlatform() {
+  const kept = new Map<string, string>()
+  const keys = new Map<string, KeyObject>()
+  const watching = new Set<(shown: boolean) => void>()
+  const at = {
+    shown: true,
+    connects: 0,
+    /** Asked of every frame: true cuts the connection there, and that frame goes no further. */
+    cut: null as null | ((way: 'out' | 'in', f: Frame) => boolean)
+  }
+  const platform: Platform = {
+    connect: async ({ address, port, pin }) => {
+      at.connects++
+      const sock = await connectPinned({ host: address, port, pin }).catch((e: Error & { code?: string }) => {
+        throw e.code === 'RUNTIME_IDENTITY_CHANGED' ? Object.assign(new Error(e.message), { code: 'OTHER_COMPUTER' }) : e
+      })
+      const cut = (way: 'out' | 'in', f: Frame): boolean => {
+        if (!at.cut?.(way, f)) return false
+        sock.destroy()
+        return true
+      }
+      let line: (l: string) => void = () => {}
+      sock.setEncoding('utf8')
+      sock.on('data', createLineReader({
+        maxLine: 2 << 20, onBadLine: () => {}, onHandlerError: () => {}, onOverflow: () => sock.destroy(),
+        onMessage: (v) => void (sock.destroyed || cut('in', v as Frame) || line(JSON.stringify(v)))
+      }))
+      return {
+        send: (l) => void (sock.destroyed || cut('out', JSON.parse(l) as Frame) || sock.write(`${l}\n`)),
+        onLine: (cb) => void (line = cb),
+        onEnd: (cb) => void sock.once('close', () => cb()),
+        close: () => void sock.destroy()
+      }
+    },
+    keys: {
+      make: async (id) => {
+        const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
+        keys.set(id, privateKey)
+        return { publicKey: publicKey.export({ type: 'spki', format: 'der' }).toString('base64url') }
+      },
+      sign: async (id, text) => {
+        const key = keys.get(id)
+        if (!key) throw new Error('no such key')
+        return sign('sha256', Buffer.from(text, 'utf8'), key).toString('base64url')
+      },
+      drop: async (id) => void keys.delete(id)
+    },
+    sha256: async (text) => new Uint8Array(createHash('sha256').update(text, 'utf8').digest()),
+    store: { get: async (k) => kept.get(k) ?? null, set: async (k, v) => void kept.set(k, v), drop: async (k) => void kept.delete(k) },
+    newId: () => randomUUID(),
+    now: () => Date.now(),
+    after: (ms, run) => {
+      const t = setTimeout(run, ms <= PAUSE_MS ? ms / 50 : ms)
+      return () => clearTimeout(t)
+    },
+    shown: { is: () => at.shown, on: (cb) => (watching.add(cb), () => void watching.delete(cb)) }
+  }
+  return { platform, kept, keys, at }
+}
+export type NodePlatform = ReturnType<typeof nodePlatform>

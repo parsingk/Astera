@@ -7,6 +7,7 @@ import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { expect, vi } from 'vitest'
 import type { Provider } from '../../core/types'
+import type { HostSession, SessionTurn } from '../../core/orchestration/command'
 import type { ControllerPrincipal, OrchCaller } from '../../core/host/orchProtocol'
 import { HostRetiring } from '../../core/host/hostRetiring'
 import { readDispatchGate } from '../../core/host/driver'
@@ -30,6 +31,7 @@ import { createHostAdmission } from '../admission'
 import { controllerRecordsFile, createControllerRegistry } from '../controllers'
 import { composeHostDriving } from '../drivingWiring'
 import { attachGatewayLink, type GatewayLinkHandle } from '../gatewayLink'
+import { createHostEventLog } from '../eventLog'
 import { createHostOrch, type HostOrch } from '../orch'
 import { createPhoneAdmin } from '../phoneAdmin'
 import { createPhoneRegistry, phoneRecordsFile } from '../phones'
@@ -37,6 +39,7 @@ import { ProcRegistry } from '../procRegistry'
 import { PtyRegistry, type RegistryPty } from '../registry'
 import { createRemoteComputers } from '../remoteComputers'
 import { createRemoteLinks } from '../remoteLinks'
+import { createRemoteSessions } from '../remoteSessions'
 import { createRunGitRecorder } from '../runGitRecorder'
 import type { HostLocal, HostSpawner } from '../spawner'
 import { createHostWorktrees } from '../worktrees'
@@ -59,7 +62,7 @@ export interface TestHostFolders {
   home: string
 }
 export type TestHost = Awaited<ReturnType<typeof startTestHost>>
-interface Paired {
+export interface Paired {
   name: string
   port?: number
   fingerprint?: string
@@ -83,6 +86,19 @@ export interface TestHostOptions {
   gateway?: { port?: number }
   /** It hands work to the computers it was paired with, and asks one that does not answer again soon. */
   remotes?: true
+  /** It keeps its events as the real one does. Without them `events-poll` is not offered. */
+  events?: true
+  /** Another start of a Host has another. */
+  bootId?: string
+  /** Agent terminals a person opened on it. */
+  sessions?: TestSessions
+}
+/** What stands for agent terminals: their rows, whose state is their turn, and every text that was typed and entered.
+ *  `transcript` is the file each one's conversation is read from. */
+export interface TestSessions {
+  rows: HostSession[]
+  typed: string[]
+  transcript?: string
 }
 
 /** `cleanups` run last in, first out, after the test. */
@@ -280,6 +296,15 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
     log
   })
   const blocked = new Set<string>()
+  const bootId = o.bootId ?? 'b'
+  const events = o.events ? createHostEventLog({ dir: path.join(profileDir, 'orch'), bootId, now: () => new Date().toISOString(), log }) : null
+  await events?.load()
+  const terminals = o.sessions
+  const sessionById = async (id: string): Promise<HostSession | null> => terminals?.rows.find((s) => s.id === id) ?? null
+  const sessionTurn = async (id: string): Promise<SessionTurn | null> => {
+    const s = await sessionById(id)
+    return s && { alive: s.alive, state: s.state, prompt: null }
+  }
   const orch = createHostOrch({
     profileDir,
     version: '9.9.9',
@@ -292,9 +317,26 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
     onState: (s) => recorder.onState(s),
     log,
     sessions: {
-      listSessions: async () => [], readSession: async () => ({ cols: 80, rows: 24, screen: [], scrollback: [] }), sendSession: async () => {},
-      readChat: async () => [], sendChat: async () => {}, serial: (_id, run) => run()
+      listSessions: async () => terminals?.rows ?? [], readSession: async () => ({ cols: 80, rows: 24, screen: [], scrollback: [] }),
+      // A guarded one is asked for before it is typed and before it is entered, as the real one does
+      sendSession: async (id, text, enter, _by, guard) => {
+        const held = (await guard?.()) ?? (await guard?.(await sessionTurn(id)))
+        if (!held && enter) terminals?.typed.push(text)
+        return held
+      },
+      readChat: async () => [], sendChat: async () => {}, serial: (_id, run) => run(),
+      ...(terminals ? { sessionById, sessionTurn } : {})
     },
+    ...(terminals
+      ? {
+          remoteSessions: createRemoteSessions({
+            ptys: registry, procs, sessions: { listSessions: async () => terminals.rows, sessionById, sessionTurn } as never, holdersOf: () => [], hasApp: () => false,
+            askApp: async () => ({}) as never, log, statusLinePayload: async () => (terminals.transcript ? { transcript_path: terminals.transcript, session_id: 'x' } : null),
+            accounts: async () => accounts as never, chats: null
+          })
+        }
+      : {}),
+    ...(events ? { events } : {}),
     local: spawner,
     specsDir: path.join(profileDir, 'orch', 'specs'),
     worktrees,
@@ -355,7 +397,7 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
       phones: { registry: phones!, on: () => lets.phones },
       computersOn: () => lets.computers,
       hello: () => ({
-        runtimeId, displayName: o.name, asteraVersion: '9.9.9', hostProtocol: 4, gatewayProtocol: 1, bootId: 'b', platform: process.platform,
+        runtimeId, displayName: o.name, asteraVersion: '9.9.9', hostProtocol: 4, gatewayProtocol: 1, bootId, platform: process.platform,
         pathStyle: process.platform === 'win32' ? 'windows' : 'posix', capabilities: ['remote.jobs', PLACEMENTS_CAPABILITY]
       }),
       onReady: () => {}, onFailed: () => {}, onPhones: () => {}, onHardCap: () => {}
@@ -383,6 +425,8 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
     await spawner.closeAndSettle()
     registry.killAll()
     await settle().catch(() => {})
+    await events?.flushed()
+    events?.close()
   }
   cleanups.push(stop)
 
