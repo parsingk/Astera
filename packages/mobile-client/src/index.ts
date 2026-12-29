@@ -1,1 +1,12 @@
-export * from './platform'
+// What the phone app does that is no screen (Mobile M2 design): the paired computers, each with its connection, its lists and
+// its changes. README.md says how it is used.
+export { createMobileClient, type ComputerView, type MobileClient } from './computers'
+export type { ChangeEnd, OpenChange } from './changes'
+export type { Card, Conversation, Facts, Part, Talk, Turn } from './conversation'
+export type { Heard } from './follow'
+export type { LinkState, Ready } from './link'
+export type { Computer, PairFailure, PairStep } from './pair'
+export type { Platform, Wire } from './platform'
+export type { Said } from './says'
+export type { JobRow, ProjectRow, QuestionRow, SessionRow, View, Watch } from './views'
+export type { PhoneAction, PhoneGrant } from '../../../src/core/remote/phoneGrant'
