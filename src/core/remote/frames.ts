@@ -3,6 +3,9 @@
 // object from the fields it knows, so a field a sender added (a `role`, `permission`, `session` or `principal`)
 // never travels further (D2.1).
 
+import type { PhoneGrant } from './phoneGrant'
+import type { ProtocolRange } from './phoneText'
+
 export const FRAME_CAP = 1 << 20
 export const STRING_CAP = 64 * 1024
 export const GATEWAY_PROTOCOL = 1
@@ -17,8 +20,48 @@ export interface ClientInfo {
   agent?: boolean
 }
 
+/** What a phone sends before it is signed in (Mobile M1 design §6, §7); its calls are a controller's. */
+export type PhoneFrame =
+  | { t: 'phone-pair'; offer: string; key: string; name: string; platform?: 'ios' | 'android'; signature: string; protocol: ProtocolRange }
+  | { t: 'phone-hello'; device: string; protocol: ProtocolRange }
+  | { t: 'phone-proof'; signature: string; client: { version?: string } }
+
+/** Why a phone was refused, or its connection closed. `PHONE_OFF` is the switch, not an end of the pairing: the phone keeps
+ *  its key and tries again. `PHONE_GRANT_CHANGED` too: it signs in again and learns the new one. */
+export type PhoneRefusal =
+  | 'PHONE_OFF'
+  | 'PHONE_NOT_PAIRED'
+  | 'PHONE_GRANT_CHANGED'
+  | 'PHONE_PROTOCOL'
+  | 'PHONE_OFFER_USED'
+  | 'PHONE_OFFER_ENDED'
+  | 'PHONE_KEY'
+  | 'PHONE_REFUSED'
+  | 'PHONE_FAILED'
+  | 'RUNTIME_BUSY'
+
+/** What a phone is sent before it is signed in, and as it is. */
+export type PhoneServerFrame =
+  | { t: 'phone-waiting'; ms: number }
+  | { t: 'phone-paired'; device: string; runtimeId: string; displayName: string; grant: PhoneGrant }
+  | { t: 'phone-challenge'; nonce: string; protocol: number }
+  | {
+      t: 'phone-ready'
+      protocol: number
+      runtimeId: string
+      displayName: string
+      version: string
+      bootId: string
+      platform: string
+      serverTime: string
+      device: { id: string; name: string }
+      grant: PhoneGrant
+    }
+  | { t: 'phone-refused'; code: PhoneRefusal; protocol?: ProtocolRange }
+
 /** Controller to Gateway. */
 export type ControllerFrame =
+  | PhoneFrame
   | { t: 'auth'; token: string; client: ClientInfo }
   | { t: 'redeem'; code: string; name: string; client: ClientInfo }
   | { t: 'call'; id: string; cmd: string; args: Record<string, unknown>; request?: string; retry?: true }
@@ -80,6 +123,7 @@ export type ServerFrame =
   | { t: 'ping' }
   | { t: 'pong' }
   | SubscriptionFrame
+  | PhoneServerFrame
 
 /** Gateway to Host, over the link. */
 export type GatewayLinkFrame =
@@ -92,6 +136,7 @@ export type GatewayLinkFrame =
   | { t: 'conn-closed'; conn: string }
   | { t: 'subscribe'; conn: string; sub: string; pty: string; fromSeq?: number; bootId?: string }
   | { t: 'unsubscribe'; conn: string; sub: string }
+  | (PhoneFrame & { conn: string })
 
 /** Host to Gateway, over the link. */
 export type HostLinkFrame =
@@ -103,6 +148,9 @@ export type HostLinkFrame =
   /** A piece of a result too large for one link line (§3.1): the Gateway puts the pieces together. */
   | { t: 'chunk'; conn: string; ref: string; i: number; n: number; data: string }
   | (SubscriptionFrame & { conn: string })
+  /** A frame for a phone, and what becomes of its connection: it waits for the person, for the phone's proof, is signed in,
+   *  or is closed. */
+  | { t: 'phone'; conn: string; then: 'wait' | 'prove' | 'ready' | 'close'; frame: PhoneServerFrame }
 
 type Fail = { error: string }
 const fail = (error: string): Fail => ({ error })
@@ -149,6 +197,31 @@ const call = (v: Record<string, unknown>): Omit<Extract<ControllerFrame, { t: 'c
     ...(v.retry === true ? { retry: true as const } : {})
   }
 }
+
+const versions = (v: unknown): ProtocolRange | null =>
+  isObj(v) && protocolOk(v.min) && protocolOk(v.max) && v.min >= 1 && v.max >= v.min ? { min: v.min, max: v.max } : null
+
+/** A phone's own frames, the same on both hops. */
+const phone = (v: Record<string, unknown>): PhoneFrame | Fail => {
+  if (v.t === 'phone-proof') {
+    const c = client(v.client)
+    if (!str(v.signature, 200) || v.signature === '' || !c) return fail('phone-proof needs a signature')
+    return { t: 'phone-proof', signature: v.signature, client: c.version !== undefined ? { version: c.version } : {} }
+  }
+  const protocol = versions(v.protocol)
+  if (!protocol) return fail(`${String(v.t)} needs the protocols the phone knows`)
+  if (v.t === 'phone-hello') {
+    if (!str(v.device, 64) || v.device === '') return fail('phone-hello needs a device')
+    return { t: 'phone-hello', device: v.device, protocol }
+  }
+  if (!str(v.offer, 64) || v.offer === '' || !str(v.key, 200) || v.key === '' || !str(v.name, 128) || !str(v.signature, 200) || v.signature === '')
+    return fail('phone-pair needs an offer, a key, a name and a signature')
+  if (v.platform !== undefined && v.platform !== 'ios' && v.platform !== 'android') return fail('a phone is ios or android')
+  return { t: 'phone-pair', offer: v.offer, key: v.key, name: v.name, ...(v.platform !== undefined ? { platform: v.platform } : {}), signature: v.signature, protocol }
+}
+
+const PHONE_SERVER_FRAMES = new Set(['phone-waiting', 'phone-paired', 'phone-challenge', 'phone-ready', 'phone-refused'])
+const PHONE_NEXT = new Set(['wait', 'prove', 'ready', 'close'])
 
 const seqOk = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1
 const sizeOk = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 10_000
@@ -284,6 +357,10 @@ export function parseControllerFrame(v: unknown): ControllerFrame | Fail {
     case 'unsubscribe':
       if (!str(v.sub, ID_MAX) || v.sub === '') return fail('unsubscribe needs a sub id')
       return { t: 'unsubscribe', sub: v.sub }
+    case 'phone-pair':
+    case 'phone-hello':
+    case 'phone-proof':
+      return phone(v)
     default:
       return fail(`unknown frame type ${JSON.stringify(String(v.t)).slice(0, 40)}`)
   }
@@ -326,6 +403,13 @@ export function parseLinkFrame(v: unknown, from: 'gateway' | 'host'): GatewayLin
       case 'unsubscribe':
         if (!conn || !str(v.sub, ID_MAX) || v.sub === '') return fail('bad unsubscribe')
         return { t: 'unsubscribe', conn, sub: v.sub }
+      case 'phone-pair':
+      case 'phone-hello':
+      case 'phone-proof': {
+        if (!conn) return fail(`${v.t} needs a conn`)
+        const p = phone(v)
+        return 'error' in p ? p : { ...p, conn }
+      }
       default:
         return fail(`unknown link frame ${JSON.stringify(String(v.t)).slice(0, 40)}`)
     }
@@ -364,6 +448,9 @@ export function parseLinkFrame(v: unknown, from: 'gateway' | 'host'): GatewayLin
     case 'close-conn':
       if (!conn || !str(v.code, 64)) return fail('bad close-conn')
       return { t: 'close-conn', conn, code: v.code }
+    case 'phone':
+      if (!conn || typeof v.then !== 'string' || !PHONE_NEXT.has(v.then) || !isObj(v.frame) || !PHONE_SERVER_FRAMES.has(String(v.frame.t))) return fail('bad phone')
+      return { t: 'phone', conn, then: v.then as 'wait' | 'prove' | 'ready' | 'close', frame: v.frame as unknown as PhoneServerFrame }
     case 'chunk':
       if (!conn || !str(v.ref, ID_MAX) || !Number.isInteger(v.i) || !Number.isInteger(v.n) || !str(v.data, FRAME_CAP)) return fail('bad chunk')
       return { t: 'chunk', conn, ref: v.ref, i: v.i as number, n: v.n as number, data: v.data }

@@ -20,6 +20,7 @@ import { LIMIT_DEFAULTS } from '../../core/remote/limits'
 import { openRemoteLink } from '../../core/remote/link'
 import { GIB } from '../../core/remote/overview'
 import { formatPairing } from '../../core/remote/pairing'
+import { formatPhoneOffer, PHONE_PROTOCOL } from '../../core/remote/phoneText'
 import { PLACEMENTS_CAPABILITY } from '../../core/remote/placements'
 import { openSecretStore } from '../../core/secrets/secretStore'
 import { removeFixture } from '../../core/testFixtures'
@@ -29,6 +30,7 @@ import { controllerRecordsFile, createControllerRegistry } from '../controllers'
 import { composeHostDriving } from '../drivingWiring'
 import { attachGatewayLink, type GatewayLinkHandle } from '../gatewayLink'
 import { createHostOrch, type HostOrch } from '../orch'
+import { createPhoneRegistry, phoneRecordsFile } from '../phones'
 import { ProcRegistry } from '../procRegistry'
 import { PtyRegistry, type RegistryPty } from '../registry'
 import { createRemoteComputers } from '../remoteComputers'
@@ -222,6 +224,10 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
   const runtimeId = identity?.runtimeId ?? `rt_${o.name}`
   const controllers = o.gateway ? createControllerRegistry({ records: controllerRecordsFile(store) }) : null
   await controllers?.load()
+  const phones = identity ? createPhoneRegistry({ fingerprint: () => identity.spkiSha256, records: phoneRecordsFile(store) }) : null
+  await phones?.load()
+  /** Who may reach it, as Settings has it. */
+  const lets = { phones: true, computers: true }
   let link: GatewayLinkHandle | null = null
   const links = o.remotes ? createRemoteLinks({ profileDir, version: '9.9.9', open: (a) => openRemoteLink({ ...a, reconnectForMs: 200 }) }) : null
 
@@ -328,6 +334,8 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
     const [toHost, fromHost] = [new PassThrough(), new PassThrough()]
     link = attachGatewayLink({
       linkGen: 1, input: toHost, output: fromHost, controllers: controllers!, orch, log,
+      phones: { registry: phones!, on: () => lets.phones },
+      computersOn: () => lets.computers,
       hello: () => ({
         runtimeId, displayName: o.name, asteraVersion: '9.9.9', hostProtocol: 4, gatewayProtocol: 1, bootId: 'b', platform: process.platform,
         pathStyle: process.platform === 'win32' ? 'windows' : 'posix', capabilities: ['remote.jobs', PLACEMENTS_CAPABILITY]
@@ -379,6 +387,15 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
     },
     name: o.name,
     fingerprint: identity?.spkiSha256,
+    phones,
+    lets: lets,
+    /** A new QR code: its id, and the text in it. */
+    qr: (): { id: string; text: string } => {
+      const made = phones!.offer()
+      if ('error' in made) throw new Error(made.error)
+      return { id: made.id, text: formatPhoneOffer({ address: '127.0.0.1', port: port!, offer: made.offer, fingerprint: identity!.spkiSha256, runtimeId, protocol: PHONE_PROTOCOL }) }
+    },
+    closeConns: (conns: Array<{ linkGen: number; conn: string }>, code?: string) => link?.closeConns(conns, code),
     state: () => orch.state(),
     /** Registers a repository; answers its project's id. */
     addProject: async (dir: string): Promise<string> => {

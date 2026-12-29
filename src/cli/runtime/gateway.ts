@@ -27,6 +27,11 @@ export interface GatewayLimits {
   firstFrameMs: number
   /** How long the Host has to answer an `auth` or a `redeem` (second pass RR-6). */
   answerMs: number
+  /** How long a phone may wait for the person to confirm it (Mobile M1 design §6): past the two minutes the Host gives, so
+   *  the Host's own answer comes first. */
+  phoneWaitMs: number
+  /** How long a phone has to sign its challenge, as long as the Host takes it. */
+  phoneProofMs: number
   pingMs: number
   silenceMs: number
   queuePerConn: number
@@ -46,6 +51,8 @@ export const GATEWAY_LIMITS: GatewayLimits = {
   inFlight: 32,
   firstFrameMs: 10_000,
   answerMs: 30_000,
+  phoneWaitMs: 130_000,
+  phoneProofMs: 30_000,
   pingMs: 15_000,
   silenceMs: 45_000,
   queuePerConn: 8 << 20,
@@ -83,7 +90,9 @@ export interface GatewayIdentity {
 interface Conn {
   id: string
   sock: TLSSocket
-  state: 'new' | 'authing' | 'redeeming' | 'ready' | 'closing'
+  /** The last three before `ready` are a phone's: it asked to pair or said who it is, waits for the person, was given its
+   *  challenge, and signed it. */
+  state: 'new' | 'authing' | 'redeeming' | 'asking' | 'waiting' | 'proving' | 'checking' | 'ready' | 'closing'
   inFlight: Set<string>
   /** In-flight calls that carried a request id (final review I-2). */
   requested: Set<string>
@@ -203,13 +212,33 @@ export async function startGateway(o: {
     closeConn(c, code)
   }
 
-  /** Closes `c` if it is still in `state` once the Host has had answerMs to answer it. */
-  const awaitHost = (c: Conn, state: 'authing' | 'redeeming'): void => {
+  /** Moves `c` on, and closes it if it is still there after `ms`. */
+  const enter = (c: Conn, state: Conn['state'], ms: number, message: string): void => {
+    c.state = state
     c.timers.push(
       setTimeout(() => {
-        if (c.state === state) refuse(c, 'REMOTE_TIMEOUT', 'the Runtime did not answer the sign-in in time')
-      }, lim.answerMs).unref()
+        if (c.state === state) refuse(c, 'REMOTE_TIMEOUT', message)
+      }, ms).unref()
     )
+  }
+  /** The Host is asked: it has answerMs. */
+  const awaitHost = (c: Conn, state: 'authing' | 'redeeming' | 'asking' | 'checking'): void => enter(c, state, lim.answerMs, 'the Runtime did not answer the sign-in in time')
+  /** Whether this address has tried to pair too often in the last minute, a computer or a phone; counts this try. */
+  const pairsTooOften = (c: Conn): boolean => {
+    const from = c.sock.remoteAddress ?? '?'
+    const recent = (redeems.get(from) ?? []).filter((t) => now() - t < 60_000)
+    if (recent.length >= lim.redeemPerMinute) {
+      refuse(c, 'RUNTIME_BUSY', 'too many pairing attempts from this address; wait a minute')
+      return true
+    }
+    redeems.set(from, [...recent, now()])
+    return false
+  }
+  /** The signed-in budget counts signed-in connections only (security audit SEC-2). */
+  const full = (c: Conn): boolean => {
+    if ([...conns.values()].filter((x) => x.state === 'ready').length < lim.connections) return false
+    refuse(c, 'RUNTIME_BUSY', `at most ${lim.connections} controllers at once`)
+    return true
   }
   const onControllerFrame = (c: Conn, v: unknown): void => {
     c.heard = now()
@@ -218,22 +247,27 @@ export async function startGateway(o: {
     if (f.t === 'ping') return sendTo(c, { t: 'pong' })
     if (f.t === 'pong') return
     if (c.state === 'new' && f.t === 'auth') {
-      c.state = 'authing'
       c.announced = true
       awaitHost(c, 'authing')
       // Who the controller says it is goes with the hash (remote governance design §7.2); the token itself never does.
       return toHost({ t: 'auth', conn: c.id, tokenHash: sha256Base64url(f.token), client: f.client })
     }
     if (c.state === 'new' && f.t === 'redeem') {
-      const from = c.sock.remoteAddress ?? '?'
-      const recent = (redeems.get(from) ?? []).filter((t) => now() - t < 60_000)
-      if (recent.length >= lim.redeemPerMinute) return refuse(c, 'RUNTIME_BUSY', 'too many pairing attempts from this address; wait a minute')
-      redeems.set(from, [...recent, now()])
-      c.state = 'redeeming'
+      if (pairsTooOften(c)) return
       // Announced too (second pass RR-4): its close must reach the Host, which takes back a pairing nobody received.
       c.announced = true
       awaitHost(c, 'redeeming')
       return toHost({ t: 'redeem', conn: c.id, code: f.code, name: f.name })
+    }
+    if (c.state === 'new' && (f.t === 'phone-pair' || f.t === 'phone-hello')) {
+      if (f.t === 'phone-pair' && pairsTooOften(c)) return
+      c.announced = true
+      awaitHost(c, 'asking')
+      return toHost({ ...f, conn: c.id })
+    }
+    if (c.state === 'proving' && f.t === 'phone-proof') {
+      awaitHost(c, 'checking')
+      return toHost({ ...f, conn: c.id })
     }
     if (f.t === 'subscribe' || f.t === 'unsubscribe') {
       if (c.state !== 'ready') return refuse(c, 'RUNTIME_AUTH_FAILED', 'authenticate before subscribing')
@@ -265,9 +299,7 @@ export async function startGateway(o: {
         if (c.state !== 'authing') return
         if (f.code === 'RUNTIME_BUSY') return refuse(c, 'RUNTIME_BUSY', 'this pairing already has as many connections open as it may')
         if (!f.ok || !f.hello) return refuse(c, 'RUNTIME_AUTH_FAILED', 'this token is not paired with this Runtime')
-        // The signed-in budget counts signed-in connections only (security audit SEC-2).
-        if ([...conns.values()].filter((x) => x.state === 'ready').length >= lim.connections)
-          return refuse(c, 'RUNTIME_BUSY', `at most ${lim.connections} controllers at once`)
+        if (full(c)) return
         c.state = 'ready'
         return sendTo(c, f.hello)
       case 'redeemed':
@@ -281,6 +313,18 @@ export async function startGateway(o: {
         return sendTo(c, { t: 'result', id: f.id, status: f.status, body: f.body, ...(f.replayed ? { replayed: true } : {}), ...(f.observed ? { observed: true } : {}) })
       case 'close-conn':
         return closeConn(c, f.code)
+      case 'phone':
+        if (f.then === 'close' && (c.state === 'asking' || c.state === 'waiting' || c.state === 'checking')) {
+          sendTo(c, f.frame)
+          return closeConn(c, f.frame.t === 'phone-refused' ? f.frame.code : 'PAIRED')
+        }
+        if (f.then === 'wait' && c.state === 'asking') enter(c, 'waiting', lim.phoneWaitMs, 'nobody confirmed this phone in time')
+        else if (f.then === 'prove' && c.state === 'asking') enter(c, 'proving', lim.phoneProofMs, 'the phone did not sign its challenge in time')
+        else if (f.then === 'ready' && c.state === 'checking') {
+          if (full(c)) return
+          c.state = 'ready'
+        } else return
+        return sendTo(c, f.frame)
       case 'chunk':
         return
       // A subscription's frames (§3.7) go to that connection alone, without the connection id. Output goes on the
@@ -401,7 +445,8 @@ export async function startGateway(o: {
         c.wrote = wrote
         c.movedAt = now()
       } else if (now() - c.movedAt > lim.silenceMs) return void sock.destroy()
-      if (c.state === 'ready') sendTo(c, { t: 'ping' })
+      // One that waits for the person says nothing by itself, and is asked too: a phone that went away is found
+      if (c.state === 'ready' || c.state === 'waiting') sendTo(c, { t: 'ping' })
     }, lim.pingMs)
     beat.unref()
     c.timers.push(beat)

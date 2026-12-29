@@ -100,8 +100,9 @@ export interface PhoneRegistry {
   offerState(id: string): PhoneOfferState
   /** Its state once it is another than `seen`, or after `ms`. */
   waitOffer(id: string, seen: PhoneOfferState['state'], ms: number): Promise<PhoneOfferState>
-  /** A phone that read the QR code. Settles when the person answered, or the wait ended. */
-  ask(a: { linkGen: number; conn: string; offer: string; key: string; name: string; platform?: PhonePlatform; signature: string }): Promise<PhoneAsked>
+  /** A phone that read the QR code. `waiting` is called once the person is asked, with how long they have; the promise
+   *  settles when they answered, or the wait ended. */
+  ask(a: { linkGen: number; conn: string; offer: string; key: string; name: string; platform?: PhonePlatform; signature: string; waiting?(ms: number): void }): Promise<PhoneAsked>
   /** The person's answer to the request with these digits. */
   answer(a: { id: string; digits: string } & ({ accept: true; grant: PhoneGrant; name?: string } | { accept: false })): Promise<PhoneAnswered>
   /** Phones are turned off: the QR code on a screen somewhere stops working. */
@@ -309,6 +310,7 @@ export function createPhoneRegistry(deps: {
         }
         endAt(h, PHONE_OFFER_MS)
         move(h, 'asked')
+        a.waiting?.(PHONE_OFFER_MS)
       })
     },
     answer: async (a) => {

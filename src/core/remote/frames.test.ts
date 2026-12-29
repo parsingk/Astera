@@ -104,3 +104,44 @@ describe('subscription frames', () => {
     expect(parseLinkFrame({ t: 'checkpoint', conn: 'c1', sub: 's1', checkpoint: { watermark: 'x' } }, 'host')).toHaveProperty('error')
   })
 })
+
+// Mobile M1 design §6, §7: a phone's three frames, the same fields on both hops.
+describe('the phone frames', () => {
+  const pair = { t: 'phone-pair', offer: 'AAECAwQFBgcICQoLDA0ODw', key: 'MFkw', name: 'Pixel', platform: 'android', signature: 'MEUC', protocol: { min: 1, max: 2 } }
+  const hello = { t: 'phone-hello', device: 'ph_1', protocol: { min: 1, max: 1 } }
+  const proof = { t: 'phone-proof', signature: 'MEUC', client: { version: '1.0.0' } }
+  it('are read field by field, and carry nothing else on', () => {
+    for (const f of [pair, hello, proof]) {
+      expect(parseControllerFrame({ ...f, grant: { actions: ['start'] }, role: 'app' })).toEqual(f)
+      expect(parseLinkFrame({ ...f, conn: 'c1', grant: { actions: ['start'] } }, 'gateway')).toEqual({ ...f, conn: 'c1' })
+      expect(parseLinkFrame(f, 'gateway')).toHaveProperty('error')
+    }
+    const { platform: _platform, ...unsaid } = pair
+    expect(parseControllerFrame(unsaid)).toEqual(unsaid)
+    expect(parseControllerFrame({ t: 'phone-proof', signature: 'MEUC' })).toEqual({ t: 'phone-proof', signature: 'MEUC', client: {} })
+  })
+  it.each([
+    ['no offer', { ...pair, offer: '' }],
+    ['a long offer', { ...pair, offer: 'x'.repeat(65) }],
+    ['a long key', { ...pair, key: 'x'.repeat(201) }],
+    ['a long name', { ...pair, name: 'x'.repeat(129) }],
+    ['another platform', { ...pair, platform: 'windows' }],
+    ['no signature', { ...pair, signature: undefined }],
+    ['no protocol', { ...pair, protocol: undefined }],
+    ['a protocol backwards', { ...hello, protocol: { min: 2, max: 1 } }],
+    ['a protocol that is no number', { ...hello, protocol: { min: '1', max: 1 } }],
+    ['no device', { ...hello, device: '' }],
+    ['a long device', { ...hello, device: 'x'.repeat(65) }],
+    ['a long signature', { ...proof, signature: 'x'.repeat(201) }],
+    ['a version that is no text', { ...proof, client: { version: 1 } }]
+  ])('are refused with %s', (_what, f) => {
+    expect(parseControllerFrame(f)).toHaveProperty('error')
+  })
+  it("the Host's answer says what becomes of the connection", () => {
+    const f = { t: 'phone', conn: 'c1', then: 'prove', frame: { t: 'phone-challenge', nonce: 'BwcH', protocol: 1 } }
+    expect(parseLinkFrame(f, 'host')).toEqual(f)
+    expect(parseLinkFrame({ ...f, then: 'open' }, 'host')).toHaveProperty('error')
+    expect(parseLinkFrame({ ...f, frame: { t: 'result' } }, 'host')).toHaveProperty('error')
+    expect(parseLinkFrame({ ...f, conn: undefined }, 'host')).toHaveProperty('error')
+  })
+})
