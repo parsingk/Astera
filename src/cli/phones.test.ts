@@ -31,7 +31,9 @@ const machine = (o: { settings?: Partial<RemoteSettings>; here?: string[]; hostU
       up = true
       calls.push(cmd)
       if (cmd.startsWith('phones-')) return o.older ? { status: 501, body: { error: `unknown command: ${cmd}` } } : { status: 200, body: { on: true, phones: [], projects: [], offer: null } }
-      return { status: 200, body: { gateway: o.gateway ?? { state: 'ready', listen: settings.listen, port: settings.port, fingerprint: 'F'.repeat(43) } } }
+      // As the supervisor answers: for computers and for phones apart
+      const at = (on: boolean, listen?: string): GatewayState => (on ? (o.gateway ?? { state: 'ready', listen: listen!, port: settings.port, fingerprint: 'F'.repeat(43) }) : { state: 'disabled' })
+      return { status: 200, body: { gateway: at(settings.enabled, settings.listen), phonesGateway: at(settings.phones === true, settings.phonesListen) } }
     },
     sleep: async () => {},
     privateAddress: () => o.here?.[0] ?? null,
@@ -45,18 +47,22 @@ const machine = (o: { settings?: Partial<RemoteSettings>; here?: string[]; hostU
 }
 
 describe('astera phones on, off', () => {
-  it('opens this computer to phones alone, at an address a phone can reach, and says it moved', async () => {
+  it('opens this computer to phones alone, at an address a phone can reach, and moves nothing of the computers’', async () => {
     const m = machine()
-    expect(await runPhonesCommand('phones-on', {}, m.deps)).toMatchObject({ ok: true, body: { phones: true, enabled: false, listen: '192.168.0.10', port: 47831, movedFrom: '127.0.0.1' } })
-    expect(m.settings()).toMatchObject({ enabled: false, phones: true, listen: '192.168.0.10' })
+    expect(await runPhonesCommand('phones-on', {}, m.deps)).toMatchObject({ ok: true, body: { phones: true, enabled: false, listen: '192.168.0.10', port: 47831 } })
+    expect(m.settings()).toEqual({ ...REMOTE_DEFAULTS, phones: true, phonesListen: '192.168.0.10' })
     // The computer's key names the address it is made for
     expect(m.calls[0]).toBe('identity:192.168.0.10')
   })
-  it('leaves an address that serves already, and says nothing of moving', async () => {
-    const m = machine({ settings: { enabled: true, listen: '192.168.0.10' } })
-    const r = await runPhonesCommand('phones-on', {}, m.deps)
-    expect(r).toMatchObject({ ok: true, body: { enabled: true, listen: '192.168.0.10' } })
-    expect(r.ok && 'movedFrom' in r.body).toBe(false)
+  // Final review: the computers' address moved for the phones and never moved back
+  it('on and off again, a computer reached over SSH alone is as it was', async () => {
+    const m = machine({ settings: { enabled: true, listen: '127.0.0.1' }, here: ['192.168.0.10', '100.64.0.5'] })
+    await runPhonesCommand('phones-on', { listen: '100.64.0.5' }, m.deps)
+    expect(m.settings()).toMatchObject({ enabled: true, listen: '127.0.0.1', phonesListen: '100.64.0.5' })
+    await runPhonesCommand('phones-off', {}, m.deps)
+    expect(m.settings()).toMatchObject({ enabled: true, phones: false, listen: '127.0.0.1' })
+    // The next time phones find this computer where they knew it
+    expect(await runPhonesCommand('phones-on', {}, m.deps)).toMatchObject({ ok: true, body: { listen: '100.64.0.5' } })
   })
   it('takes an address and a port by name, and none that a phone cannot use', async () => {
     const m = machine()
@@ -85,7 +91,7 @@ describe('astera phones on, off', () => {
     expect(await runPhonesCommand('phones-on', {}, m.deps)).toMatchObject({ ok: false, error: { message: expect.stringContaining('BIND_IN_USE') } })
   })
   it('turns phones off and leaves computers as they are', async () => {
-    const m = machine({ settings: { enabled: true, phones: true, listen: '192.168.0.10' }, hostUp: true })
+    const m = machine({ settings: { enabled: true, listen: '192.168.0.10', phones: true, phonesListen: '100.64.0.5' }, hostUp: true })
     expect(await runPhonesCommand('phones-off', {}, m.deps)).toMatchObject({ ok: true, body: { phones: false, enabled: true, listen: '192.168.0.10', host: 'running' } })
     expect(m.settings()).toMatchObject({ enabled: true, phones: false })
     expect(await runPhonesCommand('phones-off', {}, machine().deps)).toMatchObject({ ok: true, body: { host: 'not running' } })
@@ -97,7 +103,7 @@ describe('astera phones on, off', () => {
     expect([m.calls, m.settings()]).toEqual([[], REMOTE_DEFAULTS])
   })
   it('tells the switch from the file while no Host runs', async () => {
-    const m = machine({ settings: { phones: true, listen: '192.168.0.10' } })
+    const m = machine({ settings: { phones: true, phonesListen: '192.168.0.10' } })
     expect(await runPhonesCommand('phones-status', {}, m.deps)).toEqual({ ok: true, body: { on: true, listen: '192.168.0.10', port: 47831, host: 'not running' } })
   })
 })
@@ -124,7 +130,7 @@ describe('astera phones pair, approve, set, revoke', () => {
     const said: string[] = []
     const deps: PhonesDeps = {
       ...machine().deps,
-      readSettings: async () => ({ ...REMOTE_DEFAULTS, phones: h.lets.phones, listen: h.lets.listen }),
+      readSettings: async () => ({ ...REMOTE_DEFAULTS, phones: h.lets.phones, phonesListen: h.lets.listen }),
       hostCall: (cmd, args) => h.cli(cmd, args),
       sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))),
       say: (text) => said.push(text)

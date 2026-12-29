@@ -155,6 +155,7 @@ async function runtime(o: { chats?: ReturnType<typeof hostChat>['chats']; log?: 
     log: () => {},
     onReady: () => {},
     onFailed: () => {},
+    onPhones: () => {},
     onHardCap: () => {},
     ptys
   })

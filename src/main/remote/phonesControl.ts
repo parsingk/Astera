@@ -48,7 +48,7 @@ export function createPhonesControl(d: ThisMachineDeps) {
   return {
     status: async (): Promise<PhonesAnswer> => {
       const [r, s] = await Promise.all([ask('phones-status'), d.readSettings()])
-      return r.ok ? { ok: true, body: { ...r.body, listen: s.listen, computers: s.enabled, addresses: privateIPv4s(d.interfaces()) } } : r
+      return r.ok ? { ok: true, body: { ...r.body, listen: s.phonesListen ?? '', addresses: privateIPv4s(d.interfaces()) } } : r
     },
     on: (listen?: unknown): Promise<PhonesAnswer> =>
       inTurn(async () => {
@@ -59,7 +59,7 @@ export function createPhonesControl(d: ThisMachineDeps) {
         const r = await run('phones-on', listen === undefined ? {} : { listen })
         // A switch no Host took is put back, as thisMachineControl.ts does: the next Host would open what the screen said
         // had failed
-        if (!r.ok && r.code === 'HOST_NOT_RUNNING') await d.writeSettings({ phones: before.phones === true, listen: before.listen }).catch(() => undefined)
+        if (!r.ok && r.code === 'HOST_NOT_RUNNING') await d.writeSettings({ phones: before.phones === true, phonesListen: before.phonesListen }).catch(() => undefined)
         return r
       }),
     off: (): Promise<PhonesAnswer> => inTurn(() => run('phones-off', {})),

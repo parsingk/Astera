@@ -2,6 +2,7 @@
 // 100.64/10 range Tailscale uses), shared by the CLI's pairing string and Settings' address choice.
 import type { NetworkInterfaceInfo } from 'node:os'
 import { isVirtualAdapter } from '../net/adapters'
+import { computersOpen, phonesOpen, type RemoteSettings } from './settings'
 
 const PRIVATE = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/
 
@@ -31,16 +32,18 @@ const EVERY: ReadonlySet<string> = new Set(['0.0.0.0', '::'])
 /** Whether only this computer can connect to it. */
 export const isLocalListen = (listen: string): boolean => LOCAL.test(listen)
 
-/** Where to listen once phones are let in (Mobile M1 design §5), or null when no phone could reach this computer. One
- *  address serves computers and phones, so what a person chose for their computers stays; 127.0.0.1 is no choice a phone
- *  can live with, and an address of a Remote that is off is nobody's. `here` is `privateIPv4s`, in its order. */
-export function listenForPhones(s: { enabled: boolean; listen: string }, here: string[]): string | null {
-  if (here.includes(s.listen) || (s.enabled && !isLocalListen(s.listen))) return s.listen
-  return here[0] ?? null
+/** Where phones are to connect once they are let in (Mobile M1 design §5), or null when no phone could reach this computer:
+ *  where they did before, else where computers connect when a phone can too, else the first. `here` is `privateIPv4s`, in its
+ *  order. */
+export function listenForPhones(s: Pick<RemoteSettings, 'listen' | 'phonesListen'>, here: string[]): string | null {
+  if (s.phonesListen !== undefined && here.includes(s.phonesListen)) return s.phonesListen
+  return here.includes(s.listen) ? s.listen : (here[0] ?? null)
 }
 
-/** The address a QR code names for a Gateway that listens at `listen`, or null when it has none a phone can use. */
-export function phoneAddress(listen: string, here: string[]): string | null {
-  if (isLocalListen(listen)) return null
-  return EVERY.has(listen) ? (here[0] ?? null) : listen
+/** Where the Gateway listens, each address only while its switch is on. No `phones` where theirs is served already. It
+ *  serves 127.0.0.1 besides, whatever these are (cli/runtime/gateway.ts). */
+export function gatewayAddresses(s: RemoteSettings): { listen: string; phones?: string } {
+  const listen = computersOpen(s) ? s.listen : '127.0.0.1'
+  const phones = phonesOpen(s) ? s.phonesListen : undefined
+  return phones === undefined || phones === listen || EVERY.has(listen) ? { listen } : { listen, phones }
 }

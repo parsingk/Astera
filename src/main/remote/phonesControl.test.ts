@@ -26,8 +26,8 @@ const rig = (o: { hostDown?: boolean; older?: boolean; settings?: Partial<Remote
       if (o.hostDown) throw new Error('no connection to the Host')
       if (o.answers?.[cmd]) return o.answers[cmd]
       if (cmd.startsWith('phones-') && o.older) return { status: 501, body: { error: 'this Host keeps no phones' } }
-      const gateway = o.gateway ?? (settings.phones || settings.enabled ? { state: 'ready', listen: settings.listen, port: settings.port } : { state: 'disabled' })
-      if (cmd === 'runtime-reload' || cmd === 'runtime-status') return { status: 200, body: { gateway } }
+      const gateway = settings.phones ? (o.gateway ?? { state: 'ready', listen: settings.phonesListen, port: settings.port }) : { state: 'disabled' }
+      if (cmd === 'runtime-reload' || cmd === 'runtime-status') return { status: 200, body: { gateway: { state: 'disabled' }, phonesGateway: gateway } }
       if (cmd === 'phones-status') return { status: 200, body: { on: settings.phones === true, gateway, name: 'office', offer: null, phones: [], projects: [{ id: 'p1', name: 'shop-api' }], unsaved: [] } }
       return { status: 200, body: { did: cmd } }
     },
@@ -40,12 +40,12 @@ const rig = (o: { hostDown?: boolean; older?: boolean; settings?: Partial<Remote
 
 describe('createPhonesControl', () => {
   it('says how phones stand, with the address they connect to and the ones there are', async () => {
-    const h = rig({ settings: { enabled: true, phones: true, listen: '192.168.0.235' } })
+    const h = rig({ settings: { enabled: true, phones: true, phonesListen: '192.168.0.235' } })
     expect(await h.control.status()).toEqual({
       ok: true,
       body: {
         on: true, gateway: { state: 'ready', listen: '192.168.0.235', port: 47831 }, name: 'office', offer: null, phones: [], projects: [{ id: 'p1', name: 'shop-api' }], unsaved: [],
-        listen: '192.168.0.235', computers: true, addresses: [{ address: '192.168.0.235', iface: 'Wi-Fi' }]
+        listen: '192.168.0.235', addresses: [{ address: '192.168.0.235', iface: 'Wi-Fi' }]
       }
     })
   })
@@ -61,7 +61,7 @@ describe('createPhonesControl', () => {
   it('turns phones on at the first private address, and keeps computers off', async () => {
     const h = rig()
     expect(await h.control.on()).toMatchObject({ ok: true })
-    expect(h.settings()).toMatchObject({ enabled: false, phones: true, listen: '192.168.0.235' })
+    expect(h.settings()).toEqual({ ...REMOTE_DEFAULTS, phones: true, phonesListen: '192.168.0.235' })
     expect(await h.control.off()).toMatchObject({ ok: true })
     expect(h.settings().phones).toBeUndefined()
   })
@@ -69,9 +69,9 @@ describe('createPhonesControl', () => {
   it('takes only an address this computer has now', async () => {
     const h = rig({ addresses: ['192.168.0.235', '100.70.1.2'] })
     expect(await h.control.on('100.70.1.2')).toMatchObject({ ok: true })
-    expect(h.settings().listen).toBe('100.70.1.2')
+    expect(h.settings()).toMatchObject({ listen: '127.0.0.1', phonesListen: '100.70.1.2' })
     for (const bad of ['127.0.0.1', '0.0.0.0', '10.0.0.9', 5]) expect(await h.control.on(bad)).toMatchObject({ ok: false, code: 'PHONE_ADDRESS' })
-    expect(h.settings().listen).toBe('100.70.1.2')
+    expect(h.settings()).toMatchObject({ listen: '127.0.0.1', phonesListen: '100.70.1.2' })
   })
 
   it('with no network a phone could use, the switch stays off', async () => {

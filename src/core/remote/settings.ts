@@ -13,6 +13,10 @@ export interface RemoteSettings {
   /** Whether paired phones may connect (Mobile M1 design §5): apart from `enabled`, so a person who wants only a phone
    *  does not open this computer to other computers. In the file only while it is true. */
   phones?: boolean
+  /** Where phones connect, apart from `listen`, which is the computers': a computer reached over SSH alone does not open
+   *  itself to other computers for a phone's sake. Kept while the switch is off, for the next time. */
+  phonesListen?: string
+  /** Where other computers connect. */
   listen: string
   port: number
   /** A person shut this Runtime down from another computer (remote status design §7.10): `astera runtime shutdown`
@@ -55,6 +59,7 @@ export class RemoteSettingsUnreadable extends Error {
 const problem = (s: RemoteSettings): string | null => {
   if (typeof s.enabled !== 'boolean') return 'enabled must be true or false'
   if (typeof s.listen !== 'string' || s.listen.trim() === '') return 'listen must be an address'
+  if (s.phonesListen !== undefined && (typeof s.phonesListen !== 'string' || s.phonesListen.trim() === '')) return 'phonesListen must be an address'
   if (!Number.isInteger(s.port) || s.port < 1 || s.port > 65535) return 'port must be a whole number from 1 to 65535'
   return null
 }

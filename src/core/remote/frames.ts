@@ -129,6 +129,10 @@ export type ServerFrame =
 export type GatewayLinkFrame =
   | { t: 'gateway-ready'; port: number; address: string; fingerprint: string }
   | { t: 'gateway-failed'; code: string; message: string }
+  /** The same of the phones' own address (Mobile M1 design §5); the two above are the computers'. A Gateway that listens
+   *  anywhere goes on, and tries again where it could not. */
+  | { t: 'gateway-phones-ready'; port: number; address: string; fingerprint: string }
+  | { t: 'gateway-phones-failed'; code: string; message: string }
   /** `client` is what the controller's own auth frame said (remote governance design §7.2), checked again here. */
   | { t: 'auth'; conn: string; tokenHash: string; client?: ClientInfo }
   | { t: 'redeem'; conn: string; code: string; name: string }
@@ -375,11 +379,13 @@ export function parseLinkFrame(v: unknown, from: 'gateway' | 'host'): GatewayLin
   if (from === 'gateway') {
     switch (v.t) {
       case 'gateway-ready':
-        if (typeof v.port !== 'number' || !str(v.address, 256) || !str(v.fingerprint, 128)) return fail('bad gateway-ready')
-        return { t: 'gateway-ready', port: v.port, address: v.address, fingerprint: v.fingerprint }
+      case 'gateway-phones-ready':
+        if (typeof v.port !== 'number' || !str(v.address, 256) || !str(v.fingerprint, 128)) return fail(`bad ${v.t}`)
+        return { t: v.t, port: v.port, address: v.address, fingerprint: v.fingerprint }
       case 'gateway-failed':
-        if (!str(v.code, 64) || !str(v.message, 1024)) return fail('bad gateway-failed')
-        return { t: 'gateway-failed', code: v.code, message: v.message }
+      case 'gateway-phones-failed':
+        if (!str(v.code, 64) || !str(v.message, 1024)) return fail(`bad ${v.t}`)
+        return { t: v.t, code: v.code, message: v.message }
       case 'auth': {
         const c = client(v.client)
         if (!conn || !str(v.tokenHash, 128) || !c) return fail('bad auth')

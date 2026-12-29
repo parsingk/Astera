@@ -85,9 +85,10 @@ export async function runPhonesCommand(cmd: string, args: Record<string, unknown
     }
     case 'phones-status': {
       const s = await d.readSettings()
+      const at = { ...(s.phonesListen !== undefined ? { listen: s.phonesListen } : {}), port: s.port }
       const r = await ask(cmd)
-      if (r === 'down') return { ok: true, body: { on: phonesOpen(s), listen: s.listen, port: s.port, host: 'not running' } }
-      return r.ok ? { ok: true, body: { ...r.body, listen: s.listen, port: s.port, host: 'running' } } : r
+      if (r === 'down') return { ok: true, body: { on: phonesOpen(s), ...at, host: 'not running' } }
+      return r.ok ? { ok: true, body: { ...r.body, ...at, host: 'running' } } : r
     }
     case 'phones-pair':
       return await pair(d, ask)
@@ -147,18 +148,18 @@ async function turnOn(args: Record<string, unknown>, d: PhonesDeps, ask: Ask): P
   if (args.listen !== undefined) {
     if (typeof args.listen !== 'string' || args.listen === '' || isLocalListen(args.listen) || args.listen === '0.0.0.0' || args.listen === '::')
       return failure('INVALID_ARGUMENTS', `--listen needs one address of this computer that a phone can reach${here.length > 0 ? `: ${here.join(', ')}` : ''}`)
-    patch.listen = args.listen
+    patch.phonesListen = args.listen
   } else {
     const listen = listenForPhones(s, here)
     if (listen === null) return failure('CONFLICT', 'this computer has no address a phone can reach; connect it to the phone’s Wi-Fi, or to Tailscale on both, and run this again')
-    if (listen !== s.listen) patch.listen = listen
+    patch.phonesListen = listen
   }
   // A Host from before phones would open nothing for them and never say so
   const older = await ask('phones-status')
   if (older !== 'down' && !older.ok) return older
-  const r = await bringUp(d, patch)
+  const r = await bringUp(d, patch, 'phones')
   if (!r.ok) return r
-  return { ok: true, body: { phones: true, enabled: s.enabled, ...r.body, ...(patch.listen !== undefined && patch.listen !== s.listen ? { movedFrom: s.listen } : {}) } }
+  return { ok: true, body: { phones: true, enabled: s.enabled, ...r.body } }
 }
 
 async function pair(d: PhonesDeps, ask: Ask): Promise<HostCommandResult> {

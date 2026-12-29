@@ -46,6 +46,7 @@ const setup = async (o: { hardCap?: number; output?: Writable; orch?: (c: Seen) 
     log: (m) => logs.push(m),
     onReady: () => events.push('ready'),
     onFailed: (f) => events.push(`failed:${f.code}`),
+    onPhones: (f) => events.push(f.t === 'gateway-phones-ready' ? 'phones ready' : `phones failed:${f.code}`),
     onHardCap: () => events.push('hardcap'),
     ...(o.hardCap ? { hardCap: o.hardCap } : {}),
     ...(o.ptys ? { ptys: o.ptys } : {}),

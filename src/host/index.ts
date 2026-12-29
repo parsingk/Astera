@@ -222,7 +222,6 @@ import { auditWriteTargets } from '../core/review/auditWrites'
 import { createMcpHttpSupervisor } from './mcpHttp'
 import { createGatewaySupervisor } from './gatewaySupervisor'
 import { attachGatewayLink } from './gatewayLink'
-import { privateIPv4s } from '../core/remote/addresses'
 import { readRemoteSettings, writeLimits } from '../core/remote/settings'
 import { UPDATE_CAPABILITY } from '../core/remote/update'
 import { createHostUpdater, type HostUpdater } from './update/updater'
@@ -1352,6 +1351,7 @@ async function main(): Promise<void> {
         log: (m) => log.write(m),
         onReady: events.ready,
         onFailed: events.failed,
+        onPhones: events.phones,
         onHardCap: events.hardCap,
         // Pty subscriptions (remote runtime design §3.7, Phase 8): read only, from this Host's registry.
         ptys: registry
@@ -2209,8 +2209,7 @@ async function main(): Promise<void> {
     phoneAdmin: createPhoneAdmin({
       phones,
       on: remoteAccess.phones,
-      gateway: () => gateway.status(),
-      addresses: () => privateIPv4s(os.networkInterfaces()).map((a) => a.address),
+      gateway: () => gateway.phonesStatus(),
       self: () => remoteIdentity,
       projects: async () => {
         await orch.ready()

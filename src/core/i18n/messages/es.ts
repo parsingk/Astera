@@ -1441,7 +1441,6 @@ export const es: Catalog = {
   // Settings › Phones (Mobile M1 design §11). The Korean is the copy the person approved with the screen
   'settings.phones.count': 'Teléfonos vinculados: {n}',
   'settings.phones.allow': 'Permitir que se conecten teléfonos',
-  'settings.phones.shared': 'El Runtime remoto también usa esta dirección',
   'settings.phones.none': 'Aún no hay teléfonos vinculados',
   'settings.phones.add': 'Añadir un teléfono',
   'settings.phones.projects.one': '{n} proyecto',

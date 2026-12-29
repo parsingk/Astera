@@ -1447,7 +1447,6 @@ export const en: Record<keyof typeof ko, string> = {
   // Settings › Phones (Mobile M1 design §11). The Korean is the copy the person approved with the screen
   'settings.phones.count': 'Paired phones: {n}',
   'settings.phones.allow': 'Let phones connect',
-  'settings.phones.shared': 'Remote Runtime uses this address too',
   'settings.phones.none': 'No phone is paired yet',
   'settings.phones.add': 'Add a phone',
   'settings.phones.projects.one': '{n} project',

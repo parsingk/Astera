@@ -296,7 +296,7 @@ describe('docs/remote-runtime.md: phones', () => {
     expect(s).toMatch(/phone app is not released yet/)
     expect(s).toContain('`ASTERA_PHONES=1`')
   })
-  it('says that letting phones in lets no computer in', () => expect(s).toMatch(/other computers still cannot connect unless Remote\s+is on too/))
+  it('says that letting phones in lets no computer in', () => expect(s).toMatch(/other computers still cannot connect\s+unless Remote is on too/))
   it('says how long a code and an unused phone last', () => {
     expect(PHONE_OFFER_MS).toBe(2 * 60_000)
     expect(PHONE_IDLE_MS).toBe(30 * 24 * 60 * 60_000)

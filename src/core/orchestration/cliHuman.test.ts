@@ -269,9 +269,9 @@ describe('humanFor', () => {
 
   // Mobile M1 design §5: the port is open for phones, which "off" alone would hide
   it('runtime-status says that phones are let in, with Remote off or on', () => {
-    const at = { listen: '192.168.0.10', port: 47831, host: 'running', phones: true, checks: [] }
+    const at = { listen: '127.0.0.1', phonesListen: '192.168.0.10', port: 47831, host: 'running', phones: true, checks: [] }
     expect(humanFor('runtime-status', { enabled: false, ...at })?.split('\n')).toEqual(['remote: off for computers; phones connect at 192.168.0.10:47831', 'host: running'])
-    expect(humanFor('runtime-status', { enabled: true, ...at })?.split('\n')[0]).toBe('remote: on, listening on 192.168.0.10:47831, phones too')
+    expect(humanFor('runtime-status', { enabled: true, ...at })?.split('\n')[0]).toBe('remote: on, listening on 127.0.0.1:47831; phones connect at 192.168.0.10:47831')
   })
 
   it('runtime-status from an older body with no checks keeps the envelope', () => {
@@ -1636,9 +1636,8 @@ describe('humanFor — agent-profiles audit', () => {
 describe('phones', () => {
   const phone = { id: 'ph_1', name: 'Pixel 9', connected: true, lastSeenAt: null, endsAt: '2027-01-28T00:00:00.000Z', grant: { actions: ['reply', 'control'], projects: ['p1', 'gone'], namesOnly: true } }
   const projects = [{ id: 'p1', name: 'astera' }, { id: 'p2', name: 'web' }]
-  it('on says where, and what moved', () => {
+  it('on says where', () => {
     expect(humanFor('phones-on', { phones: true, enabled: false, listen: '192.168.0.10', port: 47831 })).toBe('phones: on, listening on 192.168.0.10:47831\npair one: astera phones pair')
-    expect(humanFor('phones-on', { phones: true, enabled: true, listen: '192.168.0.10', port: 47831, movedFrom: '127.0.0.1' })).toContain('it listened on 127.0.0.1 before')
   })
   it('off says that computers still connect, and where', () => {
     expect(humanFor('phones-off', { phones: false, enabled: false, listen: '192.168.0.10', port: 47831, host: 'running' })).toBe('phones: off')

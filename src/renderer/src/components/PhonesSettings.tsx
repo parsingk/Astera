@@ -155,10 +155,7 @@ export function PhonesSettings(): React.JSX.Element {
         </label>
         {s.on && (
           <div className="settings-row phone-address">
-            <span>
-              {t('settings.remote.start.address')}
-              {s.computers && <span className="settings-hint">{t('settings.phones.shared')}</span>}
-            </span>
+            <span>{t('settings.remote.start.address')}</span>
             <Select
               className="settings-gen-select"
               ariaLabel={t('settings.remote.start.address')}

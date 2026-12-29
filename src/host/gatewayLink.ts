@@ -98,6 +98,7 @@ export function attachGatewayLink(o: {
   log(message: string): void
   onReady(f: Extract<GatewayLinkFrame, { t: 'gateway-ready' }>): void
   onFailed(f: Extract<GatewayLinkFrame, { t: 'gateway-failed' }>): void
+  onPhones(f: Extract<GatewayLinkFrame, { t: 'gateway-phones-ready' | 'gateway-phones-failed' }>): void
   onHardCap(): void
   hardCap?: number
   /** The pty registry, for subscriptions (§3.7). Absent: a subscription is refused as a missing capability. */
@@ -228,6 +229,9 @@ export function attachGatewayLink(o: {
         return o.onReady(f)
       case 'gateway-failed':
         return o.onFailed(f)
+      case 'gateway-phones-ready':
+      case 'gateway-phones-failed':
+        return o.onPhones(f)
       case 'auth': {
         // Not before the paired clients are read (second pass RR-7): a refusal here is final for the controller.
         const l = o.controllers.loading()

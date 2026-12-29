@@ -308,7 +308,6 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
             phones,
             on: () => lets.phones,
             gateway: () => lets.gateway ?? { state: 'ready', listen: lets.listen, port: port!, fingerprint: identity.spkiSha256 },
-            addresses: () => ['192.168.0.10'],
             self: () => ({ runtimeId, displayName: o.name, spkiSha256: identity.spkiSha256 }),
             projects: async () => {
               await orchOf().ready()
@@ -359,7 +358,7 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
         runtimeId, displayName: o.name, asteraVersion: '9.9.9', hostProtocol: 4, gatewayProtocol: 1, bootId: 'b', platform: process.platform,
         pathStyle: process.platform === 'win32' ? 'windows' : 'posix', capabilities: ['remote.jobs', PLACEMENTS_CAPABILITY]
       }),
-      onReady: () => {}, onFailed: () => {}, onHardCap: () => {}
+      onReady: () => {}, onFailed: () => {}, onPhones: () => {}, onHardCap: () => {}
     })
     const started = await startGateway({ identity, listen: '127.0.0.1', port: port ?? 0, link: { input: fromHost, output: toHost } })
     if ('error' in started) throw new Error(`${o.name}: ${started.error.message}`)

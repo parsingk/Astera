@@ -93,9 +93,6 @@ describe('managing phones', () => {
   it('makes no QR code a phone could not use', async () => {
     const { h } = await host()
     const refused = async (code: string): Promise<void> => expect(await h.cli('phones-offer', {})).toMatchObject({ status: 409, body: { code } })
-    h.lets.listen = '127.0.0.1'
-    await refused('PHONE_NO_ADDRESS')
-    h.lets.listen = '0.0.0.0'
     expect(await h.ok('phones-offer', {})).toMatchObject({ address: LAN, text: expect.stringContaining(`:${LAN}:`) })
     h.lets.gateway = { state: 'failed', code: 'BIND_IN_USE', message: 'in use' }
     await refused('PHONE_GATEWAY')

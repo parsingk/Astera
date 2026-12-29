@@ -59,7 +59,7 @@ describe('gatherFacts (remote logs and diagnosis design §5.5)', () => {
     expect((await gather()).remote).toMatchObject({ enabled: false })
   })
   it('says that phones are let in beside whether computers are, since either opens the port', async () => {
-    await fs.writeFile(path.join(dir, 'remote-runtime.json'), JSON.stringify({ enabled: false, phones: true, listen: '192.168.0.10', port: 5000 }))
+    await fs.writeFile(path.join(dir, 'remote-runtime.json'), JSON.stringify({ enabled: false, phones: true, phonesListen: '192.168.0.10', listen: '127.0.0.1', port: 5000 }))
     expect((await gather()).remote).toMatchObject({ enabled: false, phones: true, port: 5000, beyond: true })
     await fs.writeFile(path.join(dir, 'remote-runtime.json'), JSON.stringify({ enabled: true, listen: '192.168.0.10', port: 5000 }))
     expect((await gather()).remote).not.toHaveProperty('phones')

@@ -801,9 +801,9 @@ export function humanFor(
       const unsaved = health && Array.isArray(health.unsavedRevocations) ? health.unsavedRevocations.length : 0
       const lines = [
         data.enabled === true
-          ? `remote: on, listening on ${str(data.listen)}:${str(data.port)}${data.phones === true ? ', phones too' : ''}`
+          ? `remote: on, listening on ${str(data.listen)}:${str(data.port)}${data.phones === true ? `; phones connect at ${str(data.phonesListen)}:${str(data.port)}` : ''}`
           : data.phones === true
-            ? `remote: off for computers; phones connect at ${str(data.listen)}:${str(data.port)}`
+            ? `remote: off for computers; phones connect at ${str(data.phonesListen)}:${str(data.port)}`
             : 'remote: off',
         // Remote status design §7.10: shut down from another computer
         ...(data.shutDown === true ? ['shut down: nothing connects and the service starts no Host until `astera runtime start`'] : []),
@@ -844,7 +844,6 @@ export function humanFor(
     case 'phones-on':
       return [
         `phones: on, listening on ${str(data.listen)}:${str(data.port)}`,
-        ...(typeof data.movedFrom === 'string' ? [`it listened on ${data.movedFrom} before, where no phone can reach it; computers paired over SSH go on connecting there`] : []),
         'pair one: astera phones pair'
       ].join('\n')
     case 'phones-off':

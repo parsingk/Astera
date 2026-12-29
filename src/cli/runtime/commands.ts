@@ -5,7 +5,7 @@
 // machine comes through `RuntimeCommandDeps`, so each one is tested without a Host or a network.
 import type { HostCommandResult } from '../host'
 import { codeForStatus, type CliError } from '../../core/orchestration/cliOutput'
-import { remoteOpen, type RemoteSettings } from '../../core/remote/settings'
+import { computersOpen, remoteOpen, type RemoteSettings } from '../../core/remote/settings'
 import type { GatewayState } from '../../core/remote/gatewayState'
 import { formatPairing } from '../../core/remote/pairing'
 import { limitsRead } from '../../core/remote/overview'
@@ -156,16 +156,17 @@ export const answered = (r: { status: number; body: unknown }): HostCommandResul
   return failure(codeForStatus(r.status), b.error ?? `the Host answered ${r.status}`)
 }
 
-/** Writes the switches and waits until the Gateway listens: `runtime start`, and `phones on` (Mobile M1 design §5). Answers
- *  where it listens. */
-export async function bringUp(d: RuntimeCommandDeps, patch: Partial<RemoteSettings>): Promise<HostCommandResult> {
+/** Writes the switches and waits until the Gateway listens for those it was turned on for: `runtime start`, and `phones on`
+ *  (Mobile M1 design §5). Answers where it listens for them. */
+export async function bringUp(d: RuntimeCommandDeps, patch: Partial<RemoteSettings>, who: 'computers' | 'phones' = 'computers'): Promise<HostCommandResult> {
+  const at = (s: Partial<RemoteSettings>): string | undefined => (who === 'phones' ? s.phonesListen : s.listen)
   // A profile the app never ran gets ask mode, Job Continuity and the migration marker before its Host reads them
   // (headless runtime design §1). An existing file is the app's, or a person's, and stays as it is.
   const settingsCreated = await d.ensureHeadlessSettings()
   // A start that fails after writing the file still says so: the retry finds it there and would not.
   const started = await (async (): Promise<HostCommandResult> => {
     // The identity first (Phase 3 minor): a start that cannot make one must not leave Remote on with no key to serve.
-    const id = await d.ensureIdentity(patch.listen ?? (await d.readSettings()).listen)
+    const id = await d.ensureIdentity(at(patch) ?? (await d.readSettings()).listen)
     const s = await d.writeSettings(patch)
     // **An active service starts the Host, not this command** (design §7.10): then it runs inside the unit, with the
     // unit's PATH, and the two do not race a start. The service reads the settings just written within seconds;
@@ -199,9 +200,10 @@ export async function bringUp(d: RuntimeCommandDeps, patch: Partial<RemoteSettin
     let r: { status: number; body: unknown } = reload
     for (let waited = 0; ; waited += POLL_MS) {
       if (r.status !== 200) return answered(r)
-      const g = (r.body as { gateway?: { state?: string; code?: string; message?: string } }).gateway
+      const body = r.body as Partial<Record<'gateway' | 'phonesGateway', { state?: string; code?: string; message?: string }>>
+      const g = who === 'phones' ? body.phonesGateway : body.gateway
       if (g?.state === 'ready')
-        return { ok: true, body: { listen: s.listen, port: s.port, fingerprint: id.spkiSha256, ...(settingsCreated ? { settingsCreated: true } : {}), ...(startedByService ? { startedByService: true } : {}), ...(r.body as object) } }
+        return { ok: true, body: { listen: at(s), port: s.port, fingerprint: id.spkiSha256, ...(settingsCreated ? { settingsCreated: true } : {}), ...(startedByService ? { startedByService: true } : {}), ...(r.body as object) } }
       if (g?.state === 'failed')
         return failure('FAILED', `the Gateway failed: ${g.code ?? '?'}: ${g.message ?? ''}`, { gateway: g.code ?? 'FAILED' })
       if (waited >= START_WAIT_MS) return failure('TIMEOUT', `the Gateway was not ready after ${START_WAIT_MS / 1000} s`)
@@ -326,19 +328,19 @@ export async function runRuntimeCommand(cmd: string, args: Record<string, unknow
       // A person asked for the checks: the Host tries the worktrees it gave up removing once more (design §5.8)
       const [r, local] = await Promise.all([d.hostCall('runtime-status', { retryLeftover: true }, { start: false }), d.probe?.() ?? null])
       if ('error' in r) return { ok: false, error: r.error }
-      const base = { enabled: s.enabled, ...(s.phones === true ? { phones: true } : {}), ...(s.shutDown === true ? { shutDown: true } : {}), listen: s.listen, port: s.port, ...identity }
+      const base = { enabled: s.enabled, ...(s.phones === true ? { phones: true, phonesListen: s.phonesListen } : {}), ...(s.shutDown === true ? { shutDown: true } : {}), listen: s.listen, port: s.port, ...identity }
       // The Gateway that runs says whether it got its port; with no Host the port is tried here
       const gateway = async (g: GatewayState | undefined): Promise<{ port: number; inUse: boolean } | 'no answer' | null> => {
         if (!local || !remoteOpen(s)) return null
         if (g !== undefined) return g.state === 'disabled' ? null : { port: s.port, inUse: g.state === 'failed' && g.code === 'BIND_IN_USE' }
         if (d.hostHangs) return 'no answer'
-        return d.portTaken ? { port: s.port, inUse: await d.portTaken(s.listen, s.port).catch(() => false) } : null
+        return d.portTaken ? { port: s.port, inUse: await d.portTaken(computersOpen(s) ? s.listen : (s.phonesListen ?? s.listen), s.port).catch(() => false) } : null
       }
       // Exit stays 0 whatever the checks say: status is a report, and a script reads `checks`.
       if ('down' in r) return { ok: true, body: { ...base, host: 'not running', ...(local ? report({ ...local, gateway: await gateway(undefined) }, null) : {}) } }
       const done = answered(r)
       if (!done.ok) return done
-      const held = await gateway((done.body as { gateway?: GatewayState }).gateway ?? { state: 'disabled' })
+      const held = await gateway(done.body[computersOpen(s) ? 'gateway' : 'phonesGateway'] as GatewayState | undefined ?? { state: 'disabled' })
       return { ok: true, body: { ...base, host: 'running', ...done.body, ...(local ? report({ ...local, gateway: held }, done.body) : {}) } }
     }
     case 'runtime-pair': {

@@ -72,7 +72,7 @@ const rig = (o: { settings?: RemoteSettings } = {}) => {
   const pushes: GatewayState[] = []
   const errLog: string[] = []
   const logs: string[] = []
-  const attached: Array<{ linkGen: number; stdout: string[]; detached: boolean; events: { ready(f: never): void; failed(f: never): void; hardCap(): void } }> = []
+  const attached: Array<{ linkGen: number; stdout: string[]; detached: boolean; events: { ready(f: never): void; failed(f: never): void; phones(f: never): void; hardCap(): void } }> = []
   const clock = fakeClock()
   const sup = createGatewaySupervisor({
     settings: async () => settings,
@@ -95,6 +95,7 @@ const rig = (o: { settings?: RemoteSettings } = {}) => {
           const f = JSON.parse(line) as { t: string }
           if (f.t === 'gateway-ready') events.ready(f as never)
           if (f.t === 'gateway-failed') events.failed(f as never)
+          if (f.t.startsWith('gateway-phones-')) events.phones(f as never)
         }
       })
       attached.push(a)
@@ -121,21 +122,104 @@ describe('the Gateway supervisor (remote runtime design §2.3)', () => {
     expect(r.sup.status()).toMatchObject({ state: 'disabled' })
     expect(r.children).toHaveLength(0)
   })
-  // Mobile M1 design §5
-  it('runs for phones alone, and is left running while either switch is turned', async () => {
-    const r = rig({ settings: on({ enabled: false, phones: true }) })
-    await r.sup.reload()
-    expect(r.children).toHaveLength(1)
-    r.set(on({ enabled: true, phones: true }))
-    await r.sup.reload()
-    r.set(on({ enabled: true }))
-    await r.sup.reload()
-    expect(r.children).toHaveLength(1)
-    expect(r.last().exited).toBe(false)
-    r.set(on({ enabled: false }))
-    await r.sup.reload()
-    expect(r.last().exited).toBe(true)
-    expect(r.sup.status()).toEqual({ state: 'disabled' })
+  // Mobile M1 design §5: two audiences, each with its switch, its address and its own word on how it stands
+  describe('for phones', () => {
+    const LAN = '192.168.0.10'
+    const ready = { t: 'gateway-ready', port: 47831, fingerprint: 'fp' }
+    it('runs for phones alone, and Remote stays off to whoever asks about computers', async () => {
+      const r = rig({ settings: on({ enabled: false, phones: true, phonesListen: LAN }) })
+      await r.sup.reload()
+      expect(r.last().args.slice(3)).toEqual(['--listen', '127.0.0.1', '--port', '47831', '--phones', LAN])
+      expect(r.sup.phonesStatus()).toEqual({ state: 'starting', listen: LAN, port: 47831 })
+      r.last().frame({ ...ready, address: '127.0.0.1' })
+      r.last().frame({ ...ready, t: 'gateway-phones-ready', address: LAN })
+      await settle()
+      expect(r.sup.phonesStatus()).toEqual({ state: 'ready', listen: LAN, port: 47831, fingerprint: 'fp' })
+      expect(r.sup.status()).toEqual({ state: 'disabled' })
+      expect(r.pushes).toEqual([])
+    })
+    it('says apart how the computers’ address and the phones’ stand', async () => {
+      const r = rig({ settings: on({ phones: true, phonesListen: LAN }) })
+      await r.sup.reload()
+      r.last().frame({ ...ready, address: '100.64.0.5' })
+      r.last().frame({ t: 'gateway-phones-failed', code: 'BIND_ADDRESS', message: 'not here' })
+      await settle()
+      expect(r.sup.status()).toEqual({ state: 'ready', listen: '100.64.0.5', port: 47831, fingerprint: 'fp' })
+      expect(r.sup.phonesStatus()).toEqual({ state: 'failed', code: 'BIND_ADDRESS', message: 'not here', listen: LAN, port: 47831 })
+    })
+    it('a Gateway that goes on without the computers’ address has failed for them, and is left running', async () => {
+      const r = rig({ settings: on({ phones: true, phonesListen: LAN }) })
+      await r.sup.reload()
+      r.last().frame({ t: 'gateway-failed', code: 'BIND_ADDRESS', message: 'not here' })
+      r.last().frame({ ...ready, t: 'gateway-phones-ready', address: LAN })
+      await settle()
+      expect(r.sup.status()).toMatchObject({ state: 'failed', code: 'BIND_ADDRESS', listen: '100.64.0.5' })
+      expect(r.sup.phonesStatus()).toMatchObject({ state: 'ready', listen: LAN })
+      await r.clock.advance(60_000)
+      await r.sup.reload()
+      expect(r.children).toHaveLength(1)
+      r.last().frame({ ...ready, address: '100.64.0.5' })
+      await settle()
+      expect(r.sup.status()).toMatchObject({ state: 'ready', listen: '100.64.0.5' })
+      expect(r.sup.phonesStatus()).toMatchObject({ state: 'ready', fingerprint: 'fp' })
+    })
+    it('at an address both use, either switch is turned with the Gateway left running', async () => {
+      const both = { listen: LAN, phonesListen: LAN }
+      const r = rig({ settings: on(both) })
+      await r.sup.reload()
+      r.last().frame({ ...ready, address: LAN })
+      await settle()
+      expect(r.sup.phonesStatus()).toEqual({ state: 'disabled' })
+      r.set(on({ ...both, phones: true }))
+      await r.sup.reload()
+      expect(r.sup.phonesStatus()).toEqual({ state: 'ready', listen: LAN, port: 47831, fingerprint: 'fp' })
+      expect(r.children).toHaveLength(1)
+      expect(r.last().args).not.toContain('--phones')
+    })
+    it('turning phones off gives the computers’ address back nothing it had lost, and ends a Gateway nobody uses', async () => {
+      const r = rig({ settings: on({ phones: true, phonesListen: LAN }) })
+      await r.sup.reload()
+      r.set(on({ phonesListen: LAN }))
+      await r.sup.reload()
+      expect(r.last().args.slice(3)).toEqual(['--listen', '100.64.0.5', '--port', '47831'])
+      r.set(on({ enabled: false, phonesListen: LAN }))
+      await r.sup.reload()
+      expect(r.last().exited).toBe(true)
+      expect([r.sup.status(), r.sup.phonesStatus()]).toEqual([{ state: 'disabled' }, { state: 'disabled' }])
+    })
+    it('one that ran without an address and then ended is started again as any that crashed', async () => {
+      const r = rig({ settings: on({ phones: true, phonesListen: LAN }) })
+      await r.sup.reload()
+      r.last().frame({ t: 'gateway-failed', code: 'BIND_ADDRESS', message: 'not here' })
+      r.last().frame({ ...ready, t: 'gateway-phones-ready', address: LAN })
+      await settle()
+      await r.clock.advance(10 * 60_000)
+      r.last().exit(1)
+      await settle()
+      expect(r.sup.phonesStatus()).toMatchObject({ state: 'failed', code: 'GATEWAY_EXITED' })
+      await r.clock.advance(1_000)
+      expect(r.children).toHaveLength(2)
+    })
+    it('is not taken for failing by what its phones’ address was before', async () => {
+      const r = rig({ settings: on({ phones: true, phonesListen: LAN }) })
+      await r.sup.reload()
+      r.last().frame({ ...ready, address: '100.64.0.5' })
+      r.last().frame({ t: 'gateway-phones-failed', code: 'BIND_ADDRESS', message: 'not here' })
+      await settle()
+      r.set(on())
+      await r.sup.reload({ now: true })
+      r.last().frame({ ...ready, address: '100.64.0.5' })
+      await settle()
+      await r.sup.reload({ now: true })
+      expect(r.children).toHaveLength(2)
+    })
+    it('a Gateway that ended has failed for both', async () => {
+      const r = rig({ settings: on({ phones: true, phonesListen: LAN }) })
+      await r.sup.reload()
+      r.last().exit(1)
+      await settle()
+      expect([r.sup.status().state, r.sup.phonesStatus().state]).toEqual(['failed', 'failed'])
+    })
   })
   it('starts the Gateway on the reload after the mark is cleared', async () => {
     const r = rig({ settings: on({ shutDown: true }) })

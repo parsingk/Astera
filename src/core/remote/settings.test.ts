@@ -92,8 +92,8 @@ describe('remote-runtime.json (remote runtime design §2.9, §4.6)', () => {
       }
     })
     it('opens the Gateway without letting computers in, and a shut-down Runtime lets nobody in', async () => {
-      const s = await writeRemoteSettings(profile, { phones: true, listen: '192.168.0.10' })
-      expect(s).toEqual({ enabled: false, phones: true, listen: '192.168.0.10', port: 47831 })
+      const s = await writeRemoteSettings(profile, { phones: true, phonesListen: '192.168.0.10' })
+      expect(s).toEqual({ enabled: false, phones: true, phonesListen: '192.168.0.10', listen: '127.0.0.1', port: 47831 })
       expect([remoteOpen(s), computersOpen(s), phonesOpen(s)]).toEqual([true, false, true])
       const shut = { ...s, enabled: true, shutDown: true }
       expect([remoteOpen(shut), computersOpen(shut), phonesOpen(shut)]).toEqual([false, false, false])
@@ -104,6 +104,10 @@ describe('remote-runtime.json (remote runtime design §2.9, §4.6)', () => {
       expect(await writeRemoteSettings(profile, { enabled: false })).toMatchObject({ enabled: false, phones: true })
       await writeRemoteSettings(profile, { phones: false })
       expect(JSON.parse(await fs.readFile(file(), 'utf8'))).toEqual({ enabled: false, listen: '127.0.0.1', port: 47831 })
+    })
+    it('refuses an address for phones that is no text', async () => {
+      await fs.writeFile(file(), '{"enabled":false,"listen":"127.0.0.1","port":47831,"phones":true,"phonesListen":7}')
+      await expect(readRemoteSettings(profile)).rejects.toThrow('phonesListen')
     })
   })
   it('refuses a broken file by name rather than reading it as off', async () => {

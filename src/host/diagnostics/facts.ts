@@ -52,7 +52,7 @@ export async function gatherFacts(
     part(() => readSettingsSummary(path.join(d.profileDir, 'app-settings.json'))),
     part(async () => {
       const s = await readRemoteSettings(d.profileDir)
-      return { enabled: computersOpen(s), ...(phonesOpen(s) ? { phones: true } : {}), port: s.port, beyond: !ownAddress(s.listen), paired: await d.paired().catch(() => null) }
+      return { enabled: computersOpen(s), ...(phonesOpen(s) ? { phones: true } : {}), port: s.port, beyond: phonesOpen(s) || !ownAddress(s.listen), paired: await d.paired().catch(() => null) }
     }),
     part(d.limits),
     d.counts === null ? null : part(d.counts),

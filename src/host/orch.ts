@@ -625,7 +625,7 @@ export function createHostOrch(a: {
   closeControllerConns?(conns: Array<{ linkGen: number; conn: string }>): void
   /** The Remote Gateway's supervisor (remote runtime design §2.3): `runtime-reload` and `runtime-status`. Absent on a
    *  Host built without one; both then answer 501. */
-  gateway?: { reload(o?: { now?: boolean }): Promise<void>; status(): GatewayState }
+  gateway?: { reload(o?: { now?: boolean }): Promise<void>; status(): GatewayState; phonesStatus?(): GatewayState }
   /** Where claude, codex and git sit on the Host's own PATH, for `runtime-status` (headless Host package design §4, the
    *  agents check). Absent (a Windows Host): the answer carries no `tools`. */
   lookupTools?(): Promise<ToolLookup>
@@ -2693,6 +2693,7 @@ export function createHostOrch(a: {
               ...(leftover ? { leftover } : {}),
               appAttached: a.hasApp(),
               gateway: a.gateway.status(),
+              ...(a.gateway.phonesStatus ? { phonesGateway: a.gateway.phonesStatus() } : {}),
               clients: a.controllers?.list() ?? [],
               ...(a.controllers ? { health: a.controllers.health(), pairings: a.controllers.pendingPairings() } : {})
             }

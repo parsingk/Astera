@@ -1015,9 +1015,11 @@ still change.
 A phone connects straight to the computer that does the work, over the same private network and the same port as a
 controller. There is no Astera server between them, so away from home the phone needs a VPN or Tailscale.
 
-It has a switch of its own. Letting phones in lets no computer in: other computers still cannot connect unless Remote
-is on too. A phone cannot reach `127.0.0.1`, so `astera phones on` moves a Runtime that listens only there to a private
-address, and says so; computers paired over SSH go on connecting at `127.0.0.1`.
+It has a switch and an address of its own. Letting phones in lets no computer in: other computers still cannot connect
+unless Remote is on too, and then only at their own address, which stays as it was. A phone cannot reach `127.0.0.1`, so
+phones get one of the computer's private addresses (Wi-Fi, LAN or Tailscale). When one address is gone, because a laptop
+is on another network, the others are served all the same, `127.0.0.1` for computers paired over SSH among them, and
+Astera tries that one again.
 
 ```text
 astera phones on

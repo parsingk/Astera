@@ -1454,7 +1454,6 @@ export const ko = {
   // Settings › Phones (Mobile M1 design §11). The Korean is the copy the person approved with the screen
   'settings.phones.count': '연결된 모바일 기기 {n}대',
   'settings.phones.allow': '모바일 연결 허용',
-  'settings.phones.shared': '원격 Runtime 도 이 주소를 씁니다',
   'settings.phones.none': '연결된 모바일 기기가 없습니다',
   'settings.phones.add': '모바일 기기 추가',
   'settings.phones.projects.one': '프로젝트 {n}개',

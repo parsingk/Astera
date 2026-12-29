@@ -1,7 +1,6 @@
 // The commands a person manages their phones with (Mobile M1 design §11): Settings and `astera phones` send the same ones. Who
 // may send them is the orch's to say (this computer's app, and a person's own shell); what they do is here. The text of a QR
 // code and the digits go to the caller and nowhere else: never into a log line.
-import { phoneAddress } from '../core/remote/addresses'
 import type { GatewayState } from '../core/remote/gatewayState'
 import { grantOf, type PhoneGrant } from '../core/remote/phoneGrant'
 import type { PhoneOfferState, PhonesStatus } from '../core/remote/phoneStatus'
@@ -25,9 +24,8 @@ export function createPhoneAdmin(d: {
   phones: PhoneRegistry
   /** Whether phones are let in, as the settings were last read. */
   on(): boolean
+  /** How the Gateway stands at the phones' address. */
   gateway(): GatewayState
-  /** This computer's private addresses (`privateIPv4s`). */
-  addresses(): string[]
   /** This computer as a phone knows it; null before it has a key. */
   self(): { runtimeId: string; displayName: string; spkiSha256: string } | null
   /** The projects Astera has. A Host reads them when they are first needed, so this may be that moment. */
@@ -51,13 +49,11 @@ export function createPhoneAdmin(d: {
     if (!d.on()) return no(409, 'phones are not let in on this computer', 'PHONE_OFF')
     const gw = d.gateway()
     if (gw.state !== 'ready') return no(409, gw.state === 'failed' ? `connections from phones cannot be received: ${gw.message}` : 'connections from phones are not received yet; try again in a moment', 'PHONE_GATEWAY')
-    const address = phoneAddress(gw.listen, d.addresses())
-    if (address === null) return no(409, 'this computer listens where no phone can reach it', 'PHONE_NO_ADDRESS')
     const self = d.self()
     const made = d.phones.offer()
     if (!self || 'error' in made) return no(409, 'error' in made ? made.error : 'this computer has no key of its own yet', 'PHONE_GATEWAY')
-    const text = formatPhoneOffer({ address, port: gw.port, offer: made.offer, fingerprint: self.spkiSha256, runtimeId: self.runtimeId, protocol: PHONE_PROTOCOL })
-    return ok({ id: made.id, text, address, port: gw.port, expiresAt: made.expiresAt })
+    const text = formatPhoneOffer({ address: gw.listen, port: gw.port, offer: made.offer, fingerprint: self.spkiSha256, runtimeId: self.runtimeId, protocol: PHONE_PROTOCOL })
+    return ok({ id: made.id, text, address: gw.listen, port: gw.port, expiresAt: made.expiresAt })
   }
 
   const answer = async (args: Record<string, unknown>): Promise<Answer> => {

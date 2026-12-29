@@ -19,8 +19,8 @@ export interface PhoneConn {
 }
 
 /** Connects as a phone does, to the pinned key or not at all. */
-export async function dial(o: { port: number; pin: string; answerPings?: boolean }): Promise<PhoneConn> {
-  const sock = await connectPinned({ host: '127.0.0.1', port: o.port, pin: o.pin })
+export async function dial(o: { host?: string; port: number; pin: string; answerPings?: boolean }): Promise<PhoneConn> {
+  const sock = await connectPinned({ host: o.host ?? '127.0.0.1', port: o.port, pin: o.pin })
   const frames: Frame[] = []
   const untaken: Frame[] = []
   const waiting: Array<{ kinds: string[]; give(f: Frame | null): void }> = []

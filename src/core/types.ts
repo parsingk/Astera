@@ -3085,8 +3085,8 @@ export type PhonesAnswer<T = Record<string, unknown>> = { ok: true; body: T } | 
 export interface PhonesApi {
   /** Whether this Astera names phones at all (core/remote/phonesReleased.ts). */
   shown(): Promise<boolean>
-  /** `addresses`: the ones a phone could reach. `computers`: other computers connect to the same address. */
-  status(): Promise<PhonesAnswer<PhonesStatus & { listen: string; computers: boolean; addresses: Array<{ address: string; iface: string }> }>>
+  /** `listen`: where phones connect, empty before they ever were let in. `addresses`: the ones a phone could reach. */
+  status(): Promise<PhonesAnswer<PhonesStatus & { listen: string; addresses: Array<{ address: string; iface: string }> }>>
   /** Lets phones connect, at `listen` when it is given. */
   on(listen?: string): Promise<PhonesAnswer>
   off(): Promise<PhonesAnswer>

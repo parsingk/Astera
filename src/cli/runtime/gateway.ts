@@ -41,6 +41,8 @@ export interface GatewayLimits {
   replyPerConn: number
   replyTotal: number
   redeemPerMinute: number
+  /** Between two tries of an address it could not listen at, while it listens at another. */
+  rebindMs: number
 }
 
 export const GATEWAY_LIMITS: GatewayLimits = {
@@ -61,7 +63,8 @@ export const GATEWAY_LIMITS: GatewayLimits = {
   // The largest reply (64 MiB) as base64 pieces, with room; all connections together, two of those.
   replyPerConn: 96 << 20,
   replyTotal: 128 << 20,
-  redeemPerMinute: 10
+  redeemPerMinute: 10,
+  rebindMs: 30_000
 }
 
 /** A peer on this computer: 127.0.0.0/8, ::1, or either as an IPv4-mapped IPv6 address. Every controller that
@@ -120,6 +123,10 @@ export const bindCode = (e: NodeJS.ErrnoException): string => {
 }
 
 const REMOTE_OFF = 'Remote is off on this Runtime'
+interface BindFailure {
+  code: string
+  message: string
+}
 /** The addresses that already take what comes to 127.0.0.1, and the one that is this computer's alone. Any other is served
  *  at 127.0.0.1 too: a computer paired over SSH connects there (`ssh -W`), and an address chosen for a phone, or for the
  *  computers of one's own network, must not cut it off. */
@@ -128,6 +135,8 @@ const HAS_LOOPBACK: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost', '::
 export async function startGateway(o: {
   identity: GatewayIdentity
   listen: string
+  /** The phones' own address (core/remote/addresses.ts `gatewayAddresses`): a phone connects here, a computer does not. */
+  phones?: string
   port: number
   link: { input: Readable; output: Writable }
   limits?: Partial<GatewayLimits>
@@ -255,6 +264,9 @@ export async function startGateway(o: {
     if ('error' in f) return refuse(c, 'REMOTE_BAD_FRAME', f.error)
     if (f.t === 'ping') return sendTo(c, { t: 'pong' })
     if (f.t === 'pong') return
+    // It would be a door for computers that the person opened for phones only. Off, not unpaired, to whoever tries it
+    if (c.state === 'new' && (f.t === 'auth' || f.t === 'redeem') && o.phones !== undefined && c.sock.localAddress === o.phones)
+      return refuse(c, 'RUNTIME_OFFLINE', 'only phones connect at this address')
     if (c.state === 'new' && f.t === 'auth') {
       c.announced = true
       awaitHost(c, 'authing')
@@ -479,7 +491,6 @@ export async function startGateway(o: {
     })
   })
   server.on('tlsClientError', () => {})
-  server.maxConnections = lim.connections * 4
   /** Open sockets per address, for `perAddress`. */
   const perAddress = new Map<string, number>()
   server.on('connection', (raw) => {
@@ -510,47 +521,77 @@ export async function startGateway(o: {
     })
   })
 
-  return new Promise((resolve) => {
-    const onError = (e: NodeJS.ErrnoException): void => {
-      const error = { code: bindCode(e), message: e.message }
-      toHost({ t: 'gateway-failed', ...error })
-      resolve({ error })
-    }
-    server.once('error', onError)
-    server.listen(o.port, o.listen, () => {
-      server.off('error', onError)
-      server.on('error', () => {})
-      const port = (server.address() as { port: number }).port
-      const ready = (local: net.Server | null): void => {
-        toHost({ t: 'gateway-ready', port, address: o.listen, fingerprint: o.identity.spkiSha256 })
-        resolve({
-          address: o.listen,
-          port,
-          close: async () => {
-            for (const c of conns.values()) c.sock.destroy()
-            await Promise.all([server, ...(local ? [local] : [])].map((s) => new Promise<void>((done) => s.close(() => done()))))
-          },
-          stats: () => ({ redeemAddresses: redeems.size })
-        })
-      }
-      if (HAS_LOOPBACK.has(o.listen)) return ready(null)
-      // What arrives there is served as what arrives at the address: the TLS server takes a plain socket as a connection
-      const local = net.createServer((raw) => server.emit('connection', raw))
-      local.once('error', (e: NodeJS.ErrnoException) => {
-        o.log?.(`gateway: cannot also listen on 127.0.0.1:${port} (${bindCode(e)}); computers that come through SSH cannot connect`)
-        ready(null)
-      })
-      local.listen(port, '127.0.0.1', () => {
-        local.removeAllListeners('error')
-        local.on('error', () => {})
-        ready(local)
+  let port = o.port
+  let closed = false
+  const listening: net.Server[] = []
+  /** Listens at one address, or says why not. What arrives there is served as what arrives at any other: the TLS server takes
+   *  a plain socket as a connection. */
+  const listenAt = (address: string): Promise<BindFailure | null> =>
+    new Promise((resolve) => {
+      const at = net.createServer((raw) => server.emit('connection', raw))
+      at.maxConnections = lim.connections * 4
+      at.once('error', (e: NodeJS.ErrnoException) => resolve({ code: bindCode(e), message: e.message }))
+      at.listen(port, address, () => {
+        at.removeAllListeners('error')
+        at.on('error', () => {})
+        if (closed) return void at.close(() => resolve(null))
+        port = (at.address() as net.AddressInfo).port
+        listening.push(at)
+        resolve(null)
       })
     })
+  // Each by itself (final review of Mobile M1): the address of a network a laptop has left must not take 127.0.0.1 down with
+  // it, nor the phones' the computers'
+  const sayAs = (name: 'gateway' | 'gateway-phones', address: string) => ({
+    address,
+    say: (failed: BindFailure | null) => toHost(failed ? { t: `${name}-failed`, ...failed } : { t: `${name}-ready`, port, address, fingerprint: o.identity.spkiSha256 })
   })
+  const places: Array<{ address: string; say(failed: BindFailure | null): void }> = [sayAs('gateway', o.listen)]
+  if (o.phones !== undefined) places.push(sayAs('gateway-phones', o.phones))
+  if (!HAS_LOOPBACK.has(o.listen))
+    places.push({
+      address: '127.0.0.1',
+      say: (failed) => {
+        if (failed) o.log?.(`gateway: cannot also listen on 127.0.0.1:${port} (${failed.code}); computers that come through SSH cannot connect`)
+      }
+    })
+  const tried: Array<(typeof places)[number] & { failed: BindFailure | null }> = []
+  for (const p of places) tried.push({ ...p, failed: await listenAt(p.address) })
+  for (const p of tried) p.say(p.failed)
+  if (listening.length === 0) return { error: tried[0].failed! }
+
+  let retry: ReturnType<typeof setTimeout> | undefined
+  const tryAgain = (): void => {
+    if (closed || tried.every((p) => p.failed === null)) return
+    retry = setTimeout(async () => {
+      for (const p of tried) {
+        const was = p.failed
+        if (was === null) continue
+        p.failed = await listenAt(p.address)
+        if (closed) return
+        if (p.failed?.code !== was.code) p.say(p.failed)
+      }
+      tryAgain()
+    }, lim.rebindMs)
+    retry.unref()
+  }
+  tryAgain()
+
+  return {
+    address: o.listen,
+    port,
+    close: async () => {
+      closed = true
+      clearTimeout(retry)
+      for (const c of conns.values()) c.sock.destroy()
+      await Promise.all(listening.map((s) => new Promise<void>((done) => s.close(() => done()))))
+    },
+    stats: () => ({ redeemAddresses: redeems.size })
+  }
 }
 
 /**
- * The hidden `astera runtime gateway --listen <addr> --port <n>` the Host spawns (design §2.3). It reads the
+ * The hidden `astera runtime gateway --listen <addr> --port <n> [--phones <addr>]` the Host spawns (design §2.3). It reads the
  * identity, never makes one (`astera runtime start` does), serves until its stdin ends or it is told to stop, and
  * answers through the link only: its stdout is the link, so nothing else may be printed there.
  */
@@ -566,6 +607,7 @@ export async function runRuntimeGateway(o: {
     return i >= 0 ? o.argv[i + 1] : undefined
   }
   const listen = flag('--listen') ?? '127.0.0.1'
+  const phones = flag('--phones')
   const port = Number(flag('--port') ?? '47831')
   if (!Number.isInteger(port) || port < 0 || port > 65535 || listen === '') return 2
   const failed = (code: string, message: string): number => {
@@ -592,6 +634,7 @@ export async function runRuntimeGateway(o: {
   const gw = await startGateway({
     identity,
     listen,
+    ...(phones ? { phones } : {}),
     port,
     log: (m) => void process.stderr.write(`${m}\n`),
     link: { input: o.stdin, output: o.stdout },

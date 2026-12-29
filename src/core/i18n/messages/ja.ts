@@ -1437,7 +1437,6 @@ export const ja: Catalog = {
   // Settings › Phones (Mobile M1 design §11). The Korean is the copy the person approved with the screen
   'settings.phones.count': '接続したスマートフォン {n}台',
   'settings.phones.allow': 'スマートフォンの接続を許可',
-  'settings.phones.shared': 'リモート Runtime もこのアドレスを使います',
   'settings.phones.none': '接続したスマートフォンはありません',
   'settings.phones.add': 'スマートフォンを追加',
   'settings.phones.projects.one': 'プロジェクト {n}件',
