@@ -2,7 +2,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import type { OrchCaller } from '../core/host/orchProtocol'
 import { parsePhoneOffer } from '../core/remote/phoneText'
-import { PHONE_ADMIN_COMMANDS } from './phoneAdmin'
+import { createPhoneAdmin, PHONE_ADMIN_COMMANDS } from './phoneAdmin'
+import { createPhoneRegistry, type PhoneRecord } from './phones'
 import { makePhone, type TestPhone } from './phoneTestClient'
 import { startTestHost, until, type TestHost } from './placements/testHost'
 
@@ -145,5 +146,43 @@ describe('managing phones', () => {
   it('is not there on a Host that keeps no phones', async () => {
     const h = await startTestHost({ name: 'plain' }, cleanups)
     expect((await h.cli('phones-status', {})).status).toBe(501)
+  })
+})
+
+describe('the file of the paired phones', () => {
+  const FP = 'ZQ1f-5xjgnHwr3vC1fykicEjRqP6ffNA9FF1asvzWPM'
+  const admin = (records: { load(): Promise<PhoneRecord[]>; save(): Promise<void> }) => {
+    const phones = createPhoneRegistry({ fingerprint: () => FP, records })
+    const closed: string[] = []
+    const ask = createPhoneAdmin({
+      phones, on: () => true, gateway: () => ({ state: 'ready', listen: LAN, port: 1 }) as never, self: () => ({ runtimeId: 'rt', displayName: 'studio', spkiSha256: FP }),
+      projects: async () => [{ id: 'p1', name: 'one' }], close: (_conns, code) => void closed.push(code), log: () => {}
+    })
+    return { phones, closed, ask }
+  }
+  it('that cannot be read is said as that, not as no phones, and no phone is paired over it', async () => {
+    const { phones, ask } = admin({ load: async () => Promise.reject(new Error('EBUSY')), save: async () => {} })
+    await phones.load().catch(() => {})
+    for (const [cmd, args] of [['phones-status', {}], ['phones-offer', {}], ['phones-set', { id: 'ph_1', name: 'x' }], ['phones-revoke', { id: 'ph_1' }]] as const)
+      expect(await ask(cmd, args), cmd).toEqual({ status: 500, body: { error: expect.stringContaining('EBUSY'), code: 'PHONE_FAILED' } })
+  })
+  it('that is slow to write keeps no connection open', async () => {
+    const at = new Date().toISOString()
+    const one: PhoneRecord = { id: 'ph_1', name: 'x', key: 'k', addedAt: at, lastSeenAt: at, grant: { actions: [], projects: ['p1'], namesOnly: false } }
+    const { phones, closed, ask } = admin({ load: async () => [one], save: () => new Promise(() => {}) })
+    await phones.load()
+    void ask('phones-set', { id: 'ph_1', grant: { actions: ['reply'] } })
+    await until(async () => expect(closed).toEqual(['PHONE_GRANT_CHANGED']))
+    void ask('phones-revoke', { id: 'ph_1' })
+    await until(async () => expect(closed).toEqual(['PHONE_GRANT_CHANGED', 'PHONE_NOT_PAIRED']))
+  })
+  it('a phone paired again closes what it had open', async () => {
+    const { h, here } = await host()
+    const p = makePhone()
+    await pair(h, p, { projects: [here] })
+    const { conn } = await p.signIn()
+    await pair(h, p, { projects: [here], actions: ['reply'] })
+    await conn.closed
+    expect(conn.frames.at(-1)).toMatchObject({ code: 'PHONE_GRANT_CHANGED' })
   })
 })

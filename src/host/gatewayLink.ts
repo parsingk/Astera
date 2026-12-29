@@ -286,6 +286,7 @@ export function attachGatewayLink(o: {
         if (protocol === null) return refusePhone(f.conn, 'PHONE_PROTOCOL')
         // Not before the paired phones are read: to be told it is not paired is final for a phone
         await phones.registry.loading()
+        if (phones.registry.unread() !== null) return refusePhone(f.conn, 'PHONE_FAILED')
         agreed.set(f.conn, protocol)
         return toPhone(f.conn, 'prove', { t: 'phone-challenge', nonce: phones.registry.challenge(o.linkGen, f.conn, f.device), protocol })
       }

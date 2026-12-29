@@ -793,6 +793,22 @@ describe('phones on the link', () => {
     expect((await s.signIn('f', id))?.then).toBe('ready')
   })
 
+  // To be told it is not paired is final for a phone: it would forget a pairing that is still in the file
+  it('does not call a phone unpaired while the file of the paired ones cannot be read', async () => {
+    let read: Promise<never[]> = Promise.reject(new Error('EBUSY'))
+    const phones = createPhoneRegistry({ fingerprint: () => PIN, records: { load: () => read, save: async () => {} } })
+    await phones.load().catch(() => {})
+    const s = await setup({ phones })
+    s.send({ ...HI, conn: 'a', device: 'ph_1' })
+    await s.settle()
+    expect(s.frames.at(-1)).toMatchObject({ conn: 'a', then: 'close', frame: { t: 'phone-refused', code: 'PHONE_FAILED' } })
+    read = Promise.resolve([])
+    await phones.load()
+    s.send({ ...HI, conn: 'b', device: 'ph_1' })
+    await s.settle()
+    expect(s.frames.at(-1)).toMatchObject({ conn: 'b', then: 'prove' })
+  })
+
   it('knows no phone at all on a Host that keeps none', async () => {
     const s = await setup()
     s.send({ ...HI, conn: 'a', device: 'ph_1' })

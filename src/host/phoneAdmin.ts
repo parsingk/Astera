@@ -67,7 +67,10 @@ export function createPhoneAdmin(d: {
       grant = g
     }
     const r = await d.phones.answer(grant ? { id, digits, accept: true, grant, ...(name ? { name } : {}) } : { id, digits, accept: false })
-    if (r.ok) return ok(r.phone === null ? { refused: true } : { phone: row(r.phone) })
+    if (r.ok) {
+      d.close(r.conns, 'PHONE_GRANT_CHANGED')
+      return ok(r.phone === null ? { refused: true } : { phone: row(r.phone) })
+    }
     if (r.reason === 'digits') return no(409, 'those are not the digits on the phone; compare them again, and refuse the phone if they differ', 'PHONE_DIGITS')
     if (r.reason === 'not-asked') return no(409, 'no phone is asking to pair now', 'PHONE_NOT_ASKED')
     if (r.reason === 'left') return no(409, 'the phone went away before it was paired', 'PHONE_LEFT')
@@ -87,7 +90,8 @@ export function createPhoneAdmin(d: {
     if (!r.found) return no(404, `unknown phone: ${id}`)
     d.close(r.conns, 'PHONE_GRANT_CHANGED')
     if (g) d.log(`remote: what phone ${id} may do was changed`)
-    return r.saveError === undefined ? ok({ phone: row(id) }) : unsaved('changed', r.saveError)
+    const { saveError } = await r.saved
+    return saveError === undefined ? ok({ phone: row(id) }) : unsaved('changed', saveError)
   }
 
   const revoke = async (id: string): Promise<Answer> => {
@@ -96,12 +100,15 @@ export function createPhoneAdmin(d: {
     d.close(r.conns, 'PHONE_NOT_PAIRED')
     if (!r.found) return no(404, `unknown phone: ${id}`)
     d.log(`remote: phone ${id} was removed`)
-    return r.saveError === undefined ? ok({ removed: true, id, name }) : unsaved('removed', r.saveError)
+    const { saveError } = await r.saved
+    return saveError === undefined ? ok({ removed: true, id, name }) : unsaved('removed', saveError)
   }
 
   return async (cmd, args) => {
     // A Host that just started reads the file still: it would answer that no phone is paired
     await d.phones.loading()
+    const unread = d.phones.unread()
+    if (unread !== null) return no(500, `the paired phones cannot be read; it is tried again: phones.json: ${unread}`, 'PHONE_FAILED')
     if (cmd === 'phones-status')
       return ok({
         on: d.on(),

@@ -70,6 +70,12 @@ const setup = async (start: PhoneRecord[] = []) => {
   return { r, f, asks, offered, pair, signIn }
 }
 
+/** A change and how its write ended, as one. */
+const whole = async (change: Promise<{ found: boolean; conns: unknown; saved: Promise<{ saveError?: string }> }>): Promise<unknown> => {
+  const { saved, ...c } = await change
+  return { ...c, ...(await saved) }
+}
+
 beforeEach(() => void vi.useFakeTimers({ now: START }))
 afterEach(() => void vi.useRealTimers())
 
@@ -165,7 +171,7 @@ describe('pairing a phone (Mobile M1 design §6)', () => {
     const other = digits === '000000' ? '000001' : '000000'
     expect(await r.answer({ id: o.id, digits: other, accept: true, grant: see })).toEqual({ ok: false, reason: 'digits' })
     expect(r.offerState(o.id).state).toBe('asked')
-    expect(await r.answer({ id: o.id, digits, accept: false })).toEqual({ ok: true, phone: null })
+    expect(await r.answer({ id: o.id, digits, accept: false })).toEqual({ ok: true, phone: null, conns: [] })
     expect(await asked).toEqual({ ok: false, reason: 'refused' })
     expect(r.offerState(o.id)).toEqual({ state: 'refused' })
     expect(f.saves).toBe(0)
@@ -262,6 +268,40 @@ describe('pairing a phone (Mobile M1 design §6)', () => {
     expect(await pair(p, { ...see, actions: ['start'] })).toBe(id)
     expect(r.list().map((x) => x.grant.actions)).toEqual([['start']])
   })
+
+  it('paired again, lets go of what it had open: those connections were told the grant before', async () => {
+    const { r, asks, offered, pair, signIn } = await setup()
+    const p = newPhone()
+    const id = await pair(p)
+    signIn(p, id, 'old')
+    const o = offered()
+    const asked = asks(p, o.offer)
+    await vi.advanceTimersByTimeAsync(0)
+    const digits = phoneDigits({ fingerprint: FP, offer: o.offer, key: p.key })
+    expect(await r.answer({ id: o.id, digits, accept: true, grant: { ...see, actions: ['start'] } })).toEqual({ ok: true, phone: id, conns: [{ linkGen: 1, conn: 'old' }] })
+    expect((await asked).ok).toBe(true)
+    expect(r.principalFor(1, 'old')).toBeNull()
+  })
+
+  it.each([false, true])('removed while its new pairing is written, stays removed (the write failed: %s)', async (fail) => {
+    const { r, f, asks, offered, pair } = await setup()
+    const p = newPhone()
+    const id = await pair(p)
+    const o = offered()
+    const asked = asks(p, o.offer)
+    await vi.advanceTimersByTimeAsync(0)
+    let write = (): void => {}
+    f.hold = new Promise((res) => (write = res))
+    f.fail = fail
+    const answered = r.answer({ id: o.id, digits: phoneDigits({ fingerprint: FP, offer: o.offer, key: p.key }), accept: true, grant: see })
+    await vi.advanceTimersByTimeAsync(0)
+    const removed = r.revoke(id)
+    write()
+    expect((await answered).ok).toBe(false)
+    expect((await asked).ok).toBe(false)
+    await removed
+    expect(r.list()).toEqual([])
+  })
 })
 
 describe('signing in (design §7)', () => {
@@ -339,14 +379,28 @@ describe('changing and removing a phone (design §11)', () => {
     const p = newPhone()
     const id = await pair(p)
     signIn(p, id)
-    expect(await r.set(id, { name: 'Work phone' })).toEqual({ found: true, conns: [] })
+    expect(await whole(r.set(id, { name: 'Work phone' }))).toEqual({ found: true, conns: [] })
     expect(r.principalFor(1, 'c9')?.name).toBe('Work phone')
     const grant: PhoneGrant = { actions: ['control'], projects: ['p2'], namesOnly: true }
-    expect(await r.set(id, { grant })).toEqual({ found: true, conns: [{ linkGen: 1, conn: 'c9' }] })
+    expect(await whole(r.set(id, { grant }))).toEqual({ found: true, conns: [{ linkGen: 1, conn: 'c9' }] })
     expect(r.principalFor(1, 'c9')).toBeNull()
     expect(r.stillBound(1, 'c9', id)).toBe(false)
     expect(f.saved[0]).toMatchObject({ name: 'Work phone', grant })
-    expect(await r.set('ph_nobody', { name: 'x' })).toEqual({ found: false, conns: [] })
+    expect(await whole(r.set('ph_nobody', { name: 'x' }))).toEqual({ found: false, conns: [] })
+  })
+
+  it('names the connections to close before the file is written: a slow disk keeps none open', async () => {
+    const { r, f, pair, signIn } = await setup()
+    const p = newPhone()
+    const id = await pair(p)
+    f.hold = new Promise(() => {})
+    for (const change of [() => r.set(id, { grant: see }), () => r.revoke(id)]) {
+      signIn(p, id)
+      let conns: unknown = null
+      void change().then((c) => (conns = c.conns))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(conns).toEqual([{ linkGen: 1, conn: 'c9' }])
+    }
   })
 
   it('a removed phone is out before the file is written, and the write is tried again', async () => {
@@ -357,7 +411,7 @@ describe('changing and removing a phone (design §11)', () => {
     f.fail = true
     const revoking = r.revoke(id)
     expect(r.principalFor(1, 'c9')).toBeNull()
-    expect(await revoking).toEqual({ found: true, conns: [{ linkGen: 1, conn: 'c9' }], saveError: 'the disk is full' })
+    expect(await whole(revoking)).toEqual({ found: true, conns: [{ linkGen: 1, conn: 'c9' }], saveError: 'the disk is full' })
     expect(signIn(p, id)).toBeNull()
     expect(r.health()).toEqual({ unsaved: [id] })
     f.fail = false
@@ -378,6 +432,20 @@ describe('changing and removing a phone (design §11)', () => {
 })
 
 describe('phones.json', () => {
+  // A file held by a virus scanner for a moment at the Host's start left every phone unpaired until the next one
+  it('is read again until it can be, and nothing is lost by the wait', async () => {
+    const { f, records } = file([{ id: 'ph_1', name: 'Pixel', key: newPhone().key, addedAt: new Date(START).toISOString(), lastSeenAt: null, grant: see }])
+    let busy = 2
+    const r = createPhoneRegistry({ fingerprint: () => FP, records: { ...records, load: async () => (busy-- > 0 ? Promise.reject(new Error('EBUSY')) : f.saved) } })
+    await expect(r.load()).rejects.toThrow('EBUSY')
+    expect([r.unread(), r.list()]).toEqual(['EBUSY', []])
+    await vi.advanceTimersByTimeAsync(REVOKE_RETRY_MS[0])
+    expect(r.unread()).toBe('EBUSY')
+    await vi.advanceTimersByTimeAsync(REVOKE_RETRY_MS[1])
+    expect([r.unread(), r.list().map((p) => p.id)]).toEqual([null, ['ph_1']])
+    expect(await whole(r.set('ph_1', { name: 'Work phone' }))).toEqual({ found: true, conns: [] })
+    expect(f.saved.map((p) => p.name)).toEqual(['Work phone'])
+  })
   it('keeps the phones between two Hosts, and leaves out what is no phone', async () => {
     vi.useRealTimers()
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-phones-'))
@@ -394,7 +462,8 @@ describe('phones.json', () => {
     const save = vi.fn(async () => {})
     const r = createPhoneRegistry({ fingerprint: () => FP, records: { load: async () => { throw new Error('broken') }, save } })
     await expect(r.load()).rejects.toThrow('broken')
-    expect(await r.revoke('ph_1')).toEqual({ found: false, conns: [] })
+    expect(r.unread()).toBe('broken')
+    expect(await whole(r.revoke('ph_1'))).toEqual({ found: false, conns: [] })
     const o = r.offer()
     if ('error' in o) throw new Error(o.error)
     const p = newPhone()

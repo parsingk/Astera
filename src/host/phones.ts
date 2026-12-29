@@ -12,7 +12,7 @@ import { LAST_SEEN_EVERY_MS } from '../core/runtimes/registry'
 import type { SecretStore } from '../core/secrets/secretStore'
 import { cleanName } from './controllers'
 import { phoneDigits, phoneKeyProblem, verifyPhone } from './phoneKeys'
-import { createRecordSaves } from './recordSaves'
+import { createRecordSaves, REVOKE_RETRY_MS } from './recordSaves'
 
 /** How long an offer waits for a phone, and a phone for the person. */
 export const PHONE_OFFER_MS = 2 * 60_000
@@ -66,13 +66,25 @@ export function phoneRecordsFile(store: SecretStore): PhoneRecordsFile {
 
 export type PhoneAsked = { ok: true; phone: PhoneRecord } | { ok: false; reason: 'unknown' | 'used' | 'expired' | 'key' | 'refused' | 'left' | 'failed' }
 
-export type PhoneAnswered = { ok: true; phone: string | null } | { ok: false; reason: 'not-asked' | 'digits' | 'left' | 'failed'; message?: string }
+/** `conns`: what a phone paired again had open under its grant before, let go of and to be closed. */
+export type PhoneAnswered = { ok: true; phone: string | null; conns: Conns } | { ok: false; reason: 'not-asked' | 'digits' | 'left' | 'failed'; message?: string }
 
 type Conns = Array<{ linkGen: number; conn: string }>
 
+/** A change to a paired phone. It holds from now on; `conns` are to be closed at once, and `saved` settles when the file is
+ *  written, or says why it was not. */
+export interface PhoneChange {
+  found: boolean
+  conns: Conns
+  saved: Promise<{ saveError?: string }>
+}
+
 export interface PhoneRegistry {
-  /** Reads the records file into memory. Writes wait for it, so none can save a set missing the loaded phones. */
+  /** Reads the records file into memory. Writes wait for it, so none can save a set missing the loaded phones. One that
+   *  failed rejects, and is tried again until the file is read. */
   load(): Promise<void>
+  /** Why the file could not be read, until it is: who is paired is not known, which is not that nobody is. */
+  unread(): string | null
   /** The load that is running, settling either way; null when none is. */
   loading(): Promise<void> | null
   /** A new QR code's one-time part. It replaces the one before. */
@@ -103,8 +115,8 @@ export interface PhoneRegistry {
   /** Lets every connection go and names them, to be closed. */
   closeAll(): Conns
   /** A new name or grant. A new grant lets the phone's connections go: it signs in again and learns it. */
-  set(id: string, to: { name?: string; grant?: PhoneGrant }): Promise<{ found: boolean; conns: Conns; saveError?: string }>
-  revoke(id: string): Promise<{ found: boolean; conns: Conns; saveError?: string }>
+  set(id: string, to: { name?: string; grant?: PhoneGrant }): Promise<PhoneChange>
+  revoke(id: string): Promise<PhoneChange>
   list(): PhoneRow[]
   /** The phones changed or removed here whose change is not on disk yet. */
   health(): { unsaved: string[] }
@@ -135,7 +147,7 @@ export function createPhoneRegistry(deps: {
   const random = deps.random ?? randomBytes
   const records = new Map<string, PhoneRecord>()
   let loading: Promise<void> | null = null
-  /** A failed load, kept: every later write fails the same way instead of saving a set missing what it could not read. */
+  /** A failed load, until one succeeds: every write fails the same way instead of saving a set missing what it could not read. */
   let loadFailed: unknown = null
   const saves = createRecordSaves(async () => {
     if (loadFailed !== null) throw loadFailed
@@ -224,22 +236,30 @@ export function createPhoneRegistry(deps: {
     }
   }
 
+  /** Reads the file, and after a failure again: it may only be held by another program for a moment. */
+  const load = (attempt = 0): Promise<void> => {
+    const run = (async () => {
+      if (!deps.records) return
+      for (const r of await deps.records.load()) if (!records.has(r.id)) records.set(r.id, r)
+    })()
+    loading = run
+    return run.then(
+      () => {
+        loading = null
+        loadFailed = null
+      },
+      (e: unknown) => {
+        loading = null
+        loadFailed = e
+        setTimeout(() => void load(attempt + 1).catch(() => undefined), REVOKE_RETRY_MS[Math.min(attempt, REVOKE_RETRY_MS.length - 1)]).unref?.()
+        throw e
+      }
+    )
+  }
+
   return {
-    load: () => {
-      const run = (async () => {
-        if (!deps.records) return
-        for (const r of await deps.records.load()) if (!records.has(r.id)) records.set(r.id, r)
-      })()
-      loading = run
-      return run.then(
-        () => void (loading = null),
-        (e: unknown) => {
-          loading = null
-          loadFailed = e
-          throw e
-        }
-      )
-    },
+    load: () => load(),
+    unread: () => (loadFailed === null ? null : messageOf(loadFailed)),
     loading: () => (loading ? loading.catch(() => {}) : null),
 
     offer: () => {
@@ -304,7 +324,7 @@ export function createPhoneRegistry(deps: {
       if (a.digits !== r.digits) return { ok: false, reason: 'digits' }
       if (!a.accept) {
         move(h, 'refused', 'refused')
-        return { ok: true, phone: null }
+        return { ok: true, phone: null, conns: [] }
       }
       h.state = 'answering'
       const id = `ph_${sha256(r.key).subarray(0, 16).toString('base64url')}`
@@ -319,7 +339,11 @@ export function createPhoneRegistry(deps: {
         grant: a.grant
       }
       records.set(id, phone)
-      const takeBack = (): void => void (before ? records.set(id, before) : records.delete(id))
+      /** Whether the record is still this pairing's: the person may remove the phone while it is written. */
+      const ours = (): boolean => records.get(id)?.addedAt === phone.addedAt
+      const takeBack = (): void => {
+        if (ours()) void (before ? records.set(id, before) : records.delete(id))
+      }
       try {
         await saves.save()
       } catch (e) {
@@ -328,16 +352,17 @@ export function createPhoneRegistry(deps: {
         if (h.state === 'answering') move(h, 'failed', 'failed')
         return { ok: false, reason: 'failed', message: messageOf(e) }
       }
-      // It went away, or the offer was dropped, while the record was being written
-      if (h.state !== 'answering') {
+      // It went away, the offer was dropped or the phone was removed while the record was being written
+      if (h.state !== 'answering' || !ours()) {
         takeBack()
+        if (h.state === 'answering') move(h, 'refused', 'refused')
         await saveChange(id)
         return { ok: false, reason: 'left' }
       }
       h.phone = id
       move(h, 'paired')
       r.settle({ ok: true, phone })
-      return { ok: true, phone: id }
+      return { ok: true, phone: id, conns: letGo(id) }
     },
 
     challenge: (linkGen, conn, device) => {
@@ -387,18 +412,15 @@ export function createPhoneRegistry(deps: {
     set: async (id, to) => {
       if (loading) await loading.catch(() => {})
       const r = records.get(id)
-      if (!r) return { found: false, conns: [] }
+      if (!r) return { found: false, conns: [], saved: Promise.resolve({}) }
       records.set(id, { ...r, name: cleanName(to.name ?? '') || r.name, grant: to.grant ?? r.grant })
-      const conns = to.grant ? letGo(id) : []
-      return { found: true, conns, ...(await saveChange(id)) }
+      return { found: true, conns: to.grant ? letGo(id) : [], saved: saveChange(id) }
     },
     revoke: async (id) => {
       // After the load, or a record still being read would come back after its removal
       if (loading) await loading.catch(() => {})
       const found = records.delete(id)
-      const conns = letGo(id)
-      // The connections are named even when the file could not be written: the phone is refused already
-      return found ? { found, conns, ...(await saveChange(id)) } : { found, conns }
+      return { found, conns: letGo(id), saved: found ? saveChange(id) : Promise.resolve({}) }
     },
     list: () => {
       sweep()
