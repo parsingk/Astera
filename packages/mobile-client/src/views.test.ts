@@ -1,0 +1,241 @@
+import { describe, expect, it } from 'vitest'
+import { askedCalls } from '../test/asked'
+import { fakePlatform, settled, type FakePlatform } from '../test/fakes'
+import { createViews, jobRows, projectRows, questionRows, sessionRows } from './views'
+
+const KEY = 'names:rt_1'
+const job = (id: string, over: Record<string, unknown> = {}) => ({ id, objective: `${id} title\nthe secret rest`, cwd: 'C:/x', projectId: 'p1', createdAt: 't', outcome: 'running', progress: { done: 1, total: 3 }, questionsOpen: 1, ...over })
+const jobRow = (id: string) => ({ id, title: `${id} title`, projectId: 'p1', createdAt: 't', outcome: 'running', done: 1, total: 3, questionsOpen: 1, scheduled: false })
+const question = (id: string) => ({ id, runId: 'r1', taskId: 't1', question: 'a secret question', options: ['a', 'b'], status: 'open', createdAt: 't' })
+const session = (id: string) => ({ id, kind: 'terminal', title: 'fix it', accountId: 'acc', cwd: 'C:/x', alive: true, state: 'working', provider: 'claude', projectId: 'p1' })
+const LISTS = ['projects-list', 'jobs-list', 'questions-list', 'sessions-list']
+
+const make = async (p: FakePlatform = fakePlatform()) => {
+  const asked = askedCalls()
+  let changes = 0
+  const views = createViews({ runtimeId: 'rt_1', calls: asked.calls, platform: p.platform, onChange: () => void changes++ })
+  await views.load()
+  return { p, asked, views, changes: () => changes, count: (cmd: string) => asked.of(cmd).length }
+}
+const filled = async (p?: FakePlatform) => {
+  const v = await make(p)
+  v.views.all()
+  await v.asked.last('projects-list').give([{ id: 'p1', name: 'app', path: 'C:/x' }])
+  await v.asked.last('jobs-list').give([job('job_1')])
+  await v.asked.last('questions-list').give([question('q1')])
+  await v.asked.last('sessions-list').give([session('s1')])
+  return v
+}
+
+describe('the lists', () => {
+  it('are read all at once, and each shows when it was', async () => {
+    const v = await make()
+    expect(v.views.jobs()).toEqual({ value: null, readAt: null, kept: false, problem: null })
+    v.views.all()
+    expect(v.asked.names().sort()).toEqual([...LISTS].sort())
+    expect(v.asked.last('questions-list').args).toEqual({ status: 'open' })
+    await v.asked.last('jobs-list').give([job('job_1')])
+    expect(v.views.jobs()).toEqual({ value: [jobRow('job_1')], readAt: v.p.clock.now(), kept: false, problem: null })
+    expect(v.views.sessions().value).toBeNull()
+    expect(v.changes()).toBe(1)
+  })
+
+  it('are read again for what was heard: once for many, and once more for what came meanwhile', async () => {
+    const v = await filled()
+    v.views.heard([{ type: 'job.updated' }, { type: 'task.failed' }, { type: 'run.started' }])
+    expect([v.count('jobs-list'), v.count('questions-list'), v.count('sessions-list'), v.count('projects-list')]).toEqual([2, 2, 1, 1])
+    v.views.heard([{ type: 'job.updated' }])
+    v.views.heard([{ type: 'job.updated' }])
+    expect(v.count('jobs-list')).toBe(2)
+    await v.asked.last('jobs-list').give([job('job_1'), job('job_2')])
+    // What it said is newer than what was shown, and it is asked for once more
+    expect(v.views.jobs().value).toHaveLength(2)
+    expect(v.count('jobs-list')).toBe(3)
+    await v.asked.last('jobs-list').give([job('job_3')])
+    expect(v.views.jobs().value).toEqual([jobRow('job_3')])
+    expect(v.count('jobs-list')).toBe(3)
+  })
+
+  it('that no event speaks of are read by the clock: sessions every 10 seconds, the others every minute', async () => {
+    const v = await filled()
+    await v.p.clock.pass(10_000)
+    expect(LISTS.map(v.count)).toEqual([1, 1, 1, 2])
+    await v.asked.last('sessions-list').give([])
+    await v.p.clock.pass(10_000)
+    expect(v.count('sessions-list')).toBe(3)
+    await v.asked.last('sessions-list').give([])
+    await v.p.clock.pass(40_000)
+    expect(LISTS.slice(0, 3).map(v.count)).toEqual([2, 2, 2])
+    await v.asked.drop()
+    v.views.ended()
+    const before = v.asked.all.length
+    v.asked.at.live = true
+    await v.p.clock.pass(600_000)
+    expect(v.asked.all).toHaveLength(before)
+  })
+
+  it('keep what they had when the connection goes, and take nothing it still brings', async () => {
+    const v = await filled()
+    v.views.heard([{ type: 'job.updated' }])
+    const old = v.asked.last('jobs-list')
+    v.views.ended()
+    await old.give([])
+    expect(v.views.jobs()).toMatchObject({ value: [jobRow('job_1')], problem: null })
+    // The next connection's read is not held up by it either
+    v.views.all()
+    expect(v.count('jobs-list')).toBe(3)
+  })
+
+  it('keep what they had when an answer cannot be read, and say so; the others go on', async () => {
+    const v = await filled()
+    v.views.all()
+    await v.asked.last('jobs-list').give({ jobs: [] })
+    await v.asked.last('sessions-list').give([])
+    expect(v.views.jobs()).toMatchObject({ value: [jobRow('job_1')], problem: { say: 'unknown', code: 'SHAPE' } })
+    expect(v.views.sessions()).toMatchObject({ value: [], problem: null })
+    v.views.heard([{ type: 'job.updated' }])
+    await v.asked.last('jobs-list').give([])
+    expect(v.views.jobs()).toMatchObject({ value: [], problem: null })
+  })
+
+  it('that the computer was too busy for, or did not answer, are asked for again in 5 seconds', async () => {
+    const v = await filled()
+    v.views.heard([{ type: 'job.updated' }])
+    await v.asked.last('jobs-list').refuse(503, { code: 'RUNTIME_BUSY' })
+    expect(v.views.jobs()).toMatchObject({ value: [jobRow('job_1')], problem: { say: 'busy' } })
+    await v.p.clock.pass(5_000)
+    expect(v.count('jobs-list')).toBe(3)
+    await v.asked.last('jobs-list').none('late')
+    await v.p.clock.pass(5_000)
+    expect(v.count('jobs-list')).toBe(4)
+  })
+})
+
+describe('names kept for the next start', () => {
+  it('are names and states only, written at most once in 5 seconds', async () => {
+    const v = await filled()
+    expect(v.p.store.kept.has(KEY)).toBe(false)
+    await v.p.clock.pass(5_000)
+    const text = v.p.store.kept.get(KEY)!
+    expect(text).toContain('job_1 title')
+    expect(text).not.toContain('secret')
+    expect(v.p.did.filter((d) => d === `set ${KEY}`)).toHaveLength(1)
+  })
+
+  it('are shown at the next start as kept, with their time, until they are read', async () => {
+    const first = await filled()
+    const at = first.p.clock.now()
+    await first.p.clock.pass(5_000)
+    first.views.ended()
+    first.p.clock.sleep(3_600_000)
+    const v = await make(first.p)
+    expect(v.views.jobs()).toEqual({ value: [jobRow('job_1')], readAt: at, kept: true, problem: null })
+    expect(v.views.questions().value).toEqual([{ id: 'q1', runId: 'r1', taskId: 't1', question: '', createdAt: 't' }])
+    v.views.all()
+    await v.asked.last('jobs-list').give([])
+    expect(v.views.jobs()).toMatchObject({ value: [], kept: false })
+  })
+
+  it('are gone after 24 hours, and with the computer', async () => {
+    const first = await filled()
+    await first.p.clock.pass(5_000)
+    first.views.ended()
+    first.p.clock.sleep(86_400_000)
+    expect((await make(first.p)).views.jobs().value).toBeNull()
+    expect(first.p.store.kept.has(KEY)).toBe(false)
+    const v = await filled()
+    await v.p.clock.pass(5_000)
+    v.views.heard([{ type: 'job.updated' }])
+    await v.asked.last('jobs-list').give([job('job_9')])
+    await v.views.clear()
+    expect(v.views.jobs().value).toBeNull()
+    await v.p.clock.pass(10_000)
+    expect(v.p.store.kept.has(KEY)).toBe(false)
+  })
+
+  it('that nobody can read are none', async () => {
+    for (const text of ['{', '7', '{"jobs":7,"sessions":{"at":"x","rows":[]}}']) {
+      const p = fakePlatform()
+      p.store.kept.set(KEY, text)
+      const v = await make(p)
+      expect([v.views.jobs().value, v.views.sessions().value]).toEqual([null, null])
+    }
+  })
+
+  it('a store that fails is not in the way', async () => {
+    const p = fakePlatform()
+    p.store.fails = true
+    const v = await filled(p)
+    await p.clock.pass(5_000)
+    expect(v.views.jobs().value).toHaveLength(1)
+  })
+})
+
+describe('something watched', () => {
+  const run = (id: string) => ({ read: (b: unknown) => (b as { id?: string }).id ?? null, hears: (e: { runId?: string }) => e.runId === id })
+  const watch = (v: Awaited<ReturnType<typeof make>>) => {
+    const seen: unknown[] = []
+    const stop = v.views.watch('runs-get', { id: 'r1' }, { ...run('r1'), onView: (x) => seen.push(x) })
+    return { seen, stop }
+  }
+
+  it('is read at once, again for its own events and again with everything, until it is not', async () => {
+    const v = await filled()
+    const w = watch(v)
+    expect(v.asked.last('runs-get').args).toEqual({ id: 'r1' })
+    await v.asked.last('runs-get').give({ id: 'one' })
+    expect(w.seen).toEqual([{ value: 'one', readAt: v.p.clock.now(), kept: false, problem: null }])
+    v.views.heard([{ type: 'task.failed', runId: 'r2' }])
+    expect(v.count('runs-get')).toBe(1)
+    v.views.heard([{ type: 'task.failed', runId: 'r1' }])
+    expect(v.count('runs-get')).toBe(2)
+    const last = v.asked.last('runs-get')
+    w.stop()
+    await last.give({ id: 'two' })
+    v.views.all()
+    expect(w.seen).toHaveLength(1)
+    expect(v.count('runs-get')).toBe(2)
+  })
+
+  it('before there is a connection is read with it', async () => {
+    const v = await make()
+    v.asked.at.live = false
+    const w = watch(v)
+    await settled()
+    expect(w.seen).toEqual([])
+    v.asked.at.live = true
+    v.views.all()
+    expect(v.count('runs-get')).toBe(1)
+  })
+
+  it('that this phone may not see any more shows nothing of what it was', async () => {
+    const v = await filled()
+    const w = watch(v)
+    await v.asked.last('runs-get').give({ id: 'one' })
+    for (const [status, code, say] of [[403, 'NAMES_ONLY', 'names-only'], [403, 'PHONE_NOT_ALLOWED', 'not-allowed'], [404, 'NOT_FOUND', 'gone']] as const) {
+      v.views.heard([{ type: 'task.failed', runId: 'r1' }])
+      await v.asked.last('runs-get').refuse(status, { code })
+      expect(w.seen.at(-1)).toMatchObject({ value: null, problem: { say } })
+    }
+  })
+})
+
+describe('rows', () => {
+  it('are read field by field; one that is wrong is left out, and what is no list is none', () => {
+    expect(jobRows([job('a'), 7, { id: 'b' }, job('c', { outcome: 'flying' }), job('d', { projectId: undefined, schedule: { every: 'day' }, questionsOpen: undefined })])).toEqual([
+      jobRow('a'),
+      { ...jobRow('c'), outcome: 'unknown' },
+      { id: 'd', title: 'd title', createdAt: 't', outcome: 'running', done: 1, total: 3, questionsOpen: 0, scheduled: true }
+    ])
+    expect(questionRows([question('q'), { ...question('r'), options: [7], kind: 'review' }, {}])).toEqual([
+      { id: 'q', runId: 'r1', taskId: 't1', question: 'a secret question', options: ['a', 'b'], createdAt: 't' },
+      { id: 'r', runId: 'r1', taskId: 't1', question: 'a secret question', kind: 'review', createdAt: 't' }
+    ])
+    expect(sessionRows([session('s'), { ...session('t'), title: null, state: 'new', provider: undefined, agent: { id: 'x', name: 'Goose' }, kind: 'chat' }, { id: 7 }])).toEqual([
+      { id: 's', kind: 'terminal', title: 'fix it', projectId: 'p1', provider: 'claude', alive: true, state: 'working' },
+      { id: 't', kind: 'chat', title: null, projectId: 'p1', agent: 'Goose', alive: true, state: 'unknown' }
+    ])
+    expect(projectRows([{ id: 'p', name: 'n', path: 'C:/secret' }, { id: 'q' }])).toEqual([{ id: 'p', name: 'n' }])
+    for (const read of [jobRows, questionRows, sessionRows, projectRows]) expect([read(null), read({}), read('x')]).toEqual([null, null, null])
+  })
+})

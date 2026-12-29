@@ -1,0 +1,232 @@
+// The lists of one computer, and what is watched beside them (Mobile M2 design §8, §9): read again when the computer says
+// something changed, and by the clock for what no event speaks of. The names and states of the lists are kept for a day, so
+// that a computer that cannot be reached still shows what it had. What was said in it is never kept.
+import type { Calls } from './calls'
+import { kindsOf, type Heard, type Kind } from './follow'
+import type { Platform } from './platform'
+import { createReader, type Reader, type View } from './reader'
+import { isRecord } from './wire'
+
+export type { View } from './reader'
+
+export interface ProjectRow {
+  id: string
+  name: string
+}
+export interface JobRow {
+  id: string
+  /** The first line of what it is for. */
+  title: string
+  projectId?: string
+  createdAt: string
+  outcome: 'running' | 'completed' | 'failed' | 'paused' | 'pending' | 'unknown'
+  done: number
+  total: number
+  questionsOpen: number
+  scheduled: boolean
+}
+export interface QuestionRow {
+  id: string
+  runId: string
+  taskId: string
+  /** Empty where this phone is given names only, and in a list kept from before. */
+  question: string
+  options?: string[]
+  kind?: string
+  createdAt: string
+}
+export interface SessionRow {
+  id: string
+  kind: 'terminal' | 'chat'
+  title: string | null
+  projectId?: string
+  provider?: string
+  /** The name of the agent, where it is neither Claude nor Codex. */
+  agent?: string
+  alive: boolean
+  state: 'working' | 'waiting' | 'unknown'
+}
+
+const text = (v: unknown): v is string => typeof v === 'string'
+const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
+const oneOf = <T extends string>(v: unknown, all: readonly T[], other: T): T => (all.includes(v as T) ? (v as T) : other)
+/** A list by its rows: one that is wrong is left out, and what is no list is null. */
+const rows =
+  <T>(row: (v: Record<string, unknown>) => T | null) =>
+  (body: unknown): T[] | null =>
+    Array.isArray(body) ? body.flatMap((v) => (isRecord(v) && text(v.id) ? (row(v) ?? []) : [])) : null
+
+export const projectRows = rows<ProjectRow>((v) => (text(v.name) ? { id: v.id as string, name: v.name } : null))
+
+export const jobRows = rows<JobRow>((v) => {
+  if (!text(v.objective) || !text(v.createdAt)) return null
+  const progress = isRecord(v.progress) ? v.progress : {}
+  return {
+    id: v.id as string,
+    title: v.objective.trim().split('\n')[0].trim(),
+    ...(text(v.projectId) ? { projectId: v.projectId } : {}),
+    createdAt: v.createdAt,
+    outcome: oneOf(v.outcome, ['running', 'completed', 'failed', 'paused', 'pending'], 'unknown'),
+    done: count(progress.done),
+    total: count(progress.total),
+    questionsOpen: count(v.questionsOpen),
+    scheduled: isRecord(v.schedule)
+  }
+})
+
+export const questionRows = rows<QuestionRow>((v) => {
+  if (!text(v.runId) || !text(v.taskId) || !text(v.question) || !text(v.createdAt)) return null
+  return {
+    id: v.id as string,
+    runId: v.runId,
+    taskId: v.taskId,
+    question: v.question,
+    // Some of the choices would be read as all of them
+    ...(Array.isArray(v.options) && v.options.every(text) ? { options: v.options } : {}),
+    ...(text(v.kind) ? { kind: v.kind } : {}),
+    createdAt: v.createdAt
+  }
+})
+
+export const sessionRows = rows<SessionRow>((v) => {
+  if (v.kind !== 'terminal' && v.kind !== 'chat') return null
+  return {
+    id: v.id as string,
+    kind: v.kind,
+    title: text(v.customTitle) ? v.customTitle : text(v.title) ? v.title : null,
+    ...(text(v.projectId) ? { projectId: v.projectId } : {}),
+    ...(text(v.provider) ? { provider: v.provider } : {}),
+    ...(isRecord(v.agent) && text(v.agent.name) ? { agent: v.agent.name } : {}),
+    alive: v.alive === true,
+    state: oneOf(v.state, ['working', 'waiting'], 'unknown')
+  }
+})
+
+/** No event says that a session began, ended or took a turn. */
+const SESSIONS_MS = 10_000
+/** Nor that a Job or a project was deleted. */
+const EVERY_MS = 60_000
+const WRITE_MS = 5_000
+const KEPT_MS = 24 * 60 * 60_000
+/** Of what is kept: another shape is another number, and what has an older one is not read. */
+const KEPT_AS = 1
+
+export interface Watch<T> {
+  /** null for a shape it does not know. */
+  read(body: unknown): T | null
+  hears(e: Heard): boolean
+  onView(v: View<T>): void
+}
+
+export interface Views {
+  projects(): View<ProjectRow[]>
+  jobs(): View<JobRow[]>
+  /** The open ones. */
+  questions(): View<QuestionRow[]>
+  sessions(): View<SessionRow[]>
+  /** Reads something else and keeps it current, until what it gives back is called. */
+  watch<T>(cmd: string, args: Record<string, unknown>, o: Watch<T>): () => void
+  heard(e: Heard[]): void
+  /** Everything is read, as after a sign-in. */
+  all(): void
+  ended(): void
+  load(): Promise<void>
+  /** Forgets them, with the computer. */
+  clear(): Promise<void>
+}
+
+export function createViews(o: { runtimeId: string; calls: Pick<Calls, 'call'>; platform: Pick<Platform, 'store' | 'after' | 'now'>; onChange(): void }): Views {
+  const { platform, calls } = o
+  const key = `names:${o.runtimeId}`
+  let writes: Promise<unknown> = Promise.resolve()
+  let stopWrite: (() => void) | null = null
+
+  const list = <T>(cmd: string, args: Record<string, unknown>, read: (b: unknown) => T[] | null, ms = EVERY_MS): Reader<T[]> =>
+    createReader<T[]>({
+      cmd, args, read, every: () => ms, calls, platform,
+      onView: (v) => {
+        if (v.problem === null) writeSoon()
+        o.onChange()
+      }
+    })
+  const lists = {
+    projects: list('projects-list', {}, projectRows),
+    jobs: list('jobs-list', {}, jobRows),
+    questions: list('questions-list', { status: 'open' }, questionRows),
+    sessions: list('sessions-list', {}, sessionRows, SESSIONS_MS)
+  }
+  const watched = new Set<{ reader: Reader<unknown>; hears(e: Heard): boolean }>()
+
+  const write = async (): Promise<void> => {
+    const kept: Record<string, unknown> = { as: KEPT_AS }
+    for (const [name, l] of Object.entries(lists)) {
+      const { value, readAt } = l.view()
+      if (value !== null) kept[name] = { at: readAt, rows: name === 'questions' ? (value as QuestionRow[]).map(({ options: _options, ...q }) => ({ ...q, question: '' })) : value }
+    }
+    await platform.store.set(key, JSON.stringify(kept))
+  }
+  const writeSoon = (): void => {
+    stopWrite ??= platform.after(WRITE_MS, () => {
+      stopWrite = null
+      writes = writes.then(write).catch(() => {})
+    })
+  }
+
+  return {
+    projects: () => lists.projects.view(),
+    jobs: () => lists.jobs.view(),
+    questions: () => lists.questions.view(),
+    sessions: () => lists.sessions.view(),
+    watch: (cmd, args, w) => {
+      const reader = createReader({ cmd, args, read: w.read, every: () => EVERY_MS, calls, platform, onView: w.onView })
+      const one = { reader: reader as Reader<unknown>, hears: w.hears }
+      watched.add(one)
+      reader.ask()
+      return () => {
+        watched.delete(one)
+        reader.clear()
+      }
+    },
+    heard: (events) => {
+      const kinds = new Set<Kind>(events.flatMap((e) => kindsOf(e.type)))
+      for (const k of kinds) lists[k].ask()
+      for (const w of watched) if (events.some((e) => w.hears(e))) w.reader.ask()
+    },
+    all: () => {
+      for (const l of Object.values(lists)) l.ask()
+      for (const w of watched) w.reader.ask()
+    },
+    ended: () => {
+      for (const l of Object.values(lists)) l.ended()
+      for (const w of watched) w.reader.ended()
+    },
+    load: async () => {
+      let kept: unknown = null
+      try {
+        kept = JSON.parse((await platform.store.get(key)) ?? 'null')
+      } catch {
+        /* what nobody can read is nothing */
+      }
+      if (kept === null) return
+      let any = false
+      for (const [name, l] of Object.entries(lists)) {
+        const v = isRecord(kept) && kept.as === KEPT_AS ? kept[name] : null
+        if (!isRecord(v) || typeof v.at !== 'number' || !Array.isArray(v.rows)) continue
+        const age = platform.now() - v.at
+        if (age < 0 || age >= KEPT_MS) continue
+        ;(l as Reader<unknown[]>).keep(v.rows.filter((r) => isRecord(r) && text(r.id)), v.at)
+        any = true
+      }
+      if (!any) await platform.store.drop(key).catch(() => {})
+    },
+    clear: async () => {
+      stopWrite?.()
+      stopWrite = null
+      for (const l of Object.values(lists)) l.clear()
+      for (const w of watched) w.reader.clear()
+      watched.clear()
+      o.onChange()
+      await (writes = writes.then(() => platform.store.drop(key)))
+    }
+  }
+}
