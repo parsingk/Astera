@@ -30,9 +30,6 @@ export const LINK_HARD_CAP = 8 << 20
  *  session using it (an idle link closes after two minutes, link.ts DEFAULT_IDLE_MS) and a few commands (final review
  *  I-3); past it, one client cannot take every slot the Gateway has. */
 export const CONNS_PER_CLIENT = 12
-/** Connections one phone may have signed in at once (Mobile M1 design §7): its app, and one it lost and the Gateway has not
- *  found out about yet, twice over. */
-export const CONNS_PER_PHONE = 4
 /** The answer in place of a result the replies' budget refused (final review I-2): a call that carried a request id is
  *  a change that ran, and RUNTIME_BUSY would read as "not done" and be sent again as a new one; it is told the outcome is
  *  unknown, and asking again with the same request id replays it. A read is just busy. */
@@ -208,6 +205,15 @@ export function attachGatewayLink(o: {
     o.log(`remote: a ${bytes}-byte ${f.t} frame was dropped, over the large replies' budget`)
   }
 
+  const closeConns = (conns: Array<{ linkGen: number; conn: string }>, code = 'RUNTIME_AUTH_FAILED'): void => {
+    for (const c of conns) {
+      if (c.linkGen !== o.linkGen) continue
+      // Its streams stop now, not when the Gateway reports the connection closed (review M9).
+      for (const sub of [...subs.values()]) if (sub.conn === c.conn) dropSub(sub.key)
+      send({ t: 'close-conn', conn: c.conn, code })
+    }
+  }
+
   /** Calls that carried a request id, by connection and call id, until their result is sent: a change whose answer is
    *  refused for the budget ran, and is told so (final review I-2). */
   const requested = new Set<string>()
@@ -296,15 +302,15 @@ export function attachGatewayLink(o: {
         agreed.delete(f.conn)
         if (!phones?.on()) return refusePhone(f.conn, 'PHONE_OFF')
         const r = phones.registry.prove(o.linkGen, f.conn, f.signature, f.client)
-        if (!r || protocol === undefined) return refusePhone(f.conn, 'PHONE_NOT_PAIRED')
-        if (phones.registry.boundCount(o.linkGen, r.id) > CONNS_PER_PHONE) {
-          phones.registry.unbind(o.linkGen, f.conn)
-          return refusePhone(f.conn, 'RUNTIME_BUSY')
-        }
+        // To be told it is not paired is final here too
+        if (r === 'again' || protocol === undefined) return refusePhone(f.conn, 'PHONE_FAILED')
+        if (!r) return refusePhone(f.conn, 'PHONE_NOT_PAIRED')
+        closeConns(r.conns, 'PHONE_SIGNED_IN_AGAIN')
+        const { phone } = r
         const { runtimeId, displayName, asteraVersion, bootId, platform } = o.hello()
         return toPhone(f.conn, 'ready', {
           t: 'phone-ready', protocol, runtimeId, displayName, version: asteraVersion, bootId, platform,
-          serverTime: new Date().toISOString(), device: { id: r.id, name: r.name }, grant: r.grant
+          serverTime: new Date().toISOString(), device: { id: phone.id, name: phone.name }, grant: phone.grant
         })
       }
       case 'call': {
@@ -431,14 +437,7 @@ export function attachGatewayLink(o: {
   )
 
   return {
-    closeConns: (conns, code = 'RUNTIME_AUTH_FAILED') => {
-      for (const c of conns) {
-        if (c.linkGen !== o.linkGen) continue
-        // Its streams stop now, not when the Gateway reports the connection closed (review M9).
-        for (const sub of [...subs.values()]) if (sub.conn === c.conn) dropSub(sub.key)
-        send({ t: 'close-conn', conn: c.conn, code })
-      }
-    },
+    closeConns,
     detach: () => {
       detached = true
       stopEvents?.()

@@ -65,7 +65,9 @@ const setup = async (start: PhoneRecord[] = []) => {
   }
   const signIn = (p: Phone, id: string, conn = 'c9', linkGen = 1) => {
     const nonce = r.challenge(linkGen, conn, id)
-    return r.prove(linkGen, conn, p.sign(phoneAuthText({ fingerprint: FP, device: id, nonce })), {})
+    const got = r.prove(linkGen, conn, p.sign(phoneAuthText({ fingerprint: FP, device: id, nonce })), {})
+    if (got === 'again') throw new Error('it was not heard')
+    return got && got.phone
   }
   return { r, f, asks, offered, pair, signIn }
 }
@@ -313,7 +315,6 @@ describe('signing in (design §7)', () => {
     expect(signIn(p, id)?.id).toBe(id)
     expect(r.principalFor(1, 'c9')).toEqual({ clientId: id, name: 'Pixel', permission: 'read-only', kind: 'person', phone: { actions: ['reply'], projects: ['p1'], namesOnly: false } })
     expect(r.stillBound(1, 'c9', id)).toBe(true)
-    expect(r.boundCount(1, id)).toBe(1)
     expect(r.list()[0]).toMatchObject({ connected: true, lastSeenAt: new Date(START).toISOString() })
     r.unbind(1, 'c9')
     expect(r.principalFor(1, 'c9')).toBeNull()
@@ -326,17 +327,33 @@ describe('signing in (design §7)', () => {
     const id = await pair(p)
     const proof = (nonce: string): string => p.sign(phoneAuthText({ fingerprint: FP, device: id, nonce }))
     const nonce = r.challenge(1, 'a', id)
-    expect(r.prove(1, 'b', proof(nonce), {})).toBeNull()
-    expect(r.prove(2, 'a', proof(nonce), {})).toBeNull()
-    expect(r.prove(1, 'a', proof(nonce), {})?.id).toBe(id)
-    expect(r.prove(1, 'a', proof(nonce), {})).toBeNull()
+    // None of these is a word on the phone: one told that it is not paired would drop its key
+    expect(r.prove(1, 'b', proof(nonce), {})).toBe('again')
+    expect(r.prove(2, 'a', proof(nonce), {})).toBe('again')
+    expect(r.prove(1, 'a', proof(nonce), {})).toMatchObject({ phone: { id } })
+    expect(r.prove(1, 'a', proof(nonce), {})).toBe('again')
     const late = r.challenge(1, 'c', id)
     await vi.advanceTimersByTimeAsync(30_001)
-    expect(r.prove(1, 'c', proof(late), {})).toBeNull()
+    expect(r.prove(1, 'c', proof(late), {})).toBe('again')
     // A wrong proof spends the challenge
     const next = r.challenge(1, 'd', id)
     expect(r.prove(1, 'd', proof(late), {})).toBeNull()
-    expect(r.prove(1, 'd', proof(next), {})).toBeNull()
+    expect(r.prove(1, 'd', proof(next), {})).toBe('again')
+  })
+
+  // The phone gave the earlier one up, and what it sent on it may still be on its way: it has been told that it did not land
+  it('lets the connections it had before go, and no other phone’s', async () => {
+    const { r, pair, signIn } = await setup()
+    const [p, q] = [newPhone(), newPhone()]
+    const [id, other] = [await pair(p), await pair(q)]
+    signIn(q, other, 'q')
+    signIn(p, id, 'old')
+    const nonce = r.challenge(1, 'new', id)
+    expect(r.prove(1, 'new', p.sign(phoneAuthText({ fingerprint: FP, device: id, nonce })), {})).toMatchObject({ phone: { id }, conns: [{ linkGen: 1, conn: 'old' }] })
+    expect([r.principalFor(1, 'old'), r.stillBound(1, 'old', id), r.stillBound(1, 'new', id), r.stillBound(1, 'q', other)]).toEqual([null, false, true, true])
+    // The end of the old one is not that of the new
+    r.unbind(1, 'old')
+    expect(r.stillBound(1, 'new', id)).toBe(true)
   })
 
   it('challenges an id nobody paired as any other, and lets nobody in by it', async () => {
@@ -422,10 +439,9 @@ describe('changing and removing a phone (design §11)', () => {
 
   it('names every connection to close when phones are turned off', async () => {
     const { r, pair, signIn } = await setup()
-    const p = newPhone()
-    const id = await pair(p)
-    signIn(p, id, 'a')
-    signIn(p, id, 'b', 2)
+    const [p, q] = [newPhone(), newPhone()]
+    signIn(p, await pair(p), 'a')
+    signIn(q, await pair(q), 'b', 2)
     expect(r.closeAll()).toEqual([{ linkGen: 1, conn: 'a' }, { linkGen: 2, conn: 'b' }])
     expect(r.principalFor(1, 'a')).toBeNull()
   })

@@ -104,12 +104,13 @@ export interface PhoneRegistry {
   dropOffers(): void
   /** What a connection has to sign. The same for an id nobody paired. */
   challenge(linkGen: number, conn: string, device: string): string
-  /** Signs the connection in. Null for anything but the right signature of its own challenge by a phone still paired. */
-  prove(linkGen: number, conn: string, signature: string, client: { version?: string }): PhoneRecord | null
+  /** Signs the connection in; `conns` are those the phone had before, let go of and to be closed, so that nothing still on its
+   *  way on one of them is run after the phone was told on this one that it was not. Null for a signature that is wrong or of a
+   *  phone not paired. `again` where it answers no challenge, or one whose time is over: that is no word on the phone. */
+  prove(linkGen: number, conn: string, signature: string, client: { version?: string }): { phone: PhoneRecord; conns: Conns } | 'again' | null
   /** As the paired computers' registry: who a connection is, from this registry's own binding and record. */
   principalFor(linkGen: number, conn: string): ControllerPrincipal | null
   stillBound(linkGen: number, conn: string, id: string): boolean
-  boundCount(linkGen: number, id: string): number
   unbind(linkGen: number, conn: string): void
   dropLink(linkGen: number): void
   /** Lets every connection go and names them, to be closed. */
@@ -161,9 +162,9 @@ export function createPhoneRegistry(deps: {
     const [gen, conn] = k.split('\u0000')
     return { linkGen: Number(gen), conn }
   }
-  /** Lets the connections of `id` (or of every phone) go, and names them. */
-  const letGo = (id?: string): Conns => {
-    const keys = [...bindings].filter(([, bound]) => id === undefined || bound === id).map(([k]) => k)
+  /** Lets the connections of `id` (or of every phone) go, but for `not`, and names them. */
+  const letGo = (id?: string, not?: string): Conns => {
+    const keys = [...bindings].filter(([k, bound]) => k !== not && (id === undefined || bound === id)).map(([k]) => k)
     for (const k of keys) bindings.delete(k)
     return keys.map(connOf)
   }
@@ -377,18 +378,17 @@ export function createPhoneRegistry(deps: {
       sweep()
       const r = c ? records.get(c.device) : undefined
       const fingerprint = deps.fingerprint()
-      if (!c || !r || fingerprint === null || now() > c.until) return null
-      if (!verifyPhone(r.key, phoneAuthText({ fingerprint, device: r.id, nonce: c.nonce }), signature)) return null
+      if (!c || fingerprint === null || now() > c.until) return 'again'
+      if (!r || !verifyPhone(r.key, phoneAuthText({ fingerprint, device: r.id, nonce: c.nonce }), signature)) return null
       bindings.set(k, r.id)
       seen(r.id, client.version !== undefined ? { version: client.version } : {})
-      return records.get(r.id) ?? null
+      return { phone: records.get(r.id) ?? r, conns: letGo(r.id, k) }
     },
     principalFor: (linkGen, conn) => {
       const r = records.get(bindings.get(bindKey(linkGen, conn)) ?? '')
       return r ? { clientId: r.id, name: r.name, permission: 'read-only', kind: 'person', phone: r.grant } : null
     },
     stillBound: (linkGen, conn, id) => bindings.get(bindKey(linkGen, conn)) === id && records.has(id),
-    boundCount: (linkGen, id) => [...bindings].filter(([k, bound]) => bound === id && connOf(k).linkGen === linkGen).length,
     unbind: (linkGen, conn) => {
       const k = bindKey(linkGen, conn)
       const id = bindings.get(k)

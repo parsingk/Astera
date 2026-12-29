@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { PassThrough, Writable } from 'node:stream'
-import { CONNS_PER_CLIENT, CONNS_PER_PHONE, SUBS_PER_CONN, attachGatewayLink } from './gatewayLink'
+import { CONNS_PER_CLIENT, SUBS_PER_CONN, attachGatewayLink } from './gatewayLink'
 import { createControllerRegistry, sha256Base64url } from './controllers'
 import type { OrchCaller } from '../core/host/orchProtocol'
 import { phoneAuthText, phonePairText } from '../core/remote/phoneText'
@@ -816,12 +816,30 @@ describe('phones on the link', () => {
     expect(s.frames).toEqual([{ t: 'phone', conn: 'a', then: 'close', frame: { t: 'phone-refused', code: 'PHONE_OFF' } }])
   })
 
-  it('takes four connections of one phone', async () => {
-    const s = await link()
+  it('has one connection of a phone, the last that signed in, and runs nothing that comes on the one before', async () => {
+    const ran: string[] = []
+    const s = await link({ orch: async (c) => (ran.push(c.cmd), { status: 200, body: {} }) })
     const id = await s.pair()
-    for (let i = 0; i < CONNS_PER_PHONE; i++) expect((await s.signIn(`c${i}`, id))?.then).toBe('ready')
-    expect(await s.signIn('more', id)).toMatchObject({ then: 'close', frame: { code: 'RUNTIME_BUSY' } })
-    expect(s.phones.boundCount(1, id)).toBe(CONNS_PER_PHONE)
+    await s.signIn('old', id)
+    expect((await s.signIn('new', id))?.then).toBe('ready')
+    expect(s.frames.filter((f) => f.t === 'close-conn')).toEqual([{ t: 'close-conn', conn: 'old', code: 'PHONE_SIGNED_IN_AGAIN' }])
+    s.send({ t: 'call', conn: 'old', id: '1', cmd: 'sessions-send', args: { id: 's1', text: 'late' }, request: 'req_1' })
+    await s.settle()
+    expect(s.frames.at(-1)).toMatchObject({ t: 'result', conn: 'old', id: '1', status: 401 })
+    s.send({ t: 'conn-closed', conn: 'old' })
+    s.send({ t: 'call', conn: 'new', id: '1', cmd: 'jobs-list', args: {} })
+    await s.settle()
+    expect(s.frames.at(-1)).toMatchObject({ t: 'result', conn: 'new', id: '1', status: 200 })
+    expect(ran).toEqual(['jobs-list'])
+  })
+
+  // As with the file that cannot be read: "not paired" is final, and a phone that was held still may sign too late
+  it('does not call a phone unpaired for a signature that answers nothing', async () => {
+    const s = await link()
+    await s.pair()
+    s.send({ t: 'phone-proof', conn: 'a', signature: 'MEUC', client: {} })
+    await s.settle()
+    expect(s.frames.at(-1)).toMatchObject({ conn: 'a', then: 'close', frame: { t: 'phone-refused', code: 'PHONE_FAILED' } })
   })
 
   // Review Focus 3: what was asked under the old grant is not answered under the new one.

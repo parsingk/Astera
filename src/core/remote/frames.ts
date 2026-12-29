@@ -28,7 +28,8 @@ export type PhoneFrame =
 
 /** Why a phone was refused, or its connection closed. `PHONE_OFF` is the switch, not an end of the pairing: the phone keeps
  *  its key and tries again. `PHONE_GRANT_CHANGED` too: it signs in again and learns the new one. `PHONE_FAILED` at a sign-in:
- *  this computer cannot read its paired phones just now, and the phone tries again. */
+ *  this computer cannot read its paired phones just now, or the signature came too late, and the phone tries again.
+ *  `PHONE_SIGNED_IN_AGAIN`: it has a newer connection, and only that one is heard. */
 export type PhoneRefusal =
   | 'PHONE_OFF'
   | 'PHONE_NOT_PAIRED'
@@ -39,7 +40,7 @@ export type PhoneRefusal =
   | 'PHONE_KEY'
   | 'PHONE_REFUSED'
   | 'PHONE_FAILED'
-  | 'RUNTIME_BUSY'
+  | 'PHONE_SIGNED_IN_AGAIN'
 
 /** What a phone is sent before it is signed in, and as it is. */
 export type PhoneServerFrame =
