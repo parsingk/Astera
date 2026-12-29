@@ -62,6 +62,15 @@ const pair = async (c: Awaited<ReturnType<typeof make>>, address: string, runtim
   return { steps, done: pairing.done }
 }
 
+/** The person removes it while it is connected, and the computer does not answer. */
+const unheard = async (c: Awaited<ReturnType<typeof make>>): Promise<{ removed: Promise<unknown> }> => {
+  const removed = c.client.remove('rt_a')
+  removed.catch(() => {})
+  await settled()
+  await c.p.clock.pass(5_000)
+  return { removed }
+}
+
 describe('the paired computers', () => {
   it('are none at first; one that is paired is kept, listed and connected', async () => {
     const c = await make([])
@@ -488,7 +497,13 @@ describe('a computer that is not paired any more', () => {
 
   it('by the person’s keeps nothing at all, and the other goes on', async () => {
     const c = await full()
-    await c.client.remove('rt_a')
+    const removed = c.client.remove('rt_a')
+    await settled()
+    // The computer is told first: it lets the phone go, and says so by closing
+    expect(callOf(c.wire('a'), 'phones-leave')).toMatchObject({ args: {} })
+    expect(c.client.computers()).toHaveLength(2)
+    c.wire('a').gives({ t: 'closing', code: 'PHONE_NOT_PAIRED' })
+    expect(await removed).toEqual({ told: true })
     expect(await c.run.end).toEqual({ at: 'lost' })
     expect(c.client.computers().map((x) => x.runtimeId)).toEqual(['rt_b'])
     expect(c.kept().map((x) => x.runtimeId)).toEqual(['rt_b'])
@@ -500,10 +515,34 @@ describe('a computer that is not paired any more', () => {
     await c.client.remove('rt_nobody')
   })
 
+  it.each([
+    ['answered', async (c: Awaited<ReturnType<typeof full>>) => give(c.wire('a'), 'phones-leave', { removed: true }), true],
+    ['does not answer', async (c: Awaited<ReturnType<typeof full>>) => c.p.clock.pass(5_000), false],
+    ['is of an Astera that knows no such thing', async (c: Awaited<ReturnType<typeof full>>) => give(c.wire('a'), 'phones-leave', { code: 'PHONE_NOT_ALLOWED' }, 403), false],
+    ['goes away', async (c: Awaited<ReturnType<typeof full>>) => c.wire('a').drops(), false]
+  ])('says whether the computer knows, which %s', async (_what, then, told) => {
+    const c = await full()
+    const removed = c.client.remove('rt_a')
+    await settled()
+    await then(c)
+    expect(await removed).toEqual({ told })
+    expect(c.client.computers().map((x) => x.runtimeId)).toEqual(['rt_b'])
+    expect([...c.p.keys]).toEqual(['key_b'])
+  })
+
+  it('is removed at once where it is not connected, and where the computer had let it go', async () => {
+    const c = await full()
+    expect(await c.client.remove('rt_b')).toEqual({ told: false })
+    c.wire('a').gives({ t: 'closing', code: 'PHONE_NOT_PAIRED' })
+    await settled()
+    expect(await c.client.remove('rt_a')).toEqual({ told: true })
+    expect(c.client.computers()).toEqual([])
+  })
+
   it('stays where the store would not let it go', async () => {
     const c = await full()
     c.p.store.fails = true
-    await expect(c.client.remove('rt_a')).rejects.toThrow('full')
+    await expect((await unheard(c)).removed).rejects.toThrow('full')
     await settled()
     expect(c.client.computers().map((x) => x.runtimeId)).toEqual(['rt_a', 'rt_b'])
     expect(c.p.keys.has('key_a')).toBe(true)
@@ -526,8 +565,7 @@ describe('a computer whose removal did not get to its end', () => {
     const c = await full()
     // The app is killed before anything was dropped
     c.p.store.before = (what) => (what.startsWith('drop') ? new Promise(() => {}) : undefined)
-    void c.client.remove('rt_a')
-    await settled()
+    await unheard(c)
     expect(kept(c)).toEqual([['names:rt_a'], true])
     c.client.close()
     c.p.store.before = null
@@ -543,7 +581,7 @@ describe('a computer whose removal did not get to its end', () => {
     c.p.store.before = (what) => {
       if (what === at) throw new Error('locked')
     }
-    await expect(c.client.remove('rt_a')).rejects.toThrow('locked')
+    await expect((await unheard(c)).removed).rejects.toThrow('locked')
     expect(c.at('a').state).toEqual({ at: 'ended', why: 'not-paired' })
     c.p.store.before = null
     await c.client.remove('rt_a')
@@ -555,8 +593,7 @@ describe('a computer whose removal did not get to its end', () => {
     let writes = 0
     let go = (_e: Error): void => {}
     c.p.store.before = (what) => (what === 'set computers' && ++writes === 2 ? new Promise((_r, no) => (go = no)) : undefined)
-    const removed = c.client.remove('rt_a')
-    await settled()
+    const { removed } = await unheard(c)
     c.client.computers()
     go(new Error('full'))
     await expect(removed).rejects.toThrow('full')

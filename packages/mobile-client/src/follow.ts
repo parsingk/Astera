@@ -31,7 +31,8 @@ const KINDS: Readonly<Record<string, readonly Kind[]>> = {
   // A Run that ends takes its open questions with it
   run: ['jobs', 'questions'],
   question: ['jobs', 'questions'],
-  session: ['sessions']
+  // What a Job waits for a person for may be on its session's screen
+  session: ['sessions', 'jobs']
 }
 const ALL: readonly Kind[] = ['jobs', 'questions', 'sessions']
 

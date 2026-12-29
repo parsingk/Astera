@@ -6,6 +6,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { ControllerPrincipal } from '../core/host/orchProtocol'
 import { PHONE_COMMANDS } from '../core/host/phoneGate'
+import { jobGlance } from '../core/host/phoneGlance'
 import { phoneHears, phoneReadDeps, phoneSessionRow, phoneTargetIn, phoneWorld } from '../core/host/phoneScope'
 import { mediaKindOf } from '../core/files/media'
 import { notFound, readablePath } from '../core/files/remoteFiles'
@@ -16,7 +17,7 @@ import type { OrchState } from '../core/orchestration/state'
 import type { RuntimeOverview } from '../core/remote/overview'
 import type { PhoneGrant } from '../core/remote/phoneGrant'
 import { sanitizeForController } from '../core/remote/sanitize'
-import type { WorktreeInfo } from '../core/types'
+import type { JobRow, OrchSnapshot, WorktreeInfo } from '../core/types'
 import type { AgentRow } from '../core/agents/view'
 import type { AccountsUsage } from './accountsUsage'
 import type { HostEventLog } from './eventLog'
@@ -37,6 +38,8 @@ export interface PhoneReadsHost {
   jobs(cmd: 'jobs-view' | 'runs-timeline', args: Args, state: () => OrchState, journal: boolean): Promise<Reply>
   /** `sessions-facts` and `sessions-conversation` (remoteSessions.ts), for a session the caller may see. */
   sessions(cmd: string, args: Args, principal: PhonePrincipal): Promise<Reply>
+  /** The last thing said in a session, as one line, and when (remoteSessions.ts). */
+  glance(s: HostSession): Promise<{ last?: string; lastAt?: string }>
   /** `media-probe` over the state given (runs/serverCommands.ts). */
   media(args: Args, state: OrchState, principal: PhonePrincipal): Promise<Reply>
   overview(principal: PhonePrincipal): Promise<RuntimeOverview> | null
@@ -148,6 +151,17 @@ export function createPhoneReads(h: PhoneReadsHost): PhoneReads {
       const rows = (r.body as AgentRow[]).flatMap((row) => row.instances.flatMap((i) => (i.kind === 'external' ? [{ id: i.id, agentId: row.agentId, name: i.name, state: i.state }] : [])))
       return { status: 200, body: rows }
     }
+    if (cmd === 'jobs-list') {
+      const r = await handleCommand(deps, caller, cmd, project ? { project: project.path } : {})
+      if (r.status !== 200) return r
+      // What each is at, from the fold its card on the desktop is drawn from
+      const state = shown()
+      const views = await Promise.all((project ? [project] : state.projects).map((p) => h.jobs('jobs-view', { project: p.id }, () => state, false)))
+      const drawn = new Map(views.flatMap((v) => (v.status === 200 ? (v.body as { snapshot: OrchSnapshot }).snapshot.runs : [])).map((row) => [row.id, row]))
+      const runs = new Map(state.runs.map((run) => [run.id, run]))
+      const glanceOf = (row: JobRow | undefined): object => (row ? jobGlance(row, runs.get(row.children?.[0]?.id ?? row.foldedRunId ?? ''), grant) : {})
+      return { status: 200, body: (r.body as { id: string }[]).map((j) => ({ ...j, ...glanceOf(drawn.get(j.id)) })) }
+    }
     if (cmd === 'sessions-list') {
       // Not the command's own `--project`: it does not know a worktree outside every project
       const r = await handleCommand(deps, caller, cmd, chosen(args, ['status']))
@@ -157,9 +171,15 @@ export function createPhoneReads(h: PhoneReadsHost): PhoneReads {
       const trees = h.worktrees()
       const rows = (r.body as HostSession[]).flatMap((s) => {
         const id = sessionProjectId(state, s, trees)
-        return id !== undefined && seen.has(id) && (project === undefined || id === project.id) ? [phoneSessionRow(s, id)] : []
+        return id !== undefined && seen.has(id) && (project === undefined || id === project.id) ? [{ s, id }] : []
       })
-      return { status: 200, body: rows }
+      const body = await Promise.all(
+        rows.map(async ({ s, id }) => {
+          const { last, lastAt } = await h.glance(s)
+          return { ...phoneSessionRow(s, id), ...(last && !grant.namesOnly ? { last } : {}), ...(lastAt ? { lastAt } : {}) }
+        })
+      )
+      return { status: 200, body }
     }
     return handleCommand(deps, caller, cmd, project ? { ...args, project: project.path } : args)
   }

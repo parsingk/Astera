@@ -36,6 +36,7 @@ import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import type { AgentTerminalsPort, HostSession, SendGuard, SessionScreen, SessionSources } from '../core/orchestration/command'
 import { TERMINAL_PRESETS } from '../core/agentTerminals/ids'
+import { isAgentHistoryKind } from '../core/agentHistory/types'
 import type { TerminalLaunch } from '../core/agentTerminals/launch'
 import type { PresetKey } from '../core/settings/externalReviewers'
 import { hookEventsFileIn, latestEventLine, latestEventPrompt, sessionStateOf, type SessionState } from '../core/hooks/sessionState'
@@ -98,8 +99,8 @@ const NO_SOURCES: SessionSources = { status: 'none', prompt: 'none', usage: 'non
 
 /** X1-06's matrix: where the Host reads each fact, by provider and kind. An unknown provider has no source. An agent
  *  terminal session (S5b, `agent`) has no provider: its status and prompt come from agy's OSC 7501 records or OpenCode's
- *  status plugin, unless its launch could not wire them (`status: 'none'`), and agy's usage from its statusLine. No
- *  conversation is read from either. */
+ *  status plugin, unless its launch could not wire them (`status: 'none'`), and agy's usage from its statusLine. Its
+ *  conversation is where the agent keeps it (core/agentHistory), which of a plugin's agent nothing says. */
 export function sourcesOf(
   kind: HostSession['kind'],
   provider: 'claude' | 'codex' | undefined,
@@ -107,15 +108,16 @@ export function sourcesOf(
 ): SessionSources {
   if (agent !== undefined) {
     const wired = agent.status !== 'none'
+    const conversation = isAgentHistoryKind(agent.preset) ? 'store' : 'none'
     if (agent.preset === 'antigravity')
-      return { status: wired ? 'osc7501' : 'none', prompt: wired ? 'osc7501' : 'none', usage: 'agent-statusline', conversation: 'none' }
+      return { status: wired ? 'osc7501' : 'none', prompt: wired ? 'osc7501' : 'none', usage: 'agent-statusline', conversation }
     if (agent.preset === 'opencode') {
       // 2.x says its state in OSC 7501 itself; 1.x through Astera's plugin
       const source = agent.status === 'osc7501' ? 'osc7501' : 'plugin'
-      return { status: wired ? source : 'none', prompt: wired ? source : 'none', usage: 'none', conversation: 'none' }
+      return { status: wired ? source : 'none', prompt: wired ? source : 'none', usage: 'none', conversation }
     }
     // Every other agent that opens in a terminal says its state there itself
-    return wired && (agent.preset === 'plugin' || TERMINAL_PRESETS.has(agent.preset)) ? { status: 'osc7501', prompt: 'osc7501', usage: 'none', conversation: 'none' } : { ...NO_SOURCES }
+    return { ...NO_SOURCES, ...(wired && (agent.preset === 'plugin' || TERMINAL_PRESETS.has(agent.preset)) ? { status: 'osc7501', prompt: 'osc7501' } : {}), conversation }
   }
   if (provider === undefined) return { ...NO_SOURCES }
   if (kind === 'chat') return { status: 'chat', prompt: 'chat', usage: provider === 'claude' ? 'chat' : 'none', conversation: 'chat' }

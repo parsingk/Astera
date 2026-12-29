@@ -4,10 +4,9 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import type { TranscriptMessage } from '../types'
 import type { AgentConversation } from './types'
 import { withDbSnapshot } from './snapshot'
-import { contentText, folderOf, isConversationId, isObj, namesIn, oneLine, readLines, readOne, twoDown, type HomeStore, type Log, type StoreOptions } from './storeFiles'
+import { contentText, folderOf, homeStore, isObj, namesIn, oneLine, readLines, readOne, said, toolsIn, twoDown, type Entry, type StoreOptions } from './storeFiles'
 
 const V1 = 'sessions'
 const V2 = path.join('agent-host', 'sessions')
@@ -44,24 +43,29 @@ async function listV2(home: string, o: StoreOptions): Promise<AgentConversation[
   return all.filter((c) => c !== null)
 }
 
-async function messagesV1(dir: string, log?: Log): Promise<TranscriptMessage[]> {
-  const out: TranscriptMessage[] = []
-  let open: TranscriptMessage | undefined
-  for (const e of await readLines(path.join(dir, 'updates.jsonl'), log)) {
+async function entriesV1(file: string): Promise<Entry[]> {
+  const out: Entry[] = []
+  let open: Extract<Entry, { kind: 'said' }> | undefined
+  for (const e of await readLines(file)) {
     const u = isObj(e.params) && isObj(e.params.update) ? e.params.update : {}
+    const timestamp = typeof e.timestamp_us === 'number' ? new Date(e.timestamp_us / 1000).toISOString() : undefined
     const role = u.sessionUpdate === 'user_message_chunk' ? 'user' : u.sessionUpdate === 'agent_message_chunk' ? 'assistant' : null
     if (role === null || !isObj(u.content) || typeof u.content.text !== 'string') {
       open = undefined
+      if (typeof u.toolCallId !== 'string') continue
+      // Titled by its tool's name when it is called, and by what it does after
+      if (u.sessionUpdate === 'tool_call' && typeof u.title === 'string') out.push({ kind: 'tool', id: u.toolCallId, name: u.title, input: u.rawInput, timestamp })
+      else if (u.sessionUpdate === 'tool_call_update' && (u.status === 'completed' || u.status === 'failed')) out.push({ kind: 'result', id: u.toolCallId, ok: u.status === 'completed' })
       continue
     }
     // The pieces of one message follow each other
     if (open?.role === role) open.text += u.content.text
     else {
-      open = { role, text: u.content.text, timestamp: typeof e.timestamp_us === 'number' ? new Date(e.timestamp_us / 1000).toISOString() : undefined }
+      open = { kind: 'said', role, text: u.content.text, timestamp }
       out.push(open)
     }
   }
-  return out.map((m) => ({ ...m, text: m.text.trim() })).filter((m) => m.text !== '')
+  return out.flatMap((e) => (e.kind === 'said' ? said(e.role, e.text.trim(), e.timestamp) : [e]))
 }
 
 /** The values of field 1 of a protobuf message, as hex: the messages of a root, in order. */
@@ -92,13 +96,20 @@ function hashesIn(root: Uint8Array): string[] {
   return out
 }
 
-function messagesV2(db: DatabaseSync, root: string): TranscriptMessage[] {
+/** How a tool came out, which only the digest Grok keeps for itself says. */
+function resultIn(m: Record<string, unknown>): Entry[] {
+  const cursor = isObj(m.providerOptions) && isObj(m.providerOptions.cursor) ? m.providerOptions.cursor : {}
+  const digest = isObj(cursor.highLevelToolCallResult) ? cursor.highLevelToolCallResult.outputDigest : undefined
+  return isObj(digest) && typeof m.id === 'string' ? [{ kind: 'result', id: m.id, ok: 'success' in digest }] : []
+}
+
+function entriesV2(db: DatabaseSync, root: string): Entry[] {
   const blob = db.prepare('SELECT value FROM cursorDiskKV WHERE key = ?')
   const read = (hash: string): Uint8Array => {
     const v = (blob.get(`agentKv:blob:${hash}`) as { value?: unknown } | undefined)?.value
     return v instanceof Uint8Array ? v : Buffer.from(typeof v === 'string' ? v : '', 'utf8')
   }
-  return hashesIn(read(root)).flatMap((hash): TranscriptMessage[] => {
+  return hashesIn(read(root)).flatMap((hash): Entry[] => {
     let m: unknown
     try {
       m = JSON.parse(Buffer.from(read(hash)).toString('utf8'))
@@ -106,29 +117,32 @@ function messagesV2(db: DatabaseSync, root: string): TranscriptMessage[] {
       return [] // not a message
     }
     if (!isObj(m)) return []
+    if (m.role === 'tool') return resultIn(m)
     const text = contentText(m.content)
-    if (m.role === 'assistant') return text ? [{ role: 'assistant', text }] : []
+    if (m.role === 'assistant') return [...said('assistant', text), ...toolsIn(m.content, undefined, (p) => (p.type === 'tool-call' ? { id: p.toolCallId, name: p.toolName, input: p.args } : null))]
     // What the person asked is marked; what Grok puts in for them (the machine, the folder) is not
     const asked = m.role === 'user' ? /<user_query>([\s\S]*?)<\/user_query>/.exec(text)?.[1].trim() : undefined
-    return asked ? [{ role: 'user', text: asked }] : []
+    return said('user', asked ?? '')
   })
 }
 
-export const grokStore: HomeStore = {
+export const grokStore = homeStore({
   list: async (home, o = {}) => [...(await listV1(home, o)), ...(await listV2(home, o))],
-  async messages(home, id, o = {}) {
-    if (!isConversationId(id)) return []
-    const v2 = path.join(home, V2, id)
-    const meta = await readOne(`the Grok conversation ${id}`, o.log, async () => JSON.parse(await fs.promises.readFile(path.join(v2, 'meta.json'), 'utf8')) as unknown)
-    if (isObj(meta)) {
-      const root = meta.latestRootBlobIdHex
-      return typeof root === 'string' ? ((await withDbSnapshot(path.join(v2, 'session.sqlite'), (db) => messagesV2(db, root), { log: o.log })) ?? []) : []
-    }
+  async fileOf(home, id) {
+    // It names the newest root, and the messages under one never change
+    const meta = path.join(home, V2, id, 'meta.json')
+    if (await fs.promises.stat(meta).catch(() => null)) return meta
     const dir = (await twoDown(path.join(home, V1))).find((d) => path.basename(d) === id)
-    return dir === undefined ? [] : messagesV1(dir, o.log)
+    return dir === undefined ? null : path.join(dir, 'updates.jsonl')
+  },
+  async entries(file) {
+    if (path.basename(file) !== 'meta.json') return entriesV1(file)
+    const meta: unknown = JSON.parse(await fs.promises.readFile(file, 'utf8'))
+    const root = isObj(meta) ? meta.latestRootBlobIdHex : undefined
+    return typeof root === 'string' ? ((await withDbSnapshot(path.join(path.dirname(file), 'session.sqlite'), (db) => entriesV2(db, root), { strict: true })) ?? []) : []
   },
   watch: (home) => [
     { dir: path.join(home, V1), names: /(^|[\\/])(summary\.json|updates\.jsonl)$/, recursive: true },
     { dir: path.join(home, V2), names: /(^|[\\/])meta\.json$/, recursive: true }
   ]
-}
+})

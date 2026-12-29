@@ -360,13 +360,15 @@ describe('registrySessions — agent terminals', () => {
       status: 'osc7501',
       prompt: 'osc7501',
       usage: 'agent-statusline',
-      conversation: 'none'
+      conversation: 'store'
     })
-    expect(sourcesOf('terminal', undefined, { preset: 'opencode', status: 'plugin' })).toEqual({ status: 'plugin', prompt: 'plugin', usage: 'none', conversation: 'none' })
+    expect(sourcesOf('terminal', undefined, { preset: 'opencode', status: 'plugin' })).toEqual({ status: 'plugin', prompt: 'plugin', usage: 'none', conversation: 'store' })
     // An OpenCode session started without the plugin (a user's own OPENCODE_CONFIG_DIR) has no status source
-    expect(sourcesOf('terminal', undefined, { preset: 'opencode', status: 'none' })).toEqual({ status: 'none', prompt: 'none', usage: 'none', conversation: 'none' })
+    expect(sourcesOf('terminal', undefined, { preset: 'opencode', status: 'none' })).toEqual({ status: 'none', prompt: 'none', usage: 'none', conversation: 'store' })
     for (const preset of ['copilot', 'grok', 'kimi', 'qwen', 'pi'] as const)
-      expect(sourcesOf('terminal', undefined, { preset, status: 'osc7501' }), preset).toEqual({ status: 'osc7501', prompt: 'osc7501', usage: 'none', conversation: 'none' })
+      expect(sourcesOf('terminal', undefined, { preset, status: 'osc7501' }), preset).toEqual({ status: 'osc7501', prompt: 'osc7501', usage: 'none', conversation: 'store' })
+    // Nothing says where a plugin's agent keeps what was said
+    expect(sourcesOf('terminal', undefined, { preset: 'plugin', status: 'osc7501' })).toEqual({ status: 'osc7501', prompt: 'osc7501', usage: 'none', conversation: 'none' })
     // A preset that opens no terminal has no source at all
     expect(sourcesOf('terminal', undefined, { preset: 'gemini', status: 'osc7501' })).toEqual({ status: 'none', prompt: 'none', usage: 'none', conversation: 'none' })
   })

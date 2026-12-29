@@ -2,13 +2,12 @@
 // and what happened in agents/main/wire.jsonl, one event a line (a sub-agent's is in a folder of its own).
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import type { TranscriptMessage } from '../types'
-import { contentText, folderOf, isConversationId, isObj, oneLine, readLines, readOne, twoDown, type HomeStore, type Obj } from './storeFiles'
+import { contentText, folderOf, homeStore, isObj, oneLine, readLines, readOne, said, twoDown, type Entry, type Obj } from './storeFiles'
 
 const WIRE = path.join('agents', 'main', 'wire.jsonl')
 const timeOf = (e: Obj): string | undefined => (typeof e.time === 'number' ? new Date(e.time).toISOString() : undefined)
 
-export const kimiStore: HomeStore = {
+export const kimiStore = homeStore({
   async list(home, o = {}) {
     const all = await Promise.all(
       (await twoDown(path.join(home, 'sessions'))).map((dir) =>
@@ -24,33 +23,39 @@ export const kimiStore: HomeStore = {
     )
     return all.filter((c) => c !== null)
   },
-  async messages(home, id, o = {}) {
-    if (!isConversationId(id)) return []
+  async fileOf(home, id) {
     const dir = (await twoDown(path.join(home, 'sessions'))).find((d) => path.basename(d) === id)
-    if (dir === undefined) return []
-    const out: TranscriptMessage[] = []
-    let step: unknown = null
-    for (const e of await readLines(path.join(dir, WIRE), o.log)) {
+    return dir === undefined ? null : path.join(dir, WIRE)
+  },
+  async entries(file) {
+    const out: Entry[] = []
+    /** The answer of a step, which its parts add to. */
+    let open: { step: unknown; answer: Extract<Entry, { kind: 'said' }> } | null = null
+    for (const e of await readLines(file)) {
+      const event = e.type === 'context.append_loop_event' && isObj(e.event) ? e.event : {}
       if (e.type === 'context.append_message' && isObj(e.message) && e.message.role === 'user') {
-        step = null
+        open = null
         // What Kimi itself puts in says where it came from
         if (isObj(e.message.origin) && e.message.origin.kind !== 'user') continue
-        const text = contentText(e.message.content)
-        if (text) out.push({ role: 'user', text, timestamp: timeOf(e) })
-      } else if (e.type === 'context.append_loop_event' && isObj(e.event) && e.event.type === 'content.part' && isObj(e.event.part) && e.event.part.type === 'text' && typeof e.event.part.text === 'string') {
-        // The parts of one step are one answer
-        const last = out.at(-1)
-        if (step !== null && step === e.event.stepUuid && last !== undefined) last.text += e.event.part.text
-        else out.push({ role: 'assistant', text: e.event.part.text, timestamp: timeOf(e) })
-        step = e.event.stepUuid
+        out.push(...said('user', contentText(e.message.content), timeOf(e)))
+      } else if (event.type === 'content.part' && isObj(event.part) && event.part.type === 'text' && typeof event.part.text === 'string') {
+        if (open !== null && open.step === event.stepUuid) open.answer.text += event.part.text
+        else {
+          open = { step: event.stepUuid, answer: { kind: 'said', role: 'assistant', text: event.part.text, timestamp: timeOf(e) } }
+          out.push(open.answer)
+        }
+      } else if (event.type === 'tool.call' && typeof event.toolCallId === 'string' && typeof event.name === 'string') {
+        out.push({ kind: 'tool', id: event.toolCallId, name: event.name, input: event.args, timestamp: timeOf(e) })
+      } else if (event.type === 'tool.result' && typeof event.toolCallId === 'string') {
+        out.push({ kind: 'result', id: event.toolCallId, ok: !(isObj(event.result) && event.result.isError === true) })
       } else if (e.type === 'context.undo' && typeof e.count === 'number') {
         // The last `count` things asked were taken back, with what came of them
-        const from = out.flatMap((m, i) => (m.role === 'user' ? [i] : [])).at(-e.count)
+        const from = out.flatMap((m, i) => (m.kind === 'said' && m.role === 'user' ? [i] : [])).at(-e.count)
         if (from !== undefined) out.length = from
-        step = null
+        open = null
       }
     }
-    return out.map((m) => ({ ...m, text: m.text.trim() })).filter((m) => m.text !== '')
+    return out.flatMap((e) => (e.kind === 'said' ? said(e.role, e.text.trim(), e.timestamp) : [e]))
   },
   watch: (home) => [{ dir: path.join(home, 'sessions'), names: /(^|[\\/])(state\.json|wire\.jsonl)$/, recursive: true }]
-}
+})

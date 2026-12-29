@@ -2633,6 +2633,9 @@ or Codex, and each chat session. A session's id is the one `ASTERA_SESSION` hold
 - `sources`, where the Host reads each fact of the session: `status`, `prompt`, `usage` and
   `conversation`. Each is `hooks`, `statusline`, `rollout`, `transcript` or `chat`, or `none` when that
   agent and kind give the Host no way to read it. A fact with no source is reported unknown, never idle.
+  An agent terminal session's `status` and `prompt` are `osc7501` or `plugin`, Antigravity's `usage` is
+  `agent-statusline`, and its `conversation` is `store`: the Host reads it where the agent itself keeps it.
+  A plugin's agent does not say where that is, so its `conversation` is `none`.
 
 Ended sessions stay listed with `alive: false` until the Host stops. Plain shell tabs and run
 configurations are not agent sessions, and are not listed.

@@ -1899,6 +1899,7 @@ export function createHostOrch(a: {
     jobs: (cmd, args, state, journal) => jobsRead(cmd, args, state, (s) => s, journal),
     sessions: async (cmd, args, principal) =>
       (await a.remoteSessions?.read(cmd, args, await remoteCallerOf('', { role: 'controller', principal, toOthers: () => {} }))) ?? { status: 501, body: { error: `${cmd} is not answered by this Host` } },
+    glance: async (s) => (await a.remoteSessions?.glance(s)) ?? {},
     media: (args, state, principal) => serverRun('media-probe', args, principal, state),
     overview: (principal) => a.overview?.({ rows: false, checks: false, caller: { clientId: principal.clientId, permission: principal.permission } }) ?? null,
     events: a.events ?? null,
@@ -2334,8 +2335,11 @@ export function createHostOrch(a: {
           // which projects it may see. A receipt is its own, so `requests-show` goes on, and so does a change, whose target
           // is looked for in that world below the receipt line.
           const { principal } = from
-          if (isPhone(principal) && cmd !== 'requests-show' && PHONE_COMMANDS[cmd].action === 'see') {
+          const action = isPhone(principal) && cmd !== 'requests-show' ? PHONE_COMMANDS[cmd].action : null
+          if (isPhone(principal) && (action === 'see' || action === 'leave')) {
             if (request !== undefined) return { status: 400, body: { error: `${cmd} does not take a request id` } }
+            // Its receipts and its connections go with it
+            if (action === 'leave') return a.phoneAdmin ? await a.phoneAdmin('phones-revoke', { id: principal.clientId }) : { status: 501, body: { error: 'this Host keeps no phones' } }
             await ready()
             return await phoneReads.answer(cmd, args, principal)
           }

@@ -20,6 +20,7 @@ let dir: string
 let roots: { mine: string; theirs: string }
 let orch: ReturnType<typeof createHostOrch>
 let asked: string[]
+let glanced: string[]
 let ring: EventRing
 
 const row = (id: string, cwd: string | null, over: Partial<HostSession> = {}): HostSession => ({ id, kind: 'terminal', title: `${cwd} title`, accountId: 'acc_1', cwd, alive: true, state: 'waiting', ptyId: `pty_${id}`, ...over })
@@ -44,6 +45,7 @@ beforeEach(async () => {
     row(`term_homeless_${SECRET}`, null)
   ]
   asked = []
+  glanced = []
   ring = createEventRing({ boot: '0123456789ab', retainEvents: 100, retainChars: 1_000_000 })
   ring.append(
     [
@@ -90,6 +92,10 @@ beforeEach(async () => {
           : { status: 200, body: { turns: [{ role: 'user', text: `${CONTENT} said` }], from: 0, more: false, available: true } }
       },
       change: async () => null,
+      glance: async (s: HostSession) => {
+        glanced.push(s.id)
+        return s.id === 'term_plain_a' ? {} : { last: `${s.id.includes(SECRET) ? SECRET : CONTENT} last`, lastAt: NOW }
+      },
       dispose: () => {}
     } as never,
     changes: {
@@ -217,6 +223,24 @@ describe('what a phone’s reads say', () => {
     expect(ids(await ask('jobs-list', {}, both))).toEqual([MINE.job, NESTED.job].sort())
     expect(ids(await ask('sessions-list', { project: NESTED.project }, both))).toEqual([`term_nested_${SECRET}`])
     expect(ids(await ask('sessions-list', { project: MINE.project }, both))).not.toContain(`term_nested_${SECRET}`)
+  })
+  it('says in its lists what each Job and session is at', async () => {
+    const [job] = (await ask('jobs-list')).body as Record<string, unknown>[]
+    expect(job).toMatchObject({ id: MINE.job, agent: 'claude', now: 'NAME-A task', needs: 'permission', checks: { passed: 0, total: 1 }, startedAt: NOW })
+    const last = (r: { body: unknown }): unknown[] => (r.body as Record<string, unknown>[]).map((s) => [s.id, s.last, s.lastAt])
+    expect(last(await ask('sessions-list'))).toEqual([
+      [MINE.worker, `${CONTENT} last`, NOW],
+      [MINE.coordinator, `${CONTENT} last`, NOW],
+      ['term_plain_a', undefined, undefined],
+      ['term_tree_a', `${CONTENT} last`, NOW]
+    ])
+    // Only the sessions it lists are read, and a phone of names is told when, not what
+    expect(glanced.join()).not.toContain(SECRET)
+    expect(last(await ask('sessions-list', {}, names))[0]).toEqual([MINE.worker, undefined, NOW])
+  })
+  it('says it of the Jobs of each project it was given', async () => {
+    const r = await ask('jobs-list', {}, { ...all, projects: [MINE.project, NESTED.project] })
+    expect((r.body as { id: string; checks?: unknown }[]).map((j) => [j.id, j.checks])).toEqual([[MINE.job, { passed: 0, total: 1 }], [NESTED.job, { passed: 0, total: 1 }]])
   })
   it('never asks a session of another project for its conversation', async () => {
     await ask('sessions-conversation', { id: THEIRS.worker })

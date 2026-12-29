@@ -4,7 +4,7 @@ import type { OrchCaller } from '../core/host/orchProtocol'
 import { parsePhoneOffer } from '../core/remote/phoneText'
 import { createPhoneAdmin, PHONE_ADMIN_COMMANDS } from './phoneAdmin'
 import { createPhoneRegistry, type PhoneRecord } from './phones'
-import { makePhone, type TestPhone } from './phoneTestClient'
+import { callOn, makePhone, type TestPhone } from './phoneTestClient'
 import { startTestHost, until, type TestHost } from './placements/testHost'
 
 const cleanups: Array<() => Promise<void> | void> = []
@@ -141,6 +141,23 @@ describe('managing phones', () => {
     expect((await p.signIn()).answer).toMatchObject({ code: 'PHONE_NOT_PAIRED' })
     expect((await h.cli('phones-revoke', { id })).status).toBe(404)
     expect((await h.cli('phones-revoke', {})).status).toBe(400)
+  })
+
+  it('lets a phone go that asks to, and no other', async () => {
+    const { h, here } = await host()
+    const [p, q] = [makePhone(), makePhone()]
+    const id = await pair(h, p, { projects: [here] })
+    const other = await pair(h, q, { projects: [here] })
+    const { conn } = await p.signIn()
+    expect(await callOn(conn, 'phones-leave', { id: other })).toMatchObject({ status: 400 })
+    expect(await callOn(conn, 'phones-leave', {}, { request: 'r1' })).toMatchObject({ status: 400 })
+    // Its connection closes for an answer
+    expect(await callOn(conn, 'phones-leave')).toBeNull()
+    expect(conn.frames.at(-1)).toMatchObject({ code: 'PHONE_NOT_PAIRED' })
+    expect(await h.ok('phones-status', {})).toMatchObject({ phones: [{ id: other }] })
+    expect((await p.signIn()).answer).toMatchObject({ code: 'PHONE_NOT_PAIRED' })
+    // A person's own shell has no phone to be
+    expect((await h.cli('phones-leave', {})).status).not.toBe(200)
   })
 
   it('is not there on a Host that keeps no phones', async () => {

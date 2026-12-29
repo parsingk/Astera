@@ -44,9 +44,10 @@ export interface MobileClient {
   load(): Promise<void>
   computers(): readonly ComputerView[]
   pair(text: string, name: string, onStep: (s: PairStep) => void): { cancel(): void; done: Promise<PairStep> }
-  /** Forgets a computer and all that was kept of it. Rejects where the store would not let it go: it is still listed then, and
-   *  may be removed again. */
-  remove(runtimeId: string): Promise<void>
+  /** Forgets a computer and all that was kept of it, once the computer was asked to forget this phone. `told`: it did; where it
+   *  was not, it lists this phone until a person removes it there. Rejects where the store would not let it go: it is still
+   *  listed then, and may be removed again. */
+  remove(runtimeId: string): Promise<{ told: boolean }>
   on(cb: () => void): () => void
   close(): void
 }
@@ -58,6 +59,8 @@ const KEY = 'computers'
 const KEPT_AS = 1
 /** Off screen for so long, and the connections are closed: a look at another app is not worth a new sign-in. */
 const OFF_SCREEN_MS = 20_000
+/** How long a computer has to let this phone go before it is forgotten all the same. */
+const LEAVE_MS = 5_000
 
 /** A callback of the screen, so that what it throws is told and ends nothing here; `other` is what it is taken to have said. */
 const guarded =
@@ -90,6 +93,8 @@ interface Unit {
   disconnect(): void
   /** Connects anew, whatever connection it has. */
   again(): void
+  /** Asks the computer to forget this phone, where it can be asked; whether it has. */
+  tell(): Promise<boolean>
   /** The person removes it: its record says that it is gone, so that a start after this one drops what this one could not. */
   leave(on: boolean): void
   /** Drops its key and all that was kept of it, but for its record. Rejects where some of it is still there. */
@@ -103,6 +108,8 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
   let view: ComputerView | null = null
   let ready: Ready | null = null
   let leaving = false
+  /** This phone is not on the computer's list. */
+  let told = kept.gone === true
   const talks = new Map<Conversation, string>()
 
   const changed = (): void => {
@@ -161,6 +168,7 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
       follow.start()
     }
     if (s.at === 'ended' && s.why === 'not-paired') {
+      told = true
       // Written first: a start after this one must not ask with a key that is gone
       keep({ gone: true })
       // What is still there after this goes at the next start
@@ -216,6 +224,11 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
     },
     disconnect: link.stop,
     again: link.again,
+    tell: async () => {
+      // Its answer, or the connection it closes: either may come first
+      if (ready && (await calls.call('phones-leave', {}, { ms: LEAVE_MS })).ok) told = true
+      return told
+    },
     leave: (on) => void (leaving = on),
     clear
   }
@@ -339,7 +352,8 @@ export function createMobileClient(o: { platform: Platform; version: string; os:
     },
     remove: async (runtimeId) => {
       const unit = units[find(runtimeId)]
-      if (!unit) return
+      if (!unit) return { told: false }
+      const told = await unit.tell()
       unit.leave(true)
       try {
         await written(platform, save())
@@ -350,7 +364,7 @@ export function createMobileClient(o: { platform: Platform; version: string; os:
       }
       await unit.clear()
       const at = units.indexOf(unit)
-      if (at < 0) return
+      if (at < 0) return { told }
       units = units.filter((u) => u !== unit)
       changed()
       try {
@@ -361,6 +375,7 @@ export function createMobileClient(o: { platform: Platform; version: string; os:
         changed()
         throw e
       }
+      return { told }
     },
     on: (cb) => {
       const one = guarded(platform, cb, undefined)

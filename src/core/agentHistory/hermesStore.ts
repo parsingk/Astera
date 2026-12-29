@@ -6,9 +6,8 @@
 // what the model alone reads, the summary a compaction wrote, or a later copy of an archived row.
 import * as path from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import type { TranscriptMessage } from '../types'
 import { withDbSnapshot } from './snapshot'
-import { folderOf, isConversationId, oneLine, type HomeStore } from './storeFiles'
+import { folderOf, homeStore, isObj, jsonIn, oneLine, said, toolsIn, type Entry } from './storeFiles'
 import type { AgentConversation } from './types'
 
 const DB = 'state.db'
@@ -59,37 +58,48 @@ function listIn(db: DatabaseSync, platform: NodeJS.Platform | undefined): AgentC
 }
 
 interface MessageRow {
-  role: 'user' | 'assistant'
+  role: 'user' | 'assistant' | 'tool'
   content: string | null
   timestamp: number
   message_uid: string | null
+  tool_calls?: string | null
+  tool_call_id?: string | null
 }
 
-function messagesIn(db: DatabaseSync, id: string): TranscriptMessage[] {
+/** Whether a tool did what it was asked, as Hermes tells it from the result (agent/tool_guardrails.py, classify_tool_failure):
+ *  an object by its own fields and not by what is in them, any other text by how it starts. */
+function wentWell(result: string): boolean {
+  const r = jsonIn(result)
+  if (!isObj(r)) return !/^\s*error\b/i.test(result)
+  if (typeof r.exit_code === 'number') return r.exit_code === 0
+  return r.success !== false && !r.error && r.status !== 'error' && r.status !== 'failed'
+}
+
+function entriesIn(db: DatabaseSync, id: string): Entry[] {
+  // Every column: a store from before one of them has the words all the same
   const rows = db
-    .prepare(`SELECT m.role, m.content, m.timestamp, m.message_uid FROM messages m WHERE m.session_id = ? AND m.role IN ('user', 'assistant') AND ${SHOWN} ORDER BY m.timestamp, m.id`)
+    .prepare(`SELECT m.* FROM messages m WHERE m.session_id = ? AND m.role IN ('user', 'assistant', 'tool') AND ${SHOWN} ORDER BY m.timestamp, m.id`)
     .all(id) as unknown as MessageRow[]
   // A compaction that ran while words arrived archives them and writes them again after its summary: the same words, at
   // the same time, under the same id, shown once
   const seen = new Set<string>()
-  return rows.flatMap((r): TranscriptMessage[] => {
+  return rows.flatMap((r): Entry[] => {
     const text = (r.content ?? '').trim()
-    if (text === '') return []
-    if (r.message_uid) {
+    if (r.role === 'tool') return r.tool_call_id ? [{ kind: 'result', id: r.tool_call_id, ok: wentWell(text) }] : []
+    const tools = toolsIn(jsonIn(r.tool_calls), iso(r.timestamp), (p) => (isObj(p.function) ? { id: p.id, name: p.function.name, input: jsonIn(p.function.arguments) } : null))
+    if (r.message_uid && text !== '') {
       const key = JSON.stringify([r.role, r.timestamp, r.message_uid, text])
-      if (seen.has(key)) return []
+      if (seen.has(key)) return tools
       seen.add(key)
     }
-    return [{ role: r.role, text, timestamp: iso(r.timestamp) }]
+    return [...said(r.role, text, iso(r.timestamp)), ...tools]
   })
 }
 
-export const hermesStore: HomeStore = {
+export const hermesStore = homeStore({
   // A store that is there and cannot be read (a table or a column gone) is told, not taken for one with no conversations
   list: async (home, o = {}) => (await withDbSnapshot(path.join(home, DB), (db) => listIn(db, o.platform), { log: o.log, strict: true })) ?? [],
-  async messages(home, id, o = {}) {
-    if (!isConversationId(id)) return []
-    return (await withDbSnapshot(path.join(home, DB), (db) => messagesIn(db, id), { log: o.log })) ?? []
-  },
+  fileOf: async (home) => path.join(home, DB),
+  entries: async (file, id) => (await withDbSnapshot(file, (db) => entriesIn(db, id), { strict: true })) ?? [],
   watch: (home) => [{ dir: home, names: /^state\.db(-wal)?$/ }]
-}
+})

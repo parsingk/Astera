@@ -31,7 +31,7 @@ describe('what a phone may ask', () => {
   it('is what the computer would let it, for every command', () => {
     for (const [cmd, row] of Object.entries(PHONE_COMMANDS)) {
       expect(mayAsk(cmd, all), cmd).toBeNull()
-      expect(mayAsk(cmd, none), cmd).toEqual(row.action === 'see' ? null : { say: 'not-allowed' })
+      expect(mayAsk(cmd, none), cmd).toEqual(row.action === 'see' || row.action === 'leave' ? null : { say: 'not-allowed' })
       const names = row.content === true || row.action === 'reply' || row.action === 'approve'
       expect(mayAsk(cmd, { ...all, namesOnly: true }), cmd).toEqual(names ? { say: 'names-only' } : null)
     }

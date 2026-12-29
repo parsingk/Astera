@@ -126,7 +126,7 @@ describe('what an event touches', () => {
     const all = ['jobs', 'questions', 'sessions']
     for (const t of EVENT_TYPES) {
       const family = t.split('.')[0]
-      expect(kindsOf(t), t).toEqual(family === 'session' ? ['sessions'] : family === 'question' || family === 'run' ? ['jobs', 'questions'] : ['jobs'])
+      expect(kindsOf(t), t).toEqual(family === 'session' ? ['sessions', 'jobs'] : family === 'question' || family === 'run' ? ['jobs', 'questions'] : ['jobs'])
     }
     expect(kindsOf('made.up')).toEqual(all)
     expect(kindsOf('')).toEqual(all)

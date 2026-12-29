@@ -12,6 +12,7 @@ import { ProcRegistry, type RegistryProc } from './procRegistry'
 import { registrySessions } from './sessions'
 import { createRemoteSessions } from './remoteSessions'
 import { emptyState } from '../core/orchestration/state'
+import type { HostSession } from '../core/orchestration/command'
 import type { ControllerPrincipal, OrchCaller } from '../core/host/orchProtocol'
 import { UNSAID_CLI_NOTE } from '../core/host/controllerGate'
 import type { Account } from '../core/types'
@@ -111,7 +112,8 @@ const rig = async (o: { held?: boolean | null; transcript?: string; hostWrites?:
     ({ role: 'controller', principal: { clientId, name: 'laptop', permission, ...who }, toOthers: () => {} }) as OrchCaller
   const ask = (cmd: string, args: Record<string, unknown>, permission: 'read-only' | 'full-control' = 'full-control', request?: string, clientId?: string, who?: Who) =>
     orch.call({ cmd, args, sessionId: '', from: as(permission, clientId, who), ...(request ? { request } : {}) })
-  return { pty, ptys, ask, answered, killed, acts, remote, logged }
+  const row = async (id: string) => (await sessions.listSessions()).find((s) => s.id === id)
+  return { pty, ptys, ask, answered, killed, acts, remote, logged, row }
 }
 
 describe('remote sessions through the Host (Phase 9a)', () => {
@@ -399,6 +401,52 @@ describe('remote sessions through the Host (Phase 9a)', () => {
   })
 })
 
+// What a phone's list says of a session (Mobile M3a design §4)
+describe('the last thing said in a session', () => {
+  const line = (type: string, text: string): string => JSON.stringify({ type, uuid: `${type}-${text}`, timestamp: NOW, message: { role: type, content: [{ type: 'text', text }] } }) + String.fromCharCode(10)
+  const row = async (h: Awaited<ReturnType<typeof rig>>, id: string): Promise<HostSession> => (await h.row(id))!
+
+  it('is one line of its conversation, read again only when the file changed', async () => {
+    const file = path.join(dir, 'transcript.jsonl')
+    await fs.writeFile(file, line('user', 'fix it') + line('assistant', '## Done\n\n- **All** 14 tests pass'), 'utf8')
+    await fs.utimes(file, new Date(NOW), new Date(NOW))
+    const h = await rig({ transcript: file })
+    const s = await row(h, 'ses-1')
+    expect(await h.remote.glance(s)).toEqual({ last: 'Done All 14 tests pass', lastAt: NOW })
+    const { size } = await fs.stat(file)
+    await fs.writeFile(file, 'x'.repeat(size), 'utf8')
+    await fs.utimes(file, new Date(NOW), new Date(NOW))
+    expect(await h.remote.glance(s)).toEqual({ last: 'Done All 14 tests pass', lastAt: NOW })
+    const later = '2026-10-08T00:10:00.000Z'
+    await fs.writeFile(file, line('user', 'thanks'), 'utf8')
+    await fs.utimes(file, new Date(later), new Date(later))
+    expect(await h.remote.glance(s)).toEqual({ last: 'thanks', lastAt: later })
+  })
+
+  it('is nothing for a session whose conversation the Host cannot read', async () => {
+    const h = await rig()
+    expect(await h.remote.glance(await row(h, 'ses-1'))).toEqual({})
+    expect(await h.remote.glance(await row(h, 'chat-1'))).toEqual({})
+  })
+
+  it('keeps no list waiting: what takes long is there for the next one', async () => {
+    let read = (_: { text: string; at: string }): void => {}
+    const slow = createRemoteSessions({
+      ...({} as Parameters<typeof createRemoteSessions>[0]),
+      chats: null,
+      sessions: { listSessions: async () => [] },
+      agentTerminals: { has: () => true, lastSaid: () => new Promise((r) => (read = r)) } as never
+    })
+    const s = { id: 'agt_1', kind: 'terminal' } as HostSession
+    const began = Date.now()
+    expect(await slow.glance(s)).toEqual({})
+    expect(Date.now() - began).toBeLessThan(1_000)
+    read({ text: 'said', at: NOW })
+    await new Promise((r) => setTimeout(r))
+    expect(await slow.glance(s)).toEqual({ last: 'said', lastAt: NOW })
+  })
+})
+
 // S5b Task 6: an agent terminal session (`agt_`) is stopped and resumed by its manager, answered as an ACP session's
 // stop and resume are: a stop `{ stopped, via }` or 409 ended, a resume the row or 409 with the refusal's code. The
 // manager is the real one over fake ptys, its sessions those an earlier Host left in the registry.
@@ -474,6 +522,7 @@ describe('agent terminal sessions through remoteSessions (S5b Task 6)', () => {
       statusPollMs: 60_000,
       watch: () => ({ close: () => {}, on: () => undefined }),
       launch: OPEN_GATE,
+      homedir: () => dir,
       log: () => {}
     })
     await agentTerminals.boot()
@@ -517,6 +566,7 @@ describe('agent terminal sessions through remoteSessions (S5b Task 6)', () => {
     return {
       remote,
       agentTerminals,
+      rowOf: async (id: string) => (await sessions.listSessions()).find((s) => s.id === id),
       opened,
       killed,
       exit,
@@ -644,6 +694,24 @@ describe('agent terminal sessions through remoteSessions (S5b Task 6)', () => {
     expect(h.opened).toEqual([])
     // An agt_ id this Host does not hold is no session here
     expect((await h.remote.change('sessions-cancel', { id: 'agt_0000000000ff' }, () => {}))!.status).toBe(404)
+  })
+
+  it('sessions-conversation reads the conversation of its agent, and an agent only those it started', async () => {
+    for (const conv of ['conv-1', 'conv-4']) {
+      const logs = path.join(dir, '.gemini', 'antigravity-cli', 'brain', conv, '.system_generated', 'logs')
+      await fs.mkdir(logs, { recursive: true })
+      await fs.writeFile(path.join(logs, 'transcript.jsonl'), JSON.stringify({ source: 'MODEL', type: 'PLANNER_RESPONSE', content: `said in ${conv}`, created_at: NOW }), 'utf8')
+    }
+    const h = await agentRig()
+    const read = (id: string, from: OrchCaller, args = {}) => h.call('sessions-conversation', { id, ...args }, from)
+    const person = h.controller('c3', 'person')
+    expect(await read(THEIRS, person)).toMatchObject({ status: 200, body: { turns: [{ role: 'assistant', parts: [{ kind: 'text', text: 'said in conv-4' }] }], from: 0, more: false, available: true } })
+    expect((await read(NO_CONV, person)).body).toEqual({ turns: [], from: 0, more: false, available: false })
+    expect((await read(MINE, person, { before: -1 })).status).toBe(400)
+    const agent = h.controller('c1', 'agent')
+    expect((await read(MINE, agent)).status).toBe(200)
+    expect((await read(THEIRS, agent)).status).toBe(403)
+    expect(await h.remote.glance((await h.rowOf(THEIRS))!)).toEqual({ last: 'said in conv-4', lastAt: NOW })
   })
 
   it('an agent caller reaches only the agent terminal sessions it started', async () => {

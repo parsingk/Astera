@@ -101,6 +101,7 @@ import { TAIL_UNTRACKED, TAIL_EMPTY, EXTERNAL_REVIEW_NO_OUTPUT, EXTERNAL_WORK_NO
 import { eventCountFor, timelineWith } from './timeline'
 import { workerDoneFieldError } from './sendArgs'
 import type { SessionState } from '../hooks/sessionState'
+import type { ConvTurn } from '../history/convTypes'
 import type { AcpAttachment } from '../acp/connection'
 import type { AcpLifecycle } from '../acpSessions/lifecycle'
 import { isAcpSessionId } from '../acpSessions/ids'
@@ -458,6 +459,12 @@ export interface AgentTerminalsPort {
    *  answer, a conversation the store does not hold, and a store that cannot be read (told in the Host's log): it never
    *  rejects. */
   lastAnswer(id: string): Promise<string | null>
+  /** The session's conversation as its agent keeps it, a page at a time: the newest, or the one before `before`, an earlier
+   *  page's `from`. Not `available` while the session has named no conversation, and for one that cannot be read or found
+   *  (a plugin's agent does not say where it keeps them); null for a session this Host does not hold. */
+  conversation(id: string, before?: number): Promise<{ turns: ConvTurn[]; from: number; more: boolean; available: boolean } | null>
+  /** The last thing said in that conversation, by either side, and when it last went on; null when there is none to read. */
+  lastSaid(id: string): Promise<{ text?: string; at: string } | null>
   /** Remembers the Slack thread the session owns (null: none), in its record, so a Host restart finds it. An unknown id is ignored. */
   setSlackThread(id: string, t: NotedThread | null): void
   /** Ends the session's pty: `killed` once it is sent its kill (the end itself comes through the pty's exit, as any end
@@ -529,12 +536,13 @@ export interface AcpGatePort {
 
 /** The Host's source for each fact of a session, by provider and kind (remote runtime design Phase 9, X1-06). An agent
  *  terminal session (S5b) reads its status and prompt from agy's OSC 7501 records (`osc7501`) or OpenCode's status plugin
- *  (`plugin`), and agy's usage from its statusLine (`agent-statusline`). */
+ *  (`plugin`), agy's usage from its statusLine (`agent-statusline`), and its conversation from where its agent keeps it
+ *  (`store`). */
 export interface SessionSources {
   status: 'hooks' | 'rollout' | 'chat' | 'osc7501' | 'plugin' | 'none'
   prompt: 'hooks' | 'chat' | 'osc7501' | 'plugin' | 'none'
   usage: 'statusline' | 'rollout' | 'chat' | 'agent-statusline' | 'none'
-  conversation: 'transcript' | 'rollout' | 'chat' | 'none'
+  conversation: 'transcript' | 'rollout' | 'chat' | 'store' | 'none'
 }
 
 /** What `sessions read` shows: a terminal session's scrollback replayed into a terminal at the size

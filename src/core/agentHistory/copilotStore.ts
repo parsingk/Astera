@@ -3,22 +3,25 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { parse } from 'yaml'
-import type { TranscriptMessage } from '../types'
-import { isConversationId, isObj, namesIn, readLines, readOne, type HomeStore, type Obj } from './storeFiles'
+import { homeStore, isObj, namesIn, readLines, readOne, said, type Entry, type Obj } from './storeFiles'
 
 const SESSIONS = 'session-state'
 
-/** What an event says to the person or from them. Not a sub-agent's (`agentId`), and not what Copilot put into the
- *  conversation itself, which carries where it came from (a skill's text). */
-function messageIn(e: Obj): TranscriptMessage | null {
+/** What an event says to the person or from them, or of a tool. Not a sub-agent's (`agentId`), and not what Copilot put into
+ *  the conversation itself, which carries where it came from (a skill's text). */
+function entriesIn(e: Obj): Entry[] {
+  if (typeof e.agentId === 'string' || !isObj(e.data)) return []
+  const d = e.data
+  const timestamp = typeof e.timestamp === 'string' ? e.timestamp : undefined
+  if (e.type === 'tool.execution_start') return typeof d.toolCallId === 'string' && typeof d.toolName === 'string' ? [{ kind: 'tool', id: d.toolCallId, name: d.toolName, input: d.arguments, timestamp }] : []
+  if (e.type === 'tool.execution_complete') return typeof d.toolCallId === 'string' ? [{ kind: 'result', id: d.toolCallId, ok: d.success === true }] : []
   const role = e.type === 'user.message' ? 'user' : e.type === 'assistant.message' ? 'assistant' : null
-  if (role === null || typeof e.agentId === 'string' || !isObj(e.data) || typeof e.data.content !== 'string') return null
-  if (role === 'user' && typeof e.data.source === 'string' && e.data.source !== 'user') return null
-  const text = e.data.content.trim()
-  return text ? { role, text, timestamp: typeof e.timestamp === 'string' ? e.timestamp : undefined } : null
+  if (role === null || typeof d.content !== 'string') return []
+  if (role === 'user' && typeof d.source === 'string' && d.source !== 'user') return []
+  return said(role, d.content.trim(), timestamp)
 }
 
-export const copilotStore: HomeStore = {
+export const copilotStore = homeStore({
   async list(home, o = {}) {
     const root = path.join(home, SESSIONS)
     const all = await Promise.all(
@@ -36,7 +39,8 @@ export const copilotStore: HomeStore = {
     )
     return all.filter((c) => c !== null)
   },
-  messages: async (home, id, o = {}) => (isConversationId(id) ? (await readLines(path.join(home, SESSIONS, id, 'events.jsonl'), o.log)).flatMap((e) => messageIn(e) ?? []) : []),
+  fileOf: async (home, id) => path.join(home, SESSIONS, id, 'events.jsonl'),
+  entries: async (file) => (await readLines(file)).flatMap(entriesIn),
   // Its own index of the conversations, written to at every turn (measured): their folders are not watched one by one
   watch: (home) => [{ dir: home, names: /^session-store\.db(-wal)?$/ }]
-}
+})

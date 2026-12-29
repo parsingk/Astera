@@ -32,6 +32,14 @@ describe('the lists', () => {
     expect(jobRows([job('job_1', { objective: '가'.repeat(5_000) })])![0].title).toBe('가'.repeat(120))
   })
 
+  it('say what each Job and session is at, as far as the computer says it and in a shape that is known', () => {
+    const at = { agent: 'claude', now: 'write the tests', needs: 'permission', ask: 'Bash: npm test', checks: { passed: 2, total: 3 }, startedAt: 's', endedAt: 'e' }
+    expect(jobRows([job('job_1', at)])).toEqual([{ ...jobRow('job_1'), ...at }])
+    expect(jobRows([job('job_1', { agent: 1, now: null, needs: 'coffee', ask: {}, checks: { passed: 'all' }, startedAt: 5, endedAt: [] })])).toEqual([jobRow('job_1')])
+    expect(sessionRows([{ ...session('s1'), last: 'All 14 tests pass', lastAt: 't' }])![0]).toMatchObject({ last: 'All 14 tests pass', lastAt: 't' })
+    expect(sessionRows([{ ...session('s1'), last: 7, lastAt: null }])).toEqual(sessionRows([session('s1')]))
+  })
+
   it('are read all at once, and each shows when it was', async () => {
     const v = await make()
     expect(v.views.jobs()).toEqual({ value: null, readAt: null, kept: false, problem: null })
@@ -124,6 +132,18 @@ describe('names kept for the next start', () => {
     expect(text).toContain('job_1 title')
     expect(text).not.toContain('secret')
     expect(v.p.did.filter((d) => d === `set ${KEY}`)).toHaveLength(1)
+  })
+
+  it('have nothing of what a Job asks or what was said last in a session', async () => {
+    const v = await make()
+    v.views.all()
+    await v.asked.last('jobs-list').give([job('job_1', { now: 'write the tests', needs: 'permission', ask: 'a secret command' })])
+    await v.asked.last('sessions-list').give([{ ...session('s1'), last: 'a secret answer', lastAt: 't9' }])
+    expect(v.views.jobs().value![0].ask).toBe('a secret command')
+    await v.p.clock.pass(5_000)
+    const text = v.p.store.kept.get(KEY)!
+    for (const kept of ['write the tests', 'permission', 't9']) expect(text).toContain(kept)
+    expect(text).not.toContain('secret')
   })
 
   it('are shown at the next start as kept, with their time, until they are read', async () => {

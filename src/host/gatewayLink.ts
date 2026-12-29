@@ -59,7 +59,8 @@ const phoneChangeLine = (p: ControllerPrincipal, cmd: string, args: Record<strin
   if (!p.phone || !Object.hasOwn(PHONE_COMMANDS, cmd) || PHONE_COMMANDS[cmd].action === 'see') return null
   const name = (v: unknown): string => JSON.stringify(String(v ?? '').slice(0, 80))
   const code = r.status === 200 ? undefined : (r.body as { code?: unknown } | null)?.code
-  return `phones: ${name(p.name)} (${p.clientId}) sent ${cmd} for ${name(args.id ?? args.project)}: ${r.status}${typeof code === 'string' ? ` ${code}` : ''}${r.replayed ? ', from its receipt' : ''}`
+  const target = args.id ?? args.project
+  return `phones: ${name(p.name)} (${p.clientId}) sent ${cmd}${target === undefined ? '' : ` for ${name(target)}`}: ${r.status}${typeof code === 'string' ? ` ${code}` : ''}${r.replayed ? ', from its receipt' : ''}`
 }
 
 /** What a phone is told when its pairing ended without it. */

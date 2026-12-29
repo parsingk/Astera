@@ -8,6 +8,8 @@ is the guide.
 - `run.paused` and `run.resumed`: a Run with work left was stopped, or goes on. Both carry the `Run`. A `switch` over every
   event type needs a case for each, and an older Host refuses them in `types`.
 - A session event names its project (`projectId`), when the session is in one.
+- `SessionSources.conversation` can be `store`: a session of an agent in a terminal, whose conversation is read where the
+  agent itself keeps it. A `switch` over it needs a case for that.
 
 ## 0.10.0
 

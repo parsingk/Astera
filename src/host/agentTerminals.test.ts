@@ -272,7 +272,7 @@ describe('agent terminals: create', () => {
       state: 'unknown',
       ptyId: o.id,
       agent: { id: 'google-antigravity', instanceId: AGY.id, name: 'Google Antigravity', adapter: 'pty' },
-      sources: { status: 'osc7501', prompt: 'osc7501', usage: 'agent-statusline', conversation: 'none' }
+      sources: { status: 'osc7501', prompt: 'osc7501', usage: 'agent-statusline', conversation: 'store' }
     }
     expect(row).toEqual(expected)
     expect(m.list()).toEqual([expected])
@@ -467,7 +467,7 @@ describe('agent terminals: create', () => {
     expect(fs.existsSync(path.join(terminalsDir(profileDir), 'astera-agy-status.cjs'))).toBe(false)
     expect(row).toMatchObject({
       agent: { id: 'opencode', instanceId: OPENCODE.id, name: 'OpenCode', adapter: 'pty' },
-      sources: { status: 'plugin', prompt: 'plugin', usage: 'none', conversation: 'none' }
+      sources: { status: 'plugin', prompt: 'plugin', usage: 'none', conversation: 'store' }
     })
   })
 
@@ -478,7 +478,7 @@ describe('agent terminals: create', () => {
     expect(ptys.opened[0].opts.env.OPENCODE_CONFIG_DIR).toBe('/home/me/oc')
     expect(fs.existsSync(path.join(terminalsDir(profileDir), 'opencode'))).toBe(false)
     expect(fs.existsSync(path.join(terminalsDir(profileDir), row.id, 'opencode'))).toBe(false)
-    expect(row.sources).toEqual({ status: 'none', prompt: 'none', usage: 'none', conversation: 'none' })
+    expect(row.sources).toEqual({ status: 'none', prompt: 'none', usage: 'none', conversation: 'store' })
     expect(await readAgentTerminalRegistry(profileDir)).toEqual([expect.objectContaining({ id: row.id, status: 'none', statusReason: expect.stringContaining('OPENCODE_CONFIG_DIR') })])
   })
 
@@ -1354,7 +1354,7 @@ describe('agent terminals: Copilot', () => {
     expect(opts.env).toMatchObject({ COPILOT_HOME: dir, ASTERA_SESSION: row.id })
     expect(m.record(row.id)).toMatchObject({ preset: 'copilot', conversationId: conversation, status: 'osc7501' })
     expect(meta).toMatchObject({ kind: 'agent', restore: { conversationId: conversation } })
-    expect(row).toMatchObject({ agent: { id: 'github-copilot-cli' }, sources: { status: 'osc7501', prompt: 'osc7501', usage: 'none', conversation: 'none' } })
+    expect(row).toMatchObject({ agent: { id: 'github-copilot-cli' }, sources: { status: 'osc7501', prompt: 'osc7501', usage: 'none', conversation: 'store' } })
     ptys.data(ptys.opened[0].id, osc('state=working:app=copilot'))
     expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'working', prompt: null })
     await writeStatus(statusFileOf(profileDir, row.id), { state: 'idle', conversationId: 'another' })
@@ -1800,7 +1800,7 @@ describe('agent terminals: state', () => {
       prompt: null,
       usage: { context: { usedPercent: 42, usedTokens: 83_200, windowSize: 200_000 }, session: null, weekly: { usedPercent: 25, resetsAt: '2026-12-14T00:00:00Z' } },
       model: 'Gemini 3 Pro',
-      sources: { status: 'osc7501', prompt: 'osc7501', usage: 'agent-statusline', conversation: 'none' }
+      sources: { status: 'osc7501', prompt: 'osc7501', usage: 'agent-statusline', conversation: 'store' }
     })
     expect(await facts.factsOf(oc.id)).toEqual({
       id: oc.id,
@@ -1809,7 +1809,7 @@ describe('agent terminals: state', () => {
       prompt: 'question',
       usage: null,
       model: null,
-      sources: { status: 'plugin', prompt: 'plugin', usage: 'none', conversation: 'none' }
+      sources: { status: 'plugin', prompt: 'plugin', usage: 'none', conversation: 'store' }
     })
   })
 
@@ -2415,7 +2415,7 @@ describe('agent terminals: OpenCode 2.x', () => {
     expect(arg).toMatch(/^ses_/)
     expect(seen[0]).toEqual([expect.objectContaining({ id: row.id, conversationId: arg })])
     expect(await readAgentTerminalRegistry(profileDir)).toEqual([expect.objectContaining({ conversationId: arg, status: 'osc7501' })])
-    expect(row.sources).toEqual({ status: 'osc7501', prompt: 'osc7501', usage: 'none', conversation: 'none' })
+    expect(row.sources).toEqual({ status: 'osc7501', prompt: 'osc7501', usage: 'none', conversation: 'store' })
   })
 
   it('gives two OpenCode 2.x sessions in one folder different conversations', async () => {
@@ -2964,6 +2964,35 @@ describe('agent terminals: the last answer of a terminal (release step 6, Task 5
     const b = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: 'ses_other0000000000000000000', store: 'opencode-v2' } }, { callerBoxed: false })
     expect(await m.lastAnswer(a.id)).toBeNull()
     expect(await m.lastAnswer(b.id)).toBeNull()
+  })
+
+  it('gives its conversation a page at a time, from its account\u2019s own folder, and says when it has none to give', async () => {
+    const { profileDir, cwd, root } = folders()
+    const OWN = '3f2b6c1e-0d4a-4c55-9a77-1b2c3d4e5f61'
+    const own = path.join(root, 'work')
+    const logs = path.join(own, 'antigravity-cli', 'brain', OWN, '.system_generated', 'logs')
+    fs.mkdirSync(logs, { recursive: true })
+    const at = (i: number): string => new Date(AT.getTime() + i * 1000).toISOString()
+    const lines = Array.from({ length: 130 }, (_, i) => [
+      { source: 'USER_EXPLICIT', type: 'USER_INPUT', content: `question ${i}`, created_at: at(2 * i) },
+      { source: 'MODEL', type: 'PLANNER_RESPONSE', content: `answer ${i}`, created_at: at(2 * i + 1) }
+    ]).flat()
+    fs.writeFileSync(path.join(logs, 'transcript.jsonl'), lines.map((l) => JSON.stringify(l)).join('\n') + '\n')
+    const WORK: ExternalReviewer = { ...AGY, id: 'ext_0000a9aa', args: ['acp', `--gemini_dir=${own}`] }
+    const { m } = managerOf(profileDir, [AGY, WORK], { homedir: () => root })
+    const row = await m.create({ agentId: WORK.id, cwd, conversation: { id: OWN, store: 'agy' } }, { callerBoxed: false })
+    const pages = [await m.conversation(row.id)]
+    while (pages[0]?.more) pages.unshift(await m.conversation(row.id, pages[0].from))
+    expect(pages.map((p) => [p?.from, p?.turns.length, p?.available])).toEqual([[0, 60, true], [60, 100, true], [160, 100, true]])
+    const turns = pages.flatMap((p) => p?.turns ?? [])
+    expect(new Set(turns.map((t) => t.id)).size).toBe(260)
+    expect(turns.at(-1)).toMatchObject({ role: 'assistant', parts: [{ kind: 'text', text: 'answer 129' }] })
+    expect(await m.lastSaid(row.id)).toEqual({ text: 'answer 129', at: at(259) })
+    // Not known yet, and an id nobody holds
+    const fresh = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    expect(await m.conversation(fresh.id)).toEqual({ turns: [], from: 0, more: false, available: false })
+    expect(await m.lastSaid(fresh.id)).toBeNull()
+    expect(await m.conversation('agt_000000000000')).toBeNull()
   })
 
   it("is null for a store that cannot be read, and that is told in the Host's log", async () => {
@@ -4159,6 +4188,9 @@ describe('agent terminals: a declared agent', () => {
     const sid = asked[0].args[1]
     expect(asked).toEqual([{ command: 'mock-agent', args: ['--session-id', sid, '--prompt', 'hi'] }])
     expect(m.record(row.id)).toMatchObject({ preset: 'plugin', plugin: '@acme/mock-agents:mock', status: 'osc7501', conversationId: sid })
+    // Nothing a plugin declares says where its agent keeps what was said
+    expect(row.sources?.conversation).toBe('none')
+    expect(await m.conversation(row.id)).toMatchObject({ turns: [], available: false })
     expect(ptys.opened[0].opts.env).toMatchObject({ ASTERA_SESSION: row.id, OSC7577_TOKEN: expect.any(String) })
     expect(row).toMatchObject({ agent: { id: '@acme/mock-agents:mock', instanceId: REG.id, adapter: 'pty' }, sources: { status: 'osc7501', prompt: 'osc7501' } })
     expect(fs.existsSync(guidePathsOf(terminalsDir(profileDir)).agySkill)).toBe(false)

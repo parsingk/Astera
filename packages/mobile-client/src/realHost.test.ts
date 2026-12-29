@@ -78,6 +78,16 @@ describe('a phone and a computer', () => {
     expect([p.node.keys.size, p.of(c.h).jobs.value]).toEqual([0, null])
   })
 
+  it('removed on the phone, is not on the computer’s list either', async () => {
+    const c = await furnished('studio')
+    const p = phone()
+    await pair(p, c)
+    expect(await c.h.ok('phones-status', {})).toMatchObject({ phones: [{ name: 'Pixel' }] })
+    expect(await p.client.remove(c.h.runtimeId)).toEqual({ told: true })
+    expect(await c.h.ok('phones-status', {})).toMatchObject({ phones: [] })
+    expect([p.client.computers(), p.node.keys.size, [...p.node.kept.keys()]]).toEqual([[], 0, ['computers']])
+  })
+
   it('given less while it is live, signs in again and shows less', async () => {
     const c = await furnished('studio')
     const p = phone()

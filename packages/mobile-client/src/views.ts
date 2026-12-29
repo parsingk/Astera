@@ -24,6 +24,16 @@ export interface JobRow {
   total: number
   questionsOpen: number
   scheduled: boolean
+  /** What works on it now, and the Task that is worked on. */
+  agent?: string
+  now?: string
+  /** What it waits for a person for, and the words of that, where the computer has them. */
+  needs?: 'permission' | 'answer' | 'input'
+  ask?: string
+  checks?: { passed: number; total: number }
+  /** Its newest run's. */
+  startedAt?: string
+  endedAt?: string
 }
 export interface QuestionRow {
   id: string
@@ -45,11 +55,17 @@ export interface SessionRow {
   agent?: string
   alive: boolean
   state: 'working' | 'waiting' | 'unknown'
+  /** The last thing said in it, as one line, and when it last went on. */
+  last?: string
+  lastAt?: string
 }
 
 const text = (v: unknown): v is string => typeof v === 'string'
 const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
 const oneOf = <T extends string>(v: unknown, all: readonly T[], other: T): T => (all.includes(v as T) ? (v as T) : other)
+/** Those of a row's values that are texts. */
+const textsOf = <K extends string>(v: Record<string, unknown>, keys: readonly K[]): Partial<Record<K, string>> =>
+  Object.fromEntries(keys.flatMap((k) => (text(v[k]) ? [[k, v[k]]] : []))) as Partial<Record<K, string>>
 /** A list by its rows: one that is wrong is left out, and what is no list is null. */
 const rows =
   <T>(row: (v: Record<string, unknown>) => T | null) =>
@@ -64,6 +80,8 @@ export const projectRows = rows<ProjectRow>((v) => (text(v.name) ? { id: v.id as
 export const jobRows = rows<JobRow>((v) => {
   if (!text(v.objective) || !text(v.createdAt)) return null
   const progress = isRecord(v.progress) ? v.progress : {}
+  const { passed, total } = isRecord(v.checks) ? v.checks : {}
+  const needs = (['permission', 'answer', 'input'] as const).find((n) => n === v.needs)
   return {
     id: v.id as string,
     title: v.objective.trim().split('\n')[0].trim().slice(0, TITLE_MAX),
@@ -73,7 +91,10 @@ export const jobRows = rows<JobRow>((v) => {
     done: count(progress.done),
     total: count(progress.total),
     questionsOpen: count(v.questionsOpen),
-    scheduled: isRecord(v.schedule)
+    scheduled: isRecord(v.schedule),
+    ...textsOf(v, ['agent', 'now', 'ask', 'startedAt', 'endedAt']),
+    ...(needs ? { needs } : {}),
+    ...(typeof passed === 'number' && typeof total === 'number' ? { checks: { passed, total } } : {})
   }
 })
 
@@ -101,7 +122,8 @@ export const sessionRows = rows<SessionRow>((v) => {
     ...(text(v.provider) ? { provider: v.provider } : {}),
     ...(isRecord(v.agent) && text(v.agent.name) ? { agent: v.agent.name } : {}),
     alive: v.alive === true,
-    state: oneOf(v.state, ['working', 'waiting'], 'unknown')
+    state: oneOf(v.state, ['working', 'waiting'], 'unknown'),
+    ...textsOf(v, ['last', 'lastAt'])
   }
 })
 
@@ -160,12 +182,16 @@ export function createViews(o: { runtimeId: string; calls: Pick<Calls, 'call'>; 
   }
   const watched = new Set<{ reader: Reader<unknown>; hears(e: Heard): boolean }>()
 
+  /** Names and states are kept, and nothing anybody asked or said. */
   const write = async (): Promise<void> => {
     const kept: Record<string, unknown> = { as: KEPT_AS }
-    for (const [name, l] of Object.entries(lists)) {
-      const { value, readAt } = l.view()
-      if (value !== null) kept[name] = { at: readAt, rows: name === 'questions' ? (value as QuestionRow[]).map(({ options: _options, ...q }) => ({ ...q, question: '' })) : value }
+    const keep = <T>(name: keyof typeof lists, { value, readAt }: View<T[]>, row: (v: T) => unknown): void => {
+      if (value !== null) kept[name] = { at: readAt, rows: value.map(row) }
     }
+    keep('projects', lists.projects.view(), (p) => p)
+    keep('jobs', lists.jobs.view(), ({ ask: _ask, ...j }) => j)
+    keep('questions', lists.questions.view(), ({ options: _options, ...q }) => ({ ...q, question: '' }))
+    keep('sessions', lists.sessions.view(), ({ last: _last, ...s }) => s)
     await platform.store.set(key, JSON.stringify(kept))
   }
   const writeSoon = (): void => {

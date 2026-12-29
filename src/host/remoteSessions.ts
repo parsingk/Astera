@@ -6,7 +6,8 @@
 //   chat's open requests.
 // - `sessions-conversation { id, before? }`: the conversation in the page shape the app's view takes (`turns`, `from`,
 //   `more`), read from the end of its file and bounded there (core/history/conversationRead.ts): a Claude terminal's
-//   transcript (its statusline names it), a Codex terminal's rollout, a chat's transcript or rollout.
+//   transcript (its statusline names it), a Codex terminal's rollout, a chat's transcript or rollout, and an agent
+//   terminal's where its agent keeps it.
 // - `sessions-input { id, data }`: raw bytes to the session's live pty, as a person's write.
 // - `sessions-resize { id, cols, rows }`: applied when no local app holds the pty, else answered `applied: false`
 //   (N17: a controller's resize must not change the terminal under the person at that machine).
@@ -30,6 +31,7 @@
 // - A session started on a model profile that changed or went since (model profiles design 3.5): either kind's resume is
 //   a 409 MODEL_PROFILE_CHANGED with what changed in `details`, until `acceptModelChange` (`--accept-model-change`) says a
 //   person accepted it. An agent caller may not accept it for them: a 403.
+import { stat } from 'node:fs/promises'
 import type { PtyRegistry } from './registry'
 import type { ProcRegistry } from './procRegistry'
 import type { HostSessions } from './sessions'
@@ -56,11 +58,12 @@ import { HOST_ACT_SLACK_ANSWER } from '../core/host/protocol'
 import { createSessionFacts, type SessionFactsDeps } from './sessionFacts'
 import type { Account } from '../core/types'
 import { readConversationWindow } from '../core/history/conversationRead'
-import { reduceTranscript } from '../core/history/conversation'
+import { reduceTranscript, type ConvTurn } from '../core/history/conversation'
 import { reduceCodexRollout } from '../core/history/codexConversation'
 import { extractStatusLineSession } from '../core/usage/statusline'
 import { findClaudeTranscript } from '../core/history/strategies/claude'
 import { chatAnswerFailureOf } from '../core/sessions/chatRead'
+import { lastLine } from '../core/host/phoneGlance'
 
 import { SESSION_INPUT_MAX, ANSWER_MESSAGE_MAX } from '../core/remote/sessions'
 import { redactAgentText } from '../core/acp/shared'
@@ -91,17 +94,25 @@ export interface RemoteSessionCaller {
 /** The Host's ACP session manager as these reads and changes use it (host/acpSessions.ts). */
 export type RemoteAcpSessions = Pick<AcpSessionManager, 'has' | 'rows' | 'facts' | 'commands' | 'turnOf' | 'conversation' | 'cancel' | 'stop' | 'setOption' | 'resume'> & {
   /** `usage`: an OpenCode chat's usage by model, as its record keeps it (model profiles design 3.9). */
-  record(id: string): { createdBy?: string; configOptions?: AcpConfigOption[]; usage?: ModelUsageTotal[] } | undefined
+  record(id: string): { createdBy?: string; updatedAt?: string; configOptions?: AcpConfigOption[]; usage?: ModelUsageTotal[] } | undefined
   gate: Pick<AcpPermissionGate, 'open' | 'answer'>
 }
 
 /** The Host's agent terminal manager as these reads and changes use it (host/agentTerminals.ts, S5b). */
-export type RemoteAgentTerminals = Pick<AgentTerminalsPort, 'has' | 'record' | 'stop' | 'resume' | 'usageOf' | 'modelOf' | 'modelUsageOf'>
+export type RemoteAgentTerminals = Pick<AgentTerminalsPort, 'has' | 'record' | 'stop' | 'resume' | 'usageOf' | 'modelOf' | 'modelUsageOf' | 'conversation' | 'lastSaid'>
 
 /** What refuses an agent terminal's resume before it starts, each answered 409 with its code (S5b Task 6). */
 const AGENT_TERMINAL_RESUME_REFUSALS: ReadonlySet<string> = new Set(['NO_CONVERSATION', 'BUSY', 'NOT_FOUND', 'UNSUPPORTED_AGENT', 'CONVERSATION_OPEN', 'MODEL_PROFILE_CHANGED'])
 
 const REMOTE_DECISIONS: ReadonlySet<string> = new Set(['accept', 'acceptForSession', 'decline'])
+
+/** How long a list waits for what was said last in its sessions: what takes longer is in the next one. */
+const GLANCE_WAIT_MS = 100
+const REDUCE = { claude: reduceTranscript, codex: reduceCodexRollout }
+
+type LastSaid = { text?: string; at: string }
+const lastTextIn = (turns: readonly ConvTurn[]): string | undefined =>
+  turns.reduce<string | undefined>((last, t) => t.parts.reduce((l, p) => (p.kind === 'text' ? p.text : l), last), undefined)
 
 type Reply = { status: number; body: unknown }
 const bad = (error: string): Reply => ({ status: 400, body: { error } })
@@ -152,6 +163,9 @@ export interface RemoteSessions {
     principal?: ControllerPrincipal,
     caller?: RemoteSessionCaller
   ): Promise<Reply> | null
+  /** What a list says of a session (Mobile M3a design §4): the last thing said, as one line, and when. Neither for one whose
+   *  conversation cannot be read. */
+  glance(s: HostSession): Promise<{ last?: string; lastAt?: string }>
   dispose(): void
 }
 
@@ -287,16 +301,64 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
     if (!s) return notFound(args.id)
     if (args.before !== undefined && (typeof args.before !== 'number' || !Number.isInteger(args.before) || args.before < 0))
       return bad('--before is a whole number from 0: an earlier page’s from')
-    const source = await sourceOf(s)
     // Not readable yet (no statusline, no rollout named, no transcript found) says so, apart from an empty
     // conversation (review M7).
     const unavailable = { status: 200, body: { turns: [], from: 0, more: false, available: false } }
+    const agents = d.agentTerminals
+    if (agents?.has(s.id)) {
+      const refused = caller ? acpScopeRefusal(agents, caller.rule, s.id) : null
+      return refused ?? { status: 200, body: (await agents.conversation(s.id, args.before as number | undefined)) ?? unavailable.body }
+    }
+    const source = await sourceOf(s)
     if (!source) return unavailable
     const window = await readConversationWindow(source.path, {
-      reduce: source.format === 'codex' ? reduceCodexRollout : reduceTranscript,
+      reduce: REDUCE[source.format],
       ...(args.before !== undefined ? { endAt: args.before as number } : {})
     })
     return window ? { status: 200, body: { turns: window.turns, from: window.from, more: window.more, available: true } } : unavailable
+  }
+
+  /** A list's own reads are of files that changed: of a Claude or Codex session, what its file said when it was last read. */
+  const files = new Map<string, { stamp: string; last: LastSaid }>()
+  const lastSaidOf = async (s: HostSession): Promise<LastSaid | null> => {
+    if (d.acp?.has(s.id)) {
+      const turns = (await d.acp.conversation(s.id))?.turns ?? []
+      // A turn is dated by its start, and its end changes the record
+      const at = [turns.at(-1)?.timestamp, d.acp.record(s.id)?.updatedAt].reduce((a, b) => (a === undefined || (b !== undefined && b > a) ? b : a))
+      return at === undefined ? null : { text: lastTextIn(turns), at }
+    }
+    if (d.agentTerminals?.has(s.id)) return d.agentTerminals.lastSaid(s.id)
+    const source = await sourceOf(s)
+    if (!source) return null
+    const { size, mtimeMs, mtime } = await stat(source.path)
+    const stamp = `${source.path} ${size}:${mtimeMs}`
+    const was = files.get(s.id)
+    if (was?.stamp === stamp) return was.last
+    const window = await readConversationWindow(source.path, { reduce: REDUCE[source.format] })
+    // The end of a file may be the work of one long turn, with no word in it
+    const last = { text: lastTextIn(window?.turns ?? []) ?? was?.last.text, at: mtime.toISOString() }
+    files.set(s.id, { stamp, last })
+    return last
+  }
+
+  const glances = new Map<string, { last?: string; lastAt?: string }>()
+  const glancing = new Map<string, Promise<void>>()
+  const glance = async (s: HostSession): Promise<{ last?: string; lastAt?: string }> => {
+    const asked =
+      glancing.get(s.id) ??
+      lastSaidOf(s)
+        // What cannot be read has nothing to say; its own read says why
+        .catch(() => null)
+        .then((r) => {
+          const last = r?.text && lastLine(r.text)
+          glances.set(s.id, { ...(last ? { last } : {}), ...(r ? { lastAt: r.at } : {}) })
+          glancing.delete(s.id)
+        })
+    glancing.set(s.id, asked)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([asked, new Promise((done) => (timer = setTimeout(done, GLANCE_WAIT_MS)))])
+    clearTimeout(timer)
+    return glances.get(s.id) ?? {}
   }
 
   /** An answer of the right shape, or why not (review M4). */
@@ -635,6 +697,7 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
       const log = d.log
       return done.then((r) => (log(answerLine(args, principal.name, r)), r))
     },
+    glance,
     dispose: () => facts.dispose()
   }
 }

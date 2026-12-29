@@ -9,8 +9,8 @@ import type { PhoneAction, PhoneGrant } from '../remote/phoneGrant'
 export type PhoneTarget = 'session' | 'project' | 'job' | 'run' | 'question'
 
 export interface PhoneCommand {
-  /** `see` is always on. */
-  action: 'see' | PhoneAction
+  /** `see` and `leave` are always on. */
+  action: 'see' | 'leave' | PhoneAction
   /** Its answer is what somebody wrote or read: code, a conversation, an output. Closed to a phone of names and states. */
   content?: true
   args: readonly string[]
@@ -42,6 +42,8 @@ export const PHONE_COMMANDS: Readonly<Record<string, PhoneCommand>> = {
   // What it may name when it starts a session: an account, with how much it has used, or a registered agent
   'accounts-usage': { action: 'see', args: [] },
   'agents-list': { action: 'see', args: [] },
+  // Itself, which no argument says: the person removed this computer on the phone
+  'phones-leave': { action: 'leave', args: [] },
 
   'runs-report': { action: 'see', content: true, args: ['id'] },
   'runs-changed-files': { action: 'see', content: true, args: ['id', 'taskId', 'dispatchId', 'attribution'] },
@@ -190,7 +192,7 @@ export function phoneRefusal(cmd: string, args: Record<string, unknown>, grant: 
   const refused = (error: string, code: 'PHONE_NOT_ALLOWED' | 'NAMES_ONLY'): PhoneRefused => ({ status: 403, body: { error, code } })
   if (!Object.hasOwn(PHONE_COMMANDS, cmd)) return refused(`${cmd} is not available to a phone`, 'PHONE_NOT_ALLOWED')
   const row = PHONE_COMMANDS[cmd]
-  if (row.action !== 'see' && !grant.actions.includes(row.action)) return refused(`${cmd} is not switched on for this phone`, 'PHONE_NOT_ALLOWED')
+  if (row.action !== 'see' && row.action !== 'leave' && !grant.actions.includes(row.action)) return refused(`${cmd} is not switched on for this phone`, 'PHONE_NOT_ALLOWED')
   // Nobody answers what they cannot read, so an answer is closed with the content it is to
   if (grant.namesOnly && (row.content === true || row.action === 'reply' || row.action === 'approve'))
     return refused(`${cmd} is closed: this phone is given names and states only`, 'NAMES_ONLY')

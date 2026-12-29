@@ -50,6 +50,13 @@ describe('phoneRefusal', () => {
       expect(phoneRefusal(cmd, { id: 'x' }, { ...seeOnly, actions: [action as 'reply'] }), cmd).toBeNull()
     }
   })
+  it('lets any phone leave, and only itself', () => {
+    for (const grant of [all, { ...seeOnly, namesOnly: true }]) {
+      expect(phoneRefusal('phones-leave', {}, grant)).toBeNull()
+      expect(code(phoneRefusal('phones-leave', { id: 'ph_2' }, grant))).toEqual([400, 'INVALID_ARGUMENT'])
+    }
+    for (const permission of ['read-only', 'full-control'] as const) expect(controllerRefusal('phones-leave', { clientId: 'c1', name: 'laptop', permission, kind: 'person', surface: 'desktop' })?.status, permission).toBe(403)
+  })
   it('names and states only: content, and answers to what cannot be read, are closed', () => {
     const names = { ...all, namesOnly: true }
     for (const [cmd, row] of Object.entries(PHONE_COMMANDS)) {

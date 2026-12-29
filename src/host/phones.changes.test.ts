@@ -144,7 +144,7 @@ const names = Object.keys(CHANGES)
 
 describe('every change of the phone’s table', () => {
   it('is asked here', () => {
-    expect(names.sort()).toEqual(Object.entries(PHONE_COMMANDS).filter(([, c]) => c.action !== 'see').map(([cmd]) => cmd).sort())
+    expect(names.sort()).toEqual(Object.entries(PHONE_COMMANDS).filter(([, c]) => c.action !== 'see' && c.action !== 'leave').map(([cmd]) => cmd).sort())
   })
   it.each(names)('%s on another project’s answers as one that is not there, and does nothing', async (cmd) => {
     cards = [card]
