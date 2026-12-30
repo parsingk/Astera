@@ -11,6 +11,7 @@ public class AsteraLinkModule: Module {
   private var deniedAt: Set<String> = []
   private var name = "iPhone"
   private let stay = Stay()
+  private let cover = Cover()
   private let store = Store()
   private let network = NetworkWatch()
 
@@ -31,7 +32,10 @@ public class AsteraLinkModule: Module {
         self.links.values.forEach { $0.close() }
         self.links = [:]
       }
-      DispatchQueue.main.async { self.stay.end() }
+      DispatchQueue.main.async {
+        self.stay.end()
+        self.cover.set(false)
+      }
     }
     // An app off screen is stopped within seconds, and its connections with it, which the computer would learn only later. The
     // client closes them itself after a while: until then the system is asked to wait
@@ -97,6 +101,19 @@ public class AsteraLinkModule: Module {
     Function("denied") { () -> Bool in self.queue.sync { !self.deniedAt.isEmpty } }
     // Since iOS 16 "iPhone" or "iPad": the name a person gave it is kept from apps
     Function("phoneName") { () -> String in self.queue.sync { self.name } }
+
+    Function("lockable") { () -> Bool in Lock.isThere() }
+    AsyncFunction("unlock") { (title: String, cancel: String, promise: Promise) in
+      DispatchQueue.main.async {
+        self.cover.asks = true
+        Lock.ask(title, cancel) { ok in
+          DispatchQueue.main.async { self.cover.asks = false }
+          promise.resolve(ok)
+        }
+      }
+    }
+    Function("cover") { (on: Bool) -> Void in DispatchQueue.main.async { self.cover.set(on) } }
+    Function("uncover") { () -> Void in DispatchQueue.main.async { self.cover.lift() } }
   }
 
   private func link(_ id: String) -> Link? { queue.sync { links[id] } }

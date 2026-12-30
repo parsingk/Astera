@@ -1,7 +1,7 @@
 // The one client of the app, and how a screen follows it.
 import Constants from 'expo-constants'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { Appearance, Platform } from 'react-native'
+import { Appearance, AppState, Platform } from 'react-native'
 import { agentRows, createMobileClient, jobDetail, loadOf, usageRows, type AgentRow, type ComputerView, type JobDetail, type LinkState, type Load, type PairStep, type Talk, type UsageRow, type View } from '../../../packages/mobile-client/src'
 import Link, { type NetworkKind } from '../modules/astera-link'
 import { createAnswers, type Answered } from './lib/ask'
@@ -9,6 +9,7 @@ import { createSends, type Sent } from './lib/changes'
 import { chosenOf, isGone } from './lib/computer'
 import { createDrafts } from './lib/drafts'
 import { isComing, steady, type Net } from './lib/link'
+import { createLock } from './lib/lock'
 import { createPairing } from './lib/pairing'
 import { createPrefs, type Prefs } from './lib/prefs'
 import { createStarts, starters, type Starter, type Starting } from './lib/start'
@@ -84,6 +85,26 @@ const dress = (): void => {
 }
 prefs.on(dress)
 
+/** Where there is no computer there is nothing to lock. */
+const guarded = (): boolean => prefs.now().lock && client.computers().length > 0
+export const lock = createLock({ lockable: () => Link.lockable(), now: Date.now, on: guarded })
+export const useLocked = (): boolean => useSyncExternalStore(lock.on, lock.is) === 'locked'
+let covers = false
+const cover = (): void => {
+  if (guarded() === covers) return
+  covers = !covers
+  Link.cover(covers)
+}
+prefs.on(cover)
+client.on(cover)
+AppState.addEventListener('change', (to) => {
+  if (to === 'background') lock.left()
+  if (to !== 'active') return
+  lock.back()
+  // The lock is on the screen a frame after it was asked for
+  requestAnimationFrame(() => requestAnimationFrame(() => Link.uncover()))
+})
+
 /** What was kept of the last time: being read, read, or not readable. */
 export type Start = 'reading' | 'ready' | 'unread'
 let start: Start = 'reading'
@@ -100,7 +121,11 @@ export function load(): void {
       if (prefs.now().theme !== 'system') dress()
       return client.load()
     })
-    .then(() => now('ready'), () => now('unread'))
+    .then(() => {
+      cover()
+      lock.start()
+      now('ready')
+    }, () => now('unread'))
 }
 load()
 

@@ -1,8 +1,9 @@
 import { Stack } from 'expo-router/stack'
 import type { ReactNode } from 'react'
-import { StatusBar } from 'react-native'
-import { load, useStart } from '../client'
+import { StatusBar, View } from 'react-native'
+import { load, useLocked, useStart } from '../client'
 import { Button } from '../ui/Button'
+import { Lock } from '../ui/Lock'
 import { LookProvider, useLook } from '../ui/Look'
 import { Screen } from '../ui/Screen'
 import { Text } from '../ui/Text'
@@ -22,6 +23,7 @@ export default function Root(): ReactNode {
 function Screens(): ReactNode {
   const { c, mode, t } = useLook()
   const start = useStart()
+  const locked = useLocked()
   return (
     <>
       <StatusBar barStyle={mode === 'dark' ? 'light-content' : 'dark-content'} />
@@ -32,8 +34,12 @@ function Screens(): ReactNode {
       ) : (
         start === 'ready' && (
           <>
-            <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: c.ground } }} />
-            <Toast />
+            {/* Kept under the lock, so that whoever opens it is where they were */}
+            <View style={{ flex: 1 }} importantForAccessibility={locked ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={locked}>
+              <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: c.ground } }} />
+              <Toast />
+            </View>
+            {locked && <Lock />}
           </>
         )
       )}

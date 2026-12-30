@@ -5,15 +5,18 @@ import { useState, type ReactNode } from 'react'
 import { ScrollView, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { ComputerView } from '../../../../../packages/mobile-client/src'
-import { client, prefs, stateOf, useChosen, useNet, usePrefs } from '../../client'
+import Link from '../../../modules/astera-link'
+import { client, lock, prefs, stateOf, useChosen, useNet, usePrefs } from '../../client'
 import { maySaid } from '../../lib/computer'
 import { verdict } from '../../lib/diagnose'
+import { switchLock } from '../../lib/lock'
 import { LANGUAGES, THEMES, type Prefs } from '../../lib/prefs'
 import { Button } from '../../ui/Button'
 import { Head } from '../../ui/Head'
+import { useAsk } from '../../ui/Lock'
 import { useLook } from '../../ui/Look'
 import { useNow } from '../../ui/now'
-import { Group, Part, Setting } from '../../ui/Row'
+import { Group, Part, Setting, Switch } from '../../ui/Row'
 import { Choices, Sheet } from '../../ui/Sheet'
 import { Text } from '../../ui/Text'
 import type { Key } from '../../words'
@@ -33,7 +36,11 @@ function SettingsOf({ computer }: { computer: ComputerView }): ReactNode {
   const edge = useSafeAreaInsets()
   const now = useNow()
   const net = useNet()
-  const { theme, language } = usePrefs()
+  const { theme, language, lock: wanted } = usePrefs()
+  const ask = useAsk()
+  // Looked at with every tick of `now`: it is set in the phone's own settings
+  const lockable = Link.lockable()
+  const locks = lockable && wanted
   const [open, setOpen] = useState<'theme' | 'language' | 'forget' | null>(null)
   const close = (): void => setOpen(null)
   const { grant, projects, state } = computer
@@ -51,6 +58,7 @@ function SettingsOf({ computer }: { computer: ComputerView }): ReactNode {
         </Group>
         <Part title={t('settings.app')}>
           <Group inset={58}>
+            <Switch icon="phone" title={t('settings.lock')} sub={lockable ? undefined : t('settings.lock.none')} on={locks} disabled={!lockable} onPress={() => void switchLock(!locks, { lock, ask, set: (on) => prefs.set({ lock: on }) })} />
             <Setting icon="sun" title={t('settings.theme')} value={t(THEME_WORDS[theme])} onPress={() => setOpen('theme')} />
             <Setting icon="globe" title={t('settings.language')} value={t(LANGUAGE_WORDS[language])} onPress={() => setOpen('language')} />
             <Setting icon="file" title={t('settings.forget')} onPress={() => setOpen('forget')} />

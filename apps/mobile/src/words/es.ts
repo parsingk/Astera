@@ -103,6 +103,8 @@ export const es: Record<Key, string> = {
   'settings.projects.n': '{n}',
   'settings.diagnose': 'Comprobar la conexión',
   'settings.app': 'Esta app',
+  'settings.lock': 'Bloqueo de la app',
+  'settings.lock.none': 'Configura un bloqueo de pantalla en el dispositivo para activarlo',
   'settings.theme': 'Tema',
   'settings.language': 'Idioma',
   'settings.forget': 'Borrar los datos guardados',
@@ -119,6 +121,9 @@ export const es: Record<Key, string> = {
   'forget.text': 'Se borran los nombres y estados recibidos de tus equipos.\nLos de un equipo conectado se vuelven a cargar enseguida.',
   'forget.do': 'Borrar',
   'forget.failed': 'No se pudieron borrar. Inténtalo de nuevo.',
+  'lock.title': 'La app está bloqueada',
+  'lock.open': 'Desbloquear',
+  'lock.ask': 'Desbloquear Astera',
   'delete': 'Quitar',
 
   'access.can': 'Qué puede hacer',

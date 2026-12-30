@@ -46,7 +46,9 @@ const withGround = (config, ground) => {
     const say = (xml, style, item, targetApi) => AndroidConfig.Styles.assignStylesValue(xml, { add: true, parent: { name: style }, name: item, value, targetApi })
     // Before the app runs (one of Android 12's own, and the window itself before that), and until it has drawn
     const start = say(c.modResults, 'Theme.App.SplashScreen', 'android:windowBackground')
-    c.modResults = say(say(start, 'Theme.App.SplashScreen', 'android:windowSplashScreenBackground', '31'), 'AppTheme', 'android:windowBackground')
+    const app = say(say(start, 'Theme.App.SplashScreen', 'android:windowSplashScreenBackground', '31'), 'AppTheme', 'android:windowBackground')
+    // And where the system draws the app in place of a picture of it, which the lock keeps from it
+    c.modResults = say(app, 'AppTheme', 'android:colorBackground')
     return c
   })
 }

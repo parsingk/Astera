@@ -6,12 +6,14 @@ export interface Prefs {
   language: 'system' | Language
   /** The computer whose lists the tabs show; null until one was chosen. */
   computer: string | null
+  /** The app asks who holds the phone, where the phone can. */
+  lock: boolean
 }
 export const THEMES = ['system', 'light', 'dark'] as const satisfies readonly Prefs['theme'][]
 export const LANGUAGES = ['system', 'ko', 'en', 'ja', 'es'] as const satisfies readonly Prefs['language'][]
 
 const KEY = 'prefs'
-const NONE: Prefs = { theme: 'system', language: 'system', computer: null }
+const NONE: Prefs = { theme: 'system', language: 'system', computer: null, lock: true }
 
 const read = (text: string | null): Prefs => {
   let v: unknown = null
@@ -21,11 +23,12 @@ const read = (text: string | null): Prefs => {
     /* what nobody can read is nothing chosen */
   }
   if (typeof v !== 'object' || v === null) return NONE
-  const { theme, language, computer } = v as Record<string, unknown>
+  const { theme, language, computer, lock } = v as Record<string, unknown>
   return {
     theme: THEMES.find((x) => x === theme) ?? NONE.theme,
     language: LANGUAGES.find((x) => x === language) ?? NONE.language,
-    computer: typeof computer === 'string' ? computer : null
+    computer: typeof computer === 'string' ? computer : null,
+    lock: lock !== false
   }
 }
 
@@ -49,7 +52,7 @@ export function createPrefs(store: { get(key: string): Promise<string | null>; s
     now: () => prefs,
     set: (over) => {
       const next = { ...prefs, ...over }
-      if (next.theme === prefs.theme && next.language === prefs.language && next.computer === prefs.computer) return
+      if (next.theme === prefs.theme && next.language === prefs.language && next.computer === prefs.computer && next.lock === prefs.lock) return
       prefs = next
       writes = writes.then(() => store.set(KEY, JSON.stringify(prefs))).catch(() => {})
       listeners.forEach((cb) => cb())

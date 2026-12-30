@@ -85,3 +85,28 @@ export function Setting({ icon, title, value, ink = 'dim', onPress }: { icon: Ic
     </Pressable>
   )
 }
+
+/** A line of the settings that is on or off. */
+export function Switch({ icon, title, sub, on, disabled = false, onPress }: { icon: IconName; title: string; /** Why it cannot be switched. */ sub?: string; on: boolean; disabled?: boolean; onPress(): void }): ReactNode {
+  const { c } = useLook()
+  return (
+    <Pressable
+      accessible
+      accessibilityRole="switch"
+      accessibilityState={{ checked: on, disabled }}
+      accessibilityLabel={sub === undefined ? title : `${title}, ${sub}`}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: pressed ? c.fill : undefined })}
+    >
+      <Tile icon={icon} />
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text as="name" style={{ fontWeight: '400' }}>{title}</Text>
+        {sub !== undefined && <Text as="sub">{sub}</Text>}
+      </View>
+      <View style={{ width: 50, height: 30, borderRadius: 15, padding: 3, alignItems: on ? 'flex-end' : 'flex-start', backgroundColor: on ? c.accent : c.off, opacity: disabled ? 0.5 : 1 }}>
+        <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: '#ffffff' }} />
+      </View>
+    </Pressable>
+  )
+}

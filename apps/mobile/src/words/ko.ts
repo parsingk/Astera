@@ -101,6 +101,8 @@ export const ko = {
   'settings.projects.n': '{n}개',
   'settings.diagnose': '연결 진단',
   'settings.app': '이 앱',
+  'settings.lock': '앱 잠금',
+  'settings.lock.none': '기기에 화면 잠금을 설정하면 켤 수 있습니다',
   'settings.theme': '테마',
   'settings.language': '언어',
   'settings.forget': '저장된 내용 지우기',
@@ -117,6 +119,9 @@ export const ko = {
   'forget.text': 'PC에서 받은 이름과 상태를 지웁니다.\n연결된 PC의 내용은 바로 다시 불러옵니다.',
   'forget.do': '지우기',
   'forget.failed': '지우지 못했습니다. 다시 시도해 주세요.',
+  'lock.title': '앱이 잠겨 있습니다',
+  'lock.open': '잠금 해제',
+  'lock.ask': 'Astera 잠금 해제',
   'delete': '지우기',
 
   'access.can': '할 수 있는 일',

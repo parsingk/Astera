@@ -103,6 +103,8 @@ export const en: Record<Key, string> = {
   'settings.projects.n': '{n}',
   'settings.diagnose': 'Check the connection',
   'settings.app': 'This app',
+  'settings.lock': 'App lock',
+  'settings.lock.none': 'Set a screen lock on this device to turn it on',
   'settings.theme': 'Theme',
   'settings.language': 'Language',
   'settings.forget': 'Clear saved data',
@@ -119,6 +121,9 @@ export const en: Record<Key, string> = {
   'forget.text': 'This clears the names and states your PCs sent.\nA PC that is connected is loaded again right away.',
   'forget.do': 'Clear',
   'forget.failed': 'It could not be cleared. Try again.',
+  'lock.title': 'Astera is locked',
+  'lock.open': 'Unlock',
+  'lock.ask': 'Unlock Astera',
   'delete': 'Remove',
 
   'access.can': 'Allowed actions',

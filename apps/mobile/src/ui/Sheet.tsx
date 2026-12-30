@@ -2,12 +2,15 @@
 import type { ReactNode } from 'react'
 import { KeyboardAvoidingView, Modal, Pressable, ScrollView, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { useLocked } from '../client'
 import { useLook } from './Look'
 import { Text } from './Text'
 
 export function Sheet({ onClose, children }: { onClose(): void; children: ReactNode }): ReactNode {
   const { c, t } = useLook()
   const edge = useSafeAreaInsets()
+  // A window of its own, which would be over the lock
+  if (useLocked()) return null
   return (
     <Modal transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1, justifyContent: 'flex-end' }}>

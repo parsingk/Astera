@@ -103,6 +103,8 @@ export const ja: Record<Key, string> = {
   'settings.projects.n': '{n}件',
   'settings.diagnose': '接続の診断',
   'settings.app': 'このアプリ',
+  'settings.lock': 'アプリのロック',
+  'settings.lock.none': '端末の画面ロックを設定するとオンにできます',
   'settings.theme': 'テーマ',
   'settings.language': '言語',
   'settings.forget': '保存した内容を削除',
@@ -119,6 +121,9 @@ export const ja: Record<Key, string> = {
   'forget.text': 'PCから受け取った名前と状態を削除します。\n接続中のPCの内容は、すぐに読み込み直します。',
   'forget.do': '削除',
   'forget.failed': '削除できませんでした。もう一度お試しください。',
+  'lock.title': 'アプリはロックされています',
+  'lock.open': 'ロックを解除',
+  'lock.ask': 'Asteraのロックを解除',
   'delete': '削除',
 
   'access.can': 'できること',

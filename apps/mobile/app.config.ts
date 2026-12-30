@@ -2,10 +2,10 @@ import type { ExpoConfig } from 'expo/config'
 
 /** What an iPhone asks the person with, in their language. Android asks in words of its own. */
 const ASKS = {
-  en: { NSCameraUsageDescription: 'Astera scans the QR code on your PC.', NSLocalNetworkUsageDescription: 'Astera connects to your PC on the same network.' },
-  ko: { NSCameraUsageDescription: 'PC에 나온 QR 코드를 읽습니다.', NSLocalNetworkUsageDescription: '같은 네트워크에 있는 PC와 연결합니다.' },
-  ja: { NSCameraUsageDescription: 'PCに表示されたQRコードを読み取ります。', NSLocalNetworkUsageDescription: '同じネットワークにあるPCに接続します。' },
-  es: { NSCameraUsageDescription: 'Astera escanea el código QR de tu PC.', NSLocalNetworkUsageDescription: 'Astera se conecta a tu PC en la misma red.' }
+  en: { NSCameraUsageDescription: 'Astera scans the QR code on your PC.', NSLocalNetworkUsageDescription: 'Astera connects to your PC on the same network.', NSFaceIDUsageDescription: 'Astera uses Face ID to unlock the app.' },
+  ko: { NSCameraUsageDescription: 'PC에 나온 QR 코드를 읽습니다.', NSLocalNetworkUsageDescription: '같은 네트워크에 있는 PC와 연결합니다.', NSFaceIDUsageDescription: '앱 잠금을 해제할 때 Face ID를 사용합니다.' },
+  ja: { NSCameraUsageDescription: 'PCに表示されたQRコードを読み取ります。', NSLocalNetworkUsageDescription: '同じネットワークにあるPCに接続します。', NSFaceIDUsageDescription: 'アプリのロックを解除するときにFace IDを使用します。' },
+  es: { NSCameraUsageDescription: 'Astera escanea el código QR de tu PC.', NSLocalNetworkUsageDescription: 'Astera se conecta a tu PC en la misma red.', NSFaceIDUsageDescription: 'Astera usa Face ID para desbloquear la app.' }
 }
 /** The theme's own (src/ui/theme.ts), which cannot be read from here. */
 const ground = { light: '#f3f3f6', dark: '#17171a' }
@@ -30,7 +30,7 @@ const config: ExpoConfig = {
   ios: {
     bundleIdentifier: 'run.astera.app',
     supportsTablet: false,
-    infoPlist: { CFBundleAllowMixedLocalizations: true, NSLocalNetworkUsageDescription: ASKS.en.NSLocalNetworkUsageDescription }
+    infoPlist: { CFBundleAllowMixedLocalizations: true, NSLocalNetworkUsageDescription: ASKS.en.NSLocalNetworkUsageDescription, NSFaceIDUsageDescription: ASKS.en.NSFaceIDUsageDescription }
   },
   locales: { en: { ios: ASKS.en }, ko: { ios: ASKS.ko }, ja: { ios: ASKS.ja }, es: { ios: ASKS.es } },
   plugins: [
@@ -54,7 +54,7 @@ const config: ExpoConfig = {
       }
     ],
     ['./plugins/withAndroid', { ground }],
-    ['./plugins/withIos', { ground }]
+    ['./plugins/withIos', { ground, mark: './assets/logo.png' }]
   ],
   experiments: { typedRoutes: true }
 }

@@ -1,5 +1,6 @@
 package run.astera.link
 
+import android.app.Application
 import android.content.Context
 import android.os.Build
 import android.os.Handler
@@ -20,6 +21,7 @@ class AsteraLinkModule : Module() {
   private var network: NetworkWatch? = null
   private val store by lazy { Store(context) }
   private val clock = Handler(Looper.getMainLooper())
+  private var cover: Cover? = null
 
   override fun definition() = ModuleDefinition {
     Name("AsteraLink")
@@ -27,10 +29,12 @@ class AsteraLinkModule : Module() {
 
     OnCreate {
       network = NetworkWatch(context) { kind -> sendEvent("network", mapOf("kind" to kind)) }.also { it.start() }
+      cover = Cover(context.applicationContext as Application).also { clock.post(it::start) }
     }
     OnDestroy {
       network?.stop()
       clock.removeCallbacksAndMessages(null)
+      cover?.let { clock.post(it::stop) }
       links.values.forEach { it.close() }
       links.clear()
     }
@@ -79,5 +83,20 @@ class AsteraLinkModule : Module() {
     Function("denied") { false }
     /** What the person calls this phone, else its model: how the computer lists it. */
     Function("phoneName") { Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL }
+
+    Function("lockable") { Lock.isThere(context) }
+    AsyncFunction("unlock") { title: String, _: String, promise: Promise ->
+      clock.post {
+        val activity = appContext.currentActivity
+        if (activity == null) promise.resolve(false)
+        else try {
+          Lock.ask(activity, title) { promise.resolve(it) }
+        } catch (e: RuntimeException) {
+          promise.reject(CodedException("LOCK", e.message ?: e.javaClass.simpleName, e))
+        }
+      }
+    }
+    Function("cover") { on: Boolean -> clock.post { cover?.set(on, appContext.currentActivity) } }
+    Function("uncover") { clock.post { cover?.lift() } }
   }
 }

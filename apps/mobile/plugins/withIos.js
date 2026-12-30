@@ -35,4 +35,15 @@ const withGround = (config, ground) =>
     return c
   }])
 
-module.exports = (config, { ground }) => withGround(config, ground)
+/** The app's mark where the module can find it: over the app while it is not in use (ios/Cover.swift). */
+const withMark = (config, mark) =>
+  withDangerousMod(config, ['ios', (c) => {
+    const { platformProjectRoot, projectName, projectRoot } = c.modRequest
+    const set = path.join(platformProjectRoot, projectName, 'Images.xcassets', 'Mark.imageset')
+    fs.mkdirSync(set, { recursive: true })
+    fs.copyFileSync(path.join(projectRoot, mark), path.join(set, 'mark.png'))
+    fs.writeFileSync(path.join(set, 'Contents.json'), JSON.stringify({ images: [{ idiom: 'universal', filename: 'mark.png' }], info: { author: 'expo', version: 1 } }, null, 2))
+    return c
+  }])
+
+module.exports = (config, { ground, mark }) => withMark(withGround(config, ground), mark)
