@@ -81,7 +81,7 @@ describe('handshake params', () => {
 })
 
 describe('turnStartParams', () => {
-  const base = { threadId: 't', text: 'hi', model: null, effort: null, planEffort: 'medium', threadModel: 'gpt-6-astra' }
+  const base = { threadId: 't', text: 'hi', model: null, effort: null, planEffort: 'medium', threadModel: 'gpt-6-astra', threadEffort: 'xhigh' }
   it('sends the plan struct with the thread model when the person picked none', () => {
     expect(turnStartParams({ ...base, planMode: true })).toEqual({
       threadId: 't', input: [{ type: 'text', text: 'hi' }],
@@ -91,8 +91,18 @@ describe('turnStartParams', () => {
   it('sends the default struct, the model and the effort overrides when picked', () => {
     expect(turnStartParams({ ...base, planMode: false, model: 'gpt-5.5', effort: 'high' })).toEqual({
       threadId: 't', input: [{ type: 'text', text: 'hi' }], model: 'gpt-5.5', effort: 'high',
-      collaborationMode: { mode: 'default', settings: { model: 'gpt-5.5' } }
+      collaborationMode: { mode: 'default', settings: { model: 'gpt-5.5', reasoning_effort: 'high' } }
     })
+  })
+  // Measured on 0.172: the struct wins over the turn's own `effort`, and one with none puts the model's default there
+  it('names the effort of the thread in the default struct when the person picked none', () => {
+    expect(turnStartParams({ ...base, planMode: false })).toEqual({
+      threadId: 't', input: [{ type: 'text', text: 'hi' }],
+      collaborationMode: { mode: 'default', settings: { model: 'gpt-6-astra', reasoning_effort: 'xhigh' } }
+    })
+  })
+  it('leaves the effort to a picked model that was given none', () => {
+    expect(turnStartParams({ ...base, planMode: false, model: 'gpt-5.5' }).collaborationMode).toEqual({ mode: 'default', settings: { model: 'gpt-5.5' } })
   })
   it('sends no struct at all when no model is known — a struct without a model is refused', () => {
     expect(turnStartParams({ ...base, planMode: true, threadModel: null })).toEqual({ threadId: 't', input: [{ type: 'text', text: 'hi' }] })

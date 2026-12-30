@@ -901,7 +901,7 @@ describe('registrySessions — chat', () => {
       encodeRequest(
         'id-1',
         'turn/start',
-        turnStartParams({ threadId: 'th-codex', text: 'go on', model: null, effort: null, planMode: false, planEffort: null, threadModel: null })
+        turnStartParams({ threadId: 'th-codex', text: 'go on', model: null, effort: null, planMode: false, planEffort: null, threadModel: null, threadEffort: null })
       ) + '\n'
     ])
     expect(JSON.parse(written[0])).toEqual({ id: 'id-1', method: 'turn/start', params: { threadId: 'th-codex', input: [{ type: 'text', text: 'go on' }] } })

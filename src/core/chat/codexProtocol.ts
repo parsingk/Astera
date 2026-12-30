@@ -146,15 +146,13 @@ export function modelsOf(modelListResult: unknown): ModelDescriptor[] {
 
 export function turnStartParams(a: {
   threadId: string; text: string; model: string | null; effort: string | null
-  planMode: boolean; planEffort: string | null; threadModel: string | null
+  planMode: boolean; planEffort: string | null; threadModel: string | null; threadEffort: string | null
 }): Record<string, unknown> {
   const effectiveModel = a.model ?? a.threadModel
-  let collab: Record<string, unknown> | undefined
-  if (effectiveModel && a.planMode) {
-    collab = { mode: 'plan', settings: { model: effectiveModel, ...(a.planEffort ? { reasoning_effort: a.planEffort } : {}) } }
-  } else if (effectiveModel && !a.planMode) {
-    collab = { mode: 'default', settings: { model: effectiveModel } }
-  }
+  // Said in the struct too: codex takes the struct's over the turn's own `effort`, and one without it for the model's default
+  // (measured on 0.172), so a chat ran below what its config and its person had set
+  const effort = a.planMode ? a.planEffort : a.model ? a.effort : a.threadEffort
+  const collab = effectiveModel && { mode: a.planMode ? 'plan' : 'default', settings: { model: effectiveModel, ...(effort ? { reasoning_effort: effort } : {}) } }
   return {
     threadId: a.threadId,
     input: [{ type: 'text', text: a.text }],

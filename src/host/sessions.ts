@@ -449,7 +449,8 @@ export function registrySessions(a: {
           effort: null,
           planMode: false,
           planEffort: null,
-          threadModel: null
+          threadModel: null,
+          threadEffort: null
         })
         beforeWrite?.()
         a.procs.write(e.id, encodeRequest(mintId(), 'turn/start', params), by)

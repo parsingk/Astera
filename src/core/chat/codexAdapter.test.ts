@@ -236,8 +236,21 @@ describe('createCodexAdapter — a turn with a question', () => {
       input: [{ type: 'text', text: 'ask me' }],
       model: 'gpt-5.5',
       effort: 'high',
-      collaborationMode: { mode: 'default', settings: { model: 'gpt-5.5' } }
+      collaborationMode: { mode: 'default', settings: { model: 'gpt-5.5', reasoning_effort: 'high' } }
     })
+  })
+  it('goes back to the effort the thread began with once plan mode is off, not to that of the plan', async () => {
+    const { p, a } = await started()
+    const own = a.state().model.effort
+    expect(own).not.toBe('medium')
+    await a.setPermissionMode('plan')
+    p.feed(F.THREAD_SETTINGS_UPDATED_PLAN)
+    await tick()
+    expect(a.state().model.effort).toBe('medium')
+    await a.setPermissionMode('default')
+    void a.send('go on')
+    await tick()
+    expect(lastReq(p).params).toMatchObject({ collaborationMode: { mode: 'default', settings: { model: 'gpt-6-astra', reasoning_effort: own } } })
   })
   it('answering an id that is not open is an error, and an unknown server request is refused on the wire', async () => {
     const { p, a, events } = await started()
