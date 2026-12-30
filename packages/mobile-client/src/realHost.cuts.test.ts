@@ -83,11 +83,12 @@ describe('a message whose connection is cut', () => {
 
   it('by a Host that started again meanwhile is one nobody can tell of, and typed once', async () => {
     const { c, p } = await ready()
-    const cut = cutAt(p.node, answerTo('sessions-send'))
+    const answer = answerTo('sessions-send')
+    let cut = false
+    // The new one must be the one that is asked: from the cut on, none gets through to the old one
+    p.node.at.cut = (way, f) => (cut ? way === 'in' && f.t === 'phone-ready' && f.bootId === 'b1b1b1b1b1b1' : answer(way, f) && (cut = true))
     const end = send(p, c)
-    await until(() => expect(cut.done()).toBe(1))
-    // The new one must be the one that is asked
-    p.node.at.cut = (way, f) => way === 'in' && f.t === 'phone-ready' && f.bootId === 'b1b1b1b1b1b1'
+    await until(() => expect(cut).toBe(true))
     await c.h.stop()
     const again = await computer('studio', { at: c.h.folders, port: c.h.port, bootId: 'b2b2b2b2b2b2', sessions: c.sessions })
     expect(await end).toEqual({ at: 'lost' })
