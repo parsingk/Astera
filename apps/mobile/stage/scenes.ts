@@ -46,7 +46,7 @@ const SHOP: Made[] = [
   { title: '매일 의존성 점검', project: 'shop', from: 3 * HOUR, over: { schedule: { kind: 'daily', time: '09:00' } }, run: null, tasks: [{ title: '낡은 패키지 찾기', status: 'ready' }] },
   { title: '번역 파일 나누기', project: 'admin', from: 8 * HOUR, over: { pendingStart: true }, run: null, tasks: [{ title: '파일 나누기', status: 'ready' }] },
   { title: '장바구니 수량 버그', project: 'shop', from: 3 * HOUR, to: 100 * MIN, tasks: [{ title: '원인 찾고 고치기', status: 'completed', who: claude, from: 3 * HOUR, to: 100 * MIN, checks: Array(9).fill('passed') }, { title: 'Create the pull request and pass CI', status: 'completed', who: claude, from: 100 * MIN, to: 100 * MIN, added: true }] },
-  { title: '이미지 용량 줄이기', project: 'admin', from: 4 * HOUR, to: 150 * MIN, tasks: [{ title: 'WebP로 바꾸기', status: 'failed', who: codex, from: 4 * HOUR, to: 150 * MIN, tries: 3, checks: ['passed', 'failed', 'passed'] }] },
+  { title: '썸네일 새로 만들기', project: 'admin', from: 4 * HOUR, to: 150 * MIN, tasks: [{ title: '크기 맞추기', status: 'failed', who: codex, from: 4 * HOUR, to: 150 * MIN, tries: 3, checks: ['passed', 'failed', 'passed'] }] },
   { title: '로그인 화면 문구', project: 'shop', from: 30 * HOUR, to: 28 * HOUR, tasks: [{ title: '문구 고치기', status: 'completed', who: { id: 'ext_opencode', name: 'OpenCode' }, from: 30 * HOUR, to: 28 * HOUR }] }
 ]
 const ODD: Made[] = [

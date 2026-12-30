@@ -1,13 +1,13 @@
 // Two computers for looking at the app and for its proof: real Gateways over made-up Jobs and sessions, so that no agent runs
 // and no name of this PC is on a picture. `index.mjs` starts it with a folder and a port, and tells it what to do on that
 // port of 127.0.0.1; the computers are at the two after it.
-import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import { startTestHost, type TestHost, type TestSessions } from '../../../src/host/placements/testHost'
 import { loadOrCreateIdentity } from '../../../src/core/remote/identity'
 import type { PhoneGrant } from '../../../src/core/remote/phoneGrant'
 import { openSecretStore } from '../../../src/core/secrets/secretStore'
+import { addResults, CHECKS, commit, git, RESULTS } from './results'
 import { scene, type Scene } from './scenes'
 import { begun, CARDS, goOn, talks, type Talk } from './talks'
 
@@ -34,7 +34,12 @@ async function computer(name: string, port: number, folders: Record<string, stri
   const at = { profileDir: `${HOME}/${port}/profile`, home: `${HOME}/${port}/home` }
   if (!existsSync(at.profileDir)) {
     for (const d of [at.profileDir, at.home]) mkdirSync(d, { recursive: true })
-    writeFileSync(`${at.profileDir}/accounts.json`, '{"accounts":[]}')
+    // They work what is sent back, and nothing of them is started: testHost.ts writes that down
+    writeFileSync(`${at.profileDir}/accounts.json`, JSON.stringify({ accounts: (['claude', 'codex'] as const).map((provider) => ({ id: `acc_${provider}`, label: provider, configDir: `${at.home}/cfg/${provider}`, color: '#888', createdAt: new Date().toISOString(), provider })) }))
+    for (const [provider, file] of [['claude', '.credentials.json'], ['codex', 'auth.json']]) {
+      mkdirSync(`${at.home}/cfg/${provider}`, { recursive: true })
+      writeFileSync(`${at.home}/cfg/${provider}/${file}`, '{}')
+    }
     writeFileSync(`${at.profileDir}/app-settings.json`, '{"orchAlwaysOnMigrated":true}')
   }
   rmSync(`${at.profileDir}/orch`, { recursive: true, force: true })
@@ -67,6 +72,10 @@ async function computer(name: string, port: number, folders: Record<string, stri
     if (req.cmd === 'sessions-answer' && r.status === 400 && String((r.body as { error?: unknown }).error).endsWith('is for chat sessions')) return answered(all.get(String(req.args.id))!, String(req.args.request), req.args.answer as never)
     // No account and no agent of these is one the Host could start: whoever may not start one was told before
     if (req.cmd === 'sessions-create' && r.status !== 200 && r.status !== 403) return start(String(req.args.project), req.args)
+    // Whoever may not see or change it was told before
+    if (req.cmd === 'sessions-models' && r.status === 400) return modelsOf(all.get(String(req.args.id))!)
+    if (req.cmd === 'sessions-model' && r.status === 400) return pick(all.get(String(req.args.id))!, req.args)
+    if (req.cmd === 'accounts-models' && r.status !== 200 && r.status !== 403) return { status: 200, body: { ...MODELS[req.args.account === 'a2' ? 'codex' : 'claude'] } }
     if (req.cmd === 'agents-list') return { status: 200, body: port === PORT + 1 ? [COPILOT] : [] }
     if (r.status !== 200 && req.cmd !== 'runtime-overview' && req.cmd !== 'accounts-usage') return r
     r.status = 200
@@ -101,18 +110,20 @@ async function computer(name: string, port: number, folders: Record<string, stri
     const dir = `${at.home}/${title}`
     if (!existsSync(dir)) {
       mkdirSync(dir)
-      execFileSync('git', ['init', '-q', dir], { windowsHide: true })
+      git(dir, 'init', '-q', '-b', 'main')
+      commit(dir, { 'README.md': `# ${title}\n` }, 'first')
     }
     const known = (): string | undefined => h.state().projects.find((p) => p.name === title)?.id
     if (!known()) await h.ok('projects-add', { path: dir })
     projects[key] = known()!
   }
+  writeFileSync(`${at.profileDir}/run-configs.json`, JSON.stringify(Object.fromEntries(h.state().projects.map((p) => [p.path, CHECKS]))))
   const me: Computer = { h, sessions, projects, talks: all, dir: `${HOME}/${port}/talks` }
   computers.push(me)
 }
 
 /** What `lose` is of. */
-const CHANGES = new Set(['sessions-send', 'sessions-answer', 'questions-answer', 'sessions-cancel', 'sessions-create', 'jobs-run', 'runs-stop', 'runs-resume'])
+const CHANGES = new Set(['sessions-send', 'sessions-answer', 'questions-answer', 'sessions-cancel', 'sessions-create', 'jobs-run', 'runs-stop', 'runs-resume', 'tasks-revise', 'tasks-recheck', 'sessions-model'])
 
 /** A message is in its conversation, and answered after a while. */
 function hear(t: Talk, text: string): void {
@@ -143,6 +154,23 @@ function answered(t: Talk, request: string, answer: { kind: string; decision?: s
   }, 4_000)
   return { status: 200, body: { answered: true } }
 }
+/** What each account's agent offers. The first is refused when it is picked, as one a plan does not include. */
+const LEVELS = ['low', 'medium', 'high', 'xhigh']
+const MODELS = {
+  claude: { model: 'opus', effort: 'high', models: [{ id: 'fable', name: 'Fable 5.2', efforts: LEVELS }, { id: 'opus', name: 'Opus 5.6', default: true, efforts: LEVELS }, { id: 'sonnet', name: 'Sonnet 5.6', efforts: LEVELS }, { id: 'haiku', name: 'Haiku 5.5' }] },
+  codex: { model: 'gpt-5.6-sol', effort: 'medium', models: [{ id: 'gpt-5.6-sol', name: 'GPT-5.6-Sol', default: true, efforts: LEVELS }, { id: 'gpt-5.5', name: 'GPT-5.5', efforts: LEVELS }] }
+}
+const REFUSED = 'fable'
+const picked = new WeakMap<Talk, { model: string; effort?: string }>()
+function modelsOf(t: Talk): { status: number; body: unknown } {
+  const list = MODELS[t.row.provider === 'codex' || t.over.provider === 'codex' ? 'codex' : 'claude']
+  return { status: 200, body: { ...list, ...picked.get(t) } }
+}
+function pick(t: Talk, { model, effort }: { model?: unknown; effort?: unknown }): { status: number; body: unknown } {
+  if (model === REFUSED) return { status: 409, body: { error: 'the agent did not take this model' } }
+  picked.set(t, { model: String(model), effort: effort as string | undefined })
+  return modelsOf(t)
+}
 /** It asks nothing any more. */
 function quiet(t: Talk): void {
   delete t.facts
@@ -152,6 +180,8 @@ function quiet(t: Talk): void {
 const COMMANDS: Record<string, (c: Computer, q: Record<string, string>) => unknown> = {
   scene: async (c, q) => {
     const made: Scene = scene(q.name, c.projects, (id) => c.h.state().projects.find((p) => p.id === id)!.path)
+    const pathOf = (id: string): string => c.h.state().projects.find((p) => p.id === id)!.path
+    if (q.name === 'all') addResults({ ...made.state, projects: [] }, RESULTS, c.projects, pathOf, `${c.dir}/../results`)
     // Its events come from commands alone: the lists are read again by the pull, or within a minute
     Object.assign(c.h.state(), made.state)
     c.talks.clear()
@@ -183,6 +213,19 @@ const COMMANDS: Record<string, (c: Computer, q: Record<string, string>) => unkno
   // The next change: its `answer` never comes, the `text` itself never came, or that and the computer started again (`boot`);
   // or it takes its `time`, or is typed without its `enter`
   lose: (c, q) => void (c.lose = q.what),
+  // The checks that run now end, one after another, each with the next of `codes`
+  checked: async (c, q) => {
+    for (const code of q.codes.split(',')) {
+      for (const end = Date.now() + 10_000; c.h.checks() === 0; await new Promise((r) => setTimeout(r, 50))) if (Date.now() > end) throw new Error('no check runs')
+      c.h.endCheck(Number(code))
+      await new Promise((r) => setTimeout(r, 100))
+    }
+  },
+  // What was sent back last is done, with what its agent says of it
+  reported: async (c, q) => {
+    for (const end = Date.now() + 10_000; c.h.starts.length === 0; await new Promise((r) => setTimeout(r, 50))) if (Date.now() > end) throw new Error('nothing was begun')
+    return c.h.reports(c.h.starts.at(-1)!, 'succeeded', q.body)
+  },
   // How often a text was typed and entered
   typed: (c, q) => c.sessions.typed.filter((t) => t === q.text).length,
   // How much of an account is used up, in percent

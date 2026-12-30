@@ -3,6 +3,7 @@
 import { router, type Href } from 'expo-router'
 import { App } from 'expo-router/build/qualified-entry'
 import { useEffect, type ReactNode } from 'react'
+import { filesRead, taskResult } from '../../../packages/mobile-client/src'
 import Link from '../modules/astera-link'
 import { client, lock, pairing, prefs } from '../src/client'
 import { createPlatform } from '../src/platform'
@@ -70,6 +71,16 @@ async function tour(at: Start): Promise<void> {
     if (router.canGoBack()) throw new Error('the way back from the lists leads into the pairing')
     const { runtimeId: computer, jobs } = client.computers()[0]
     const job = jobs.value![0].id
+    const taskOf = (title: string): string => jobs.value!.find((j) => j.title === title)!.id.replace('job', 'task') + '_0'
+    const result = (title: string, name: string): Promise<void> => open({ pathname: '/task/[computer]/[id]', params: { computer, id: taskOf(title) } }, name)
+    const diff = async (title: string, path: string, name: string): Promise<void> => {
+      const id = taskOf(title)
+      const its = await client.computers()[0].read('tasks-result', { id }, taskResult)
+      if ('problem' in its) throw new Error(`${title}: ${its.problem.say}`)
+      const all = await client.computers()[0].read('runs-changed-files', { id: its.value.runId, taskId: id }, filesRead)
+      if ('problem' in all) throw new Error(`the files of ${title}: ${all.problem.say}`)
+      await open({ pathname: '/diff/[computer]/[id]', params: { computer, id, file: all.value.files.find((f) => f.path === path)!.id } }, name)
+    }
 
     const screens = async (of: string): Promise<void> => {
       router.navigate('/jobs')
@@ -78,6 +89,11 @@ async function tour(at: Start): Promise<void> {
       router.navigate('/sessions')
       await shot(`${of}-sessions`)
       for (const id of ['s_shapes', 's_deploy', 's_db']) await open({ pathname: '/talk/[computer]/[id]', params: { computer, id } }, `${of}-talk-${id.slice(2)}`)
+      await result('주문 API 정리', `${of}-result`)
+      await result('이미지 용량 줄이기', `${of}-result-tests`)
+      await result('로그인 오류 수정', `${of}-result-changed`)
+      await diff('주문 API 정리', 'src/errors.ts', `${of}-diff`)
+      await open({ pathname: '/findings/[computer]/[id]', params: { computer, id: taskOf('쿠폰 중복 사용 막기') } }, `${of}-findings`)
       await open('/search', `${of}-search`)
       router.navigate('/settings')
       await shot(`${of}-settings`)
@@ -98,6 +114,11 @@ async function tour(at: Start): Promise<void> {
       if (!(await opened) || lock.is() !== 'open') throw new Error('the PIN did not open the app')
       await done({ do: 'secure', on: false })
     }
+    for (const [title, name] of [['배송 상태 타입 정리', 'check'], ['쿠폰 중복 사용 막기', 'review'], ['장바구니 저장 시점', 'merged'], ['도움말 문구', 'nothing'], ['예전에 끝난 작업', 'unrecorded'], ['지워진 가지의 작업', 'unread'], ['원격에서 고치는 작업', 'away'], ['글을 그대로 보이는지', 'plain']]) await result(title, `result-${name}`)
+    await open({ pathname: '/output/[computer]/[id]', params: { computer, id: taskOf('배송 상태 타입 정리'), check: 'c_types', name: '타입 검사', title: '타입 하나로 모으기' } }, 'output')
+    await open({ pathname: '/findings/[computer]/[id]', params: { computer, id: taskOf('글을 그대로 보이는지') } }, 'findings-plain')
+    for (const [path, name] of [['assets/cover.png', 'binary'], ['src/i18n/messages.json', 'long'], ['src/new-name.ts', 'renamed']]) await diff('상품 소개 영상 표지', path, `diff-${name}`)
+    await diff('글을 그대로 보이는지', 'src/page.html', 'diff-plain')
     await screens(looks ? 'dark' : 'as-it-is')
     if (looks) {
       looks = await done({ do: 'look', dark: false, large: false })

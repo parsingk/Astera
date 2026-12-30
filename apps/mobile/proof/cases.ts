@@ -1,5 +1,5 @@
 import { Platform } from 'react-native'
-import { createMobileClient, type ComputerView, type PairStep, type Talk, type Wire } from '../../../packages/mobile-client/src'
+import { createMobileClient, diffRead, filesRead, outputRead, sessionModels, taskResult, type ComputerView, type PairStep, type Talk, type TaskResult, type Wire } from '../../../packages/mobile-client/src'
 import Link from '../modules/astera-link'
 import { createPlatform } from '../src/platform'
 
@@ -274,6 +274,69 @@ export async function prove({ part, ...at }: Start, show: (line: string) => void
     await is('paused')
     same(await act('runs-resume', { id: job.runId! }), 'done')
     await is('running')
+  })
+  const read = async <T>(cmd: string, args: Record<string, unknown>, of: (body: unknown) => T | null): Promise<T> => {
+    const got = await client.computers()[0].read(cmd, args, of)
+    if ('problem' in got) throw new Error(`${cmd}: ${got.problem.say}`)
+    return got.value
+  }
+  /** The only Task of a Job of the stage. */
+  const taskOf = async (title: string): Promise<string> => (await until(title, (c) => c?.jobs.value?.find((j) => j.title === title))).id.replace('job', 'task') + '_0'
+  const result = (id: string): Promise<TaskResult> => read('tasks-result', { id }, taskResult)
+  const resultOnce = async (id: string, is: (r: TaskResult) => boolean): Promise<TaskResult> => {
+    for (const end = Date.now() + LONGEST_MS; ; await pause(200)) {
+      const r = await result(id)
+      if (is(r)) return r
+      if (Date.now() > end) throw new Error(`still ${r.status}, revision ${r.revision}`)
+    }
+  }
+  await held('a result is read, with its files, a diff and what a check printed', async () => {
+    const id = await taskOf('주문 API 정리')
+    const r = await result(id)
+    same([r.status, r.checks.map((c) => c.status), r.review?.verdict, r.commit.changed], ['completed', ['passed', 'passed'], 'approved', false])
+    const { files } = await read('runs-changed-files', { id: r.runId, taskId: id }, filesRead)
+    same(files.map((f) => f.path), ['src/errors.ts', 'src/orders/get.ts', 'src/orders/list.ts', 'test/errors.test.ts'])
+    same((await read('runs-diff', { id: r.runId, taskId: id, file: files[0].id }, diffRead)).patch.includes("+    code: e.code ?? 'UNKNOWN',"), true)
+    same((await read('tasks-check-output', { id: await taskOf('배송 상태 타입 정리'), check: 'c_types' }, outputRead)).includes('error TS2322'), true)
+  })
+  await held('a diff of thousands of lines', async () => {
+    const id = await taskOf('상품 소개 영상 표지')
+    const { runId } = await result(id)
+    const { files } = await read('runs-changed-files', { id: runId, taskId: id }, filesRead)
+    same(files.map((f) => [f.status, f.binary]), [['added', true], ['modified', true], ['deleted', false], ['modified', false], ['renamed', false]])
+    const long = await read('runs-diff', { id: runId, taskId: id, file: files[3].id }, diffRead)
+    same(long.cut, true)
+    return `${long.patch.length} letters`
+  })
+  await held('checks are run again, to their end', async () => {
+    const id = await taskOf('로그인 오류 수정')
+    same((await result(id)).commit.changed, true)
+    same(await act('tasks-recheck', { task: id }), 'done')
+    same((await result(id)).recheck !== undefined, true)
+    same(await act('tasks-recheck', { task: id }), 'refused, not-now')
+    await stage('checked', { codes: '0,1' })
+    const r = await resultOnce(id, (r) => r.recheck === undefined)
+    same([r.status, r.checks.map((c) => c.status), r.commit.changed], ['completed', ['passed', 'failed'], false])
+  })
+  await held('a Task is sent back once, though the answer to it is lost, and comes to another result', async () => {
+    const id = await taskOf('이미지 용량 줄이기')
+    await stage('lose', { what: 'answer' })
+    same(await act('tasks-revise', { task: id, instruction: '투명한 PNG는 그대로 저장해 줘.' }), 'done')
+    same((await resultOnce(id, (r) => r.status === 'dispatched')).revision, 2)
+    same(await act('tasks-revise', { task: id, instruction: '한 번 더' }), 'refused, not-now')
+    await stage('reported', { body: '투명한 PNG는 그대로 두었습니다.' })
+    await stage('checked', { codes: '0,0' })
+    const r = await resultOnce(id, (r) => r.status === 'completed')
+    same([r.revision, r.report], [2, '투명한 PNG는 그대로 두었습니다.'])
+  })
+  await held('one that is in the project already is not', async () => same(await act('tasks-revise', { task: await taskOf('장바구니 저장 시점'), instruction: 'x' }), 'refused, not-now'))
+  await held('the model of a conversation is changed, and stays where another is refused', async () => {
+    const now = (): Promise<unknown> => read('sessions-models', { id: 's_shapes' }, sessionModels).then(({ model, effort }) => [model, effort])
+    same(await now(), ['opus', 'high'])
+    same(await act('sessions-model', { id: 's_shapes', model: 'sonnet', effort: 'low' }), 'done')
+    same(await now(), ['sonnet', 'low'])
+    same((await act('sessions-model', { id: 's_shapes', model: 'fable' })).split(',')[0], 'refused')
+    same(await now(), ['sonnet', 'low'])
   })
   await held('a session is started', async () => {
     const c = client.computers()[0]
