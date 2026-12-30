@@ -158,12 +158,14 @@ function answered(t: Talk, request: string, answer: { kind: string; decision?: s
 const LEVELS = ['low', 'medium', 'high', 'xhigh']
 const MODELS = {
   claude: { model: 'opus', effort: 'high', models: [{ id: 'fable', name: 'Fable 5.2', efforts: LEVELS }, { id: 'opus', name: 'Opus 5.6', default: true, efforts: LEVELS }, { id: 'sonnet', name: 'Sonnet 5.6', efforts: LEVELS }, { id: 'haiku', name: 'Haiku 5.5' }] },
+  // One that brings every model it knows of, and says nothing of how hard they think
+  other: { model: 'open/coder-7b', effort: null, models: Array.from({ length: 16 }, (_, i) => ({ id: `open/coder-${7 * (i + 1)}b`, name: `open/coder-${7 * (i + 1)}b` })) },
   codex: { model: 'gpt-5.6-sol', effort: 'medium', models: [{ id: 'gpt-5.6-sol', name: 'GPT-5.6-Sol', default: true, efforts: LEVELS }, { id: 'gpt-5.5', name: 'GPT-5.5', efforts: LEVELS }] }
 }
 const REFUSED = 'fable'
 const picked = new WeakMap<Talk, { model: string; effort?: string }>()
 function modelsOf(t: Talk): { status: number; body: unknown } {
-  const list = MODELS[t.row.provider === 'codex' || t.over.provider === 'codex' ? 'codex' : 'claude']
+  const list = MODELS[t.row.agent || t.over.agent ? 'other' : t.row.provider === 'codex' || t.over.provider === 'codex' ? 'codex' : 'claude']
   return { status: 200, body: { ...list, ...picked.get(t) } }
 }
 function pick(t: Talk, { model, effort }: { model?: unknown; effort?: unknown }): { status: number; body: unknown } {

@@ -94,6 +94,7 @@ export function talks(name: string, dir: string, projects: Record<string, string
     { id: 's_shapes', kind: 'chat', title: '여러 모양', said: SHAPES, from: 80 * MIN, project: 'admin' },
     { id: 's_shapes_term', kind: 'terminal', title: '여러 모양 터미널', said: SHAPES, from: 81 * MIN, project: 'admin' },
     { id: 's_long', kind: 'chat', title: '긴 대화', said: LONG, from: 1_000 * MIN, project: 'admin' },
+    { id: 's_open', kind: 'chat', title: '배포 순서 정리', said: DEPLOY, from: 50 * MIN, project: 'shop', agent: { id: 'ext_opencode', name: 'OpenCode' } },
     { id: 's_company', kind: 'terminal', title: '배포 문서 정리', from: 5 * MIN, project: 'shop', state: 'working', agent: { id: 'company', name: '사내 에이전트' } },
     { id: 's_new', kind: 'chat', title: null, from: MIN, project: 'shop' }
   ]
