@@ -42,4 +42,18 @@ describe('an Android phone under the proof', () => {
     android({ device: 'emulator-5554' }).install('proof.apk')
     expect(told.lines).toContain('install proof.apk')
   })
+
+  it('is given a PIN only where it is an emulator, and has none after, however the proof ended', () => {
+    expect(android({ device: 'R5CN30' }).secure).toBeUndefined()
+    const phone = android({ device: 'emulator-5554' })
+    phone.install('proof.apk')
+    phone.secure(true)
+    told.lines = []
+    phone.leave()
+    expect(told.lines).toEqual(['uninstall run.astera.app', 'shell locksettings clear --old 1234'])
+    phone.secure(false)
+    told.lines = []
+    phone.leave()
+    expect(told.lines).toEqual(['uninstall run.astera.app'])
+  })
 })

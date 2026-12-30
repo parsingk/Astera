@@ -7,7 +7,7 @@ that is no screen is `packages/mobile-client`; here are the screens and the nati
 | --- | --- |
 | `src/app` | the screens, as expo-router names them |
 | `src/platform.ts` | the client's `Platform`, over the native module |
-| `modules/astera-link` | the native module: a TLS 1.3 connection to a pinned key, keys that stay in the phone's key store, the app's own records, the network |
+| `modules/astera-link` | the native module: a TLS 1.3 connection to a pinned key, keys that stay in the phone's key store, the app's own records, the network, the phone's own lock and what covers the app while it is away |
 | `proof` | that native half, held to what the client counts on, on a phone; and a walk through the screens, for a picture of each |
 | `stage` | two made-up computers, for `proof` and for a look at the app: no agent runs, and nothing on a picture is anybody's |
 | `plugins` | what the made Android and Xcode projects have that Expo has no setting for |
@@ -61,7 +61,8 @@ node proof/drive.mjs --app <Astera.app> --device <udid>                    # iPh
 ```
 
 `--shots <folder>` then goes through the screens, dark, light and in large text, and leaves a picture of each. On a phone of a
-person's own, how it looks and its network are left as they are, and one that has the app already is not touched.
+person's own, how it looks, its network and its lock are left as they are, and one that has the app already is not touched. An
+emulator is given a PIN for the cases of the lock, and rid of it.
 
 `node stage/index.mjs up` starts the made-up computers alone. `node stage/index.mjs offer` makes a pairing code, and the other
 commands are in `stage/stage.ts`.

@@ -12,7 +12,7 @@ import { scene, type Scene } from './scenes'
 import { begun, CARDS, goOn, talks, type Talk } from './talks'
 
 const cleanups: Array<() => Promise<void> | void> = []
-interface Computer { h: TestHost; sessions: TestSessions; projects: Record<string, string>; talks: Map<string, Talk>; dir: string }
+interface Computer { h: TestHost; sessions: TestSessions; projects: Record<string, string>; talks: Map<string, Talk>; dir: string; /** How the next change goes wrong. */ lose?: string }
 const computers: Computer[] = []
 
 mkdirSync(process.argv[2], { recursive: true })
@@ -42,7 +42,27 @@ async function computer(name: string, port: number, folders: Record<string, stri
   h.lets.listen = '192.0.2.10'
   const call = h.orch.call
   h.orch.call = async (req, ...rest) => {
-    const r = (await call(req, ...rest)) as { status: number; body: unknown }
+    const lose = CHANGES.has(req.cmd) ? me.lose : undefined
+    if (lose) delete me.lose
+    if (lose === 'enter') return { status: 409, body: { error: 'a menu came up meanwhile', code: 'SESSION_TEXT_LEFT', reason: 'prompt' } }
+    if (lose && lose !== 'time') {
+      setTimeout(() => void h.plug(), 2_500)
+      if (lose !== 'answer') {
+        if (lose === 'boot') h.lets.boot = `b_${Date.now()}`
+        await h.unplug()
+        return { status: 503, body: { error: 'the network went before it came' } }
+      }
+    }
+    const r = await answer(req, rest)
+    if (lose === 'answer') await h.unplug()
+    if (lose === 'time') await new Promise((r) => setTimeout(r, 8_000))
+    return r
+  }
+  const answer = async (req: Parameters<typeof call>[0], rest: unknown[]): Promise<{ status: number; body: unknown }> => {
+    const r = (await call(req, ...(rest as []))) as { status: number; body: unknown }
+    if (req.cmd === 'sessions-send' && r.status === 200) hear(all.get(String(req.args.id))!, String(req.args.text))
+    // The same of a chat's turn
+    if (req.cmd === 'sessions-cancel' && r.status === 400) return stopped(all.get(String(req.args.id))!)
     // Its chats are terminals to the Host, which refuses this as the last thing: whoever may not answer was told before
     if (req.cmd === 'sessions-answer' && r.status === 400 && String((r.body as { error?: unknown }).error).endsWith('is for chat sessions')) return answered(all.get(String(req.args.id))!, String(req.args.request), req.args.answer as never)
     // No account and no agent of these is one the Host could start: whoever may not start one was told before
@@ -87,7 +107,28 @@ async function computer(name: string, port: number, folders: Record<string, stri
     if (!known()) await h.ok('projects-add', { path: dir })
     projects[key] = known()!
   }
-  computers.push({ h, sessions, projects, talks: all, dir: `${HOME}/${port}/talks` })
+  const me: Computer = { h, sessions, projects, talks: all, dir: `${HOME}/${port}/talks` }
+  computers.push(me)
+}
+
+/** What `lose` is of. */
+const CHANGES = new Set(['sessions-send', 'sessions-answer', 'questions-answer', 'sessions-cancel', 'sessions-create', 'jobs-run', 'runs-stop', 'runs-resume'])
+
+/** A message is in its conversation, and answered after a while. */
+function hear(t: Talk, text: string): void {
+  t.file ??= `${computers.find((c) => c.talks.has(t.row.id))!.dir}/${t.row.id}.jsonl`
+  goOn(t, [{ me: text }])
+  t.row.state = 'working'
+  setTimeout(() => {
+    if (t.row.state !== 'working') return
+    goOn(t, [{ ai: ['네, 그렇게 바꾸겠습니다. 관련 테스트도 함께 고치겠습니다.'] }])
+    t.row.state = 'waiting'
+  }, 8_000)
+}
+function stopped(t: Talk): { status: number; body: unknown } {
+  const ran = t.row.state === 'working'
+  t.row.state = 'waiting'
+  return { status: 200, body: { outcome: ran ? 'confirmed' : 'not-running' } }
 }
 
 /** Its card is answered once, and the session goes on for a moment. */
@@ -139,6 +180,11 @@ const COMMANDS: Record<string, (c: Computer, q: Record<string, string>) => unkno
     t.row.alive = true
     Object.assign(t.over, { needs: t.facts.prompt === 'permission' ? 'permission' : 'answer', askedAt: new Date().toISOString() })
   },
+  // The next change: its `answer` never comes, the `text` itself never came, or that and the computer started again (`boot`);
+  // or it takes its `time`, or is typed without its `enter`
+  lose: (c, q) => void (c.lose = q.what),
+  // How often a text was typed and entered
+  typed: (c, q) => c.sessions.typed.filter((t) => t === q.text).length,
   // How much of an account is used up, in percent
   used: (_, q) => void Object.assign(USAGE[Number(q.account)], { session: windowOf(Number(q.n)), readAt: new Date().toISOString() }),
   offer: (c) => c.h.qr(),

@@ -157,7 +157,6 @@ export interface EndSaid {
   sure: boolean
 }
 
-/** Why a computer refused it. */
 /** What is said, in one line and one below it, of something this phone asked for that is no text. `did` is of one that nobody
  *  can tell of; `gone`, of what it was for. Null where it came to pass. */
 export function failSaid(end: ChangeEnd, not: { title: Key; gone: Key }, did: { title: Key; sub: Key }, t: Say): { title: string; sub: string; good: false } | null {
@@ -168,6 +167,7 @@ export function failSaid(end: ChangeEnd, not: { title: Key; gone: Key }, did: { 
   return { title: t(not.title), sub: t(sub), good: false }
 }
 
+/** Why a computer refused it. */
 export function whyNot(s: Said, text: string | null): Key {
   switch (s.say) {
     case 'not-waiting':

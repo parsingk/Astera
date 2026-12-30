@@ -251,7 +251,7 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
   const phones = identity ? createPhoneRegistry({ fingerprint: () => identity.spkiSha256, records: phoneRecordsFile(store) }) : null
   await phones?.load()
   /** Who may reach it, as Settings has it, and what a phone is told of where. The Gateway itself is at 127.0.0.1. */
-  const lets: { phones: boolean; computers: boolean; listen: string; gateway?: GatewayState } = { phones: true, computers: true, listen: '192.168.0.10' }
+  const lets: { phones: boolean; computers: boolean; listen: string; gateway?: GatewayState; /** As one that started again says it. */ boot?: string } = { phones: true, computers: true, listen: '192.168.0.10' }
   let link: GatewayLinkHandle | null = null
   const links = o.remotes ? createRemoteLinks({ profileDir, version: '9.9.9', open: (a) => openRemoteLink({ ...a, reconnectForMs: 200 }) }) : null
 
@@ -409,7 +409,7 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
       phones: { registry: phones!, on: () => lets.phones },
       computersOn: () => lets.computers,
       hello: () => ({
-        runtimeId, displayName: o.name, asteraVersion: o.version ?? '9.9.9', hostProtocol: 4, gatewayProtocol: 1, bootId, platform: process.platform,
+        runtimeId, displayName: o.name, asteraVersion: o.version ?? '9.9.9', hostProtocol: 4, gatewayProtocol: 1, bootId: lets.boot ?? bootId, platform: process.platform,
         pathStyle: process.platform === 'win32' ? 'windows' : 'posix', capabilities: ['remote.jobs', PLACEMENTS_CAPABILITY]
       }),
       onReady: () => {}, onFailed: () => {}, onPhones: () => {}, onHardCap: () => {}

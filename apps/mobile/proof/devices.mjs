@@ -4,6 +4,7 @@ import { writeFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 const APP = 'run.astera.app'
+const PIN = '1234'
 const run = (file, args, over) => execFileSync(file, args, { encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'pipe'], ...over })
 /** Not waited for: the app connects while it starts, and drive.mjs has to answer it. */
 const go = (file, args) => {
@@ -30,7 +31,12 @@ export function android({ device, adb: file = 'adb' }) {
   /** A cabled phone is a person's: what is on it is theirs, and so are its network and how it looks. */
   const persons = !device.startsWith('emulator-')
   let installed = false
+  let secured = false
   const ports = new Set()
+  const asked = async () => {
+    for (let i = 0; i < 60 && !/mCurrentFocus=.*(BiometricPrompt|ConfirmDeviceCredential|ConfirmLock)/.test(adb('shell', 'dumpsys', 'window')); i++) await sleep(250)
+    await sleep(700)
+  }
   return {
     os: 'android',
     install(app) {
@@ -63,6 +69,23 @@ export function android({ device, adb: file = 'adb' }) {
           return there() === on
         }
       : undefined,
+    // A PIN of its own. The system draws where it is asked for, and that is there once it has the keys
+    secure: !persons
+      ? (on) => {
+          secured = on
+          adb('shell', 'locksettings', ...(on ? ['set-pin', PIN] : ['clear', '--old', PIN]))
+          return true
+        }
+      : undefined,
+    async enter() {
+      await asked()
+      adb('shell', 'input', 'text', PIN)
+      adb('shell', 'input', 'keyevent', 'KEYCODE_ENTER')
+    },
+    async giveUp() {
+      await asked()
+      adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    },
     look: !persons
       ? async ({ dark, large }) => {
           // A person sets it in the settings, and comes back to the app: it asks for the size of the text then
@@ -78,6 +101,7 @@ export function android({ device, adb: file = 'adb' }) {
     said: () => adb('logcat', '-d', '-t', '400').split('\n').filter((l) => /ReactNativeJS|AndroidRuntime|FATAL|astera/i.test(l)).slice(-40).join('\n'),
     leave() {
       if (installed) quietly(() => adb('uninstall', APP))
+      if (secured) quietly(() => adb('shell', 'locksettings', 'clear', '--old', PIN))
       for (const port of ports) quietly(() => adb('reverse', '--remove', `tcp:${port}`))
     }
   }

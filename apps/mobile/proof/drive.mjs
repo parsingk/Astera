@@ -68,6 +68,10 @@ const DOES = {
   count: () => secured,
   held: () => phone.held(),
   network: ({ on }) => phone.network(on),
+  secure: async ({ on }) => (await phone.secure?.(on)) ?? false,
+  enter: () => phone.enter(),
+  giveUp: () => phone.giveUp(),
+  stage: ({ command, q }) => stage.say(command, q),
   async home({ seconds }) {
     phone.home()
     await sleep(seconds * 1000)
@@ -82,11 +86,11 @@ const DOES = {
     phone.reach(Number(/:(\d+):[\w-]{22}:/.exec(offer.text)[1]))
     return { text: offer.text, network: phone.network !== undefined }
   },
-  async confirm({ digits }) {
+  async confirm({ digits, allow = '' }) {
     const asked = await stage.say('offered', { id: offer.id })
     console.log(`the digits are ${asked.digits === digits ? 'the same' : 'NOT THE SAME'} on both sides`)
     if (asked.digits !== digits) failed++
-    await stage.say('accept', { id: offer.id, digits: asked.digits })
+    await stage.say('accept', { id: offer.id, digits: asked.digits, allow })
   },
   away: () => stage.say('unplug'),
   shots: () => o.shots !== undefined,
@@ -100,7 +104,7 @@ const DOES = {
   }
 }
 /** What the app is told nothing back for. */
-const UNANSWERED = new Set(['say', 'end', 'again', 'confirm', 'away'])
+const UNANSWERED = new Set(['say', 'end', 'again', 'confirm', 'away', 'enter', 'giveUp'])
 
 const server = createServer({ key, cert, minVersion: 'TLSv1.3' }, (sock) => {
   secured++

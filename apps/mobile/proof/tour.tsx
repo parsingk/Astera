@@ -4,7 +4,7 @@ import { router, type Href } from 'expo-router'
 import { App } from 'expo-router/build/qualified-entry'
 import { useEffect, type ReactNode } from 'react'
 import Link from '../modules/astera-link'
-import { client, pairing, prefs } from '../src/client'
+import { client, lock, pairing, prefs } from '../src/client'
 import { createPlatform } from '../src/platform'
 import { toJobs } from '../src/ui/Down'
 import type { Start } from './cases'
@@ -61,7 +61,7 @@ async function tour(at: Start): Promise<void> {
     await until('the digits', () => pairing.step()?.at === 'confirm')
     await shot('confirm')
     const step = pairing.step()
-    if (step?.at === 'confirm') tell({ do: 'confirm', digits: step.digits })
+    if (step?.at === 'confirm') tell({ do: 'confirm', digits: step.digits, allow: 'reply,approve,control,start' })
     await until('the pairing', () => pairing.step()?.at === 'paired')
     await shot('connected')
     toJobs()
@@ -84,6 +84,19 @@ async function tour(at: Start): Promise<void> {
       await open('/computers', `${of}-computers`)
       await open({ pathname: '/access', params: { computer } }, `${of}-access`)
       await open({ pathname: '/diagnose', params: { computer } }, `${of}-diagnose`)
+    }
+    const paused = jobs.value!.find((j) => j.outcome === 'paused')!.id
+    await open({ pathname: '/job/[computer]/[id]', params: { computer, id: paused } }, 'paused')
+    if (await done({ do: 'secure', on: true })) {
+      // As if it had been away for long
+      lock.start()
+      tell({ do: 'giveUp' })
+      await pause(4000)
+      await shot('locked')
+      const opened = lock.prove(() => Link.unlock('Astera', 'x'))
+      tell({ do: 'enter' })
+      if (!(await opened) || lock.is() !== 'open') throw new Error('the PIN did not open the app')
+      await done({ do: 'secure', on: false })
     }
     await screens(looks ? 'dark' : 'as-it-is')
     if (looks) {

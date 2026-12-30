@@ -228,6 +228,77 @@ export async function prove({ part, ...at }: Start, show: (line: string) => void
     })
     return `${talk.turns.length} turns`
   })
+  const stage = (command: string, q: Record<string, string> = {}): Promise<any> => done({ do: 'stage', command, q })
+  const act = async (cmd: string, args: Record<string, unknown>): Promise<string> => {
+    const sent = client.computers()[0].run(cmd, args)
+    const end = await sent.end
+    return end.at === 'refused' ? `refused, ${end.said.say}` : end.at
+  }
+  await held('what it was not allowed is refused, and what it is allowed since is not', async () => {
+    same(client.computers()[0].may('sessions-send')?.say, 'not-allowed')
+    await stage('grant', { allow: 'reply,approve,control,start' })
+    await until('its rights', (c) => c?.state.at === 'live' && c.may('sessions-send') === null)
+  })
+  await held('a message is taken, and is in its conversation once', async () => {
+    const text = `이대로 진행해 줘 ${Date.now()}`
+    let talk: Talk | null = null
+    const open = client.computers()[0].conversation('s_deploy', (v) => void (talk = v.value))
+    same(await act('sessions-send', { id: 's_deploy', text }), 'done')
+    const said = (): number => (talk?.turns ?? []).filter((t) => JSON.stringify(t.parts).includes(text)).length
+    for (const end = Date.now() + LONGEST_MS; said() === 0 && Date.now() < end; await pause(100));
+    open.close()
+    same(said(), 1)
+  })
+  await held('one whose answer is lost on the way is asked about, and not sent again', async () => {
+    await stage('lose', { what: 'answer' })
+    same([await act('sessions-send', { id: 's_limit', text: '한 번만' }), await stage('typed', { text: '한 번만' })], ['done', 1])
+  })
+  await held('one that never came is said not to have', async () => {
+    await stage('lose', { what: 'text' })
+    same([await act('sessions-send', { id: 's_shapes', text: '오지 않은 글' }), await stage('typed', { text: '오지 않은 글' })], ['not-landed', 0])
+  })
+  await held('and where the computer started again meanwhile, nobody can tell', async () => {
+    await stage('lose', { what: 'boot' })
+    same(await act('sessions-send', { id: 's_shapes', text: '알 수 없는 글' }), 'lost')
+  })
+  await held('a request is answered, and a second answer comes too late', async () => {
+    const answer = { kind: 'approval', decision: 'accept' }
+    same(await act('sessions-answer', { id: 's_db', request: 'r1', answer }), 'done')
+    same(await act('sessions-answer', { id: 's_db', request: 'r1', answer }), 'answered-before')
+  })
+  await held('a turn is stopped', async () => same(await act('sessions-cancel', { id: 'ses_0_2_1' }), 'done'))
+  await held('a Job is paused, and goes on', async () => {
+    const job = await until('a Job that runs', (c) => c?.jobs.value?.find((j) => j.outcome === 'running' && j.runId))
+    const is = (outcome: string): Promise<unknown> => until(outcome, (c) => c?.jobs.value?.find((j) => j.id === job.id)?.outcome === outcome)
+    same(await act('runs-stop', { id: job.runId! }), 'done')
+    await is('paused')
+    same(await act('runs-resume', { id: job.runId! }), 'done')
+    await is('running')
+  })
+  await held('a session is started', async () => {
+    const c = client.computers()[0]
+    same(await act('sessions-create', { project: c.projects.value![0].id, account: 'a1', prompt: '새 세션' }), 'done')
+  })
+  await held('the app is covered and uncovered', async () => {
+    Link.cover(true)
+    await pause(300)
+    Link.uncover()
+    Link.cover(false)
+    return `the phone ${Link.lockable() ? 'has' : 'has no'} lock`
+  })
+  if (await done({ do: 'secure', on: true })) {
+    const ask = (does: string): Promise<boolean> => {
+      const answer = Link.unlock('Astera', 'x')
+      desk.wire.send(JSON.stringify({ do: does }))
+      return answer
+    }
+    await held('the phone’s own lock is asked, and only its PIN opens', async () => {
+      same(Link.lockable(), true)
+      same([await ask('giveUp'), await ask('enter')], [false, true])
+    })
+    await done({ do: 'secure', on: false })
+    await held('and it is gone with the PIN', async () => same(Link.lockable(), false))
+  }
   if (pairing.network)
     await held('the network goes and comes, and it is connected again', async () => {
       const told: string[] = []
