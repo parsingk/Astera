@@ -1,6 +1,9 @@
 // A session's facts as the Host can source them (remote runtime design Phase 9, X1-06): status, the waiting prompt,
 // usage and model, each from the source its provider and kind allow, and `unknown` where there is none. Never idle
 // for lack of a signal.
+import { promises as fs } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { describe, it, expect } from 'vitest'
 import { createSessionFacts, type SessionFactsDeps } from './sessionFacts'
 import type { HostSession } from '../core/orchestration/command'
@@ -160,6 +163,45 @@ describe('createSessionFacts', () => {
 
 // Model profiles Task 9 (design 3.6, 3.9): an OpenCode terminal's facts carry its usage by model and the model of its last
 // answer, read from OpenCode's own store by its manager. Every other session's facts are as they were.
+describe('the turn alone, for a list', () => {
+  it('reads no statusline, and of a chat its request', async () => {
+    const turn = { alive: true, state: 'waiting' as const, prompt: 'question' as const }
+    const f = createSessionFacts(
+      deps({
+        sessionTurn: async () => turn,
+        statusLinePayload: () => { throw new Error('read') },
+        chats: { turnOf: () => ({ alive: true, status: 'idle' }), requests: () => [], chosenModelOf: () => null, subscribe: () => () => {} } as never
+      })
+    )
+    expect(await f.turnOf(row({ id: 'c1', kind: 'terminal', provider: 'claude' }))).toEqual({ status: 'waiting', prompt: 'question' })
+    expect(await f.turnOf(row({ id: 'h1', kind: 'chat', provider: 'claude' }))).toEqual({ status: 'idle', prompt: null })
+    expect(await f.turnOf({ ...row({ id: 'n1', kind: 'terminal' }), sources: undefined })).toEqual({ status: 'unknown', prompt: 'unknown' })
+  })
+
+  it("reads a Codex terminal's rollout again only once it changed", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-turn-'))
+    try {
+      const file = path.join(dir, 'r.jsonl')
+      const s = row({ id: 'x1', kind: 'terminal', provider: 'codex', ptyId: 'p2' })
+      let reads = 0
+      const lines = [ev('task_started', '2026-10-08T00:59:00.000Z')]
+      const f = createSessionFacts(deps({ rolloutOf: () => file, readTail: async () => (reads++, { lines, mtimeMs: 0 }) }))
+      // Not written yet
+      expect(await f.turnOf(s)).toEqual({ status: 'unknown', prompt: 'unknown' })
+      await fs.writeFile(file, 'a')
+      expect(await f.turnOf(s)).toEqual({ status: 'working', prompt: 'unknown' })
+      await f.turnOf(s)
+      expect(reads).toBe(1)
+      lines.push(ev('task_complete', '2026-10-08T01:00:00.000Z'))
+      await fs.writeFile(file, 'ab')
+      expect(await f.turnOf(s)).toEqual({ status: 'waiting', prompt: 'unknown' })
+      expect(reads).toBe(2)
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('usage by model in the facts', () => {
   const TOTALS = [{ agentId: 'ext_0000c0de', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', modelProfileId: null, runtimeId: 'local', billingKind: 'unknown' as const, attempts: 2, tokens: { input: 10, output: 2 } }]
   const LAST = { modelProviderId: 'ollama', modelId: 'gpt-oss:20b' }

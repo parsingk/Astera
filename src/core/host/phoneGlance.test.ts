@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Dispatch } from '../orchestration/types'
 import type { JobRow, JobTask } from '../types'
-import { jobGlance, lastLine, taskGlances, type GlanceFrom } from './phoneGlance'
+import { jobGlance, lastLine, sessionGlance, taskGlances, type GlanceFrom } from './phoneGlance'
 
 const task = (over: Partial<JobTask> = {}): JobTask => ({ id: 't', title: 'Task', status: 'ready', openGates: 0, ...over })
 const row = (tasks: JobTask[], over: Partial<JobRow> = {}): JobRow =>
@@ -135,6 +135,30 @@ describe('taskGlances', () => {
     expect(of(task({ checks: [c('passed'), c('failed')], waiting: { accountId: 'a', reason: 'waiting', resetsAt: '9' } }))).toMatchObject({ checks: { passed: 1, total: 2 }, limit: { resetsAt: '9' } })
   })
   it('marks the Task Astera itself added', () => expect(of(task({ lifecycle: {} }))).toMatchObject({ added: true }))
+})
+
+describe('sessionGlance', () => {
+  const idle = { status: 'waiting', prompt: null } as const
+  it('says what is asked, since the last thing was said, and nothing of one that only ended its turn', () => {
+    expect(sessionGlance({ turn: { status: 'waiting', prompt: 'question' }, lastAt: '1' })).toEqual({ state: 'waiting', needs: 'answer', askedAt: '1' })
+    expect(sessionGlance({ turn: { status: 'waiting', prompt: 'permission' } })).toEqual({ state: 'waiting', needs: 'permission' })
+    expect(sessionGlance({ turn: idle, lastAt: '1' })).toEqual({ state: 'waiting' })
+    // A chat between two turns
+    expect(sessionGlance({ turn: { status: 'idle', prompt: null } })).toEqual({ state: 'waiting' })
+    expect(sessionGlance({ turn: { status: 'working', prompt: null } })).toEqual({ state: 'working' })
+    expect(sessionGlance({ turn: { status: 'unknown', prompt: 'unknown' } })).toEqual({ state: 'unknown' })
+  })
+  it('says what its screen shows where its turn does not say it', () => {
+    const turn = { status: 'unknown', prompt: 'unknown' } as const
+    expect(sessionGlance({ turn, block: { reason: 'approval', since: '2' }, lastAt: '1' })).toEqual({ state: 'waiting', needs: 'permission', askedAt: '2' })
+    expect(sessionGlance({ turn, block: { reason: 'sign-in', since: '2' } })).toEqual({ state: 'waiting', needs: 'input', askedAt: '2' })
+    expect(sessionGlance({ turn: { status: 'waiting', prompt: 'question' }, block: { reason: 'folder-trust', since: '2' }, lastAt: '1' })).toEqual({ state: 'waiting', needs: 'answer', askedAt: '1' })
+  })
+  it('says that a usage limit stops it only while it waits for that', () => {
+    expect(sessionGlance({ turn: idle, roll: { sessionId: 's', state: 'waiting', nextRetryAt: '3' } })).toEqual({ state: 'waiting', limit: { resetsAt: '3' } })
+    expect(sessionGlance({ turn: idle, roll: { sessionId: 's', state: 'waiting' } })).toEqual({ state: 'waiting', limit: {} })
+    expect(sessionGlance({ turn: idle, roll: { sessionId: 's', state: 'switching' } })).toEqual({ state: 'waiting' })
+  })
 })
 
 describe('lastLine', () => {

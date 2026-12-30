@@ -6,7 +6,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { ControllerPrincipal } from '../core/host/orchProtocol'
 import { PHONE_COMMANDS } from '../core/host/phoneGate'
-import { jobGlance, taskGlances, type GlanceFrom } from '../core/host/phoneGlance'
+import { jobGlance, sessionGlance, taskGlances, type GlanceFrom, type TurnSaid } from '../core/host/phoneGlance'
 import { phoneHears, phoneReadDeps, phoneSessionRow, phoneTargetIn, phoneWorld } from '../core/host/phoneScope'
 import { mediaKindOf } from '../core/files/media'
 import { notFound, readablePath } from '../core/files/remoteFiles'
@@ -18,7 +18,7 @@ import type { Dispatch } from '../core/orchestration/types'
 import type { RuntimeOverview } from '../core/remote/overview'
 import type { PhoneGrant } from '../core/remote/phoneGrant'
 import { sanitizeForController } from '../core/remote/sanitize'
-import type { JobRow, JobTask, OrchSnapshot, WorktreeInfo } from '../core/types'
+import type { JobRow, JobTask, OrchSnapshot, RollStateEvent, WorktreeInfo } from '../core/types'
 import { terminalPresetOf } from '../core/agents/catalog'
 import type { AgentRow } from '../core/agents/view'
 import type { AccountsUsage } from './accountsUsage'
@@ -42,6 +42,9 @@ export interface PhoneReadsHost {
   sessions(cmd: string, args: Args, principal: PhonePrincipal): Promise<Reply>
   /** The last thing said in a session, as one line, and when (remoteSessions.ts). */
   glance(s: HostSession): Promise<{ last?: string; lastAt?: string }>
+  /** Whether it works and what it waits for, and where its account stands (remoteSessions.ts, rolling.ts). */
+  turn(s: HostSession): Promise<TurnSaid>
+  rollOf(s: HostSession): RollStateEvent | null
   /** `media-probe` over the state given (runs/serverCommands.ts). */
   media(args: Args, state: OrchState, principal: PhonePrincipal): Promise<Reply>
   overview(principal: PhonePrincipal): Promise<RuntimeOverview> | null
@@ -219,10 +222,12 @@ export function createPhoneReads(h: PhoneReadsHost): PhoneReads {
         return id !== undefined && seen.has(id) && (project === undefined || id === project.id) ? [{ s, id }] : []
       })
       const markOf = rows.some(({ s }) => s.agent) ? await marks() : () => undefined
+      const blocks = h.deps().blockedSessions?.()
       const body = await Promise.all(
         rows.map(async ({ s, id }) => {
-          const { last, lastAt } = await h.glance(s)
-          return { ...phoneSessionRow(s, id, s.agent && markOf(s.agent.id)), ...(last && !grant.namesOnly ? { last } : {}), ...(lastAt ? { lastAt } : {}) }
+          const [{ last, lastAt }, turn] = await Promise.all([h.glance(s), h.turn(s)])
+          const at = sessionGlance({ turn, block: blocks?.get(s.id), roll: h.rollOf(s), lastAt })
+          return { ...phoneSessionRow(s, id, s.agent && markOf(s.agent.id)), ...at, ...(last && !grant.namesOnly ? { last } : {}), ...(lastAt ? { lastAt } : {}) }
         })
       )
       return { status: 200, body }

@@ -1900,6 +1900,8 @@ export function createHostOrch(a: {
     sessions: async (cmd, args, principal) =>
       (await a.remoteSessions?.read(cmd, args, await remoteCallerOf('', { role: 'controller', principal, toOthers: () => {} }))) ?? { status: 501, body: { error: `${cmd} is not answered by this Host` } },
     glance: async (s) => (await a.remoteSessions?.glance(s)) ?? {},
+    turn: async (s) => (await a.remoteSessions?.turn(s)) ?? { status: 'unknown', prompt: 'unknown' },
+    rollOf: (s) => (isAgentTerminalId(s.id) ? a.agentLimitResume?.stateOf(s.id) : a.rolling?.stateOf(s.id)) ?? null,
     media: (args, state, principal) => serverRun('media-probe', args, principal, state),
     overview: (principal) => a.overview?.({ rows: false, checks: false, caller: { clientId: principal.clientId, permission: principal.permission } }) ?? null,
     events: a.events ?? null,

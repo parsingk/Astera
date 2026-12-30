@@ -38,6 +38,8 @@ describe('the lists', () => {
     expect(jobRows([job('job_1', { agent: 1, now: null, needs: 'coffee', ask: {}, mark: 3, askedAt: 9, choices: 'many', checks: { passed: 'all' }, startedAt: 5, endedAt: [] })])).toEqual([jobRow('job_1')])
     expect(sessionRows([{ ...session('s1'), last: 'All 14 tests pass', lastAt: 't' }])![0]).toMatchObject({ last: 'All 14 tests pass', lastAt: 't' })
     expect(sessionRows([{ ...session('s1'), last: 7, lastAt: null }])).toEqual(sessionRows([session('s1')]))
+    expect(sessionRows([{ ...session('s1'), needs: 'answer', askedAt: 't', limit: { resetsAt: 'u' } }])![0]).toMatchObject({ needs: 'answer', askedAt: 't', limit: { resetsAt: 'u' } })
+    expect(sessionRows([{ ...session('s1'), needs: 'other', limit: 3 }])).toEqual(sessionRows([session('s1')]))
   })
 
   it('are read all at once, and each shows when it was', async () => {

@@ -21,6 +21,7 @@ let roots: { mine: string; theirs: string }
 let orch: ReturnType<typeof createHostOrch>
 let asked: string[]
 let glanced: string[]
+const LATER = '2026-12-30T09:00:00.000Z'
 let ring: EventRing
 let sessions: HostSession[]
 
@@ -97,8 +98,10 @@ beforeEach(async () => {
         glanced.push(s.id)
         return s.id === 'term_plain_a' ? {} : { last: `${s.id.includes(SECRET) ? SECRET : CONTENT} last`, lastAt: NOW }
       },
+      turn: async (s: HostSession) => ({ status: s.id === 'term_plain_a' ? ('working' as const) : ('waiting' as const), prompt: s.id === MINE.worker ? ('permission' as const) : null }),
       dispose: () => {}
     } as never,
+    rolling: { stateOf: (id: string) => (id === 'term_tree_a' ? { sessionId: id, state: 'waiting', nextRetryAt: LATER } : null) } as never,
     changes: {
       read: async (repo: string) => [{ id: 'f1', path: repo === roots.mine ? `${CONTENT}.ts` : `${SECRET}.ts`, status: 'modified', added: 1, removed: 0 }] as never,
       diff: async () => ({ diff: `+${CONTENT}`, truncated: false }),
@@ -238,6 +241,17 @@ describe('what a phone’s reads say', () => {
     // Only the sessions it lists are read, and a phone of names is told when, not what
     expect(glanced.join()).not.toContain(SECRET)
     expect(last(await ask('sessions-list', {}, names))[0]).toEqual([MINE.worker, undefined, NOW])
+  })
+  it('says in its list what a session waits for, that it works, and that a usage limit stops it, by names too', async () => {
+    for (const grant of [all, names]) {
+      const list = (await ask('sessions-list', {}, grant)).body as Record<string, unknown>[]
+      expect(list.map((s) => [s.id, s.state, s.needs, s.askedAt, s.limit])).toEqual([
+        [MINE.worker, 'waiting', 'permission', NOW, undefined],
+        [MINE.coordinator, 'waiting', undefined, undefined, undefined],
+        ['term_plain_a', 'working', undefined, undefined, undefined],
+        ['term_tree_a', 'waiting', undefined, undefined, { resetsAt: LATER }]
+      ])
+    }
   })
   it('says which mark an agent has that was given a name of its own', async () => {
     const at = sessions.findIndex((s) => s.id === 'term_plain_a')

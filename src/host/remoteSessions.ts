@@ -63,7 +63,7 @@ import { reduceCodexRollout } from '../core/history/codexConversation'
 import { extractStatusLineSession } from '../core/usage/statusline'
 import { findClaudeTranscript } from '../core/history/strategies/claude'
 import { chatAnswerFailureOf } from '../core/sessions/chatRead'
-import { lastLine } from '../core/host/phoneGlance'
+import { lastLine, type TurnSaid } from '../core/host/phoneGlance'
 
 import { SESSION_INPUT_MAX, ANSWER_MESSAGE_MAX } from '../core/remote/sessions'
 import { redactAgentText } from '../core/acp/shared'
@@ -166,6 +166,8 @@ export interface RemoteSessions {
   /** What a list says of a session (Mobile M3a design §4): the last thing said, as one line, and when. Neither for one whose
    *  conversation cannot be read. */
   glance(s: HostSession): Promise<{ last?: string; lastAt?: string }>
+  /** Whether it works and what it waits for a person with, as its facts say it. */
+  turn(s: HostSession): Promise<TurnSaid>
   dispose(): void
 }
 
@@ -698,6 +700,10 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
       return done.then((r) => (log(answerLine(args, principal.name, r)), r))
     },
     glance,
+    turn: async (s) => {
+      if (!d.acp?.has(s.id)) return facts.turnOf(s)
+      return { status: d.acp.turnOf(s.id)?.status ?? 'unknown', prompt: d.acp.gate.open(s.id).length > 0 ? 'permission' : null }
+    },
     dispose: () => facts.dispose()
   }
 }

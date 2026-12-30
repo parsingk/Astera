@@ -87,6 +87,11 @@ export interface SessionRow {
   mark?: string
   alive: boolean
   state: 'working' | 'waiting' | 'unknown'
+  /** What it waits for the person with, where it is more than its next turn, and since when. */
+  needs?: 'permission' | 'answer' | 'input'
+  askedAt?: string
+  /** A usage limit stops it, until then where that is known. */
+  limit?: { resetsAt?: string }
   /** The last thing said in it, as one line, and when it last went on. */
   last?: string
   lastAt?: string
@@ -111,14 +116,16 @@ export const projectRows = rows<ProjectRow>((v) => (text(v.name) ? { id: v.id as
 
 const titleOf = (objective: string): string => objective.trim().split('\n')[0].trim().slice(0, TITLE_MAX)
 
+const waitsOf = (v: Record<string, unknown>): Pick<Glance, 'needs' | 'askedAt' | 'limit'> => {
+  const needs = (['permission', 'answer', 'input'] as const).find((n) => n === v.needs)
+  return { ...textsOf(v, ['askedAt']), ...(needs ? { needs } : {}), ...(isRecord(v.limit) ? { limit: textsOf(v.limit, ['resetsAt']) } : {}) }
+}
 const glanceOf = (v: Record<string, unknown>): Glance => {
   const { passed, total } = isRecord(v.checks) ? v.checks : {}
-  const needs = (['permission', 'answer', 'input'] as const).find((n) => n === v.needs)
   return {
-    ...textsOf(v, ['agent', 'mark', 'ask', 'askedAt', 'startedAt', 'endedAt']),
+    ...textsOf(v, ['agent', 'mark', 'ask', 'startedAt', 'endedAt']),
+    ...waitsOf(v),
     ...(typeof v.choices === 'number' ? { choices: v.choices } : {}),
-    ...(needs ? { needs } : {}),
-    ...(isRecord(v.limit) ? { limit: textsOf(v.limit, ['resetsAt']) } : {}),
     ...(typeof passed === 'number' && typeof total === 'number' ? { checks: { passed, total } } : {})
   }
 }
@@ -188,6 +195,7 @@ export const sessionRows = rows<SessionRow>((v) => {
     ...(isRecord(v.agent) && text(v.agent.name) ? { agent: v.agent.name, ...textsOf(v.agent, ['mark']) } : {}),
     alive: v.alive === true,
     state: oneOf(v.state, ['working', 'waiting'], 'unknown'),
+    ...waitsOf(v),
     ...textsOf(v, ['last', 'lastAt'])
   }
 })

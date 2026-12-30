@@ -94,11 +94,11 @@ export interface TestHostOptions {
   sessions?: TestSessions
 }
 /** What stands for agent terminals: their rows, whose state is their turn, and every text that was typed and entered.
- *  `transcript` is the file each one's conversation is read from. */
+ *  `transcript` is the file each one's conversation is read from, or says it of each. */
 export interface TestSessions {
   rows: HostSession[]
   typed: string[]
-  transcript?: string
+  transcript?: string | ((id: string) => string | undefined)
   /** What each has open for a person. */
   prompt?: SessionTurn['prompt']
   /** Called once a text is typed and before it is entered. */
@@ -338,7 +338,10 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
       ? {
           remoteSessions: createRemoteSessions({
             ptys: registry, procs, sessions: { listSessions: async () => terminals.rows, sessionById, sessionTurn } as never, holdersOf: () => [], hasApp: () => false,
-            askApp: async () => ({}) as never, log, statusLinePayload: async () => (terminals.transcript ? { transcript_path: terminals.transcript, session_id: 'x' } : null),
+            askApp: async () => ({}) as never, log, statusLinePayload: async (id) => {
+              const file = typeof terminals.transcript === 'function' ? terminals.transcript(id) : terminals.transcript
+              return file ? { transcript_path: file, session_id: 'x' } : null
+            },
             accounts: async () => accounts as never, chats: null
           })
         }

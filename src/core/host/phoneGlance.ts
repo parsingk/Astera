@@ -2,7 +2,8 @@
 // from (orchestration/view.ts), a session's from the end of its conversation. A list is read at every event, so these are the
 // few values a row shows and not the records they come from. The Tasks of one Job, on its own screen, are said the same way.
 import type { Dispatch, JobRun } from '../orchestration/types'
-import type { JobRow, JobTask } from '../types'
+import type { SessionBlock } from '../orchestration/blockedScreen'
+import type { JobRow, JobTask, RollStateEvent } from '../types'
 
 interface Glance {
   /** What works on it now, or did last: `claude`, `codex`, or the name an agent was given. */
@@ -66,6 +67,15 @@ const didOf = (t: JobTask, last: Dispatch | undefined): { name: string; id?: str
 const agentSaid = (agent: { name: string; id?: string } | undefined, o: GlanceFrom): Pick<Glance, 'agent' | 'mark'> => {
   const mark = agent?.id === undefined ? undefined : o.markOf(agent.id)
   return { ...(agent ? { agent: agent.name } : {}), ...(mark ? { mark } : {}) }
+}
+
+/** What each screen a terminal stops at wants of a person. */
+const SCREEN_NEEDS: Readonly<Record<SessionBlock['reason'], 'permission' | 'input'>> = {
+  'permission-question': 'permission',
+  approval: 'permission',
+  consent: 'input',
+  'folder-trust': 'input',
+  'sign-in': 'input'
 }
 
 const NEEDS = ['permission', 'answer', 'input'] as const
@@ -141,6 +151,27 @@ export function taskGlances(tasks: readonly JobTask[], o: GlanceFrom): TaskGlanc
       ...(t.lifecycle ? { added: true as const } : {})
     }
   })
+}
+
+/** A session's status and prompt as its facts say them (host/sessionFacts.ts). */
+export interface TurnSaid {
+  status: 'working' | 'waiting' | 'idle' | 'unknown'
+  prompt: 'permission' | 'question' | 'unknown' | null
+}
+export interface SessionGlance extends Pick<Glance, 'needs' | 'askedAt' | 'limit'> {
+  state: 'working' | 'waiting' | 'unknown'
+}
+
+/** `block` is what its screen waits on (blockedSessions.ts), which a Codex terminal says nowhere else; `roll` is where its
+ *  account stands (rolling.ts). */
+export function sessionGlance(s: { turn: TurnSaid; block?: SessionBlock; roll?: RollStateEvent | null; lastAt?: string }): SessionGlance {
+  const { status, prompt } = s.turn
+  const asked = prompt === 'permission' ? { needs: 'permission' as const, at: s.lastAt } : prompt === 'question' ? { needs: 'answer' as const, at: s.lastAt } : s.block && { needs: SCREEN_NEEDS[s.block.reason], at: s.block.since }
+  return {
+    state: asked || status === 'idle' ? 'waiting' : status,
+    ...(asked ? { needs: asked.needs, ...(asked.at ? { askedAt: asked.at } : {}) } : {}),
+    ...(s.roll?.state === 'waiting' ? { limit: s.roll.nextRetryAt ? { resetsAt: s.roll.nextRetryAt } : {} } : {})
+  }
 }
 
 /** What was said, as one line: its marks of Markdown taken out, and no more of it than a row shows. */

@@ -61,6 +61,7 @@ export interface SessionFactsDeps {
   readTail?(path: string): Promise<{ lines: string[]; mtimeMs: number } | null>
 }
 
+const UNKNOWN = { status: 'unknown', prompt: 'unknown' } as const
 const NO_SOURCES: SessionSources = { status: 'none', prompt: 'none', usage: 'none', conversation: 'none' }
 
 const readTailOf = async (path: string): Promise<{ lines: string[]; mtimeMs: number } | null> => {
@@ -68,8 +69,12 @@ const readTailOf = async (path: string): Promise<{ lines: string[]; mtimeMs: num
   return lines && st ? { lines, mtimeMs: st.mtimeMs } : null
 }
 
+interface TurnMark {
+  kind: 'started' | 'complete'
+  at: number
+}
 /** The rollout's last turn mark: a start, an end, or nothing yet, with its time. */
-function lastTurnMark(lines: string[]): { kind: 'started' | 'complete'; at: number } | null {
+function lastTurnMark(lines: string[]): TurnMark | null {
   for (let i = lines.length - 1; i >= 0; i--) {
     let obj: unknown
     try {
@@ -88,7 +93,14 @@ function lastTurnMark(lines: string[]): { kind: 'started' | 'complete'; at: numb
   return null
 }
 
-export function createSessionFacts(d: SessionFactsDeps): { factsOf(id: string): Promise<SessionFacts | null>; dispose(): void } {
+export interface SessionFactsReader {
+  factsOf(id: string): Promise<SessionFacts | null>
+  /** The status and prompt alone, as a list says them of every session: a file is read again only once it changed. */
+  turnOf(s: HostSession): Promise<Pick<SessionFacts, 'status' | 'prompt'>>
+  dispose(): void
+}
+
+export function createSessionFacts(d: SessionFactsDeps): SessionFactsReader {
   const readTail = d.readTail ?? readTailOf
   /** A Claude chat's last context figure, from its usage events. */
   const chatContext = new Map<string, ChatContextUsage>()
@@ -98,18 +110,20 @@ export function createSessionFacts(d: SessionFactsDeps): { factsOf(id: string): 
       else if (e.type === 'exit') chatContext.delete(sid)
     }) ?? null
 
+  const codexStatus = (s: HostSession, mark: TurnMark | null): SessionFacts['status'] => {
+    if (!s.alive || !mark) return 'unknown'
+    if (mark.kind === 'started') return 'working'
+    // Written to since the turn ended: a turn may have begun, or only a few keys were typed. Unknown, not a guess.
+    const wrote = s.ptyId ? d.lastWrite(s.ptyId) : null
+    return wrote !== null && Number.isFinite(mark.at) && wrote > mark.at ? 'unknown' : 'waiting'
+  }
+
   const codex = async (s: HostSession, base: SessionFacts): Promise<SessionFacts> => {
     const path = s.ptyId ? d.rolloutOf(s.ptyId) : null
     const tail = path ? await readTail(path) : null
     if (!tail) return base
-    const mark = lastTurnMark(tail.lines)
-    const wrote = s.ptyId ? d.lastWrite(s.ptyId) : null
-    let status: SessionFacts['status'] = 'unknown'
-    if (mark?.kind === 'started') status = 'working'
-    // Written to since the turn ended: a turn may have begun, or only a few keys were typed. Unknown, not a guess.
-    else if (mark?.kind === 'complete') status = wrote !== null && Number.isFinite(mark.at) && wrote > mark.at ? 'unknown' : 'waiting'
     const usage = sessionUsageOf(contextFromLines(tail.lines), limitStateFromLines(tail.lines, Date.now()))
-    return { ...base, status: s.alive ? status : 'unknown', usage, model: extractCodexModel(tail.lines).model }
+    return { ...base, status: codexStatus(s, lastTurnMark(tail.lines)), usage, model: extractCodexModel(tail.lines).model }
   }
 
   /** A terminal's status and prompt off its turn. The prompt is answered only while the session waits; otherwise there is
@@ -157,24 +171,51 @@ export function createSessionFacts(d: SessionFactsDeps): { factsOf(id: string): 
     return { ...base, ...turnFacts(await d.sessionTurn(s.id)), ...read }
   }
 
+  const chatTurn = (chats: NonNullable<SessionFactsDeps['chats']>, id: string): Pick<SessionFacts, 'status' | 'prompt'> => {
+    const turn = chats.turnOf(id)
+    if (!turn || !turn.alive) return UNKNOWN
+    const open = chats.requests(id)[0]
+    return { status: turn.status, prompt: open ? (open.kind === 'approval' ? 'permission' : 'question') : null }
+  }
+
   const chat = (s: HostSession, base: SessionFacts): SessionFacts => {
     if (!d.chats) return base
-    const turn = d.chats.turnOf(s.id)
     const requests = d.chats.requests(s.id)
-    const open = requests[0] ?? null
     const model = d.chats.chosenModelOf(s.id)
     const context = s.provider === 'claude' ? (chatContext.get(s.id) ?? null) : null
     return {
       ...base,
-      status: turn && turn.alive ? turn.status : 'unknown',
-      prompt: turn && turn.alive ? (open ? (open.kind === 'approval' ? 'permission' : 'question') : null) : 'unknown',
+      ...chatTurn(d.chats, s.id),
       usage: context ? chatSessionUsage({ context, model, limits: null, account: null }) : null,
       model,
       requests
     }
   }
 
+  /** Of each Codex terminal, the last turn mark of its rollout as it was when it was read. */
+  const marks = new Map<string, { stamp: string; mark: TurnMark | null }>()
+  const codexMark = async (s: HostSession): Promise<TurnMark | null> => {
+    const path = s.ptyId ? d.rolloutOf(s.ptyId) : null
+    const st = path && (await stat(path).catch(() => null))
+    if (!path || !st) return null
+    const stamp = `${path} ${st.size}:${st.mtimeMs}`
+    const was = marks.get(s.id)
+    if (was?.stamp === stamp) return was.mark
+    const tail = await readTail(path)
+    const mark = tail && lastTurnMark(tail.lines)
+    if (tail) marks.set(s.id, { stamp, mark })
+    return mark
+  }
+
   return {
+    turnOf: async (s) => {
+      if ((s.sources ?? NO_SOURCES).status === 'none') return UNKNOWN
+      if (s.agent?.adapter !== 'pty') {
+        if (s.kind === 'chat') return d.chats ? chatTurn(d.chats, s.id) : UNKNOWN
+        if (s.provider === 'codex') return { status: codexStatus(s, await codexMark(s)), prompt: 'unknown' }
+      }
+      return turnFacts(await d.sessionTurn(s.id))
+    },
     factsOf: async (id) => {
       const s = await d.sessionById(id)
       if (!s) return null
