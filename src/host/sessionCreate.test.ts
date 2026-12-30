@@ -84,6 +84,26 @@ describe('createHostSessionStarter — sessions create, by the spawn paths the H
     expect(h.chats.spawn).not.toHaveBeenCalled()
   })
 
+  // Mobile model design: a model is held to the account's own list before anything starts
+  it('a chat session starts on the model it is given, once the account’s list has it', async () => {
+    const pickModel = vi.fn(async (_a: Account, model: string, effort: string | null) => ({ model, effort: effort ?? 'medium' }))
+    const h = rig({ pickModel })
+    await h.start({ kind: 'chat', accountId: 'acc_c', cwd: '/repo', rollAccountIds: [], model: 'opus' })
+    expect(pickModel).toHaveBeenCalledWith(ACCOUNT, 'opus', null)
+    expect(h.chats.spawn).toHaveBeenCalledWith(expect.objectContaining({ model: 'opus', effort: 'medium' }))
+    await h.start({ kind: 'chat', accountId: 'acc_c', cwd: '/repo', rollAccountIds: [] })
+    expect(h.chats.spawn.mock.calls.at(-1)![0]).not.toHaveProperty('model')
+    expect(pickModel).toHaveBeenCalledTimes(1)
+  })
+  it('one that is not on it, or a list that cannot be read, starts nothing', async () => {
+    for (const over of [{ pickModel: async () => Promise.reject(new RangeError('not on its list')) }, {}]) {
+      const h = rig(over)
+      const e = await h.start({ kind: 'chat', accountId: 'acc_c', cwd: '/repo', rollAccountIds: [], model: '--yolo' }).catch((x: unknown) => x)
+      expect(wasRefusedBeforeActing(e)).toBe(true)
+      expect(h.chats.spawn).not.toHaveBeenCalled()
+    }
+  })
+
   // Agent Control Plane release 1: a chat spawn is synchronous, so the account's shared servers are resolved first
   it('resolves the account’s shared extensions before the chat spawn', async () => {
     const order: string[] = []

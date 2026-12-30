@@ -94,6 +94,10 @@ export interface CodexRollingDeps {
     /** 탭 이름. 롤은 같은 작업이 계정만 바꿔 이어지는 것이라 사람이 붙인 이름을 넘겨준다 —
      *  넘기지 않으면 spawn 이 폴더 이름으로 되돌린다 */
     title?: string
+    /** Chat only: the model the person picked and how hard it thinks (claudeCoordinator.ts's own fields). A thread that is
+     *  resumed keeps its model by itself; the new one of a Smart Resume has only this. */
+    model?: string | null
+    effort?: string | null
     /** astera CLI 환경. 배선이 넘긴다 — 없으면 세션은 CLI 없이 뜬다 */
     orchEnv?: { cliPath: string; skillsPath: string; profileDir: string }
     /** design F5 fix round 1 (Important 3, the roll-inheritance fix): start the respawned process
@@ -202,6 +206,10 @@ export interface CodexRollingDeps {
    *  not after": the manager drops the session together with its process). Optional so a wiring that
    *  predates this behaves exactly as before (no bypass ever inherited). */
   bypassedOf?(sessionId: string): boolean
+  /** The model the person picked in this chat and how hard it thinks, or null: claudeCoordinator.ts's own deps, same
+   *  contract, read before the kill. */
+  chosenModelOf?(sessionId: string): string | null
+  chosenEffortOf?(sessionId: string): string | null
   /** Where a chain's snapshot goes (S6 R4, design §3A.2) — the claude side's dep of the same name, same
    *  contract: written into the session's pty note so another process can `restore` the chain rather
    *  than start it from zero, and only when something a restore reads changed. Optional. */
@@ -1828,6 +1836,8 @@ export class CodexRollingCoordinator {
         return
       }
       const wasBypassed = this.deps.bypassedOf?.(chain.liveId) ?? false
+      const chosenModel = this.deps.chosenModelOf?.(chain.liveId) ?? null
+      const chosenEffort = this.deps.chosenEffortOf?.(chain.liveId) ?? null
       chain.killing = true
       this.deps.kill(chain.liveId)
       const oldId = chain.liveId
@@ -1855,6 +1865,7 @@ export class CodexRollingCoordinator {
         orchEnv: this.deps.orchEnv?.(),
         rollPrompt: chain.liveInfo.rollPrompt,
         startWithBypass: wasBypassed,
+        ...(chosenModel === null ? {} : { model: chosenModel, effort: chosenEffort }),
         ...(chain.liveInfo.startedBy ? { startedBy: chain.liveInfo.startedBy } : {}),
         ...(chain.liveInfo.agentProfileId ? { agentProfileId: chain.liveInfo.agentProfileId } : {}),
         // The sandbox rides the chain as the bypass does (claudeCoordinator.ts's own comment says why)

@@ -96,6 +96,7 @@ beforeEach(async () => {
     remoteSessions: {
       read: async (cmd: string, args: Record<string, unknown>) => {
         asked.push(`${cmd} ${args.id}`)
+        if (cmd === 'sessions-models') return { status: 200, body: { model: 'opus', effort: 'high', models: [{ id: 'opus', name: 'Opus 5.6' }] } }
         return cmd === 'sessions-facts'
           ? { status: 200, body: { id: args.id, alive: true, status: 'waiting', prompt: 'permission', usage: null, model: 'opus', proc: 'q1', sources: { status: 'hooks' }, requests: [{ id: 'q1', kind: 'approval', title: `${CONTENT} command`, decisions: ['allow', 'deny'] }], asking: { tool: 'Bash', command: `${CONTENT} rm` }, acp: { cwd: SECRET } } }
           : { status: 200, body: { turns: [{ role: 'user', text: `${CONTENT} said` }], from: 0, more: false, available: true } }
@@ -119,6 +120,12 @@ beforeEach(async () => {
     spentTokens: () => [],
     events: { ...ring, committed: () => {} },
     accountsUsage: { read: async () => ({ accounts: [{ id: 'acc_1', name: 'work', provider: 'claude' as const, session: { usedPercent: 10, resetsAt: null }, weekly: null, readAt: NOW }] }) },
+    accountModels: {
+      read: async (id: string) => {
+        if (id === 'acc_out') throw new Error('not logged in')
+        return id === 'acc_1' ? { model: 'opus', effort: 'high', models: [{ id: 'opus', name: 'Opus 5.6', default: true }] } : null
+      }
+    } as never,
     agents: {
       command: async ({ withState }: { withState?: boolean }) => ({
         status: 200,
@@ -161,10 +168,12 @@ const READS: Record<string, ((s: Side) => Record<string, unknown>) | null> = {
   'questions-get': (s) => ({ id: s.question }),
   'sessions-list': (s) => ({ project: s.project }),
   'sessions-facts': (s) => ({ id: s.worker }),
+  'sessions-models': (s) => ({ id: s.worker }),
   'requests-show': null,
   'runtime-overview': null,
   'events-poll': null,
   'accounts-usage': null,
+  'accounts-models': null,
   'agents-list': null,
   'runs-report': (s) => ({ id: s.run }),
   'runs-changed-files': (s) => ({ id: s.run }),
@@ -177,9 +186,18 @@ const READS: Record<string, ((s: Side) => Record<string, unknown>) | null> = {
   'media-probe': (s) => ({ root: s.project, path: 'clip.mp4' })
 }
 const reads = Object.entries(PHONE_COMMANDS).filter(([, c]) => c.action === 'see')
-const wholly = (cmd: string): Record<string, unknown> => (cmd === 'requests-show' ? { id: 'r-1' } : {})
+const wholly = (cmd: string): Record<string, unknown> => (cmd === 'requests-show' ? { id: 'r-1' } : cmd === 'accounts-models' ? { account: 'acc_1' } : {})
 /** An answer without the ids the phone itself sent, which a refusal says back. */
 const without = (body: unknown, args: Record<string, unknown>): string => Object.values(args).reduce<string>((t, v) => (typeof v === 'string' ? t.replaceAll(v, '<asked>') : t), JSON.stringify(body))
+
+describe('the models of an account', () => {
+  it('are said, and an account that is not there or could not be asked is told apart', async () => {
+    expect(await ask('accounts-models', { account: 'acc_1' })).toEqual({ status: 200, body: { model: 'opus', effort: 'high', models: [{ id: 'opus', name: 'Opus 5.6', default: true }] } })
+    expect((await ask('accounts-models', { account: 'acc_9' })).status).toBe(404)
+    expect((await ask('accounts-models')).status).toBe(400)
+    expect(await ask('accounts-models', { account: 'acc_out' })).toEqual({ status: 409, body: { error: 'the agent of this account did not say its models' } })
+  })
+})
 
 describe('every read of the phone’s table', () => {
   it('is asked here', () => {

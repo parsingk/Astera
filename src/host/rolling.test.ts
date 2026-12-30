@@ -546,7 +546,7 @@ describe('createHostRolling — chat chains (chat takeover, lifts R20)', () => {
       ...(over.chatNotice ? { chatNotice: over.chatNotice } : {})
     })
     const deps = captured.deps[before] as Deps & { tell?: (sessionId: string, reason: unknown) => void }
-    const codexDeps = captured.codexDeps[codexBefore] as { tell?: (sessionId: string, reason: unknown) => void }
+    const codexDeps = captured.codexDeps[codexBefore] as CodexRollingDeps
     disposers.push(() => rolling.dispose())
     return {
       accounts,
@@ -558,8 +558,9 @@ describe('createHostRolling — chat chains (chat takeover, lifts R20)', () => {
       mayActDep: (id: string) => deps.mayAct(id),
       spawnDep: (o: RollSpawnOpts) => deps.spawn(o),
       sendDep: (channel: 'session:rolled' | 'session:rollState', payload: unknown) => deps.send(channel, payload),
-      tellDep: (id: string, reason: unknown) => codexDeps.tell?.(id, reason),
-      claudeTell: deps.tell
+      tellDep: (id: string, reason: unknown) => codexDeps.tell?.(id, reason as never),
+      claudeTell: deps.tell,
+      codexDeps
     }
   }
   const disposers: Array<() => void> = []
@@ -567,7 +568,7 @@ describe('createHostRolling — chat chains (chat takeover, lifts R20)', () => {
   const fakeChats = (open = false) => ({
     has: (id: string) => id === 'c1', procOf: () => 'p1', info: () => null, spawn: vi.fn(() => ({ id: 'c2', accountId: 'a2', cwd: 'D:/p', status: 'running', title: 't', kind: 'chat' }) as SessionInfo),
     started: vi.fn(async () => true), kill: vi.fn(), deliver: vi.fn(), hasOpenRequest: () => open,
-    chosenModelOf: () => 'opus', bypassedOf: () => false, subscribe: () => () => {}
+    chosenModelOf: () => 'opus', chosenEffortOf: () => 'high', bypassedOf: () => false, subscribe: () => () => {}
   })
   it('routes a chat chain’s write through the writer, drops the Enter, and kills through chats', () => {
     const chats = fakeChats()
@@ -597,6 +598,13 @@ describe('createHostRolling — chat chains (chat takeover, lifts R20)', () => {
     const h = harness({ chats, chatMayAct: () => true })
     h.spawnDep({ kind: 'chat', account: h.accounts[1], cwd: 'D:/p', resumeSessionId: 'th', startedBy: 'agent', restoreExtra: { rolledFrom: 'c1', roll: {} as never } })
     expect(chats.spawn).toHaveBeenCalledWith(expect.objectContaining({ startedBy: 'agent' }))
+  })
+  it('carries the model of a chat chain, of either CLI, into its respawn', () => {
+    const chats = fakeChats()
+    const h = harness({ chats, chatMayAct: () => true })
+    expect([h.codexDeps.chosenModelOf?.('c1'), h.codexDeps.chosenEffortOf?.('c1'), h.codexDeps.chosenModelOf?.('a-terminal')]).toEqual(['opus', 'high', null])
+    h.spawnDep({ kind: 'chat', account: h.accounts[1], cwd: 'D:/p', resumeSessionId: 'th', model: 'opus', effort: 'high', restoreExtra: { rolledFrom: 'c1', roll: {} as never } })
+    expect(chats.spawn).toHaveBeenCalledWith(expect.objectContaining({ model: 'opus', effort: 'high' }))
   })
   it('carries the agent profile of a chat chain into its respawn', () => {
     const chats = fakeChats()

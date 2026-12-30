@@ -9,11 +9,11 @@
 // app-server 가 (experimental 이라) 프로토콜을 바꿨을 수도 있다. 그때 설정 화면은 드롭다운
 // 대신 자유 입력칸을 보여 주면서 사유를 말한다. 던지면 그 사유가 사라진다.
 import { spawn } from 'node:child_process'
-import type { ModelListResult } from '../../core/models/types'
-import { parseClaudeModels, parseCodexModels } from '../../core/models/parse'
-import { warmWindowsExecutable, windowsSpawn } from '../../core/sessions/windowsExecutable'
-import { killProcessTree } from '../../core/run/kill'
-import { t, type Lang } from '../../core/i18n'
+import type { ModelListResult } from './types'
+import { parseClaudeModels, parseCodexModels } from './parse'
+import { warmWindowsExecutable, windowsSpawn } from '../sessions/windowsExecutable'
+import { killProcessTree } from '../run/kill'
+import { t, type Lang } from '../i18n'
 
 /** 이 왕복은 사용자가 설정 화면에서 기다리는 시간이다. 실측이 2초 안쪽이라 넉넉히 잡되,
  *  응답이 없는 CLI 에 무한히 매달리지 않는다. */
@@ -122,19 +122,33 @@ async function roundTrip(o: RunOpts, lang: Lang): Promise<{ value: unknown } | {
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
+const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null)
 
 /** claude 의 모델 목록. `cliFile` 은 프로바이더 서술자의 실행 파일(win32 는 cmd 셰임일 수 있다) */
-export async function listClaudeModels(cliFile: string, configDir: string, lang: Lang): Promise<ModelListResult> {
+export async function listClaudeModels(cliFile: string, configDir: string, lang: Lang, baseEnv: NodeJS.ProcessEnv = process.env): Promise<ModelListResult> {
   const requestId = 'astera-models'
+  const currentId = 'astera-current'
+  let current: ModelListResult['current']
   const r = await roundTrip({
     file: cliFile,
     args: ['--output-format', 'stream-json', '--verbose', '--input-format', 'stream-json'],
-    // **process.env 를 펼친 위에 덮는다** — 통째로 대체하면 PATH 도 HOME 도 없는 채로 뜬다
-    env: { ...process.env, CLAUDE_CONFIG_DIR: configDir },
-    send: JSON.stringify({ type: 'control_request', request_id: requestId, request: { subtype: 'initialize' } }) + '\n',
+    // **부른 쪽의 환경을 펼친 위에 덮는다** — 통째로 대체하면 PATH 도 HOME 도 없는 채로 뜬다
+    env: { ...baseEnv, CLAUDE_CONFIG_DIR: configDir },
+    // **지금 모델을 먼저 묻는다.** CLI 는 온 순서대로 답하므로(실측 2026-12-30, 2.1.358) 목록이 왔을 때는 이 답도
+    // 와 있다. 이 질문을 모르거나 답하지 않는 옛 CLI 라면 목록만으로 끝난다 — 기다리지 않는다.
+    send:
+      JSON.stringify({ type: 'control_request', request_id: currentId, request: { subtype: 'get_settings' } }) +
+      '\n' +
+      JSON.stringify({ type: 'control_request', request_id: requestId, request: { subtype: 'initialize' } }) +
+      '\n',
     match: (line) => {
       if (line.type !== 'control_response' || !isObj(line.response)) return null
       const res = line.response
+      if (res.request_id === currentId) {
+        const applied = isObj(res.response) ? res.response.applied : null
+        if (isObj(applied)) current = { model: str(applied.model), effort: str(applied.effort) }
+        return null
+      }
       if (res.request_id !== requestId) return null
       // subtype 이 success 가 아니면 그것도 우리 답이다 — 오류로 끝낸다
       if (res.subtype !== 'success') return { failed: res }
@@ -144,15 +158,18 @@ export async function listClaudeModels(cliFile: string, configDir: string, lang:
   if ('error' in r) return { models: [], error: r.error }
   if (isObj(r.value) && 'failed' in r.value) return { models: [], error: t(lang, 'settings.gen.listError.claudeRefused') }
   const models = parseClaudeModels(r.value)
-  return models.length > 0 ? { models } : { models: [], error: t(lang, 'settings.gen.listError.empty') }
+  return models.length > 0 ? { models, ...(current ? { current } : {}) } : { models: [], error: t(lang, 'settings.gen.listError.empty') }
 }
 
 /** codex 의 모델 목록 (`app-server` 의 `model/list`). app-server 는 experimental 이라 실패가 정상 경로다 */
-export async function listCodexModels(cliFile: string, codexHome: string, lang: Lang): Promise<ModelListResult> {
+export async function listCodexModels(cliFile: string, codexHome: string, lang: Lang, baseEnv: NodeJS.ProcessEnv = process.env): Promise<ModelListResult> {
+  // 목록과 설정은 따로 온다 — 어느 쪽이 먼저일지는 정해져 있지 않다(실측: 목록이 먼저였다)
+  let list: { failed: unknown } | { data: unknown } | null = null
+  let current: ModelListResult['current'] | null = null
   const r = await roundTrip({
     file: cliFile,
     args: ['app-server'],
-    env: { ...process.env, CODEX_HOME: codexHome },
+    env: { ...baseEnv, CODEX_HOME: codexHome },
     // initialize 와 model/list 를 함께 보낸다 — app-server 는 줄 단위로 읽으므로 순서가 지켜지고,
     // 왕복을 한 번 줄인다. initialize 응답(id 1)은 match 가 그냥 넘긴다
     send:
@@ -163,15 +180,21 @@ export async function listCodexModels(cliFile: string, codexHome: string, lang: 
       }) +
       '\n' +
       JSON.stringify({ id: 2, method: 'model/list', params: { includeHidden: false } }) +
+      '\n' +
+      JSON.stringify({ id: 3, method: 'config/read', params: { includeLayers: false } }) +
       '\n',
     match: (line) => {
-      if (line.id !== 2) return null
-      if (isObj(line.error)) return { failed: line.error }
-      return isObj(line.result) ? line.result.data ?? [] : []
+      if (line.id === 2) list = isObj(line.error) ? { failed: line.error } : { data: isObj(line.result) ? (line.result.data ?? []) : [] }
+      // 두 값만 꺼낸다 — 설정의 나머지는 이 앱이 볼 것이 아니다. 거절이면 값 없이 끝난 것이다
+      if (line.id === 3) {
+        const config = isObj(line.result) ? line.result.config : null
+        current = isObj(config) ? { model: str(config.model), effort: str(config.model_reasoning_effort) } : undefined
+      }
+      return list !== null && ('failed' in list || current !== null) ? list : null
     }
   }, lang)
   if ('error' in r) return { models: [], error: r.error }
   if (isObj(r.value) && 'failed' in r.value) return { models: [], error: t(lang, 'settings.gen.listError.codexRefused') }
-  const models = parseCodexModels(r.value)
-  return models.length > 0 ? { models } : { models: [], error: t(lang, 'settings.gen.listError.empty') }
+  const models = parseCodexModels((r.value as { data: unknown }).data)
+  return models.length > 0 ? { models, ...(current ? { current } : {}) } : { models: [], error: t(lang, 'settings.gen.listError.empty') }
 }

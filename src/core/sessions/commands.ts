@@ -200,7 +200,7 @@ export function buildCodexSandboxCommand(
  *  shell must resolve. */
 export function buildClaudeChatCommand(
   platform: NodeJS.Platform,
-  opts: { resumeSessionId?: string; bypass: boolean; model?: string | null; extraArgs?: string[] },
+  opts: { resumeSessionId?: string; bypass: boolean; model?: string | null; effort?: string | null; extraArgs?: string[] },
   resolve: ResolveExecutable = resolveWindowsExecutable
 ): { file: string; args: string[] } {
   const args = [...claudeLaunchArgs(opts), ...(opts.extraArgs ?? [])]

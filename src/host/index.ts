@@ -147,7 +147,7 @@ import { readFileRetrying } from '../core/renameRetry'
 import { waitsOnRemotes } from '../core/orchestration/remotePlacement'
 import { outcomeOf } from '../core/orchestration/running'
 import { sessionProjectId } from '../core/orchestration/sessionProject'
-import { makeDescriptors } from '../core/providers/descriptor'
+import { descriptorOf, makeDescriptors } from '../core/providers/descriptor'
 import { readRange } from '../core/git/range'
 import { createHostOrch } from './orch'
 import { chatNewsPort } from './chatNewsPort'
@@ -185,6 +185,8 @@ import { readAccountEntries } from '../core/accounts/accountsFile'
 import { CodexUsageFetcher } from '../core/usage/codexUsage'
 import { RateLimitFetcher } from '../core/usage/rateLimitFetcher'
 import { createAccountsUsage } from './accountsUsage'
+import { createAccountModels } from './accountModels'
+import { listClaudeModels, listCodexModels } from '../core/models/discover'
 import { createPhoneAdmin } from './phoneAdmin'
 import { createPhoneRegistry, phoneRecordsFile } from './phones'
 import { providerOf } from '../core/providers/meta'
@@ -1919,9 +1921,19 @@ async function main(): Promise<void> {
     },
     ...(updater ? { update: () => updater!.view() } : {})
   })
+  const accountModels = createAccountModels({
+    accounts: () => readAccountEntries(path.join(profileDir, 'accounts.json')),
+    list: async (account) => {
+      const { cliFile } = descriptorOf(makeDescriptors(process.platform), account)
+      const said = await (providerOf(account) === 'codex' ? listCodexModels : listClaudeModels)(cliFile, account.configDir, 'en', workerEnv())
+      if (said.error !== undefined) log.write(`the model list of ${account.id} was not read: ${said.error}`)
+      return said
+    }
+  })
   const orch = createHostOrch({
     profileDir,
     overview,
+    accountModels,
     accountsUsage: createAccountsUsage({
       accounts: () => readAccountEntries(path.join(profileDir, 'accounts.json')),
       claude: new RateLimitFetcher(),
@@ -2128,6 +2140,7 @@ async function main(): Promise<void> {
     createSession: createHostSessionStarter({
       spawner,
       requireCli,
+      pickModel: accountModels.pick,
       chats: rollingWiring?.chats ?? null,
       rolling: rollingWiring?.rolling ?? null,
       readAccounts: () => readAccountEntries(path.join(profileDir, 'accounts.json')),

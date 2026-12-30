@@ -25,6 +25,7 @@ import { sanitizeForController } from '../core/remote/sanitize'
 import type { JobRow, JobTask, OrchSnapshot, RollStateEvent, WorktreeInfo } from '../core/types'
 import { terminalPresetOf } from '../core/agents/catalog'
 import type { AgentRow } from '../core/agents/view'
+import type { AccountModels } from './accountModels'
 import type { AccountsUsage } from './accountsUsage'
 import type { HostEventLog } from './eventLog'
 import { pollEvents } from './eventsPoll'
@@ -56,6 +57,7 @@ export interface PhoneReadsHost {
   overview(principal: PhonePrincipal): Promise<RuntimeOverview> | null
   events: Pick<HostEventLog, 'read' | 'tail' | 'next'> | null
   accountsUsage: AccountsUsage | null
+  accountModels: Pick<AccountModels, 'read'> | null
   version: string
 }
 
@@ -145,6 +147,7 @@ export function createPhoneReads(h: PhoneReadsHost): PhoneReads {
         return r.status === 200 ? { status: 200, body: chosen(r.body, ['id', 'alive', 'status', 'prompt', 'usage', 'model', ...(grant.namesOnly ? [] : ['requests', 'proc', 'asking'])]) } : r
       }
       case 'sessions-conversation':
+      case 'sessions-models':
         return h.sessions(cmd, args, principal)
       case 'media-probe':
         return h.media(args, world(), principal)
@@ -157,6 +160,14 @@ export function createPhoneReads(h: PhoneReadsHost): PhoneReads {
         return pollEvents(h.events, args, { only: (e) => phoneHears(h.state(), e, grant), bare: true })
       case 'accounts-usage':
         return h.accountsUsage ? { status: 200, body: await h.accountsUsage.read() } : coded(501, 'NOT_OFFERED', 'this Host does not answer accounts-usage')
+      case 'accounts-models': {
+        if (!h.accountModels) return coded(501, 'NOT_OFFERED', 'this Host does not answer accounts-models')
+        if (typeof args.account !== 'string' || args.account === '') return coded(400, 'INVALID_ARGUMENT', 'accounts-models needs account: an id from accounts-usage')
+        // Why not is the CLI's own text, which may name a folder of the computer: the Host's log has it
+        const said = await h.accountModels.read(args.account).catch(() => 'unread' as const)
+        if (said === 'unread') return { status: 409, body: { error: 'the agent of this account did not say its models' } }
+        return said ? { status: 200, body: said } : coded(404, 'NOT_FOUND', `there is no account ${JSON.stringify(args.account)}`)
+      }
     }
 
     const deps = phoneReadDeps(h.deps(), WHOLE.has(cmd) ? world : cmd === 'questions-list' || cmd === 'questions-get' ? () => withPermissions(shown()) : shown)

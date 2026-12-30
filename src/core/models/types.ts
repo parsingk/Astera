@@ -29,4 +29,6 @@ export interface ModelListResult {
   models: ModelDescriptor[]
   /** 목록을 못 받은 이유. 성공이면 없다 */
   error?: string
+  /** 새 대화가 시작할 모델과 강도 — CLI 가 그 계정의 설정을 읽어 말한 값. 그 질문을 모르는 옛 CLI 면 없다 */
+  current?: { model: string | null; effort: string | null }
 }

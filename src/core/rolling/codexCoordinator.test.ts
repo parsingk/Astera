@@ -2120,6 +2120,22 @@ describe('chat chains', () => {
     h.coord.stop()
   })
 
+  it('a chat roll carries the model the person picked, read before the kill', async () => {
+    const killed = new Set<string>()
+    const h = harness({
+      chosenModelOf: (id) => (killed.has(id) ? null : 'gpt-a'),
+      chosenEffortOf: (id) => (killed.has(id) ? null : 'high'),
+      kill: (id) => void killed.add(id)
+    })
+    const file = await writeRollout({ accountId: 'c1', uuid: 'cx-chat-model', cwd: h.info1.cwd, primary: 95 })
+    h.coord.register(chatInfo(h.info1))
+    h.coord.attachChat('s1', 'cx-chat-model', file)
+    await appendLimitError(file)
+    await advance(15_000)
+    expect(h.spawnedOpts[0]).toMatchObject({ kind: 'chat', model: 'gpt-a', effort: 'high' })
+    h.coord.stop()
+  })
+
   // An agent-started session's tab closes when it ends (2026-10-20): the respawned session is the agent's too
   it('a roll keeps who started the chain', async () => {
     const h = harness()

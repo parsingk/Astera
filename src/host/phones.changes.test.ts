@@ -71,6 +71,7 @@ beforeEach(async () => {
     prompts: (id: string) => cards.map((c) => ({ id: c.id, sessionId: id, kind: c.kind, tool: 'Bash', summary: 'npm test' })),
     kill: (id: string) => void did.push(`kill ${id}`),
     interrupt: async (id: string) => (did.push(`stop ${id}`), { outcome: 'confirmed' }),
+    pickModel: async (id: string, model: string, effort: string | null) => (did.push(`model ${id} ${model} ${effort}`), { model, effort, models: [] }),
     send: async (id: string, text: string) => void did.push(`chat ${id} ${text}`),
     answerCard: async (id: string, req: string, answer: { decision: string }) => {
       if (!cards.some((c) => c.id === req)) throw Object.assign(new Error('not open'), { reason: 'not-open' })
@@ -141,6 +142,7 @@ const CHANGES: Record<string, (s: Side) => Record<string, unknown>> = {
   'runs-stop': (s) => ({ id: s.run }),
   'runs-resume': (s) => ({ id: s.run }),
   'sessions-cancel': (s) => ({ id: s === MINE ? 'chat_a' : `chat_${SECRET}` }),
+  'sessions-model': (s) => ({ id: s === MINE ? 'chat_a' : `chat_${SECRET}`, model: 'opus', effort: 'low' }),
   'sessions-stop': (s) => ({ id: s.worker }),
   'sessions-create': (s) => ({ project: s.project, account: 'acc_1', prompt: 'hello' }),
   'tasks-revise': (s) => ({ task: s.task, instruction: 'the empty case too' }),
@@ -231,6 +233,12 @@ describe('every change of the phone’s table', () => {
   it('reaches a job to run it: this one has a run going', async () => {
     const r = await ask('jobs-run', { id: MINE.job })
     expect([r.status, r.body.error]).toEqual([409, expect.stringContaining('running')])
+  })
+  it('picks the model of a chat, not of a terminal, nor how much an agent asks', async () => {
+    expect(await ask('sessions-model', { id: 'chat_a', model: 'opus', effort: 'low' })).toMatchObject({ status: 200, body: { model: 'opus', effort: 'low' } })
+    expect(did).toEqual(['model chat_a opus low'])
+    expect((await ask('sessions-model', { id: MINE.worker, model: 'opus' })).status).toBe(400)
+    expect(await ask('sessions-option', { id: 'chat_a', config: 'mode', value: 'yolo' })).toMatchObject({ status: 403, body: { code: 'PHONE_NOT_ALLOWED' } })
   })
   it('stops the turn of a chat, not of a terminal', async () => {
     expect(await ask('sessions-cancel', { id: 'chat_a' })).toMatchObject({ status: 200, body: { outcome: 'confirmed' } })
@@ -359,6 +367,10 @@ describe('a session a phone starts', () => {
   it('is a chat in the project’s folder, a person’s', async () => {
     expect(await ask('sessions-create', { ...start, title: 'From the phone' })).toMatchObject({ status: 200, body: { id: 'term_new' } })
     expect(created).toEqual([{ kind: 'chat', accountId: 'acc_1', cwd: roots.mine, title: 'From the phone', prompt: start.prompt, rollAccountIds: [], unattended: 'hold' }])
+  })
+  it('starts on the model it names', async () => {
+    await ask('sessions-create', { ...start, model: 'opus', effort: 'low' })
+    expect(created).toMatchObject([{ kind: 'chat', model: 'opus', effort: 'low' }])
   })
   it.each(['cwd', 'bypassPermissions', 'sandbox', 'kind', 'agentProfile', 'unattended', 'rollAccounts', 'modelProfile'])('takes no %s', async (key) => {
     const r = await ask('sessions-create', { ...start, [key]: true })

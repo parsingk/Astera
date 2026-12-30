@@ -49,6 +49,7 @@ import { MAX_SNAPSHOT_PROMPT_CHARS, type RollSpawnExtra } from '../rolling/snaps
 import { chatInfoFromNote } from '../sessions/noteInfo'
 import { THREAD_NOTE_KEYS } from '../slack/threadNote'
 import type { ModelDescriptor } from '../models/types'
+import { pickOf, sessionModelsOf, type SessionModels } from '../models/sessionModels'
 import { BYPASS_ENV, looksLikeRefusal, watchFirstLine, type BypassSignal } from '../sessions/retryBypass'
 import { PTY_LOST_SIGHT_EXIT_CODE } from '../sessions/pty'
 import { createCodexAdapter, type AdapterMode } from './codexAdapter'
@@ -155,6 +156,18 @@ interface RetryMaterials {
   initialPrompt?: string
 }
 
+/** A model the person picked and how hard it thinks; `model` null while they have picked none. */
+interface ModelPick {
+  model: string | null
+  effort: string | null
+}
+
+/** A Codex turn carries its model, so its adapter is told the pick; Claude's process has it, from its command line or from
+ *  whoever wrote to it. Codex is asked nothing here (codexAdapter.ts setModel). */
+const tellCodex = async (adapter: ChatAdapter, provider: Provider, pick: ModelPick): Promise<void> => {
+  if (provider === 'codex' && pick.model !== null) await adapter.setModel(pick.model, pick.effort)
+}
+
 interface LiveChatSession {
   info: SessionInfo
   proc: ProcLike
@@ -164,9 +177,11 @@ interface LiveChatSession {
    *  carrying that onto the fresh account a roll switches to would pin a fallback on an account that
    *  never hit anything. What a roll has to carry is the choice. Claude needs it because its model is
    *  argv and nothing about it survives the process — `--resume` restores the conversation, not a
-   *  mid-session `set_model`. codex does not: its model lives on the thread, and `thread/resume`
-   *  reports it back (codexAdapter seeds its state from that same result). */
+   *  mid-session `set_model`. codex keeps its model on the thread, which `thread/resume` reports back,
+   *  but a roll that starts a new thread (Smart Resume) has nothing but this. */
   chosenModel: string | null
+  /** How hard it was picked to think, with `chosenModel`; null for a pick that said nothing on it. */
+  chosenEffort: string | null
   /** design F5 — what `looksLikeRefusal` needs to judge this attempt's own death, once it happens.
    *  `retry` is null for an adopted session: nothing to respawn with, and there is nothing to refuse —
    *  the process was already running when this app found it. */
@@ -350,9 +365,11 @@ export class ChatSessionManager {
     rollAccountIds?: string[]
     rollPrompt?: string
     initialPrompt?: string
-    /** Claude only: start the CLI on this model (`--model`). A roll passes the chain's remembered
+    /** Start on this model: Claude's `--model`, Codex's every turn. A roll passes the chain's remembered
      *  choice here, which is the only way it survives — see LiveChatSession.chosenModel. */
     model?: string | null
+    /** How hard `model` thinks: Claude's `--effort`, a Codex turn's own. */
+    effort?: string | null
     /** design F5: which detection signal main found for this CLI (`core.bypassSignalFor`, checked once
      *  at startup — never here, this method has to stay synchronous). `null`/absent is the honest
      *  default for a test fixture that does not care and for every call site that has not checked —
@@ -553,7 +570,7 @@ export class ChatSessionManager {
     const extraArgs = [...(caps?.args ?? []), ...(sandboxedCodex ? sandboxedCodexApprovals(caps?.given ?? []) : []), ...settingsArgs, ...claudeAskArgs(caps, provider, bypass)]
     const { file, args } =
       provider === 'claude'
-        ? buildClaudeChatCommand(this.deps.platform, { resumeSessionId: resumeThreadId, bypass, model: opts.model, extraArgs })
+        ? buildClaudeChatCommand(this.deps.platform, { resumeSessionId: resumeThreadId, bypass, model: opts.model, effort: opts.effort, extraArgs })
         : buildCodexAppServerCommand(this.deps.platform, undefined, extraArgs, sandboxArgs)
     // On Windows a sandboxed app-server whose line would not fit is refused, not launched broken (final fix pass, minor 4)
     if (sandboxedCodex) fitsOnTheLine(this.deps.platform, { file, args })
@@ -588,7 +605,7 @@ export class ChatSessionManager {
         // chat takeover: what a Host needs to carry this session on. The policy is always written —
         // its presence is how a Host tells a chat-takeover-aware app's proc from an older one's (P3).
         unattendedPermission: unattended,
-        ...(typeof opts.model === 'string' ? { chosenModel: opts.model } : {}),
+        ...(typeof opts.model === 'string' ? { chosenModel: opts.model, chosenEffort: opts.effort ?? null } : {}),
         // P4: the carry-on and that it is not yet sent, so whoever writes it after a writer change
         // writes it at most once. A prompt too long for the note is not carried (the snapshot's bound).
         ...(initialPrompt !== undefined && initialPrompt.length <= MAX_SNAPSHOT_PROMPT_CHARS
@@ -628,7 +645,8 @@ export class ChatSessionManager {
     // A sandboxed thread names the profile and never asks (codexProtocol.ts threadStartParams); unsandboxed, the start
     // is asked exactly as before. Claude's adapter has nothing to name: its sandbox is the --settings file
     const startArgs = { cwd: opts.cwd, resumeThreadId, bypass, ...(sandboxedCodex ? { sandbox: true as const } : {}) }
-    this.track(id, info, proc, adapter, opts.model ?? null, {
+    const pick: ModelPick = { model: opts.model ?? null, effort: opts.effort ?? null }
+    this.track(id, info, proc, adapter, pick, {
       spawnAt,
       sawLine: watched.sawLine,
       retry: { file, args, cwd: opts.cwd, env, meta, provider, startArgs, ...(initialPrompt === undefined ? {} : { initialPrompt }) },
@@ -638,7 +656,8 @@ export class ChatSessionManager {
     })
     const started = adapter
       .start(startArgs)
-      .then(() => {
+      .then(async () => {
+        await tellCodex(adapter, provider, pick)
         // A rolling respawn's carry-on prompt (spec §8.2): the first turn, sent only once the handshake
         // has settled — Claude's `initialize`, Codex's `thread/start` or `thread/resume` — because
         // Codex refuses a turn before its thread exists and Claude would otherwise take the frame ahead
@@ -694,7 +713,10 @@ export class ChatSessionManager {
     const answered = Array.isArray(r.answered) ? r.answered.filter((v): v is string => typeof v === 'string') : []
     // P14: the person's model pick and the unattended policy, read back from the note (spawn and every
     // change write them). A note from before either existed reads as no pick and 'hold'.
-    const chosenModel = typeof r.chosenModel === 'string' ? r.chosenModel : null
+    const pick: ModelPick = {
+      model: typeof r.chosenModel === 'string' ? r.chosenModel : null,
+      effort: typeof r.chosenEffort === 'string' ? r.chosenEffort : null
+    }
     const unattended: UnattendedPermission = isUnattendedPermission(r.unattendedPermission) ? r.unattendedPermission : 'hold'
 
     // The Claude adapter's saved `/` rows (the filtered list, written when the session started). Rows that do not
@@ -709,7 +731,7 @@ export class ChatSessionManager {
     // running when this app found it, so the offer's own preconditions (§ its own doc) can never hold
     // for it either way — there is nothing here for the durable mark to interact with beyond staying
     // visible to someone reading this session's results later.
-    this.track(a.id, info, counted.proc, adapter, chosenModel, {
+    this.track(a.id, info, counted.proc, adapter, pick, {
       spawnAt: Date.now(),
       sawLine: () => true,
       retry: null,
@@ -721,6 +743,7 @@ export class ChatSessionManager {
       // sends that one). `sendCarryOn` sends it once, when the caller is the writer.
       carryOn: typeof r.carryOn === 'string' && r.carrySent === false && r.hostStarting !== true ? r.carryOn : null
     })
+    void tellCodex(adapter, provider, pick)
     // Adopt mode's start() resolves at once (see codexAdapter.ts's doStart) — bypass is meaningless
     // here (a running thread was not just started with a bypass flag) so a neutral false is passed.
     // `started` stays the resolved promise `track` gave it: an adopted session carries no carry-on.
@@ -835,16 +858,72 @@ export class ChatSessionManager {
     return live ? live.adapter.answer(requestId, answer) : Promise.resolve()
   }
 
-  setModel(id: string, model: string, effort: string | null): Promise<void> {
+  async setModel(id: string, model: string, effort: string | null): Promise<void> {
     const live = this.sessions.get(id)
-    if (!live) return Promise.resolve()
+    if (!live) return
+    await this.tellModel(live, { model, effort })
+    // What it is on now is the CLI's to say: a model that takes no effort leaves the last one's behind
+    void live.adapter.readModel?.()
+  }
+
+  private tellModel(live: LiveChatSession, pick: ModelPick & { model: string }): Promise<void> {
     // Written before the adapter is asked, not after: the roll reads this, and a pick whose control
     // call is still in flight is still the person's choice. A refusal leaves it set, which is the
     // lesser wrong — the alternative loses a choice the CLI may well have taken.
-    live.chosenModel = model
+    this.keepPick(live, pick)
+    return live.adapter.setModel(pick.model, pick.effort)
+  }
+
+  private keepPick(live: LiveChatSession, pick: ModelPick): void {
+    live.chosenModel = pick.model
+    live.chosenEffort = pick.effort
     // P14: into the note too, so an app restart (adopt) or a Host takeover still knows the pick.
-    live.proc.remember?.({ chosenModel: model })
-    return live.adapter.setModel(model, effort)
+    live.proc.remember?.({ chosenModel: pick.model, chosenEffort: pick.effort })
+  }
+
+  /** A pick the note says another process made while it wrote this chat (host/hostChats.ts). Claude's process was told by
+   *  that one; a Codex turn carries the model itself, so the adapter that sends the next one is told here. */
+  takePick(id: string, model: string, effort: string | null): void {
+    const live = this.sessions.get(id)
+    if (!live || (live.chosenModel === model && live.chosenEffort === effort)) return
+    live.chosenModel = model
+    live.chosenEffort = effort
+    void tellCodex(live.adapter, live.adapter.state().provider, { model, effort })
+  }
+
+  private live(id: string): LiveChatSession {
+    const live = this.sessions.get(id)
+    if (!live) throw new Error(`no chat session ${id}`)
+    return live
+  }
+
+  /** The model this chat is on and what may be picked, for somebody who is not at this computer (a phone). */
+  async modelsOf(id: string): Promise<SessionModels> {
+    const { list, now } = await this.modelNow(this.live(id))
+    return sessionModelsOf(list, now)
+  }
+
+  private async modelNow(live: LiveChatSession): Promise<{ list: ModelDescriptor[]; now: ModelPick }> {
+    const [list] = await Promise.all([live.adapter.listModels(), live.adapter.readModel?.()])
+    const { provider, model: on } = live.adapter.state()
+    // What a Codex turn goes out with is the pick, whatever its thread last said
+    return { list, now: provider === 'codex' && live.chosenModel !== null ? { model: live.chosenModel, effort: live.chosenEffort ?? on.effort } : on }
+  }
+
+  /** `setModel` for a pick made from elsewhere, answered with what the chat is on then. A RangeError for one that is not on
+   *  the chat's own list, which reaches no CLI; a refusal of the CLI's leaves the pick there was. */
+  async pickModel(id: string, model: string, effort: string | null): Promise<SessionModels> {
+    const live = this.live(id)
+    const { list, now } = await this.modelNow(live)
+    const pick = pickOf(list, now, model, effort)
+    const before: ModelPick = { model: live.chosenModel, effort: live.chosenEffort }
+    try {
+      await this.tellModel(live, pick)
+    } catch (e) {
+      if (live.chosenModel === pick.model && live.chosenEffort === pick.effort) this.keepPick(live, before)
+      throw e
+    }
+    return this.modelsOf(id)
   }
 
   setPermissionMode(id: string, mode: PermissionMode): Promise<void> {
@@ -859,6 +938,8 @@ export class ChatSessionManager {
 
   listModels(id: string): Promise<ModelDescriptor[]> {
     const live = this.sessions.get(id)
+    // Beside its list, the model and effort it is on, which Claude says of itself only with its first turn
+    void live?.adapter.readModel?.()
     return live ? live.adapter.listModels() : Promise.resolve([])
   }
 
@@ -922,7 +1003,7 @@ export class ChatSessionManager {
     info: SessionInfo,
     proc: ProcLike,
     adapter: ChatAdapter,
-    chosenModel: string | null,
+    pick: ModelPick,
     retryState?: {
       spawnAt: number
       sawLine: () => boolean
@@ -939,7 +1020,8 @@ export class ChatSessionManager {
       info,
       proc,
       adapter,
-      chosenModel,
+      chosenModel: pick.model,
+      chosenEffort: pick.effort,
       off,
       killRequested: false,
       notice: null,
@@ -961,6 +1043,11 @@ export class ChatSessionManager {
    *  have picked none, and for a session that is not here. */
   chosenModelOf(id: string): string | null {
     return this.sessions.get(id)?.chosenModel ?? null
+  }
+
+  /** How hard that model was picked to think, carried with it. */
+  chosenEffortOf(id: string): string | null {
+    return this.sessions.get(id)?.chosenEffort ?? null
   }
 
   /** design F5 fix round 1 (Important 3): whether this session's chain was already granted the
@@ -1225,7 +1312,8 @@ export class ChatSessionManager {
     // here, the tab would keep showing the old exit banner under a process that is, in fact, running.
     live.info.status = 'running'
     delete live.info.exitCode
-    this.track(id, live.info, proc, adapter, live.chosenModel, {
+    const pick: ModelPick = { model: live.chosenModel, effort: live.chosenEffort }
+    this.track(id, live.info, proc, adapter, pick, {
       spawnAt,
       sawLine: watched.sawLine,
       retry: materials,
@@ -1239,6 +1327,7 @@ export class ChatSessionManager {
     })
     const started = adapter
       .start(materials.startArgs)
+      .then(() => tellCodex(adapter, materials.provider, pick))
       .then(() => {
         const now = this.sessions.get(id)
         if (now) now.notice = 'bypassed'

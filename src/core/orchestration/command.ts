@@ -1244,6 +1244,10 @@ export interface SessionCreate {
   /** The agent profile the session is started from (Agent Profiles design §5), by its id: `sessions create
    *  --agent-profile` resolves a name first. */
   agentProfileId?: string
+  /** The model a chat starts on and how hard it thinks, as a phone's person picked them (mobile model design): held to the
+   *  account's own list before anything starts. The CLI has no flag for them. */
+  model?: string
+  effort?: string
   /** A sandboxed session asked for it (final fix pass, C3): it starts in its CLI's sandbox whatever its profile says,
    *  or is refused (`SANDBOX_UNAVAILABLE`) where that CLI has no sandbox. */
   sandbox?: true
@@ -2453,6 +2457,12 @@ export function answerRefusal(caller: RuleCaller): Reply | null {
 export function chatStopRefusal(caller: RuleCaller, id: string): Reply | null {
   if (!agentCaller(caller)) return null
   return denied(withUnsaidNote(caller, `chat session ${id} is a person's to stop: an agent stops only the turns of the agent sessions it started`))
+}
+
+/** `sessions-model` of a Claude or Codex chat (mobile model design), by the same rule. Null when the caller may. */
+export function chatModelRefusal(caller: RuleCaller, id: string): Reply | null {
+  if (!agentCaller(caller)) return null
+  return denied(withUnsaidNote(caller, `the model of chat session ${id} is a person's to pick: an agent picks only that of the agent sessions it started`))
 }
 
 /** **An agent does not answer another session's prompt** (security review 2026-09-28): `sessions send`'s check, and a
@@ -8472,7 +8482,9 @@ export async function handleCommand(
         for (const [key, flag] of [
           ['account', '--account'],
           ['agentProfile', '--agent-profile'],
-          ['rollAccounts', '--roll-accounts']
+          ['rollAccounts', '--roll-accounts'],
+          ['model', 'model'],
+          ['effort', 'effort']
         ] as const)
           if (args[key] !== undefined)
             return bad(`${flag} is not for an agent session: --agent talks to a registered agent, which runs on no account of Astera's`)
@@ -8640,6 +8652,10 @@ export async function handleCommand(
       if ('error' in unattended) return bad(unattended.error)
       if (unattended.value !== undefined && sessionKind !== 'chat')
         return bad('--unattended is for chat sessions: what the Host does with a permission prompt nobody is there to answer')
+      if (args.model !== undefined && str(args.model) === null) return bad('model needs a value: one from the account’s own list')
+      if (args.effort !== undefined && str(args.effort) === null) return bad('effort needs a value: one the model takes')
+      if (args.effort !== undefined && args.model === undefined) return bad('effort goes with a model: how hard that one thinks')
+      if (args.model !== undefined && sessionKind !== 'chat') return bad('model is for chat sessions: a terminal session picks its own on its screen')
       if (args.title !== undefined && str(args.title) === null) return bad('--title needs a value')
       if (args.prompt !== undefined && str(args.prompt) === null) return bad('--prompt needs a value: the first thing the session is asked')
       // A terminal session's prompt is a command-line argument, and on win32 the launch goes through
@@ -8699,6 +8715,8 @@ export async function handleCommand(
             ...(args.prompt !== undefined ? { prompt: str(args.prompt)! } : {}),
             rollAccountIds: chain,
             ...(sessionKind === 'chat' ? { unattended: unattended.value ?? 'hold' } : {}),
+            ...(args.model !== undefined ? { model: str(args.model)! } : {}),
+            ...(args.effort !== undefined ? { effort: str(args.effort)! } : {}),
             // Who started it, by who asked (2026-10-20, review M1): a remote controller's new-session dialog and the app
             // are a person; the CLI, MCP and a plugin are an agent, and its tab closes when it ends. A controller that is
             // an agent, or did not say, is an agent's (remote governance design §7.3)

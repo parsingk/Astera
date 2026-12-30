@@ -49,8 +49,9 @@ export interface RollSpawnOpts {
   restoreExtra?: RollSpawnExtra
   /** The chain's kind (chat takeover): 'chat' goes to HostChats, anything else to the spawner. */
   kind?: SessionKind
-  /** Chat only, claude only: the model the chain carries (claudeCoordinator's chosenModelOf). */
+  /** Chat only: the model the chain carries and how hard it thinks (claudeCoordinator's chosenModelOf). */
   model?: string | null
+  effort?: string | null
   /** The toolchain bypass the chain was granted (design F5). */
   startWithBypass?: boolean
   /** Who started the chain (SessionInfo.startedBy), kept by the roll. */
@@ -67,7 +68,7 @@ export interface RollSpawnOpts {
  *  account and thread for the feed. */
 export type HostChatsForRolling = Pick<
   HostChats,
-  'has' | 'info' | 'procOf' | 'spawn' | 'started' | 'kill' | 'deliver' | 'hasOpenRequest' | 'chosenModelOf' | 'bypassedOf' | 'subscribe'
+  'has' | 'info' | 'procOf' | 'spawn' | 'started' | 'kill' | 'deliver' | 'hasOpenRequest' | 'chosenModelOf' | 'chosenEffortOf' | 'bypassedOf' | 'subscribe'
 > &
   Partial<Pick<HostChats, 'note'>>
 
@@ -346,6 +347,7 @@ export function createHostRolling(d: HostRollingDeps): HostRolling {
         bypassPermissions: o.bypassPermissions ?? false,
         ...(o.title !== undefined ? { title: o.title } : {}),
         ...(o.model !== undefined ? { model: o.model } : {}),
+        ...(o.effort !== undefined ? { effort: o.effort } : {}),
         ...(o.startWithBypass !== undefined ? { startWithBypass: o.startWithBypass } : {}),
         ...(o.startedBy ? { startedBy: o.startedBy } : {}),
         ...(o.agentProfileId ? { agentProfileId: o.agentProfileId } : {}),
@@ -406,8 +408,10 @@ export function createHostRolling(d: HostRollingDeps): HostRolling {
     resumeText: safe('resume text', (sessionId: string, form: 'handover' | 'update') => d.resumeText(sessionId, form), null),
     resumeStrategy: () => strategy,
     mayAct,
-    // What a chat roll carries, read off the session before its kill (the chat manager holds both).
+    // What a chat roll carries, read off the session before its kill (the chat manager holds them all).
     bypassedOf: (id: string) => (isChat(id) ? chats!.bypassedOf(id) : false),
+    chosenModelOf: (id: string) => (isChat(id) ? chats!.chosenModelOf(id) : null),
+    chosenEffortOf: (id: string) => (isChat(id) ? chats!.chosenEffortOf(id) : null),
     ...(d.copy ? { copy: d.copy } : {})
   }
   const claude = new RollingCoordinator({
@@ -415,7 +419,6 @@ export function createHostRolling(d: HostRollingDeps): HostRolling {
     spawn: rollSpawn,
     // A refused sandboxed roll's reason, as the codex coordinator's (Task 7 fix round 1)
     tell,
-    chosenModelOf: (id) => (isChat(id) ? chats!.chosenModelOf(id) : null),
     // A chat session writes no statusline (as in the app): its facts come in through the feed.
     readStatusPayload: safe('statusline read', (id: string) => (isChat(id) ? Promise.resolve(null) : d.spawner.statusLinePayload(id)), null),
     readUsage: safe('usage lookup', fetchUsage, null),

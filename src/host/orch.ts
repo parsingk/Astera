@@ -85,6 +85,7 @@ import type { HostJournal } from './hostJournal'
 import type { RunReportPoster } from './runReportPost'
 import type { HostEventLog } from './eventLog'
 import { pollEvents } from './eventsPoll'
+import type { AccountModels } from './accountModels'
 import type { AccountsUsage } from './accountsUsage'
 import { isPhoneAdminCommand, type PhoneAdmin } from './phoneAdmin'
 import { NOT_WRITER, type HostUnderstanding } from './hostUnderstanding'
@@ -797,6 +798,8 @@ export function createHostOrch(a: {
   events?: Pick<HostEventLog, 'committed' | 'read' | 'tail' | 'next'> | null
   /** What the accounts have used, for a paired phone (accountsUsage.ts). Absent: `accounts-usage` answers 501. */
   accountsUsage?: AccountsUsage | null
+  /** What a new conversation on an account starts on, for a paired phone (accountModels.ts). Absent: `accounts-models` answers 501. */
+  accountModels?: Pick<AccountModels, 'read'> | null
   /** What a person manages their phones with (phoneAdmin.ts). Absent: this Host keeps no phones, and `phones-*` answers 501. */
   phoneAdmin?: PhoneAdmin
   /** How It Works in the Host (hostUnderstanding.ts, E1 §3, §4): handed every Run a commit finishes, and
@@ -1908,6 +1911,7 @@ export function createHostOrch(a: {
     overview: (principal) => a.overview?.({ rows: false, checks: false, caller: { clientId: principal.clientId, permission: principal.permission } }) ?? null,
     events: a.events ?? null,
     accountsUsage: a.accountsUsage ?? null,
+    accountModels: a.accountModels ?? null,
     version: a.version
   })
 

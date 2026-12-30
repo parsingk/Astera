@@ -1213,6 +1213,7 @@ app.whenReady().then(async () => {
     // What the roll above carries: the model the person picked, read off the session being rolled
     // before it is killed. Terminal chains never reach this — the manager only knows chat sessions.
     chosenModelOf: (id) => core!.chat.chosenModelOf(id),
+    chosenEffortOf: (id) => core!.chat.chosenEffortOf(id),
     // design F5 fix round 1 (Important 3): same "read before the kill" shape as chosenModelOf, for
     // the toolchain bypass a person already consented to for this chain.
     bypassedOf: (id) => core!.chat.bypassedOf(id),
@@ -1313,6 +1314,9 @@ app.whenReady().then(async () => {
       core!.sessions.prepare({ account, cwd, ...(agentProfileId ? { agentProfileId } : {}), ...(sandbox ? { sandbox: true } : {}), ...(kind === 'chat' ? { chat: true } : {}) }),
     // design F5 fix round 1 (Important 3): claudeCoordinator.ts's own dep, same contract.
     bypassedOf: (id) => core!.chat.bypassedOf(id),
+    // As the claude side's: a roll that starts a new thread has no other word of the model.
+    chosenModelOf: (id) => core!.chat.chosenModelOf(id),
+    chosenEffortOf: (id) => core!.chat.chosenEffortOf(id),
     kill: (id) => (core!.chat.has(id) ? core!.chat.kill(id) : core!.sessions.kill(id)),
     write: (id, d) => {
       if (core!.chat.has(id)) {

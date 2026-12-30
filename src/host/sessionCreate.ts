@@ -20,6 +20,7 @@ import { refusedBeforeActing } from '../core/host/orchProtocol'
 import { HOST_YIELD_CHAT_TAKEOVER, type HostMessage } from '../core/host/protocol'
 import type { Account, SessionInfo } from '../core/types'
 import type { HostChats } from './hostChats'
+import type { AccountModels } from './accountModels'
 import type { HostRolling } from './rolling'
 import type { HostSpawner } from './spawner'
 import { checkCwd, type ProbeResult } from '../core/sessions/pathProbe'
@@ -54,6 +55,8 @@ export function createHostSessionStarter(d: {
   probeCwd(p: string): Promise<ProbeResult>
   /** Refuses a chat whose agent is not on this computer, as the spawner refuses a terminal session's. Absent, none is. */
   requireCli?(name: 'claude' | 'codex'): void
+  /** Holds a chat's model to the account's own list (accountModels.ts). Absent, one that names a model is refused. */
+  pickModel?: AccountModels['pick']
   /** Tells the apps that take chat sessions back about a new chat proc. Never throws. */
   announceProc(procId: string): void
   /** The Host's session rows, `sessions list`'s. */
@@ -118,6 +121,7 @@ export function createHostSessionStarter(d: {
     let bypass: boolean
     let profile: Awaited<ReturnType<typeof profileSpawn>> = null
     let sandbox = false
+    let picked: { model: string; effort: string | null } | null = null
     try {
       const accounts = await d.readAccounts()
       const found = accounts.find((a) => a.id === o.accountId)
@@ -128,6 +132,11 @@ export function createHostSessionStarter(d: {
       await ensureOnWindowsPath([providerOf(account)])
       await ensureInstallDirOnPath([providerOf(account)]) // macOS and Linux: Claude Code installed since this process started (installDirPath.ts)
       d.requireCli?.(providerOf(account))
+      // A Claude chat's model is on its command line, so nothing but a row of the list gets there
+      if (o.model !== undefined) {
+        if (!d.pickModel) throw new Error('this Host reads no model lists')
+        picked = await d.pickModel(account, o.model, o.effort ?? null)
+      }
       // The profile it names, as the spawner resolves a terminal session's: its id and its permission's bypass
       if (d.profileDir !== undefined)
         profile = await profileSpawn({ profileDir: d.profileDir, agentProfileId: o.agentProfileId, appWideYolo: d.bypass, log: d.log })
@@ -149,6 +158,7 @@ export function createHostSessionStarter(d: {
       bypassPermissions: bypass,
       ...(o.title !== undefined ? { title: o.title } : {}),
       ...(o.prompt !== undefined ? { initialPrompt: o.prompt } : {}),
+      ...(picked ?? {}),
       ...(o.rollAccountIds.length > 0 ? { rollAccountIds: o.rollAccountIds } : {}),
       unattendedPermission: o.unattended ?? 'hold',
       // Who started it, as the command decided (SessionCreate.startedBy): an agent's tab closes when it ends

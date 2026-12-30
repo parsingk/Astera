@@ -367,6 +367,12 @@ export const HOST_ACT_SLACK_ANSWER = 'slackChatAnswer'
  *  answered `{ outcome: 'confirmed' | 'not-running' } | { reason }`. Not an OrchServerDeps name, like the two above. */
 export const HOST_ACT_CHAT_INTERRUPT = 'chatInterrupt'
 
+/** The orch-acts a Host reads and picks the model of a chat the app writes with (`sessions-models`, `sessions-model`). Args
+ *  `[sessionId]` and `[sessionId, model, effort | null]`, each answered with the chat's SessionModels
+ *  (core/models/sessionModels.ts) or `{ reason, unlisted? }`. Not OrchServerDeps names either. */
+export const HOST_ACT_CHAT_MODELS = 'chatModels'
+export const HOST_ACT_CHAT_SET_MODEL = 'chatSetModel'
+
 /** What the app needs to rebuild its own record for a session after a restart. The Host stores it
  *  and hands it back untouched — only the manager that wrote it knows how to read it (slice 2
  *  design §4).

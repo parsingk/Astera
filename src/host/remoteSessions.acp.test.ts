@@ -113,6 +113,58 @@ const rig = (o: { stopVia?: 'session/close' | 'kill' | 'already-closed'; sandbox
 
 const error = (r: { body: unknown }): string => (r.body as { error: string }).error
 
+describe('the model of an agent session (mobile model design)', () => {
+  const select = (id: string, category: string, currentValue: string, values: string[]): AcpConfigOption => ({ id, name: id, category, type: 'select', currentValue, options: values.map((value) => ({ value, name: value.toUpperCase() })) })
+  const offering = () => {
+    const h = rig()
+    let now = [select('mode', 'mode', 'ask', ['ask', 'yolo']), select('m', 'model', 'a', ['a', 'b']), select('t', 'thought_level', 'high', ['low', 'high'])]
+    h.acp.record = (id: string) => (id === ACP || id === THEIRS ? { createdBy: id === ACP ? 'controller:c1' : 'controller:c2', configOptions: now } : undefined)
+    h.acp.setOption.mockImplementation((async (_id: string, option: string, value: string) => (now = now.map((o) => (o.id === option ? { ...o, currentValue: value } : o)))) as never)
+    return h
+  }
+  const pick = (h: ReturnType<typeof rig>, args: Record<string, unknown>, marked: () => void = () => {}) => h.remote.change('sessions-model', { id: ACP, ...args }, marked)!
+
+  it('is what it offers under its model and thinking options', async () => {
+    const h = offering()
+    expect(await h.remote.read('sessions-models', { id: ACP })).toEqual({
+      status: 200,
+      body: { model: 'a', effort: 'high', models: [{ id: 'a', name: 'A', efforts: ['low', 'high'] }, { id: 'b', name: 'B' }] }
+    })
+  })
+  it('is picked by setting those options, only the ones that change', async () => {
+    const h = offering()
+    let marks = 0
+    expect(await pick(h, { model: 'b' }, () => void marks++)).toMatchObject({ status: 200, body: { model: 'b' } })
+    expect(h.acp.setOption.mock.calls).toEqual([[ACP, 'm', 'b']])
+    expect(await pick(h, { model: 'b', effort: 'low' }, () => void marks++)).toMatchObject({ status: 200, body: { model: 'b', effort: 'low' } })
+    expect(h.acp.setOption.mock.calls.slice(1)).toEqual([[ACP, 't', 'low']])
+    expect(marks).toBe(2)
+  })
+  // It says how much the agent asks a person, which no phone turns off
+  it('an agent’s mode is not a model', async () => {
+    const h = offering()
+    expect((await pick(h, { model: 'yolo' })).status).toBe(400)
+    expect((await pick(h, { model: 'a', effort: 'yolo' })).status).toBe(400)
+    const none = rig()
+    expect(await none.remote.read('sessions-models', { id: ACP })).toEqual({ status: 200, body: { model: null, effort: null, models: [] } })
+    expect((await pick(none, { model: 'code' })).status).toBe(400)
+    expect([h.acp.setOption, none.acp.setOption].map((f) => f.mock.calls.length)).toEqual([0, 0])
+  })
+  it('an effort goes with the model it is on, whose efforts are known', async () => {
+    const h = offering()
+    expect((await pick(h, { model: 'b', effort: 'low' })).status).toBe(400)
+    expect(h.acp.setOption).not.toHaveBeenCalled()
+  })
+  it('while the agent works it is 409, and an agent reaches only the sessions it started', async () => {
+    const h = offering()
+    h.acp.setOption.mockImplementation((async () => Promise.reject(Object.assign(new Error('a turn runs'), { code: 'BUSY' }))) as never)
+    expect(await pick(h, { model: 'b' })).toMatchObject({ status: 409, body: { code: 'BUSY' } })
+    const caller = { rule: { sessionId: '', role: 'controller' as const, principal: h.controller('c1', 'agent').principal }, boxed: false }
+    expect((await h.remote.change('sessions-model', { id: THEIRS, model: 'b' }, () => {}, undefined, undefined, caller as never))!.status).toBe(403)
+    expect((await h.remote.change('sessions-model', { id: ACP, model: 'b' }, () => {}, undefined, undefined, { ...caller, boxed: true } as never))!.status).toBe(403)
+  })
+})
+
 describe('ACP sessions through remoteSessions (S5 Task 9)', () => {
   it('sessions-cancel and sessions-option answer through change(), never the resize branch', async () => {
     expect(REMOTE_SESSION_CHANGES.has('sessions-cancel')).toBe(true)

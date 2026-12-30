@@ -16,6 +16,7 @@ describe('chatSpawnOptsOf', () => {
   it('carries who started the chain, and nothing for a person’s', () => {
     const d = { unattendedOf: () => 'hold' as const, bypassSignal: null }
     expect(chatSpawnOptsOf({ account, cwd: 'D:/p', startedBy: 'agent' }, d).startedBy).toBe('agent')
+    expect(chatSpawnOptsOf({ account, cwd: 'D:/p', model: 'opus', effort: 'low' }, d)).toMatchObject({ model: 'opus', effort: 'low' })
     expect(chatSpawnOptsOf({ account, cwd: 'D:/p' }, d)).not.toHaveProperty('startedBy')
   })
   it('carries the agent profile, and nothing without one', () => {

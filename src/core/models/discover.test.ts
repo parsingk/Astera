@@ -43,7 +43,11 @@ process.stdin.on('data', (d) => {
     let msg
     try { msg = JSON.parse(line) } catch { continue }
     const say = (o) => process.stdout.write(JSON.stringify(o) + '\\n')
-    if (msg.type === 'control_request') {
+    if (msg.type === 'control_request' && msg.request.subtype === 'get_settings') {
+      if (claudeMode === 'silent') continue
+      if (claudeMode === 'old') say({ type: 'control_response', response: { request_id: msg.request_id, subtype: 'error', error: 'Unsupported control request subtype: get_settings' } })
+      else say({ type: 'control_response', response: { request_id: msg.request_id, subtype: 'success', response: { applied: { model: 'claude-opus-5', effort: 'high' } } } })
+    } else if (msg.type === 'control_request') {
       const mode = claudeMode
       if (mode === 'reject') say({ type: 'control_response', response: { request_id: msg.request_id, subtype: 'error', error: 'nope' } })
       else if (mode === 'empty') say({ type: 'control_response', response: { request_id: msg.request_id, subtype: 'success', response: { models: [] } } })
@@ -51,6 +55,9 @@ process.stdin.on('data', (d) => {
       else say({ type: 'control_response', response: { request_id: msg.request_id, subtype: 'success', response: { models: [
         { value: 'opus', resolvedModel: 'claude-opus-5', displayName: 'Opus 5', description: 'd', supportsEffort: true, supportedEffortLevels: ['low', 'high'] }
       ] } } })
+    } else if (msg.method === 'config/read') {
+      // After the list, as 0.172 answers it
+      setTimeout(() => say(codexMode === 'old' ? { id: msg.id, error: { code: -32600, message: 'unknown variant' } } : { id: msg.id, result: { config: { model: 'gpt-5.6', model_reasoning_effort: 'low', other: 'not kept' } } }), 50)
     } else if (msg.method === 'model/list') {
       const mode = codexMode
       if (mode === 'reject') say({ id: msg.id, error: { code: -32601, message: 'no such method' } })
@@ -90,6 +97,18 @@ describe('listClaudeModels', () => {
     expect(r.error).toBeUndefined()
     expect(r.models.map((m) => m.id)).toEqual(['opus'])
     expect(r.models[0].effortLevels).toEqual(['low', 'high'])
+  }, T)
+
+  it('그 계정이 지금 쓰는 모델과 강도도 함께 읽는다', async () => {
+    expect((await listClaudeModels(cli, 'ok', 'ko')).current).toEqual({ model: 'claude-opus-5', effort: 'high' })
+  }, T)
+
+  it('그 질문을 모르는 옛 CLI 라면 목록만 돌려준다', async () => {
+    for (const mode of ['old', 'silent']) {
+      const r = await listClaudeModels(cli, mode, 'ko')
+      expect(r.models).toHaveLength(1)
+      expect(r.current).toBeUndefined()
+    }
   }, T)
 
   it('CLI 가 답하기 전에 죽으면 그 사유가 남는다 — 던지지 않는다', async () => {
@@ -141,6 +160,16 @@ describe('listCodexModels', () => {
     expect(r.models.map((m) => m.id)).toEqual(['gpt-5.6'])
     // 실측에서 이 배열은 문자열이 아니라 객체였다 — 그것을 놓치면 강도 칸이 조용히 사라진다
     expect(r.models[0].effortLevels).toEqual(['low', 'high'])
+  }, T)
+
+  it('config.toml 이 정한 모델과 강도도 함께 읽는다 — 답의 순서와 무관하게', async () => {
+    expect((await listCodexModels(cli, 'ok', 'ko')).current).toEqual({ model: 'gpt-5.6', effort: 'low' })
+  }, T)
+
+  it('설정을 읽지 못하면 목록만 돌려준다', async () => {
+    const r = await listCodexModels(cli, 'old', 'ko')
+    expect(r.models).toHaveLength(1)
+    expect(r.current).toBeUndefined()
   }, T)
 
   it('app-server 가 그 메서드를 모르면 사유가 남는다 — experimental 이라 정상 경로다', async () => {

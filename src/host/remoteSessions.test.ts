@@ -57,7 +57,9 @@ type Turn = { alive: boolean; state: 'working' | 'waiting' | 'unknown'; prompt: 
 type Who = Pick<ControllerPrincipal, 'kind' | 'surface'>
 const PERSON: Who = { kind: 'person', surface: 'desktop' }
 
-const rig = async (o: { held?: boolean | null; transcript?: string; hostWrites?: boolean; app?: boolean; turn?: Turn; appSays?: unknown; answering?: () => Promise<void>; stopping?: () => Promise<{ outcome: 'confirmed' | 'not-running' }> } = {}) => {
+/** What a chat answers of its model. */
+const SAID = { model: 'opus', effort: 'high', models: [{ id: 'opus', name: 'Opus 5.6', efforts: ['low', 'high'] }, { id: 'haiku', name: 'Haiku 4.5' }] }
+const rig = async (o: { held?: boolean | null; transcript?: string; hostWrites?: boolean; app?: boolean; turn?: Turn; appSays?: unknown; answering?: () => Promise<void>; stopping?: () => Promise<{ outcome: 'confirmed' | 'not-running' }>; picking?: (model: string) => Promise<void> } = {}) => {
   const pty = fakePty()
   const ptys = new PtyRegistry({ spawn: () => pty as unknown as RegistryPty, log: () => {}, bootId: 'b' })
   const procs = new ProcRegistry({ spawn: fakeProc, log: () => {} })
@@ -69,6 +71,7 @@ const rig = async (o: { held?: boolean | null; transcript?: string; hostWrites?:
   const acts: unknown[] = []
   const logged: string[] = []
   const stopped: string[] = []
+  const picked: unknown[] = []
   /** The chat's open card, offering two of the three decisions. */
   const card = { id: 'r1', kind: 'approval' as const, about: { tool: 'Bash' }, decisions: ['accept', 'decline'] }
   const remote = createRemoteSessions({
@@ -93,7 +96,9 @@ const rig = async (o: { held?: boolean | null; transcript?: string; hostWrites?:
         await o.answering?.()
         answered.push([id, req, answer])
       },
-      interrupt: async (id: string) => (stopped.push(id), (await o.stopping?.()) ?? { outcome: 'confirmed' })
+      interrupt: async (id: string) => (stopped.push(id), (await o.stopping?.()) ?? { outcome: 'confirmed' }),
+      models: async () => SAID,
+      pickModel: async (id: string, model: string, effort: string | null) => (await o.picking?.(model), picked.push([id, model, effort]), { ...SAID, model, effort })
     } as never
   })
   const orch = createHostOrch({
@@ -115,7 +120,7 @@ const rig = async (o: { held?: boolean | null; transcript?: string; hostWrites?:
   const ask = (cmd: string, args: Record<string, unknown>, permission: 'read-only' | 'full-control' = 'full-control', request?: string, clientId?: string, who?: Who) =>
     orch.call({ cmd, args, sessionId: '', from: as(permission, clientId, who), ...(request ? { request } : {}) })
   const row = async (id: string) => (await sessions.listSessions()).find((s) => s.id === id)
-  return { pty, ptys, ask, answered, killed, stopped, acts, remote, logged, row }
+  return { pty, ptys, ask, answered, killed, stopped, picked, acts, remote, logged, row }
 }
 
 describe('remote sessions through the Host (Phase 9a)', () => {
@@ -420,6 +425,60 @@ describe('remote sessions through the Host (Phase 9a)', () => {
     const agent = await h.ask('sessions-cancel', { id: 'chat-1' }, 'full-control', undefined, undefined, { kind: 'agent', surface: 'mcp' })
     expect(agent.status).toBe(403)
     expect(h.stopped).toEqual([])
+  })
+
+  // Mobile model design: read and picked by whoever writes the chat, in the order an answer is
+  const AGENT: Who = { kind: 'agent', surface: 'mcp' }
+  const models = (h: Awaited<ReturnType<typeof rig>>, id = 'chat-1') => h.remote.read('sessions-models', { id })!
+  const pick = (h: Awaited<ReturnType<typeof rig>>, args: Record<string, unknown> = {}, marked: () => void = () => {}) =>
+    h.remote.change('sessions-model', { id: 'chat-1', model: 'haiku', ...args }, marked)!
+  it('whoever writes the chat is asked for its models: the Host, or the app on that machine', async () => {
+    const here = await rig()
+    expect(await models(here)).toEqual({ status: 200, body: SAID })
+    let marks = 0
+    expect(await pick(here, { model: 'opus', effort: 'low' }, () => void marks++)).toEqual({ status: 200, body: { ...SAID, effort: 'low' } })
+    expect([here.picked, marks, here.acts]).toEqual([[['chat-1', 'opus', 'low']], 1, []])
+    const there = await rig({ hostWrites: false, app: true, appSays: SAID })
+    expect(await models(there)).toEqual({ status: 200, body: SAID })
+    expect(await pick(there, {}, () => void marks++)).toEqual({ status: 200, body: SAID })
+    expect(there.acts).toEqual([['chatModels', ['chat-1']], ['chatSetModel', ['chat-1', 'haiku', null]]])
+    expect([there.picked, marks]).toEqual([[], 2])
+  })
+  it('with nobody who writes it now, both are 503', async () => {
+    const h = await rig({ hostWrites: false, app: false })
+    expect(await models(h)).toMatchObject({ status: 503, body: { code: 'BUSY' } })
+    expect(await pick(h)).toMatchObject({ status: 503, body: { code: 'BUSY' } })
+  })
+  it('a model that is not on its list is 400, and a refusal of its own is 409 with the reason; neither leaves a mark', async () => {
+    let marks = 0
+    const marked = (): void => void marks++
+    const unlisted = await rig({ picking: async () => Promise.reject(new RangeError('not on its list')) })
+    expect(await pick(unlisted, {}, marked)).toEqual({ status: 400, body: { error: 'not on its list' } })
+    const refused = await rig({ picking: async () => Promise.reject(new Error('no access')) })
+    expect(await pick(refused, {}, marked)).toEqual({ status: 409, body: { error: 'no access' } })
+    const there = await rig({ hostWrites: false, app: true, appSays: { reason: 'not on its list', unlisted: true } })
+    expect((await pick(there, {}, marked)).status).toBe(400)
+    const older = await rig({ hostWrites: false, app: true, appSays: { reason: 'no such act' } })
+    expect([(await pick(older, {}, marked)).status, (await models(older)).status]).toEqual([409, 409])
+    expect(marks).toBe(0)
+  })
+  it('a pick names a model, and an effort only as text', async () => {
+    const h = await rig()
+    for (const args of [{ model: undefined }, { model: '' }, { model: 7 }, { effort: 7 }, { effort: '' }]) expect((await pick(h, args)).status, JSON.stringify(args)).toBe(400)
+    expect(h.picked).toEqual([])
+  })
+  it('a terminal’s model is read with its facts and changed on its own screen', async () => {
+    const h = await rig()
+    expect((await models(h, 'ses-1')).status).toBe(400)
+    expect((await pick(h, { id: 'ses-1' })).status).toBe(400)
+    expect((await models(h, 'nobody')).status).toBe(404)
+    expect((await pick(h, { id: 'nobody' })).status).toBe(404)
+  })
+  it('an agent changes no model of a person’s chat', async () => {
+    const h = await rig()
+    const by = { clientId: 'c1', name: 'laptop', permission: 'full-control', ...AGENT } as ControllerPrincipal
+    expect((await h.remote.change('sessions-model', { id: 'chat-1', model: 'haiku' }, () => {}, undefined, by))!.status).toBe(403)
+    expect(h.picked).toEqual([])
   })
 
   it('a resize when the Host cannot say who holds the pty is not applied', async () => {

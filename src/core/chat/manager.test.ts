@@ -1180,7 +1180,7 @@ describe('ChatSessionManager — what a takeover reads (chat takeover Task 2)', 
     const info = manager.spawn({ account: claudeAccount, cwd: 'D:/p', model: 'opus' })
     expect(spawned[0].opts.meta?.restore.chosenModel).toBe('opus')
     await manager.setModel(info.id, 'sonnet', null)
-    expect(spawned[0].proc.notes).toContainEqual({ chosenModel: 'sonnet' })
+    expect(spawned[0].proc.notes).toContainEqual({ chosenModel: 'sonnet', chosenEffort: null })
   })
 
   it('carries a roll extra into the note: rolledFrom, the snapshot, the mark', () => {

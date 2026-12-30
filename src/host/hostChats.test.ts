@@ -261,6 +261,50 @@ describe('createHostChats — a roll reads the note, not the copy taken at adopt
   })
 })
 
+describe('createHostChats — the model of a chat', () => {
+  const MODELS = [
+    { provider: 'codex' as const, id: 'gpt-a', name: 'A', effortLevels: ['low', 'high'] },
+    { provider: 'codex' as const, id: 'gpt-b', name: 'B' }
+  ]
+  const asked: unknown[] = []
+  const codex = () => {
+    asked.length = 0
+    return rig({ provider: 'codex', threadId: 'th' }, () =>
+      stubAdapter({
+        listModels: async () => MODELS,
+        state: () => ({ ...stubAdapter().state(), provider: 'codex' as const }),
+        setModel: async (model, effort) => void asked.push([model, effort]),
+        send: async (text) => void asked.push(text)
+      })
+    )
+  }
+
+  it('is read and picked by the writer only', async () => {
+    const r = codex()
+    r.chats.adopt(r.entry())
+    expect(await r.chats.pickModel('c1', 'gpt-a', 'low')).toMatchObject({ model: 'gpt-a', effort: 'low' })
+    expect(await r.chats.models('c1')).toMatchObject({ model: 'gpt-a', effort: 'low' })
+    expect(r.entry().meta!.restore).toMatchObject({ chosenModel: 'gpt-a', chosenEffort: 'low' })
+    expect(r.chats.chosenEffortOf('c1')).toBe('low')
+    r.holders.heldBy('p1', 1)
+    await expect(r.chats.models('c1')).rejects.toThrow('writer')
+    await expect(r.chats.pickModel('c1', 'gpt-b', null)).rejects.toThrow('writer')
+  })
+
+  it('a turn after the app left goes out on the model picked there', async () => {
+    const r = codex()
+    r.chats.adopt(r.entry())
+    r.holders.heldBy('p1', 1)
+    r.registry.note('p1', { chosenModel: 'gpt-a', chosenEffort: 'high' })
+    r.holders.appGone(1)
+    await r.chats.send('c1', 'go on')
+    expect(asked).toEqual([['gpt-a', 'high'], 'go on'])
+    r.chats.deliver('c1', 'and on')
+    expect(asked).toEqual([['gpt-a', 'high'], 'go on', 'and on'])
+    expect(await r.chats.models('c1')).toMatchObject({ model: 'gpt-a', effort: 'high' })
+  })
+})
+
 describe('createHostChats — note (CT-16)', () => {
   it('merges into the live proc’s note of a session, and does nothing for one it does not know', () => {
     const r = rig()

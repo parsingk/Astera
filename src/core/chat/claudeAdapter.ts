@@ -329,9 +329,42 @@ export function createClaudeAdapter(deps: ClaudeAdapterDeps): ChatAdapter {
     rememberAnswered(requestId)
   }
 
-  async function doSetModel(model: string): Promise<void> {
-    await control({ subtype: 'set_model', model })
+  /** The next request goes out on it, and what the session's own `--settings` says otherwise stays: its hooks and rules
+   *  (measured 2026-12-30, 2.1.358). */
+  async function applyEffort(effort: string | null): Promise<void> {
+    await control({ subtype: 'apply_flag_settings', settings: { effortLevel: effort } })
+    core.patch({ model: { ...core.state.model, effort } })
+  }
+
+  /** The effort first: a CLI that takes none refuses it before the model has changed. */
+  async function doSetModel(model: string, effort: string | null): Promise<void> {
+    const before = core.state.model.effort
+    const thinks = effort !== null && effort !== before
+    if (thinks) await applyEffort(effort)
+    if (model === core.state.model.model) return
+    try {
+      await control({ subtype: 'set_model', model })
+    } catch (e) {
+      if (thinks) await applyEffort(before).catch((err: unknown) => log(`the effort was not put back: ${err instanceof Error ? err.message : String(err)}`))
+      throw e
+    }
     core.patch({ model: { ...core.state.model, model } })
+  }
+
+  async function doReadModel(): Promise<void> {
+    try {
+      const applied = (await control({ subtype: 'get_settings' })).applied as { model?: unknown; effort?: unknown } | undefined
+      if (typeof applied !== 'object' || applied === null) return
+      core.patch({
+        model: {
+          ...core.state.model,
+          model: typeof applied.model === 'string' ? applied.model : core.state.model.model,
+          effort: typeof applied.effort === 'string' ? applied.effort : null
+        }
+      })
+    } catch (e) {
+      log(`get_settings failed: ${e instanceof Error ? e.message : String(e)}`)
+    }
   }
 
   async function doSetPermissionMode(mode: PermissionMode): Promise<void> {
@@ -374,9 +407,8 @@ export function createClaudeAdapter(deps: ClaudeAdapterDeps): ChatAdapter {
           })
       ),
     answer: (requestId, answer) => safe(doAnswer(requestId, answer)),
-    // The effort pick is dropped: this build has no control request that sets one (it only advertises
-    // `supportedEffortLevels`), so half-applying it would leave the pane claiming something untrue.
-    setModel: (model) => safe(doSetModel(model)),
+    setModel: (model, effort) => safe(doSetModel(model, effort)),
+    readModel: doReadModel,
     setPermissionMode: (mode) => safe(doSetPermissionMode(mode)),
     // No round trip: Claude's set is fixed and it names none of them on the wire. The empty label is
     // the contract's own cue for that (PermissionModeChoice) — the composer supplies a translated word.

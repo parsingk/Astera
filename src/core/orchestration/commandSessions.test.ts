@@ -47,6 +47,33 @@ const call = (deps: OrchServerDeps, args: Record<string, unknown>) =>
 
 const error = (r: { body: unknown }): string => (r.body as { error: string }).error
 
+// Mobile model design: a phone's new conversation names its model; the CLI has no flag for it
+describe('sessions create on a model', () => {
+  it('hands the model and the effort of a chat to the starter', async () => {
+    const createSession = vi.fn(async () => row({ kind: 'chat' }))
+    await call(makeDeps({ createSession }), { account: 'acc_c', cwd: 'D:/p', kind: 'chat', model: 'opus', effort: 'low' })
+    expect(createSession).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'chat', model: 'opus', effort: 'low' }))
+    await call(makeDeps({ createSession }), { account: 'acc_c', cwd: 'D:/p', kind: 'chat' })
+    expect((createSession.mock.calls.at(-1) as unknown[])[0]).not.toHaveProperty('model')
+  })
+  it('refuses one for a terminal or a registered agent, an effort alone, and what is no text', async () => {
+    const createSession = vi.fn(async () => row())
+    for (const args of [
+      { account: 'acc_c', model: 'opus' },
+      { account: 'acc_c', kind: 'terminal', model: 'opus' },
+      { account: 'acc_c', kind: 'chat', effort: 'low' },
+      { account: 'acc_c', kind: 'chat', model: 7 },
+      { account: 'acc_c', kind: 'chat', model: 'opus', effort: 7 },
+      { agent: 'ext_0123abcd', kind: 'chat', model: 'opus' },
+      { agent: 'ext_0123abcd', kind: 'chat', effort: 'low' }
+    ]) {
+      const r = await call(makeDeps({ createSession }), { cwd: 'D:/p', ...args })
+      expect([r.status, (r.body as { error: string }).error], JSON.stringify(args)).toEqual([400, expect.stringMatching(/model|effort/)])
+    }
+    expect(createSession).not.toHaveBeenCalled()
+  })
+})
+
 describe('sessions create — what reaches the Host starter', () => {
   it('a terminal session by default, with the account at the head of its chain', async () => {
     const createSession = vi.fn(async () => row())

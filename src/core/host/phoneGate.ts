@@ -34,6 +34,7 @@ export const PHONE_COMMANDS: Readonly<Record<string, PhoneCommand>> = {
   'questions-get': { action: 'see', args: ['id'] },
   'sessions-list': { action: 'see', args: ['project', 'status'] },
   'sessions-facts': { action: 'see', args: ['id'], target: 'session' },
+  'sessions-models': { action: 'see', args: ['id'], target: 'session' },
   'requests-show': { action: 'see', args: ['id'] },
   // The computer's own figures; its rows, checks and counts speak of every project (host/phoneReads.ts)
   'runtime-overview': { action: 'see', args: [] },
@@ -41,6 +42,7 @@ export const PHONE_COMMANDS: Readonly<Record<string, PhoneCommand>> = {
   'events-poll': { action: 'see', args: ['after', 'types', 'limit', 'waitMs', 'tail'] },
   // What it may name when it starts a session: an account, with how much it has used, or a registered agent
   'accounts-usage': { action: 'see', args: [] },
+  'accounts-models': { action: 'see', args: ['account'] },
   'agents-list': { action: 'see', args: [] },
   // Itself, which no argument says: the person removed this computer on the phone
   'phones-leave': { action: 'leave', args: [] },
@@ -57,6 +59,8 @@ export const PHONE_COMMANDS: Readonly<Record<string, PhoneCommand>> = {
   'media-probe': { action: 'see', content: true, args: ['root', 'path'] },
 
   'sessions-send': { action: 'reply', args: ['id', 'text'], target: 'session' },
+  // Its model and how hard it thinks, and none of its other options: a mode says how much an agent asks the person
+  'sessions-model': { action: 'reply', args: ['id', 'model', 'effort'], target: 'session' },
   // Not the command's `key`, which keeps an agent's retry from asking twice: a phone's call has a request id for that
   'tasks-revise': { action: 'reply', args: ['task', 'instruction'], target: 'task' },
   'sessions-answer': { action: 'approve', args: ['id', 'request', 'answer', 'proc'], target: 'session' },
@@ -69,7 +73,7 @@ export const PHONE_COMMANDS: Readonly<Record<string, PhoneCommand>> = {
   'tasks-recheck': { action: 'control', args: ['task'], target: 'task' },
   // The folder is the project's, and how checks are asked is the computer's own setting: neither is the phone's to say, nor
   // an agent profile, which may start a session with no checks
-  'sessions-create': { action: 'start', args: ['project', 'account', 'agent', 'prompt', 'title'], target: 'project' },
+  'sessions-create': { action: 'start', args: ['project', 'account', 'agent', 'prompt', 'title', 'model', 'effort'], target: 'project' },
   'jobs-run': { action: 'start', args: ['id'], target: 'job' }
 }
 

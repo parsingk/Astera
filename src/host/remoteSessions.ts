@@ -16,9 +16,11 @@
 //   when it writes the chat, else by the Runtime's own app (review I2), which is the usual case under N17.
 // - An ACP agent session (S5 Task 9, `acp_` ids): the four above answer it from the Host's ACP session manager and its
 //   permission gate. `sessions-cancel { id }` stops its turn, and that of a Claude or Codex chat by whoever writes it (Mobile
-//   M3b design §4.2). `sessions-option { id, config, value }` (one of its config options) is a change of it alone, and so is
-//   `sessions-resume { id, checkpoint? }` (S5 Task 10: the session again, or
-//   with --checkpoint a new one briefed from its record; a sandboxed caller is refused there, as at a start). The CLI's
+//   M3b design §4.2). `sessions-models { id }` and `sessions-model { id, model, effort? }` read and pick the model of either
+//   (mobile model design): of a chat by whoever writes it, of an agent session through its own model and thinking options,
+//   and of a terminal not at all, whose own screen picks it. `sessions-option { id, config, value }` (one of its config
+//   options) is a change of an agent session alone, and so is `sessions-resume { id, checkpoint? }` (S5 Task 10: the session
+//   again, or with --checkpoint a new one briefed from its record; a sandboxed caller is refused there, as at a start). The CLI's
 //   `sessions stop` ends only an ACP session; another id from a caller that is not a controller is refused. An agent
 //   caller reaches only the ACP sessions it started (ADR-UA-11, preflight finding 33), and an answer is a person's
 //   (answerRefusal) whoever asks.
@@ -42,6 +44,7 @@ import {
   acpStartRefusal,
   agentCaller,
   answerRefusal,
+  chatModelRefusal,
   chatStopRefusal,
   modelChangeAcceptRefusal,
   outsideSandbox,
@@ -56,7 +59,8 @@ import type { AcpPermissionGate } from './acpPermissions'
 import { ACP_COMMAND_DESCRIPTION_MAX, ACP_COMMAND_HINT_MAX, ACP_COMMAND_NAME_MAX, type AcpConfigOption } from '../core/acp/connection'
 import type { ControllerPrincipal } from '../core/host/orchProtocol'
 import type { ChatAnswer } from '../core/chat/types'
-import { HOST_ACT_CHAT_INTERRUPT, HOST_ACT_SLACK_ANSWER } from '../core/host/protocol'
+import { HOST_ACT_CHAT_INTERRUPT, HOST_ACT_CHAT_MODELS, HOST_ACT_CHAT_SET_MODEL, HOST_ACT_SLACK_ANSWER } from '../core/host/protocol'
+import { acpSessionModels, agentOption, offeredPick, type SessionModels } from '../core/models/sessionModels'
 import { createSessionFacts, type SessionFactsDeps } from './sessionFacts'
 import type { Account } from '../core/types'
 import { readConversationWindow } from '../core/history/conversationRead'
@@ -73,7 +77,7 @@ import { redactedOptions } from '../core/acpSessions/envelope'
 import { modelUsageRowsOf, observedModelOfOptions, type ModelUsageTotal } from '../core/modelProfiles/usage'
 export { SESSION_INPUT_MAX, ANSWER_MESSAGE_MAX }
 
-export const REMOTE_SESSION_READS: ReadonlySet<string> = new Set(['sessions-facts', 'sessions-conversation', 'sessions-commands'])
+export const REMOTE_SESSION_READS: ReadonlySet<string> = new Set(['sessions-facts', 'sessions-conversation', 'sessions-commands', 'sessions-models'])
 export const REMOTE_SESSION_CHANGES: ReadonlySet<string> = new Set([
   'sessions-input',
   'sessions-resize',
@@ -82,6 +86,7 @@ export const REMOTE_SESSION_CHANGES: ReadonlySet<string> = new Set([
   // S5 Task 9: an ACP agent session's turn cancelled, and one of its config options set
   'sessions-cancel',
   'sessions-option',
+  'sessions-model',
   // S5 Task 10: an ACP agent session resumed, or restarted from its record
   'sessions-resume'
 ])
@@ -122,6 +127,7 @@ const notFound = (id: unknown): Reply => ({ status: 404, body: { error: `no sess
 /** A card that was answered already, or whose turn is over. `reason` is the app's word for it, which it has a sentence of
  *  its own for (ChatAnswerResult). */
 const notOpen = (request: string, id: string): Reply => ({ status: 409, body: { error: `no open card ${request} on session ${id}`, reason: 'not-open' } })
+const PICKS_ITSELF = 'a terminal session picks its model on its own screen'
 const ended = (id: string): Reply => ({ status: 409, body: { error: `session ${id} has ended` } })
 
 export interface RemoteSessionDeps {
@@ -137,7 +143,7 @@ export interface RemoteSessionDeps {
   statusLinePayload(sessionId: string): Promise<unknown | null>
   /** The profile's accounts: a Claude chat's transcript lives under its account's folder. */
   accounts(): Promise<Account[]>
-  chats: (Pick<HostChats, 'turnOf' | 'requests' | 'chosenModelOf' | 'subscribe' | 'kill' | 'answerCard' | 'interrupt' | 'has' | 'isWriter'>) | null
+  chats: (Pick<HostChats, 'turnOf' | 'requests' | 'chosenModelOf' | 'subscribe' | 'kill' | 'answerCard' | 'interrupt' | 'models' | 'pickModel' | 'has' | 'isWriter'>) | null
   readTail?: SessionFactsDeps['readTail']
   /** The Host's ACP agent sessions (S5 Task 9). Null or absent: an `acp_` id is no session here. */
   acp?: RemoteAcpSessions | null
@@ -267,6 +273,7 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
         }
       }
     }
+    if (cmd === 'sessions-models') return { status: 200, body: acpSessionModels(optionsOf(acp, id)) }
     if (cmd === 'sessions-commands') {
       const list = acp.commands(id)
       if (list === undefined) return notFound(id)
@@ -300,9 +307,13 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
       const f = await facts.factsOf(args.id)
       return f ? { status: 200, body: f } : notFound(args.id)
     }
-    // sessions-conversation
     const s = await find(args.id)
     if (!s) return notFound(args.id)
+    if (cmd === 'sessions-models') {
+      if (s.kind !== 'chat') return bad(PICKS_ITSELF)
+      return s.alive ? chatModel(s, (c) => c.models(s.id), HOST_ACT_CHAT_MODELS, []) : ended(s.id)
+    }
+    // sessions-conversation
     if (args.before !== undefined && (typeof args.before !== 'number' || !Number.isInteger(args.before) || args.before < 0))
       return bad('--before is a whole number from 0: an earlier page’s from')
     // Not readable yet (no statusline, no rollout named, no transcript found) says so, apart from an empty
@@ -421,6 +432,29 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
     return { status: 200, body: { answered: true } }
   }
 
+  /** The model of a Claude or Codex chat, read or picked by whoever writes it: the same holders in the same order. */
+  const chatModel = async (s: HostSession, here: (chats: NonNullable<RemoteSessionDeps['chats']>) => Promise<SessionModels>, act: string, args: unknown[]): Promise<Reply> => {
+    if (d.chats?.has(s.id) && d.chats.isWriter(s.id)) {
+      try {
+        return { status: 200, body: await here(d.chats) }
+      } catch (e) {
+        return e instanceof RangeError ? bad(e.message) : { status: 409, body: { error: messageOf(e) } }
+      }
+    }
+    if (!d.hasApp()) return { status: 503, body: { error: `session ${s.id} is held by no one who can say or change its model now`, code: 'BUSY' } }
+    const r = (await d.askApp(act, [s.id, ...args]).catch((e: unknown) => ({ reason: messageOf(e) }))) as (Partial<SessionModels> & { reason?: unknown; unlisted?: unknown }) | null
+    if (Array.isArray(r?.models)) return { status: 200, body: r }
+    if (r?.unlisted === true) return bad(String(r.reason))
+    return { status: 409, body: { error: `Astera on that machine did not answer for its model (${String(r?.reason ?? 'unknown')})` } }
+  }
+  const pickProblem = (args: Record<string, unknown>): string | null => {
+    if (typeof args.model !== 'string' || args.model === '') return 'sessions-model needs a model: an id from sessions-models'
+    if (args.effort !== undefined && (typeof args.effort !== 'string' || args.effort === '')) return 'effort is one of those the model takes'
+    return null
+  }
+  /** The options as anybody reads them, so a pick is held to what was read. */
+  const optionsOf = (acp: RemoteAcpSessions, id: string): AcpConfigOption[] => redactedOptions(acp.record(id)?.configOptions ?? [])
+
   /** The turn of a Claude or Codex chat stopped, by whoever writes it: the same holders in the same order as an answer. The
    *  outcome is an ACP session's word. */
   const cancelChat = async (s: HostSession, marked: () => void): Promise<Reply> => {
@@ -486,6 +520,28 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
           if (codeOf(e) === 'BUSY') return { status: 409, body: { error: messageOf(e), code: 'BUSY' } }
           throw e
         }
+      }
+      if (cmd === 'sessions-model') {
+        // As an option of it is (above)
+        if (caller?.boxed) return outsideSandbox(`session ${id}`)
+        const options = optionsOf(acp, id)
+        const now = acpSessionModels(options)
+        const { model, effort = null } = args as { model: string; effort?: string }
+        const problem = offeredPick(now, model, effort)
+        if (problem !== null) return bad(problem)
+        // One option at most: an effort is offered with the model the session is on
+        const [option, value] = model === now.model ? [agentOption(options, 'thought_level'), effort] : [agentOption(options, 'model'), model]
+        if (option && value !== null && value !== option.currentValue) {
+          try {
+            await acp.setOption(id, option.id, value)
+          } catch (e) {
+            if (e instanceof RangeError) return bad(e.message)
+            if (codeOf(e) === 'BUSY') return { status: 409, body: { error: messageOf(e), code: 'BUSY' } }
+            throw e
+          }
+          marked()
+        }
+        return { status: 200, body: acpSessionModels(optionsOf(acp, id)) }
       }
       if (cmd === 'sessions-resume') {
         if (args.checkpoint !== undefined && typeof args.checkpoint !== 'boolean') return bad('sessions-resume takes --checkpoint as a switch, with no value')
@@ -614,6 +670,10 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
       const problem = answerProblem(args.answer)
       if (problem) return bad(problem)
     }
+    if (cmd === 'sessions-model') {
+      const problem = pickProblem(args)
+      if (problem) return bad(problem)
+    }
     // A change of a session's model profile is a person's to accept (model profiles design 3.5): an agent that reopens a
     // session it started is told what changed, and leaves the choice to them
     if (cmd === 'sessions-resume' && args.acceptModelChange !== undefined) {
@@ -638,6 +698,19 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
       const caller = from?.rule ?? controller
       const refused = caller ? acpScopeRefusal(at, caller, args.id) : null
       return refused ?? agentTerminalChanges(at, cmd, args.id, args, marked, from)
+    }
+    if (cmd === 'sessions-model') {
+      const s = await find(args.id)
+      if (!s) return notFound(args.id)
+      if (s.kind !== 'chat') return bad(PICKS_ITSELF)
+      const caller = from?.rule ?? controller
+      const refused = caller ? chatModelRefusal(caller, s.id) : null
+      if (refused) return refused
+      if (!s.alive) return ended(s.id)
+      const [model, effort] = [args.model as string, (args.effort as string | undefined) ?? null]
+      const r = await chatModel(s, (c) => c.pickModel(s.id, model, effort), HOST_ACT_CHAT_SET_MODEL, [model, effort])
+      if (r.status === 200) marked()
+      return r
     }
     if (cmd === 'sessions-cancel' || cmd === 'sessions-option' || cmd === 'sessions-resume') {
       const s = await find(args.id)
