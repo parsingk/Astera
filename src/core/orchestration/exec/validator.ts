@@ -1,6 +1,6 @@
 import { stripAnsi } from '../../rolling/detect'
 import { PTY_LOST_SIGHT_EXIT_CODE } from '../../sessions/pty'
-import { CHECK_PENDING_FIRST_WAIT_MS, CHECK_PENDING_MAX_WAIT_MS, CHECK_TIMEOUT_MS, type CheckDiagnostic, type CheckResult } from '../types'
+import { CHECK_DETAIL_MAX, CHECK_PENDING_FIRST_WAIT_MS, CHECK_PENDING_MAX_WAIT_MS, CHECK_TIMEOUT_MS, type CheckDiagnostic, type CheckResult } from '../types'
 import { CHECK_SUMMARY_MAX, pluginIdOfCheck, spokenLimit, unavailable, type CompletionCheckPrevious, type PluginCheckAnswer } from '../pluginChecks'
 import { clip } from '../../sources/answers'
 import { GITHUB_CI_CHECK } from '../../github/lifecycle'
@@ -316,6 +316,10 @@ export class TaskValidator {
       ...(head.hiddenEnv.length > 0 ? { hiddenEnv: [...head.hiddenEnv] } : {})
     }
     head.results.push(result)
+    // The test report its configuration names (Phase 3 Part 2), read before anything goes on: how many tests ran, and of a
+    // check that failed which. The head keeps its cwd's queue meanwhile, as an asked plugin check does
+    const spec = head.testReport
+    const reading = spec !== null && this.deps.readTestReport ? this.reportOf(head.cwd, spec, head.startedAt ?? now, passed) : null
     if (passed && head.index + 1 < head.configIds.length) {
       // 같은 이유로 runId·name 을 먼저 지운다(위 첫 timeout 자리와 같은 창) — 지우지 않으면 다음
       // check 의 시작이 끝나기 전에 이 check 의 중복 exit 가 도착했을 때 그것이 다음 check 의 결과로
@@ -325,9 +329,17 @@ export class TaskValidator {
       // 같다 — 이 클래스가 막으려는 바로 그 것.
       head.runId = null
       head.name = null
-      head.index += 1
-      head.settling = false
-      void this.startCheck(cwd, head)
+      const goOn = (): void => {
+        head.index += 1
+        head.settling = false
+        void this.startCheck(cwd, head)
+      }
+      if (reading === null) goOn()
+      else
+        void reading.then((found) => {
+          Object.assign(result, found)
+          goOn()
+        })
       return
     }
     if (!passed)
@@ -335,43 +347,43 @@ export class TaskValidator {
       // 아이디가 이름 대신 보인다는 뜻이고, 조회를 들이는 비용을 아직 치르지 않았다.
       for (const rest of head.configIds.slice(head.index + 1))
         head.results.push({ configId: rest, name: rest, status: 'not-run' })
-    // A failed check whose configuration names a test report lists the report's failures (Phase 3 Part 2), read before
-    // the round is settled; the head keeps its cwd's queue meanwhile, as an asked plugin check does
-    const spec = head.testReport
-    const reading = !passed && spec !== null && this.deps.readTestReport ? this.reportFailures(head.cwd, spec, head.startedAt ?? now) : null
     void (async () => {
-      const found = reading ? await reading : null
-      if (found) Object.assign(result, found)
+      if (reading) Object.assign(result, await reading)
       await this.deps.onSettled({ taskId: head.taskId, results: head.results })
     })()
       .catch((e) => this.deps.log?.(`validation settle failed task=${head.taskId}: ${String(e)}`))
       .finally(() => this.advance(cwd, head))
   }
 
-  /** A failed check's test report as its diagnostics: each failed or errored case, at most 20, with the count beyond.
-   *  Only a fresh report that failed counts; a stale, unreadable or passing one adds nothing and changes no status. A
-   *  diagnostic names the test only: a finding's fingerprint is its message, and a still-failing test whose words changed
-   *  ("expected 3 to be 4", then "expected 5 to be 4") stays the same finding (final review I6). The words are in the
-   *  check's output tail. */
-  private async reportFailures(cwd: string, spec: TestReportSpec, startedAt: string): Promise<{ diagnostics: CheckDiagnostic[]; diagnosticsTotal?: number } | null> {
+  /** What a check's test report adds to its result: how many tests came to what, and of a check that failed its
+   *  diagnostics, each failed or errored case, at most 20, with the count beyond. Only a fresh report counts; a stale or
+   *  unreadable one adds nothing, one cut at its end no count, and none changes a status. Never rejects. A diagnostic's
+   *  message names the test only: a finding's fingerprint is its message, and a still-failing test whose words changed
+   *  ("expected 3 to be 4", then "expected 5 to be 4") stays the same finding (final review I6). The words are its `detail`. */
+  private async reportOf(cwd: string, spec: TestReportSpec, startedAt: string, passed: boolean): Promise<Pick<CheckResult, 'tests' | 'diagnostics' | 'diagnosticsTotal'>> {
     try {
       const r = await this.deps.readTestReport!({ cwd, spec, sinceMs: Date.parse(startedAt) })
-      if (r.outcome !== 'failed' || r.stale || !r.report) return null
-      const failed = r.report.cases.filter((c) => c.status === 'failed' || c.status === 'errored')
-      if (failed.length === 0) return null
+      if (r.outcome === 'unknown' || r.stale || !r.report) return {}
+      const { cases, truncated } = r.report
+      const failed = cases.filter((c) => c.status === 'failed' || c.status === 'errored')
+      const skipped = cases.filter((c) => c.status === 'skipped').length
+      const tests = truncated ? {} : { tests: { passed: cases.length - failed.length - skipped, failed: failed.length, skipped } }
+      if (passed || failed.length === 0) return tests
       const diagnostics = failed.slice(0, 20).map((c): CheckDiagnostic => {
         const file = c.failure?.file ?? c.file
+        const detail = c.failure ? clip(stripAnsi(c.failure.message).trim(), CHECK_DETAIL_MAX) : ''
         return {
           ...(file !== undefined ? { file } : {}),
           ...(file !== undefined && c.failure?.line !== undefined ? { line: c.failure.line } : {}),
           message: [...c.suite, c.name].join(' > '),
+          ...(detail !== '' ? { detail } : {}),
           severity: 'error'
         }
       })
-      return { diagnostics, ...(failed.length > diagnostics.length ? { diagnosticsTotal: failed.length } : {}) }
+      return { ...tests, diagnostics, ...(failed.length > diagnostics.length ? { diagnosticsTotal: failed.length } : {}) }
     } catch (e) {
       this.deps.log?.(`test report of a check not read cwd=${cwd}: ${String(e)}`)
-      return null
+      return {}
     }
   }
 

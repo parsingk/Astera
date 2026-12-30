@@ -125,7 +125,10 @@ export function evidenceOf(
       status: c.status,
       ...(c.exitCode !== undefined ? { exitCode: c.exitCode } : {}),
       ...(c.outputTail !== undefined ? { outputTail: c.outputTail } : {}),
-      ...(c.unstable ? { unstable: true as const } : {})
+      ...(c.unstable ? { unstable: true as const } : {}),
+      ...(c.tests ? { tests: c.tests } : {}),
+      ...(c.diagnostics ? { diagnostics: c.diagnostics } : {}),
+      ...(c.diagnosticsTotal !== undefined ? { diagnosticsTotal: c.diagnosticsTotal } : {})
     })),
     // The account's id means nothing on the other computer
     ...(review && verdict ? { review: { reviewer: reviewer?.externalReviewer?.name ?? reviewer?.provider ?? '', verdict, blocking: review.blocking, sameAgent: review.sameAgent, ...(review.independence !== undefined ? { independence: review.independence } : {}), rounds: reviewRoundIn(attempts), ...(issues.length > 0 ? { issues } : {}) } } : {}),

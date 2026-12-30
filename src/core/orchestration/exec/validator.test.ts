@@ -3,6 +3,7 @@ import { TaskValidator, type ValidatorRunner } from './validator'
 import { absPath } from '../../testPaths'
 import { PTY_LOST_SIGHT_EXIT_CODE } from '../../sessions/pty'
 import { CHECK_TIMEOUT_MS, type CheckResult } from '../types'
+import type { ReadReport } from '../../tests/read'
 
 const settledCalls = (): {
   onSettled: (a: { taskId: string; results: CheckResult[] }) => Promise<void>
@@ -858,7 +859,9 @@ describe('TaskValidator, test reports', () => {
     expect(r.diagnostics).toHaveLength(20)
     // Final review I6: the failing test is the finding, so its words ("expected 3 to be 4", then "expected 5 to be 4")
     // never make a still-failing test a new finding; the output tail carries them
-    expect(r.diagnostics?.[0]).toEqual({ file: 'src/a.test.ts', line: 10, message: 'math > case 0', severity: 'error' })
+    // What it failed with stands beside it, for a person to read
+    expect(r.diagnostics?.[0]).toEqual({ file: 'src/a.test.ts', line: 10, message: 'math > case 0', detail: 'expected 0\n\ndiff', severity: 'error' })
+    expect(r.tests).toEqual({ passed: 0, failed: 25, skipped: 0 })
     expect(asked[0].cwd).toBe(absPath('w1'))
     expect(Number.isFinite(asked[0].sinceMs)).toBe(true)
   })
@@ -874,6 +877,69 @@ describe('TaskValidator, test reports', () => {
       await vi.waitFor(() => expect(calls).toHaveLength(1))
       expect(calls[0].results[0].status).toBe('failed')
       expect(calls[0].results[0]).not.toHaveProperty('diagnostics')
+      expect(calls[0].results[0]).not.toHaveProperty('tests')
     }
+  })
+
+  const passing = (n: number, skipped = 0) => [
+    ...Array.from({ length: n }, (_, i) => ({ id: `p${i}`, suite: [], name: `ok ${i}`, status: 'passed' as const })),
+    ...Array.from({ length: skipped }, (_, i) => ({ id: `s${i}`, suite: [], name: `later ${i}`, status: 'skipped' as const }))
+  ]
+  /** Two checks: the first passes and its report is `read`; the second fails, with no report to read. */
+  const twoChecks = async (read: () => Promise<ReadReport>) => {
+    const { onSettled, calls } = settledCalls()
+    const runner = withReport()
+    let reads = 0
+    const v = new TaskValidator({ runner, onSettled, onCannotRun: async () => {}, readTestReport: () => (reads++ === 0 ? read() : Promise.resolve({ outcome: 'unknown', reason: 'missing' })) })
+    v.enqueue({ taskId: 'tsk_1', cwd: absPath('w1'), configIds: ['unit', 'e2e'] })
+    await vi.waitFor(() => expect(runner.started).toBe(1))
+    v.onRunExit({ runId: 'run_1', exitCode: 0 })
+    return { v, runner, calls }
+  }
+
+  it('says how many tests a check that passed ran, and starts the next check once that is read', async () => {
+    let answer: (r: ReadReport) => void = () => {}
+    const { v, runner, calls } = await twoChecks(() => new Promise((r) => (answer = r)))
+    // The same run's exit again meanwhile is nobody's: neither this check's nor the next one's
+    v.onRunExit({ runId: 'run_1', exitCode: 1 })
+    await new Promise((r) => setTimeout(r, 5))
+    expect(runner.started).toBe(1)
+    expect(v.holds('tsk_1')).toBe(true)
+    answer({ outcome: 'passed', report: { cases: passing(12, 1) } })
+    await vi.waitFor(() => expect(runner.started).toBe(2))
+    v.onRunExit({ runId: 'run_2', exitCode: 1 })
+    await vi.waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0].results[0]).toMatchObject({ configId: 'unit', status: 'passed', tests: { passed: 12, failed: 0, skipped: 1 } })
+    expect(calls[0].results[1]).toMatchObject({ configId: 'e2e', status: 'failed' })
+    expect(calls[0].results[1]).not.toHaveProperty('tests')
+  })
+
+  it('gives no count of a report cut at its end, and goes on after one it cannot read', async () => {
+    for (const read of [async (): Promise<ReadReport> => ({ outcome: 'passed', report: { cases: passing(3), truncated: true } }), async (): Promise<ReadReport> => Promise.reject(new Error('gone'))]) {
+      const { v, runner, calls } = await twoChecks(read)
+      await vi.waitFor(() => expect(runner.started).toBe(2))
+      v.onRunExit({ runId: 'run_2', exitCode: 0 })
+      await vi.waitFor(() => expect(calls).toHaveLength(1))
+      expect(calls[0].results[0].status).toBe('passed')
+      expect(calls[0].results[0]).not.toHaveProperty('tests')
+    }
+  })
+
+  it('keeps the start of what a test failed with: 400 characters, no colour codes, no half of a letter', async () => {
+    const { onSettled, calls } = settledCalls()
+    const runner = withReport()
+    const esc = String.fromCharCode(27)
+    const words = [`${esc}[31m${'a'.repeat(399)}${String.fromCodePoint(0x1f600)} and more${esc}[0m`, '  \n ']
+    const cases = words.map((message, i) => ({ id: `c${i}`, suite: [], name: `case ${i}`, status: 'errored' as const, failure: { message } }))
+    const v = new TaskValidator({ runner, onSettled, onCannotRun: async () => {}, readTestReport: async () => ({ outcome: 'failed', report: { cases } }) })
+    v.enqueue({ taskId: 'tsk_1', cwd: absPath('w1'), configIds: ['unit'] })
+    await vi.waitFor(() => expect(runner.started).toBe(1))
+    v.onRunExit({ runId: 'run_1', exitCode: 1 })
+    await vi.waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0].results[0].diagnostics).toEqual([
+      { message: 'case 0', detail: `${'a'.repeat(399)}…`, severity: 'error' },
+      { message: 'case 1', severity: 'error' }
+    ])
+    expect(calls[0].results[0].tests).toEqual({ passed: 0, failed: 2, skipped: 0 })
   })
 })

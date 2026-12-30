@@ -65,7 +65,19 @@ export interface CheckDiagnostic {
   file?: string
   line?: number
   message: string
+  /** What the test failed with, as its report has it, at most CHECK_DETAIL_MAX characters. Not part of `message`, which is
+   *  what makes a finding the same one in the next round. */
+  detail?: string
   severity?: 'error' | 'warning'
+}
+
+export const CHECK_DETAIL_MAX = 400
+
+/** How many tests of a check's report came to what; one that broke before it could fail is `failed`. */
+export interface CheckTests {
+  passed: number
+  failed: number
+  skipped: number
 }
 
 export interface CheckResult {
@@ -81,6 +93,8 @@ export interface CheckResult {
   exitCode?: number
   /** ANSI 를 벗긴 마지막 4000자. not-run 에는 없다 */
   outputTail?: string
+  /** From the test report its configuration names, whether it passed or not. Absent without one this run wrote whole. */
+  tests?: CheckTests
   startedAt?: string
   endedAt?: string
   /** 라운드 사이에서 fail→pass→fail 로 흔들렸다(설계 §7). 자동으로 무시되지 않는다 — 표시만이다 */
@@ -310,7 +324,7 @@ export interface PlacementEvidence {
   /** The worker's own words. */
   report?: string
   changedPaths: string[]
-  checks: Pick<CheckResult, 'configId' | 'name' | 'status' | 'exitCode' | 'outputTail' | 'unstable'>[]
+  checks: Pick<CheckResult, 'configId' | 'name' | 'status' | 'exitCode' | 'outputTail' | 'unstable' | 'tests' | 'diagnostics' | 'diagnosticsTotal'>[]
   /** `issues`: what the last review found, at most EVIDENCE_ISSUES_MAX. `rounds`: how many reviews it took. */
   review?: {
     reviewer: string

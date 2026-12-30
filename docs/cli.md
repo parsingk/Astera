@@ -3172,7 +3172,9 @@ made, each with its `id`, `title` and `status`, and two parts:
   --validate`), and `checks` is the last round, each check with `configId`, `name`, `status`
   (`passed`, `failed`, `timed-out`, or `not-run` when an earlier check failed), `exitCode`,
   `outputTail` (the end of its output), `startedAt`, `endedAt` and `unstable`. Each round replaces the
-  one before it. A plugin's check (`configId` `plugin:<id>`, `name` the plugin's) carries its `summary`,
+  one before it. A check whose run configuration names a test report says in `tests` how many `passed`, `failed` and were
+  `skipped`, and one that failed lists its failed tests as `diagnostics` (the first 20, each with the start of what it
+  failed with as `detail`). A plugin's check (`configId` `plugin:<id>`, `name` the plugin's) carries its `summary`,
   its findings as `diagnostics` (`file`, `line`, `message`, `severity`; the first 20, none once it passed),
   `diagnosticsTotal` when it gave more, a link as `externalUrl`, and the commit its result named as `revision`
   (with `revisionNotHead: true` when that was another commit than the task's, which makes the result unknown);

@@ -8,7 +8,7 @@
 // `task-list` 를 렌더러가 부르는 대신 전용 투영을 두는 이유(W2): 그 명령은 Run 의 모든 Task 를
 // spec 본문째 넘긴다. 한 Task 의 꼬리를 보려고 그것을 전부 건너보내는 것은 U4 가 막으려던 무게
 // 그대로이고, 남의 Task 내용까지 화면에 들어온다.
-import type { CheckDiagnostic, CheckResult, ReviewIssue, Task } from './types'
+import type { CheckDiagnostic, CheckResult, CheckTests, ReviewIssue, Task } from './types'
 import { oneLine } from './pluginChecks'
 
 /** 검사 하나 — 칩이 말하지 않는 것(왜 실패했는지)까지. */
@@ -20,6 +20,8 @@ export interface CompletionCheckDetail {
   /** 실패·타임아웃한 검사에만 있다. 통과한 검사는 애초에 꼬리를 저장하지 않는다(첫 조각 U2) —
    *  그래서 여기서 지우는 것이 아니라, 원래 없는 것을 그대로 옮긴다. */
   outputTail?: string
+  /** How many of its tests came to what (CheckResult.tests); a check that passed has it too */
+  tests?: CheckTests
   unstable?: true
   /** A plugin check's (plugin Phase 5 C12): its words, its findings, its link, and that a person skipped it */
   summary?: string
@@ -66,6 +68,7 @@ export function completionDetailOf(task: Task): CompletionDetail | null {
     status: c.status,
     ...(c.exitCode !== undefined ? { exitCode: c.exitCode } : {}),
     ...(c.outputTail !== undefined ? { outputTail: c.outputTail } : {}),
+    ...(c.tests !== undefined ? { tests: c.tests } : {}),
     ...(c.unstable ? { unstable: true as const } : {}),
     ...(c.summary !== undefined ? { summary: c.summary } : {}),
     ...(c.diagnostics !== undefined ? { diagnostics: c.diagnostics } : {}),

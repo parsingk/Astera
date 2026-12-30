@@ -1545,11 +1545,12 @@ describe('applyValidationResult — convergence', () => {
   it('통과한 검사의 outputTail 은 키를 빼고, 실패한 검사의 것은 남긴다', () => {
     const { s, taskId } = armed()
     const results: CheckResult[] = [
-      { configId: 'cfg1', name: 'Typecheck', status: 'passed', exitCode: 0, outputTail: '긴 통과 로그' },
+      { configId: 'cfg1', name: 'Typecheck', status: 'passed', exitCode: 0, outputTail: '긴 통과 로그', tests: { passed: 12, failed: 0, skipped: 1 } },
       { configId: 'cfg2', name: 'Tests', status: 'failed', exitCode: 1, outputTail: '2 failed' }
     ]
     const r = unwrap<Task>(applyValidationResult(s, { taskId, results, repair: SAME }, NOW) as never)
     expect(r.value.checks?.[0]).not.toHaveProperty('outputTail')
+    expect(r.value.checks?.[0].tests).toEqual({ passed: 12, failed: 0, skipped: 1 })
     expect(r.value.checks?.[1].outputTail).toBe('2 failed')
   })
 

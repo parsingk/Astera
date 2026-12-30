@@ -4,6 +4,9 @@ import type { CheckResult, Job } from '../orchestration/types'
 /** A check as a controller sees it: the output body is gone, its length stays. */
 export type ControllerCheck = Omit<CheckResult, 'outputTail'> & { outputTailLength?: number }
 
+/** The words a test failed with are of the output too. */
+const withoutDetails = <C extends Pick<CheckResult, 'diagnostics'>>(c: C): C => (c.diagnostics ? { ...c, diagnostics: c.diagnostics.map(({ detail: _words, ...d }) => d) } : c)
+
 /** A Job, or a view of one, without who made it, whose revoke paused it and who handed it over. */
 export function jobForController<T extends object>(job: T): T {
   const j = job as T & Partial<Pick<Job, 'createdBy' | 'pausedBy' | 'placed'>>
@@ -35,7 +38,7 @@ export function sanitizeForController(state: OrchState): OrchState {
     dispatches: state.dispatches.map((d) => {
       if (d.remote === undefined) return d
       const { result } = d.remote
-      return { ...d, remote: { ...d.remote, key: '', ...(result ? { result: { ...result, checks: result.checks.map(({ outputTail: _tail, ...c }) => c) } } : {}) } }
+      return { ...d, remote: { ...d.remote, key: '', ...(result ? { result: { ...result, checks: result.checks.map(({ outputTail: _tail, ...c }) => withoutDetails(c)) } } : {}) } }
     }),
     // A Run's report is the Host's snapshot: a controller reads it through `runs-report` (run report design C12).
     runs: state.runs.map((r) => {
@@ -48,7 +51,7 @@ export function sanitizeForController(state: OrchState): OrchState {
         ? {
             ...t,
             checks: t.checks.map(({ outputTail, ...c }): ControllerCheck =>
-              outputTail === undefined ? c : { ...c, outputTailLength: outputTail.length }
+              withoutDetails(outputTail === undefined ? c : { ...c, outputTailLength: outputTail.length })
             )
           }
         : t

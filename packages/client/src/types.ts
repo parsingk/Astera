@@ -297,7 +297,16 @@ export interface CheckDiagnostic {
   readonly file?: string
   readonly line?: number
   readonly message: string
+  /** What the test failed with, from the check's test report: its first 400 characters. */
+  readonly detail?: string
   readonly severity?: 'error' | 'warning'
+}
+
+/** How many tests of a check's report came to what; one that broke before it could fail is `failed`. */
+export interface CheckTests {
+  readonly passed: number
+  readonly failed: number
+  readonly skipped: number
 }
 
 export interface CheckResult {
@@ -310,6 +319,8 @@ export interface CheckResult {
   readonly exitCode?: number
   /** The last 4000 characters of the check's output. */
   readonly outputTail?: string
+  /** From the test report the check's run configuration names, whether it passed or not. */
+  readonly tests?: CheckTests
   readonly startedAt?: string
   readonly endedAt?: string
   readonly unstable?: true
@@ -717,6 +728,7 @@ export interface CompletionCheckDetail {
   readonly status: 'passed' | 'failed' | 'timed-out' | 'not-run' | 'error'
   readonly exitCode?: number
   readonly outputTail?: string
+  readonly tests?: CheckTests
   readonly unstable?: true
   readonly summary?: string
   readonly diagnostics?: readonly CheckDiagnostic[]

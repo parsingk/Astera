@@ -12,6 +12,8 @@ is the guide.
   agent itself keeps it. A `switch` over it needs a case for that.
 - The `prompt` of a Codex session in a terminal is known: `sources.prompt` is `osc7501`, not `none`, for Codex 0.163 and
   later says so itself. No event tells of it yet.
+- A check says how many tests it ran (`CheckResult.tests`: `passed`, `failed`, `skipped`), when its run configuration names
+  a test report, and what each failed test failed with (`CheckDiagnostic.detail`).
 
 ## 0.10.0
 

@@ -560,7 +560,7 @@ describe('the MCP server', () => {
   })
 
   it('returns no raw check output from list_tasks or get_task, at any depth', async () => {
-    const check = { configId: 'c1', name: 'test', status: 'failed', exitCode: 1, outputTail: 'raw validator log' }
+    const check = { configId: 'c1', name: 'test', status: 'failed', exitCode: 1, outputTail: 'raw validator log', diagnostics: [{ message: 'a > b', detail: 'raw validator words' }] }
     const task = { id: 't1', runId: 'run_1', title: 'x', status: 'failed', checks: [check] }
     const client = await connected(
       answering({
@@ -573,6 +573,7 @@ describe('the MCP server', () => {
     for (const r of [listed, got]) {
       expect(JSON.stringify(r.structuredContent)).not.toContain('outputTail')
       expect(textOf(r)).not.toContain('raw validator log')
+      expect(JSON.stringify(r.structuredContent) + textOf(r)).not.toContain('raw validator words')
     }
     const t = (listed.structuredContent as { tasks: Array<{ checks: Array<Record<string, unknown>> }> }).tasks[0]
     expect(t.checks[0]).toMatchObject({ configId: 'c1', status: 'failed', exitCode: 1 })

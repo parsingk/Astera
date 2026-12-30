@@ -105,6 +105,12 @@ describe('completionDetailOf', () => {
     expect(d?.checks[0].diagnosticsTotal).toBe(150)
   })
 
+  it('테스트 개수는 통과한 검사의 것도 나른다', () => {
+    const tests = { passed: 12, failed: 0, skipped: 1 }
+    const d = completionDetailOf(task({ checks: [check({ configId: 'ut', name: 'Tests', status: 'passed', tests })] }))
+    expect(d?.checks[0]).toEqual({ configId: 'ut', name: 'Tests', status: 'passed', tests })
+  })
+
   it('실패한 검사의 꼬리와 종료 코드를 그대로 나른다', () => {
     const d = completionDetailOf(
       task({
