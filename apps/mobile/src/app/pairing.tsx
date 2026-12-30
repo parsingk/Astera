@@ -6,6 +6,7 @@ import type { PairStep } from '../../../../packages/mobile-client/src'
 import { pairing, useNet, usePairing } from '../client'
 import { failureView, systemName } from '../lib/pairing'
 import { Button } from '../ui/Button'
+import { Down, toJobs } from '../ui/Down'
 import { Icon, Ring, type IconName } from '../ui/Icon'
 import { useLook } from '../ui/Look'
 import { Badge, Group, Row, Tile } from '../ui/Row'
@@ -15,9 +16,11 @@ import { MONO, Text } from '../ui/Text'
 export default function Pairing(): ReactNode {
   const step = usePairing()
   useEffect(() => () => pairing.leave(), [])
-  if (step?.at === 'confirm') return <Confirm {...step} />
-  if (step?.at === 'failed') return step.why === 'cancelled' ? null : <Failed why={step.why} />
-  if (step?.at === 'paired') return <Connected {...step.computer} />
+  // Opened by a link: nothing is on its way
+  if (step === null) return <Down />
+  if (step.at === 'confirm') return <Confirm {...step} />
+  if (step.at === 'failed') return step.why === 'cancelled' ? null : <Failed why={step.why} />
+  if (step.at === 'paired') return <Connected {...step.computer} />
   return <Connecting />
 }
 
@@ -100,10 +103,8 @@ function Failed({ why }: { why: Parameters<typeof failureView>[0] }): ReactNode 
 
 function Connected({ name, grant }: Extract<PairStep, { at: 'paired' }>['computer']): ReactNode {
   const { t } = useLook()
-  const router = useRouter()
   return (
-    // Down to the first screen, which is the lists now
-    <Screen back={false} foot={<Button label={t('connected.jobs')} onPress={() => router.dismissTo('/jobs')} />}>
+    <Screen back={false} foot={<Button label={t('connected.jobs')} onPress={toJobs} />}>
       <View style={{ gap: 20 }}>
         <Badge icon="check" ground="goodSoft" ink="good" />
         <Text as="hero">{t('connected.title', { name })}</Text>

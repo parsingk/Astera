@@ -13,10 +13,11 @@ const setup = () => {
     runs.push(run)
     return { cancel: () => (run.cancelled++, onStep({ at: 'failed', why: 'cancelled' })), done: new Promise(() => {}) }
   }
-  const pairing = createPairing(pair, () => 'Pixel')
+  const clock = { at: 1_000 }
+  const pairing = createPairing(pair, () => 'Pixel', () => clock.at)
   const heard = vi.fn()
   pairing.on(heard)
-  return { runs, pairing, heard }
+  return { runs, pairing, heard, clock }
 }
 
 describe('pairing, as its screens follow it', () => {
@@ -66,7 +67,7 @@ describe('pairing, as its screens follow it', () => {
   })
 
   it('does not take a code that is used up from a camera still held at it', () => {
-    const { runs, pairing } = setup()
+    const { runs, pairing, clock } = setup()
     expect(pairing.scan('code')).toBe('taken')
     runs[0].says({ at: 'failed', why: 'used' })
     pairing.leave()
@@ -74,11 +75,35 @@ describe('pairing, as its screens follow it', () => {
     expect(pairing.scan('new code')).toBe('taken')
     runs[1].says({ at: 'failed', why: 'unreachable' })
     pairing.leave()
-    // Nobody answered to this one: it is as good as before
+    // Nobody answered to this one: it is as good as before, once the camera was held away from it
+    pairing.scan('newcode')
+    clock.at += 5_000
     expect(pairing.scan('newcode')).toBe('taken')
     // And a person who pastes one means it
     pairing.leave()
     expect(pairing.start('code')).toBe(true)
+  })
+
+  it('does not start again what was called off, for as long as the camera sees that code', () => {
+    const { runs, pairing, clock } = setup()
+    pairing.scan('code')
+    runs[0].says(confirm)
+    pairing.leave()
+    // However long the screen of its steps was over the camera
+    clock.at += 60_000
+    for (let i = 0; i < 20; i++) {
+      expect(pairing.scan('code')).toBe('spent')
+      clock.at += 1_000
+    }
+    expect(runs).toHaveLength(1)
+    // Held at it anew, it is meant
+    clock.at += 5_000
+    expect(pairing.scan('code')).toBe('taken')
+    pairing.leave()
+    expect(pairing.scan('another')).toBe('taken')
+    pairing.leave()
+    // And a person who types it means it
+    expect(pairing.start('another')).toBe(true)
   })
 
   it('is asked again with the same code', () => {

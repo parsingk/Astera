@@ -1,7 +1,14 @@
-// In place of a screen whose computer is not there any more: back down to the lists, or to the first screen.
-import { useRouter } from 'expo-router'
+// The way back down to what lies under every other screen: the lists, or the first screen where there is no computer.
+import { router, useRouter } from 'expo-router'
 import { useEffect } from 'react'
 
+/** Down to the Jobs, with no screen left under them. */
+export function toJobs(): void {
+  if (router.canDismiss()) router.dismissAll()
+  router.replace('/jobs')
+}
+
+/** In place of a screen that has nothing to show any more. */
 export function Down(): null {
   const router = useRouter()
   useEffect(() => {

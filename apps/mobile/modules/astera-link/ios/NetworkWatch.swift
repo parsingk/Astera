@@ -35,11 +35,11 @@ final class NetworkWatch: @unchecked Sendable {
   /// This phone's own, but for those every interface makes up for itself.
   private static func addresses() -> [String] {
     var first: UnsafeMutablePointer<ifaddrs>?
-    guard getifaddrs(&first) == 0 else { return [] }
-    defer { freeifaddrs(first) }
+    guard getifaddrs(&first) == 0, let head = first else { return [] }
+    defer { freeifaddrs(head) }
     var all: Set<String> = []
-    for at in sequence(first: first, next: { $0?.pointee.ifa_next }) {
-      guard let address = at?.pointee.ifa_addr, [AF_INET, AF_INET6].contains(Int32(address.pointee.sa_family)) else { continue }
+    for at in sequence(first: head, next: { $0.pointee.ifa_next }) {
+      guard let address = at.pointee.ifa_addr, [AF_INET, AF_INET6].contains(Int32(address.pointee.sa_family)) else { continue }
       var name = [CChar](repeating: 0, count: Int(NI_MAXHOST))
       guard getnameinfo(address, socklen_t(address.pointee.sa_len), &name, socklen_t(name.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
       all.insert(String(cString: name))

@@ -10,7 +10,10 @@ export interface Pairing {
   on(cb: () => void): () => void
   /** False where one is on its way or its end is still shown. */
   start(text: string): boolean
-  /** What the camera sees, many times a second. `other`: no code of ours; `spent`: one that has failed for good already. */
+  /**
+   * What the camera sees, many times a second. `other`: no code of ours; `spent`: one that has failed for good already, or that
+   * was just left and is still in sight.
+   */
   scan(text: string): 'taken' | 'busy' | 'other' | 'spent'
   /** The same code once more. */
   again(): void
@@ -18,9 +21,14 @@ export interface Pairing {
   leave(): void
 }
 
-export function createPairing(pair: MobileClient['pair'], phoneName: () => string): Pairing {
+/** A code the camera did not see for this long is a new one to it. */
+const AWAY_MS = 2_000
+
+export function createPairing(pair: MobileClient['pair'], phoneName: () => string, now: () => number = Date.now): Pairing {
   let run: { text: string; step: PairStep | null; cancel(): void } | null = null
   let spent: string | null = null
+  /** The code that was left last, and when the camera saw it since. */
+  let left: { text: string; seen: number | null } | null = null
   const listeners = new Set<() => void>()
   const tell = (): void => listeners.forEach((cb) => cb())
   const over = (s: PairStep | null): boolean => s?.at === 'failed' || s?.at === 'paired'
@@ -42,11 +50,17 @@ export function createPairing(pair: MobileClient['pair'], phoneName: () => strin
     begin(plain(text))
     return true
   }
-  const leave = (): void => {
+  const drop = (): void => {
     const was = run
     run = null
     if (was && !over(was.step)) was.cancel()
     tell()
+  }
+  const inSight = (text: string): boolean => {
+    if (left?.text !== text) return false
+    const held = left.seen === null || now() - left.seen < AWAY_MS
+    left.seen = now()
+    return held
   }
 
   return {
@@ -58,11 +72,11 @@ export function createPairing(pair: MobileClient['pair'], phoneName: () => strin
     start,
     scan: (text) => {
       if (run) return 'busy'
-      if (plain(text) === spent) return 'spent'
+      if (plain(text) === spent || inSight(plain(text))) return 'spent'
       start(text)
       const s = run!.step
       if (s?.at !== 'failed' || s.why !== 'not-a-code') return 'taken'
-      leave()
+      drop()
       return 'other'
     },
     again: () => {
@@ -70,7 +84,10 @@ export function createPairing(pair: MobileClient['pair'], phoneName: () => strin
       begin(run.text)
       tell()
     },
-    leave
+    leave: () => {
+      if (run) left = { text: run.text, seen: null }
+      drop()
+    }
   }
 }
 

@@ -5,14 +5,14 @@ import { Pressable, View } from 'react-native'
 import type { ComputerView, JobDetail, TaskRow } from '../../../../../../packages/mobile-client/src'
 import { useComputer, useJob, useTalk } from '../../../client'
 import { isGone } from '../../../lib/computer'
-import { jobLine, taskLine } from '../../../lib/jobs'
+import { isMissing, jobLine, taskLine } from '../../../lib/jobs'
 import { activity, type ToolsSaid } from '../../../lib/talk'
 import { plain } from '../../../lib/words'
 import { Avatar } from '../../../ui/Avatar'
 import { Down } from '../../../ui/Down'
 import { Icon } from '../../../ui/Icon'
 import { LineRow } from '../../../ui/LineRow'
-import { LinkNote } from '../../../ui/LinkNote'
+import { LinkNote, useNotice } from '../../../ui/LinkNote'
 import { Long } from '../../../ui/Long'
 import { useLook } from '../../../ui/Look'
 import { Note } from '../../../ui/Note'
@@ -21,6 +21,7 @@ import { useRefresh } from '../../../ui/refresh'
 import { Revoked } from '../../../ui/Revoked'
 import { Badge, Group } from '../../../ui/Row'
 import { Screen } from '../../../ui/Screen'
+import { Skeleton } from '../../../ui/Skeleton'
 import { Strip } from '../../../ui/Strip'
 import { Text } from '../../../ui/Text'
 import type { Key } from '../../../words'
@@ -36,9 +37,17 @@ function JobOf({ computer, id }: { computer: ComputerView; id: string }): ReactN
   const now = useNow()
   const read = useJob(computer, id)
   const pull = useRefresh(computer, read)
+  const note = useNotice(computer)
   // Its row, until it was read and where it cannot be
   const row = computer.jobs.value?.find((j) => j.id === id)
   const job: JobDetail | undefined = read?.value ?? (row && { ...row, about: '', tasks: null })
+  if (!job && !isMissing(read))
+    return (
+      <Screen side={16}>
+        <LinkNote computer={computer} />
+        {note === null && <Skeleton label={t('jobs.reading')} />}
+      </Screen>
+    )
   if (!job)
     return (
       <Screen>

@@ -1,6 +1,6 @@
 // What the lists of Jobs, and the Tasks of one, say: which section a Job is in and the words of its line. The computer gives
 // states and times; how they are said is the app's.
-import type { JobRow, TaskRow } from '../../../../packages/mobile-client/src'
+import type { JobRow, TaskRow, View } from '../../../../packages/mobile-client/src'
 import type { Language, Say } from '../words'
 import { at, due, elapsed, took } from './time'
 import { plain } from './words'
@@ -16,6 +16,9 @@ export interface Line {
   more?: string
   when: string
 }
+
+/** Whether the computer has said that it has no such Job for this phone: one that is in no list may only not be read yet. */
+export const isMissing = (read: View<unknown> | null): boolean => read?.problem?.say === 'gone' || read?.problem?.say === 'not-allowed'
 
 export const SECTIONS = ['waiting', 'running', 'later', 'today', 'before'] as const
 export type Section = (typeof SECTIONS)[number]

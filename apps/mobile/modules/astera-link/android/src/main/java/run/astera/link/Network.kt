@@ -43,6 +43,10 @@ class NetworkWatch(context: Context, private val onChange: (String) -> Unit) {
       else -> "other"
     }
 
-  fun start() = manager.registerDefaultNetworkCallback(callback)
+  fun start() {
+    // Where there is none the system says nothing until one comes, and that one is a change
+    if (manager.activeNetwork == null) last = "none"
+    manager.registerDefaultNetworkCallback(callback)
+  }
   fun stop() = manager.unregisterNetworkCallback(callback)
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { JobRow, TaskRow } from '../../../../packages/mobile-client/src'
 import { sayIn } from '../words'
-import { jobLine, jobSections, taskLine } from './jobs'
+import { isMissing, jobLine, jobSections, taskLine } from './jobs'
 
 const ko = sayIn('ko')
 const NOW = new Date(2026, 11, 30, 14, 9).getTime()
@@ -44,6 +44,17 @@ describe('the sections of the Jobs', () => {
 
   it('does not take a Job that is over for one that waits', () => {
     expect(ids(jobSections([job('a', { outcome: 'failed', questionsOpen: 1, endedAt: ago(1) })], NOW).waiting)).toEqual([])
+  })
+})
+
+describe('a Job that is in no list', () => {
+  const read = { value: null, readAt: null, kept: false, problem: null }
+  it('is on its way until the computer says that it has none', () => {
+    expect(isMissing(null)).toBe(false)
+    expect(isMissing(read)).toBe(false)
+    expect(isMissing({ ...read, problem: { say: 'busy' } })).toBe(false)
+    expect(isMissing({ ...read, problem: { say: 'gone' } })).toBe(true)
+    expect(isMissing({ ...read, problem: { say: 'not-allowed' } })).toBe(true)
   })
 })
 

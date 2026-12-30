@@ -5,6 +5,7 @@ import { useEffect, type ReactNode } from 'react'
 import Link from '../modules/astera-link'
 import { client, pairing } from '../src/client'
 import { createPlatform } from '../src/platform'
+import { toJobs } from '../src/ui/Down'
 import type { Start } from './cases'
 
 /** For what slides in to stand still, and for a list to be read. */
@@ -52,6 +53,8 @@ async function tour(at: Start): Promise<void> {
     await shot('not-found')
     router.back()
     await pause(500)
+    // From over the screen a person comes by
+    router.push('/manual')
     if (!pairing.start(text)) throw new Error('the code was not taken')
     router.push('/pairing')
     await until('the digits', () => pairing.step()?.at === 'confirm')
@@ -60,8 +63,10 @@ async function tour(at: Start): Promise<void> {
     if (step?.at === 'confirm') tell({ do: 'confirm', digits: step.digits })
     await until('the pairing', () => pairing.step()?.at === 'paired')
     await shot('connected')
-    router.dismissTo('/jobs')
+    toJobs()
     await until('its lists', () => client.computers()[0]?.jobs.value && client.computers()[0].sessions.value)
+    await pause(STILL_MS)
+    if (router.canGoBack()) throw new Error('the way back from the lists leads into the pairing')
     const { runtimeId: computer, jobs } = client.computers()[0]
     const job = jobs.value![0].id
 

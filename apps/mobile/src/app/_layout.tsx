@@ -7,6 +7,9 @@ import { LookProvider, useLook } from '../ui/Look'
 import { Screen } from '../ui/Screen'
 import { Text } from '../ui/Text'
 
+/** A link opens its screen over this one, so that there is a way back from it. */
+export const unstable_settings = { anchor: 'index' }
+
 export default function Root(): ReactNode {
   return (
     <LookProvider>
