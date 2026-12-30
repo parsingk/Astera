@@ -146,6 +146,8 @@ export function createHostDriving(d: {
   spawner: Pick<HostSpawner, 'sessionBusy' | 'typeInto' | 'isRetiring' | 'inFlight'>
   /** The agent terminal manager's turn: what the spawner cannot say of an `agt_` session (it answers null). Optional for the test fakes. */
   agentTurn?: (id: string) => { alive: boolean; state: SessionState; prompt: 'permission' | 'question' | null } | null
+  /** Whether a session asks a person something now: no nudge is typed into it then. Optional for the test fakes. */
+  asks?: DispatchLoopContext['asks']
   /** The ACP session manager, read at the call: a chat coordinator's liveness and turn. Optional for the test fakes. */
   acp?: () => Pick<AcpSessionManager, 'record' | 'turnOf'> | null
   worktrees: Pick<HostWorktrees, 'fork' | 'integrate' | 'reap' | 'isRegistered'>
@@ -507,6 +509,7 @@ export function createHostDriving(d: {
     typeInto: (id, text) => {
       d.spawner.typeInto(id, text)
     },
+    ...(d.asks ? { asks: d.asks } : {}),
     // A finished Run's grace (FINISHED_RUN_GRACE_MS): what an app or Slack typed, never the Host's own.
     lastPersonInputAt: (id) => {
       const p = d.registry.sessionPty(id)

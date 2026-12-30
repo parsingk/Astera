@@ -61,7 +61,7 @@ import { RollingCoordinator } from '../core/rolling/claudeCoordinator'
 import { SchedulerCoordinator } from './scheduler'
 import { hostAgentDriver, isAgentSessionId, ptyWriteOrThrow } from './agentSend'
 import { agentReplyDeps } from './slackAgentFeed'
-import { agentRoutedDriver, chatDriver, ptyDriver, routedDriver } from '../core/sessions/sessionDriver'
+import { agentRoutedDriver, chatDriver, ptyDriver, routedDriver, type Asks } from '../core/sessions/sessionDriver'
 import { CodexRollingCoordinator } from '../core/rolling/codexCoordinator'
 import { rolloutOwnerReader } from '../core/rolling/rolloutOwner'
 import { BlockRegistry } from '../core/rolling/blockRegistry'
@@ -714,11 +714,20 @@ app.whenReady().then(async () => {
       }
     }
   })
+  // Whether a terminal session asks a person something, by the Host's word (host/sessionAsks.ts): what this file types into
+  // one is held then. The route is built by registerIpc and handed back (onAsksReady); nothing is typed before it.
+  let asksRoute: Asks | null = null
+  const asks: Asks = async (id) => (asksRoute ? asksRoute(id) : false)
   // Slack thread reply intake. Connects only when an app token is present and bot mode is on — on
   // the webhook path there are no threads, so there is nothing to reply into. SlackInboxController
   // safely rebuilds the socket whenever settings change (slackOwnership.configChanged, from registerIpc) —
   // that fixed a bug where turning bot mode off left the socket attached to the old channel until
   // the next restart.
+  const isCodexSession = (id: string): boolean => {
+    const s = core!.sessions.list().find((x) => x.id === id)
+    const account = s && core!.accounts.list().find((a) => a.id === s.accountId)
+    return account !== undefined && providerOf(account) === 'codex'
+  }
   const slackInboxController = new SlackInboxController({
     makeDeps: (channelId, memberId) => ({
       channelId,
@@ -741,6 +750,7 @@ app.whenReady().then(async () => {
       },
       // The reply's Enter waits for the session to have drawn it and gone quiet (openai/codex#56982)
       lastOutputAt: (sid) => core!.sessions.lastOutput(sid),
+      asks: async (sid) => isCodexSession(sid) && asks(sid),
       postNote: (ts, text) => slack.postThreadNote(ts, text),
       isOwnMessage: (ts) => slack.isOwnMessage(ts),
       // On a choice prompt, turn the reply into a key sequence and carry it through Submit
@@ -891,7 +901,8 @@ app.whenReady().then(async () => {
       }),
       // Enter waits for the session to have drawn the text and gone quiet: Codex swallows an Enter that comes right
       // after a long text (openai/codex#56982)
-      lastOutputAt: (id) => core!.sessions.lastOutput(id)
+      lastOutputAt: (id) => core!.sessions.lastOutput(id),
+      asks
     }),
     // The manager's `send` resolves for an id it does not know, and a silent resolve reads as "delivered"
     // to everything on the other side of this seam — the scheduler zeroes its refusal count on it, and
@@ -1323,6 +1334,7 @@ app.whenReady().then(async () => {
         /* a write failure must not break the chain — the prompt just stays up */
       }
     },
+    asks,
     tell: tellRollRefusal,
     getAccount: (id) => {
       try {
@@ -1405,6 +1417,9 @@ app.whenReady().then(async () => {
       deliverChat: (sid, text, by) => sessionDriver.deliver(sid, text, by),
       onAgentSendReady: (call) => {
         agentSendRoute = call
+      },
+      onAsksReady: (route) => {
+        asksRoute = route
       }
     },
     () => refreshTrayMenu(win), // rebuild Open/Quit in the new language after settings.setLang

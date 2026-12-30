@@ -102,6 +102,12 @@ describe('codexTurnOf', () => {
     }
   })
 
+  // A person who moved the cursor in the menu and walked away typed into the session, and the menu is still there
+  it('a menu on the screen after the turn ended is a question, whatever was typed since', () => {
+    expect(turn({ mark: mark('plan'), said: says('idle'), screen: 'permission', lastInputAt: NOW - 10 })).toEqual({ state: 'waiting', prompt: 'question' })
+    expect(turn({ mark: mark('failed'), said: says('error'), screen: 'permission' })).toEqual({ state: 'waiting', prompt: 'question' })
+  })
+
   it('a turn that ended with a plan asks whether to build it, until something was typed', () => {
     expect(turn({ mark: mark('plan'), said: says('done') })).toEqual({ state: 'waiting', prompt: 'question' })
     expect(turn({ mark: mark('plan'), said: says('idle'), lastInputAt: NOW - 10 })).toEqual({ state: 'unknown', prompt: null })

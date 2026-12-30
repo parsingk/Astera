@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from 'vitest'
-import { ptyDriver, chatDriver, routedDriver, agentRoutedDriver, ENTER_DELAY_MS, ENTER_QUIET_MS, ENTER_MAX_WAIT_MS } from './sessionDriver'
+import { ptyDriver, SessionAsks, chatDriver, routedDriver, agentRoutedDriver, ENTER_DELAY_MS, ENTER_QUIET_MS, ENTER_MAX_WAIT_MS } from './sessionDriver'
 
 describe('ptyDriver', () => {
   it('writes the text, then Enter after ENTER_DELAY_MS, and resolves after the Enter', async () => {
@@ -67,6 +67,26 @@ describe('ptyDriver', () => {
       expect(r.enterAt()).toBe(ENTER_MAX_WAIT_MS)
       vi.useRealTimers()
     })
+  })
+
+  // Mobile M3b design §4.1: a text sent into a menu is lost, and the Enter after it picks the menu's first choice
+  it('types nothing into a session that asks', async () => {
+    const written: string[] = []
+    const d = ptyDriver({ write: (_id, data) => written.push(data), asks: async (id) => id === 's1' })
+    const e = await d.deliver('s1', 'status').catch((x: unknown) => x)
+    expect(e).toBeInstanceOf(SessionAsks)
+    expect((e as SessionAsks).typed).toBe(false)
+    expect((e as SessionAsks).message).toContain('s1')
+    expect(written).toEqual([])
+  })
+
+  it('a menu that opened while the text was drawn gets no Enter', async () => {
+    const written: string[] = []
+    const d = ptyDriver({ write: (_id, data) => written.push(data), asks: async () => written.length > 0, wait: async () => {} })
+    const e = await d.deliver('s1', 'status').catch((x: unknown) => x)
+    expect(e).toBeInstanceOf(SessionAsks)
+    expect((e as SessionAsks).typed).toBe(true)
+    expect(written).toEqual(['status'])
   })
 
   it('a throwing write rejects and sends no Enter', async () => {

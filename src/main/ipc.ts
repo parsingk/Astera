@@ -110,6 +110,8 @@ import { createAppPullRequests } from './host/appPullRequests'
 import { createSourcesRoute } from './host/sourcesRoute'
 import { createHostGitHubRoute } from './host/hostGitHubRoute'
 import { createHostRoute } from './host/hostRoute'
+import { hostSessionAsks } from './host/sessionAsks'
+import type { Asks } from '../core/sessions/sessionDriver'
 import { hostWritesFinding, stampFindings } from '../core/problems/findingStates'
 import { stampResultMessages } from '../core/orchestration/inbox'
 import { rememberedFolders } from '../core/orchestration/integrate'
@@ -475,6 +477,9 @@ export interface OrchWiring {
   /** Hands index.ts the app's route to the Host for `agent-send` (`hostAcpSessions`), once registerIpc has built it: the
    *  scheduler's driver for an `agt_`/`acp_` session sends through it. Called before any schedule can fire. */
   onAgentSendReady?: (call: (cmd: 'agent-send', args: { id: string; text: string; by: 'schedule' | 'slack' }) => Promise<{ status: number; body: unknown }>) => void
+  /** Hands index.ts the Host's word on whether a terminal session asks a person something (host/sessionAsks.ts), for what it
+   *  types itself: a schedule, a Slack reply, a Codex roll's carry-on line. */
+  onAsksReady?: (asks: Asks) => void
 }
 
 /** The index.ts side of the Astera Host (design §4). Its own wiring rather than a member of
@@ -1438,6 +1443,9 @@ export function registerIpc(
         reject(new Error(NO_HOST_CONNECTION))
       }
     })
+  // Asked before Astera types into a terminal session: a menu it shows would lose the text and take its Enter
+  const asks = hostSessionAsks((cmd, args) => orchCall({ cmd, args, sessionId: '' }))
+  orchWiring?.onAsksReady?.(asks)
   // The credential uses of the secret values main's launch gate hands a registered agent go to the Host through it
   core.credentialUseCall.use((m) => orchCall(m))
   // A Job's Antigravity or OpenCode coordinator, and any of a Job with other computers: started and stopped by the Host (release step 2,
@@ -3499,6 +3507,7 @@ export function registerIpc(
       },
       writeToSession: (id, data) => core.sessions.write(id, data),
       lastOutputAt: (id) => core.sessions.lastOutput(id),
+      asks,
       isBusy: orchIsBusy,
       isAlive: (id) => core.sessions.list().some((s) => s.id === id && s.status === 'running'),
       // A worker the Host started is not the app's until `pty-opened` has been answered, and
@@ -3728,6 +3737,7 @@ export function registerIpc(
           .some((x) => x.id === id && x.status === 'exited' && x.exitCode !== undefined && x.exitCode !== PTY_LOST_SIGHT_EXIT_CODE),
       sessionBusy: (id) => busyState.get(id) ?? null,
       typeInto: (id, text) => core.sessions.write(id, text),
+      asks,
       // An Antigravity or OpenCode coordinator (release step 2) is an agent terminal session the Host holds: its pty is the
       // terminal manager's here, never core.sessions', so busyState never reads it, the write above and the stop
       // (killWorkerSession, which asks the Host for a `session` pty) never reach it. The loop leaves it to the Host.

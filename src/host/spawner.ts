@@ -54,6 +54,7 @@ import { providerOf } from '../core/providers/meta'
 import { ensureOnWindowsPath } from '../core/sessions/windowsPath'
 import { ensureInstallDirOnPath } from '../core/sessions/installDirPath'
 import { SessionManager, askCodexWindowsReady, defaultSpawnChecks } from '../core/sessions/manager'
+import type { Asks } from '../core/sessions/sessionDriver'
 import { defaultSessionTitle } from '../core/sessions/title'
 import type { PtyFactory, PtyLike } from '../core/sessions/pty'
 import { StatusLineManager, resolveNodePath, withUseReports } from '../core/sessions/statusline'
@@ -124,6 +125,9 @@ export interface HostSpawnerDeps {
   /** The Host's own worktree registry (Host S3, §3.1): the fork behind `--worktree new`, and the three
    *  `OrchServerDeps` names this file used to refuse. */
   worktrees: Pick<HostWorktrees, 'fork' | 'mergeInto' | 'makeRunWorktree' | 'mergeWorktrees' | 'removeWorktrees'> & Partial<Pick<HostWorktrees, 'list'>>
+  /** Whether a session asks a person something now (core/sessions/sessionDriver.ts Asks): a prompt typed into a session
+   *  waits for the answer. Absent (test rigs): it does not. */
+  asks?: Asks
   /** Whether an attached app still does worktree work itself (`server.appKeeps`, ruling R4). Asked
    *  fresh on every `owns` call — an app can attach or detach between two of them. */
   appKeepsWorktrees(): boolean
@@ -938,6 +942,7 @@ export function createHostSpawner(d: HostSpawnerDeps): HostSpawner | null {
         const p = registry.sessionPty(sid)
         return p === null ? null : registry.lastOutput(p)
       },
+      ...(d.asks ? { asks: d.asks } : {}),
       isAlive: (sid) => registry.sessionPty(sid) !== null,
       killSession: (sid) => {
         const p = registry.sessionPty(sid)

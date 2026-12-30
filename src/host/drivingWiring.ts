@@ -102,6 +102,8 @@ export function composeHostDriving(a: {
   spawner: HostSpawner
   /** The agent terminal manager's `turnOf`, read at the call (the manager is built after this wiring). */
   agentTurn?: (id: string) => { alive: boolean; state: SessionState; prompt: 'permission' | 'question' | null } | null
+  /** Whether a session asks a person something now: no nudge is typed into it then. */
+  asks?: DispatchLoopContext['asks']
   /** The ACP session manager, read at the call: a chat coordinator's liveness and turn. */
   acp?: () => Pick<AcpSessionManager, 'record' | 'turnOf'> | null
   /** A chat coordinator's news door, read at the call (host/chatNewsPort.ts). */
@@ -242,6 +244,7 @@ export function composeHostDriving(a: {
   const driving = createHostDriving({
     profileDir: a.profileDir,
     ...(a.agentTurn ? { agentTurn: a.agentTurn } : {}),
+    ...(a.asks ? { asks: a.asks } : {}),
     ...(a.acp ? { acp: a.acp } : {}),
     ...(a.chat ? { chat: a.chat } : {}),
     recovery,

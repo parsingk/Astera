@@ -16,7 +16,8 @@ describe('blockedReasonOf (headless runtime design §4)', () => {
     ['claude', 'claude-permission-question', 'permission-question'],
     ['codex', 'codex-folder-trust', 'folder-trust'],
     ['codex', 'codex-signin', 'sign-in'],
-    ['codex', 'codex-approval', 'approval']
+    ['codex', 'codex-approval', 'approval'],
+    ['codex', 'codex-plan', 'approval']
   ]
   for (const [provider, name, reason] of cases)
     it(`${name} is ${reason}`, () => {
@@ -101,6 +102,12 @@ describe('blockedReasonOf (headless runtime design §4)', () => {
     expect(blockedReasonOf('claude', asked('Do you want to merge it?', '❯ Nope, not yet'))).toBeNull()
     const codex = ['• Would you like to run the integration tests too?', '', '› Yes, and also lint', '', '  ? for shortcuts']
     expect(blockedReasonOf('codex', codex)).toBeNull()
+  })
+
+  // Codex 0.172 opens it after a turn its policy stopped (tui/src/chatwidget/turn_runtime.rs, on_cyber_policy_error); it
+  // needs an account that may turn it on, so its words are the source's and not a capture's
+  it('the question about Daybreak after a stopped turn is approval', () => {
+    expect(blockedReasonOf('codex', ['  Turn on Daybreak for your next request?', '', '› 1. Enable Daybreak', '  2. Not now', '', '  enter select · esc back'])).toBe('approval')
   })
 
   it('a one-word choice is a whole word: yesterday is not Yes', () => {

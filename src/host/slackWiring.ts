@@ -115,6 +115,8 @@ export function composeHostSlack(a: {
   agentTerminals?(): SlackAgentTerminals | null
   acp?(): SlackAcpSessions | null
   agentInput?(): AgentInput | null
+  /** Whether a Codex terminal asks a person something now (core/slack/inbox.ts `asks`). */
+  asks?(sessionId: string): Promise<boolean>
   /** Test seams. */
   log?(m: string): void
   readConfig?(): Promise<SlackConfig>
@@ -199,7 +201,8 @@ export function composeHostSlack(a: {
       pendingChoiceShape: (sid) => notifier.pendingChoiceShape(sid),
       // Task 7: a terminal reply into its pty, a chat reply and a card answer by the writer rule.
       // Release step 5: and an agent session's reply through the Host's agentInput only.
-      ...hostInboxRoutes({ registry: a.registry, procs: a.procs, chats: a.chats, notifier, server: a.server, agentInput: () => a.agentInput?.() ?? null })
+      ...hostInboxRoutes({ registry: a.registry, procs: a.procs, chats: a.chats, notifier, server: a.server, agentInput: () => a.agentInput?.() ?? null }),
+      ...(a.asks ? { asks: a.asks } : {})
     }),
     // A constructor that throws would reject the controller's queue, and every later apply and stop
     // behind it would never run: the throw becomes a start that fails, which SlackInbox logs.

@@ -48,7 +48,7 @@ import { coordinatorStarting, jobOf, pausedForTask, workSandboxed, type OrchStat
 import { DEFAULT_CONCURRENCY, FAILURE_LIMIT, revisionOf, type JobRun, type Message, type Task } from '../types'
 import { tasksOwnedBy } from '../running'
 import { outcomeOf } from '../view'
-import { ptyDriver } from '../../sessions/sessionDriver'
+import { ptyDriver, SessionAsks, type Asks } from '../../sessions/sessionDriver'
 import type { Integration, MergeSource } from './integrateGit'
 import { StartRefused, type TaskEnd } from './startCommit'
 
@@ -187,6 +187,9 @@ export interface DispatchLoopContext {
    *  session to have drawn the nudge and gone quiet (ptyDriver): Codex swallows an Enter that comes right after a long
    *  text (openai/codex#56982). Left out, Enter goes ENTER_DELAY_MS after the nudge. */
   lastOutputAt?(sessionId: string): number | null
+  /** Whether the session asks a person something now (sessionDriver.ts Asks): no nudge is typed into it then. Optional:
+   *  without it a nudge goes by `sessionBusy` alone. */
+  asks?: Asks
   /** When a person last typed into the session, in ms since the epoch, or null when this process has
    *  not seen it (FINISHED_RUN_GRACE_MS). Only a person's typing: never this loop's own `typeInto`, a
    *  prompt a spawn or a roll types, or a terminal's own reports. In memory, so a restart forgets it.
@@ -1561,10 +1564,18 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
       // 앱의 UI 언어로 타이핑하다 같은 어긋남을 겪었고, 그 주석이 이유를 적어 두었다.
       // The nudge and its Enter go the way `sessions send` types into a session (core/sessions/sessionDriver.ts)
       // A delegated Task's result among them is said, with the command that reads it (universal agents Task 15, nudgeTextOf)
-      await ptyDriver({ write: (id, text) => c.typeInto(id, text), lastOutputAt: c.lastOutputAt?.bind(c) }).deliver(
-        m.sessionId,
-        nudgeTextOf(c.getState(), m.messageIds)
-      )
+      try {
+        await ptyDriver({ write: (id, text) => c.typeInto(id, text), lastOutputAt: c.lastOutputAt?.bind(c), asks: c.asks?.bind(c) }).deliver(
+          m.sessionId,
+          nudgeTextOf(c.getState(), m.messageIds)
+        )
+      } catch (e) {
+        if (!(e instanceof SessionAsks)) throw e
+        // One already in its input stays remembered: typed again on the next tick, it would stand there twice
+        if (!e.typed) notTyped(m)
+        else log(`coordinator nudge typed, not sent run=${m.runId}: ${e.message}`)
+        continue
+      }
       log(`coordinator nudged run=${m.runId} session=${m.sessionId} unread=${m.messageIds.length}`)
     }
     if (c.chat) await chatNewsPass(c.chat)

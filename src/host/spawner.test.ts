@@ -58,6 +58,7 @@ const rig = (over: {
   codexVersion?: HostSpawnerDeps['codexVersion']
   checkRunnerPath?: string
   requireCli?: HostSpawnerDeps['requireCli']
+  asks?: HostSpawnerDeps['asks']
 } & LocateHooks = {}) => {
   const spawned: Spawned[] = []
   const logs: string[] = []
@@ -89,6 +90,7 @@ const rig = (over: {
     ...(over.claudeVersion ? { claudeVersion: over.claudeVersion } : {}),
     ...(over.checkRunnerPath ? { checkRunnerPath: over.checkRunnerPath } : {}),
     ...(over.requireCli ? { requireCli: over.requireCli } : {}),
+    ...(over.asks ? { asks: over.asks } : {}),
     // codex at the sandbox's floor unless a case says otherwise: the real probe runs the codex on this machine
     codexVersion: over.codexVersion ?? Object.assign(() => '0.160.0', { warm: async () => {} }),
     // A sandboxed Claude start makes npm's cache in the temp folder and asks git for the excludes file: the fixture's
@@ -810,6 +812,18 @@ describe('createHostSpawner — the loop’s session doors', () => {
     expect(at.map(([, d]) => d)).toEqual([expect.any(String), '\r'])
     expect(drewAt).toBeGreaterThan(at[0][0])
     expect(at[1][0] - drewAt).toBeGreaterThanOrEqual(ENTER_QUIET_MS)
+  })
+  // Mobile M3b design §4.1: the prompt would go into the menu that session shows, and its Enter pick the first choice
+  it('a prompt typed into a session waits for a question it asks a person to be answered', async () => {
+    const { s, taskId, dispatchId } = seeded()
+    let asked = 0
+    const h = rig({ state: () => s, asks: async (id) => id === 'ses_1' && ++asked <= 2 })
+    h.registry.open({ id: 'pty_1', file: 'x', args: [], opts: { cwd: repo, cols: 80, rows: 24, env: {} }, meta: { kind: 'session', id: 'ses_1', restore: { accountId: 'acc1' } } })
+    const at: number[] = []
+    vi.spyOn(h.registry, 'write').mockImplementation(() => void at.push(asked))
+    await h.spawner!.startWorker({ ...startArgs(taskId, dispatchId), terminal: 'ses_1', terminalCwd: repo, terminalProvider: 'claude', terminalAccountId: 'acc1' })
+    expect(at).toHaveLength(2)
+    expect(at[0]).toBeGreaterThanOrEqual(3)
   })
   it('says it is retiring from the moment closeAndSettle is called', async () => {
     const h = rig()

@@ -3331,6 +3331,7 @@ export const es: Catalog = {
     '⚠️ La respuesta era demasiado larga y no se entregó (máximo {max} caracteres)',
   'slack.inbox.sessionEnded': '⚠️ Esta sesión finalizó, así que no se pudo entregar la entrada',
   'slack.inbox.injectFailed': '⚠️ No se pudo entregar la entrada',
+  'slack.inbox.asks': '⚠️ No se escribió: la sesión está esperando una respuesta. Respóndela primero en la app.',
   // Release step 5: an Antigravity or OpenCode session's thread (core/slack/notifier.ts, core/slack/inbox.ts).
   'slack.agentSessionEnded': '⏹ Sesión terminada',
   'slack.agentNotTyped': 'No se escribió: la sesión está trabajando o esperando una confirmación. Responde a las confirmaciones en la app.',

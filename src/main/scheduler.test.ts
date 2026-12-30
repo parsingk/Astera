@@ -523,6 +523,17 @@ describe('agent sessions', () => {
     expect(h.coord.stateOf('agt_1')).not.toBeNull() // the schedule itself stays
   })
 
+  // Mobile M3b design §4.1: a menu that opened over the text (sessionDriver.ts SessionAsks) leaves it in a terminal's input
+  it('a Claude or Codex terminal whose text was typed and held is not typed into again either', async () => {
+    const h = agentHarness({ codes: ['ASKS'], typed: true })
+    h.coord.register(info('s1', everyMin('go')))
+    await vi.advanceTimersByTimeAsync(60_000 + 15_000)
+    expect(h.logs.some((l) => l.includes('schedule round dropped session=s1: typed, Enter withheld'))).toBe(true)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(h.delivered).toEqual([])
+    expect(h.coord.stateOf('s1')).not.toBeNull()
+  })
+
   it('a round typed with its Enter withheld says so once, in a schedState event with typedHeld', async () => {
     const h = agentHarness({ codes: ['AGENT_BUSY'], typed: true })
     h.coord.registerAgent('agt_1', everyMin('go'), 'terminal')

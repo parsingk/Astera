@@ -177,7 +177,8 @@ import { hostSandboxDefault, hostSandboxReadiness, hostSandboxSetup } from './sa
 import { createHostWorktrees, loadWorktreesIfSpawning } from './worktrees'
 import { createHostProjectRoots } from './projectRoots'
 import { createHostExits, ptyHeldBy, type HostExits } from './exits'
-import { registrySessions } from './sessions'
+import { asksPerson, registrySessions } from './sessions'
+import type { Asks } from '../core/sessions/sessionDriver'
 import { hookEventsDirIn } from '../core/hooks/sessionState'
 import { readAccountEntries } from '../core/accounts/accountsFile'
 import { CodexUsageFetcher } from '../core/usage/codexUsage'
@@ -752,6 +753,9 @@ async function main(): Promise<void> {
   // The Host runtime's node.exe runs the capture scripts (spawner.ts); Electron run as node cannot,
   // since it needs ELECTRON_RUN_AS_NODE, which no agent may inherit (HOST_ONLY_ENV).
   const captureNode = process.versions.electron ? undefined : process.execPath
+  /** Whether a session asks a person something now, for every text this Host types by itself. Read at the call: the session
+   *  rows are built below, long before anything is typed. */
+  const asks: Asks = async (id) => asksPerson(await hostSessions.sessionTurn(id))
   const spawner = createHostSpawner({
     profileDir,
     requireCli,
@@ -771,6 +775,7 @@ async function main(): Promise<void> {
     appKeepsWorktrees: () => server.appKeeps(HOST_YIELD_WORKTREES),
     // Host journal (A19 lifted): the prompt rows of the workers this Host starts, read against its state.
     onPromptWrite: (e) => hostJournal.promptWrite(e, orch.state()),
+    asks,
     // Agent Profiles design §5: a spawn from a profile stamps its use through the Host's own command
     touchAgentProfile: (id) => touchAgentProfile(id),
     // Task K: the runner bundled beside this Host's own bundle, run by this Host's executable as node: a sandboxed Claude
@@ -844,6 +849,7 @@ async function main(): Promise<void> {
         procs,
         spawner,
         agentTurn: (id) => agentTerminals.turnOf(id),
+        asks,
         acp: () => acpSessions,
         // A Run's news to a chat coordinator; the input is built below, read when the loop runs
         chat: chatNewsPort({ acp: () => acpSessions, input: () => agentInput }),
@@ -965,6 +971,7 @@ async function main(): Promise<void> {
           lang: () => wiring.checks.langNow(),
           log: (m) => log.write(m),
           nowIso: () => new Date().toISOString(),
+          asks,
           // Slack in the Host Task 6: the Host's own rolls and every hook event are its Slack's sources.
           // Read at the call: the Slack composition is built below, and each tap isolates itself.
           // E2 §4: and its work units, first, so the open unit is re-keyed before the old pty's exit lands.
@@ -1002,7 +1009,9 @@ async function main(): Promise<void> {
           // All three are built below; read at `start()` and at a reply, long after.
           agentTerminals: () => agentTerminals,
           acp: () => acpView,
-          agentInput: () => agentInput
+          agentInput: () => agentInput,
+          // A reply is how a Claude question is answered from Slack; a Codex menu takes none
+          asks: async (id) => (await hostSessions.sessionById?.(id))?.provider === 'codex' && (await asks(id))
         })
       : null
 

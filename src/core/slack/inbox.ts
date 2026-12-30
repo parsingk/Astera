@@ -90,6 +90,10 @@ export interface SlackInboxDeps {
    *  session to have drawn the reply and gone quiet (untilEnter): Codex swallows an Enter that comes right after a
    *  long text (openai/codex#56982). Left out, Enter goes ENTER_DELAY_MS after the reply. */
   lastOutputAt?(sessionId: string): number | null
+  /** Whether that Codex terminal asks a person something now (sessionDriver.ts Asks): its menus take no typed answer, so
+   *  a reply is not typed and the thread says so. Always false for a Claude session, whose questions a reply answers.
+   *  Left out, every reply is typed. */
+  asks?(sessionId: string): Promise<boolean>
   /** Notice left in the thread when the input cannot be injected (SlackNotifier.postThreadNote) */
   postNote(threadTs: string, text: string): Promise<void>
   /** Taken as a getter rather than a value so the latest language is used even after setLang — the same
@@ -361,6 +365,11 @@ export class SlackInbox {
       this.writeKeys(sessionId, built.keys, decision.threadTs)
       return
     }
+    if (await this.deps.asks?.(sessionId)) {
+      this.deps.log(`slack inbound: session asks a person something, not injected session=${sessionId}`)
+      await this.deps.postNote(decision.threadTs, t(this.deps.lang(), 'slack.inbox.asks'))
+      return
+    }
     const input = toSessionInput(decision.text)
     let wrote = false
     const wroteAt = Date.now()
@@ -397,15 +406,21 @@ export class SlackInbox {
               }
             }
           : {})
-      }).then(() => {
-        try {
+      })
+        .then(async () => {
+          // A menu opened over the reply: its Enter would pick the menu's first choice
+          if (await this.deps.asks?.(sessionId)) {
+            this.deps.log(`slack inbound: typed, not sent: session asks a person something session=${sessionId}`)
+            await this.deps.postNote(decision.threadTs, t(this.deps.lang(), 'slack.agentTypedNotSent'))
+            return
+          }
           this.deps.write(sessionId, '\r')
-        } catch (err) {
+        })
+        .catch((err: unknown) =>
           this.deps.log(
             `slack injection Enter failed(${err instanceof Error ? err.name : 'unknown'}) session=${sessionId}`
           )
-        }
-      })
+        )
     }
   }
 

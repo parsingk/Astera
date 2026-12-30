@@ -6,7 +6,7 @@
 // Imports only core modules, node builtins and the Host's own modules: this bundles into the Host.
 import path from 'node:path'
 import { RollingCoordinator } from '../core/rolling/claudeCoordinator'
-import { CodexRollingCoordinator } from '../core/rolling/codexCoordinator'
+import { CodexRollingCoordinator, type CodexRollingDeps } from '../core/rolling/codexCoordinator'
 import { BlockRegistry } from '../core/rolling/blockRegistry'
 import { RollConfigStore, hostRollConfigPath } from '../core/rolling/config'
 import { HookEventWatcher } from '../core/hooks/eventWatcher'
@@ -110,6 +110,8 @@ export interface HostRollingDeps {
   /** A refused roll's reason for a chat session, which has no tab output the Host can add a line to: the wiring hands it
    *  to the apps, whose chat pane shows it as the chat's notice (Task 6 fix round 1). Absent: the reason is only logged. */
   chatNotice?(sessionId: string, notice: ChatRollRefusedNotice): void
+  /** Whether a session asks a person something now: a Codex chain's carry-on line is not typed into it then. */
+  asks?: CodexRollingDeps['asks']
   /** Test seams. */
   readAccounts?(): Promise<Account[]>
   readStrategy?(): Promise<ResumeStrategy>
@@ -424,6 +426,7 @@ export function createHostRolling(d: HostRollingDeps): HostRolling {
     spawn: rollSpawn,
     tell,
     log: logCodex,
+    ...(d.asks ? { asks: d.asks } : {}),
     // A rollout the locate finds is mapped only when this session's own codex holds it (rolloutOwner.ts)
     rolloutOwner: {
       pidOf: (sid) => d.registry.sessionPid(sid),

@@ -3310,6 +3310,7 @@ export const ja: Catalog = {
   'slack.inbox.tooLong': '⚠️ 返信が長すぎるため転送しませんでした ({max} 文字以下のみ)',
   'slack.inbox.sessionEnded': '⚠️ このセッションは終了しているため入力を転送できませんでした',
   'slack.inbox.injectFailed': '⚠️ 入力を転送できませんでした',
+  'slack.inbox.asks': '⚠️ 入力しませんでした：セッションが確認待ちです。先にアプリで回答してください。',
   // Release step 5: an Antigravity or OpenCode session's thread (core/slack/notifier.ts, core/slack/inbox.ts).
   'slack.agentSessionEnded': '⏹ セッション終了',
   'slack.agentNotTyped': '入力しませんでした：セッションが作業中か確認待ちです。確認はアプリで行ってください。',

@@ -601,6 +601,28 @@ describe('createDispatchLoop', () => {
     expect(at[1][0] - typedAt!).toBeGreaterThanOrEqual(300 + ENTER_QUIET_MS)
   })
 
+  // Mobile M3b design §4.1: the nudge's Enter would pick the first choice of a menu the coordinator shows
+  it('types no nudge into a coordinator that asks a person something, and types it once it was answered', async () => {
+    const h = rig({ coordinatorMail: true })
+    let asks = true
+    h.ctx.asks = async () => asks
+    await h.loop.nudge()
+    expect(h.typed).toEqual([])
+    asks = false
+    await h.loop.nudge()
+    expect(h.typed).toEqual([expect.stringMatching(/unread message/), '\r'])
+  })
+
+  it('a menu that opened over the nudge gets no Enter, and the nudge is not typed again on the next tick', async () => {
+    const h = rig({ coordinatorMail: true })
+    h.ctx.asks = async () => h.typed.length > 0
+    await h.loop.nudge()
+    expect(h.typed).toEqual([expect.stringMatching(/unread message/)])
+    h.ctx.asks = async () => false
+    await h.loop.nudge()
+    expect(h.typed).toHaveLength(1)
+  })
+
   it('forks the Run worktree lazily and records it before the first worker', async () => {
     const h = rig({ runWithoutWorktree: true })
     await h.loop.run()

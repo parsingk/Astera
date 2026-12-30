@@ -100,6 +100,8 @@ export function composeHostRolling(a: {
    *  for the new proc to start, and the carry-on turn's notices must find the thread already moved. Its own
    *  try: a tap that throws costs neither the apps nor the journal. */
   onRollEvent?(e: HostRollEvent): void
+  /** Whether a session asks a person something now: a Codex chain's carry-on line is not typed into it then. */
+  asks?: HostRollingDeps['asks']
   /** Every hook event the rolling's watcher reads (Slack in the Host Task 6). */
   hookTap?(sessionId: string, payload: unknown): void
   /** Test seams. */
@@ -191,6 +193,7 @@ export function composeHostRolling(a: {
     platform: a.platform,
     registry: a.registry,
     spawner: a.spawner,
+    ...(a.asks ? { asks: a.asks } : {}),
     // R1, asked at every decision a chain makes: an older app holding the pty quiets it in the same turn.
     mayAct: (pty) =>
       hostMayAct({

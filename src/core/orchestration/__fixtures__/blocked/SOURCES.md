@@ -31,4 +31,9 @@ Captured on 2026-12-28:
   `.claude.json` trusts. In a git repository it asks about the repository and names the folder it was opened from. An
   entry for the worktree alone is still enough for it not to ask (measured the same day).
 
+Captured on 2026-12-30:
+
+- `codex-plan.json`: codex-cli 0.172.0 in Plan mode (Shift+Tab), with a stand-in model that answers with a proposed plan.
+  The capture kept no blank rows; they are put back where Codex draws them, and the plan's own words are changed.
+
 Each test moves the cursor of these screens onto every numbered choice too: a person may move it and walk away.

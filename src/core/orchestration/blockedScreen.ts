@@ -45,7 +45,11 @@ const SCREENS: Record<ScreenProvider, readonly WaitingScreen[]> = {
     // "Trust this folder? Codex can read, edit, and run files here" in 0.172; older builds asked "Do you trust the
     // contents of this directory?".
     { reason: 'folder-trust', title: /continueonlyifyoutrustthesefiles|doyoutrustthecontentsofthisdirectory/i, choices: ['Trust and continue', 'Back to', 'Yes,', 'No,'] },
-    { reason: 'approval', title: /wouldyouliketo(?:run|make|send)|doyouwanttoapprove/i, choices: ['Yes, just this once', 'Yes, proceed', 'Yes, and', 'No, and tell Codex', 'No, continue without'] }
+    { reason: 'approval', title: /wouldyouliketo(?:run|make|send)|doyouwanttoapprove/i, choices: ['Yes, just this once', 'Yes, proceed', 'Yes, and', 'No, and tell Codex', 'No, continue without'] },
+    // Menus Codex opens by itself after a turn: one that ended with a plan, and one its policy stopped. Text typed into
+    // them is lost, and Enter picks the first choice.
+    { reason: 'approval', title: /implementthisplan\?/i, choices: ['Yes, implement this plan', 'Yes, clear context and implement', 'No, stay in Plan mode'] },
+    { reason: 'approval', title: /turnondaybreakforyournextrequest\?/i, choices: ['Enable Daybreak', 'Not now'] }
   ]
 }
 

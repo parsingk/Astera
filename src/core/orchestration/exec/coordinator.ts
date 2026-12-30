@@ -108,6 +108,9 @@ export interface CoordinatorDeps {
    *  the session to have drawn the prompt and gone quiet (ptyDriver): Codex swallows an Enter that comes right after a
    *  long text (openai/codex#56982). Left out, Enter goes ENTER_DELAY_MS after the prompt. */
   lastOutputAt?(sessionId: string): number | null
+  /** Whether that session asks a person something now (sessionDriver.ts Asks): a typed prompt waits for the answer, and
+   *  its start fails when none comes. Left out, a prompt is typed as soon as the session is not busy. */
+  asks?: Asks
   /** Is that session working. **null = it cannot be decided for this provider** (codex — a
    *  decorative spinner keeps running in the window title and child processes overwrite the title,
    *  which makes the signal meaningless; measured directly). The coordinator does not need to know
@@ -145,7 +148,7 @@ export interface CoordinatorDeps {
 /** Characters that break quoting under win32's cmd.exe /c wrapping if they reach the launch prompt —
  *  the rule lives beside sanitizeResumePrompt now, and `sessions create` checks it too */
 import { LAUNCH_FORBIDDEN } from '../../sessions/commands'
-import { ptyDriver } from '../../sessions/sessionDriver'
+import { ptyDriver, SessionAsks, type Asks } from '../../sessions/sessionDriver'
 export { LAUNCH_FORBIDDEN }
 /** Polling interval while waiting for the busy -> idle transition. Same value as the server's check/ask polling (POLL_MS) */
 const IDLE_POLL_MS = 50
@@ -1108,8 +1111,12 @@ export class OrchCoordinator {
    *  unbounded wait would leave the caller's worker-start permanently unfinished). */
   private async waitUntilIdle(sessionId: string): Promise<void> {
     const deadline = Date.now() + this.idleWaitTimeoutMs
-    while (this.deps.isBusy(sessionId) === true) {
+    for (;;) {
+      const asks = this.deps.asks ? await this.deps.asks(sessionId) : false
+      if (!asks && this.deps.isBusy(sessionId) !== true) return
       if (Date.now() >= deadline) {
+        // Typed anyway, the prompt would be lost and its Enter would answer the question
+        if (asks) throw new SessionAsks(sessionId, false)
         this.deps.log(
           `orch: idle wait timed out after ${this.idleWaitTimeoutMs}ms for session=${sessionId} — injecting anyway`
         )
@@ -1365,7 +1372,8 @@ export class OrchCoordinator {
       // The prompt and its Enter go the way `sessions send` types into a session (core/sessions/sessionDriver.ts)
       await ptyDriver({
         write: (id, data) => this.deps.writeToSession(id, data),
-        lastOutputAt: this.deps.lastOutputAt?.bind(this.deps)
+        lastOutputAt: this.deps.lastOutputAt?.bind(this.deps),
+        asks: this.deps.asks?.bind(this.deps)
       }).deliver(a.terminal, prompt)
       promptWrite('confirmed', 'typed')
     } else {

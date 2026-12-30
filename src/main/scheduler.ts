@@ -366,9 +366,9 @@ export class SchedulerCoordinator {
       (err: unknown) => {
         if (entry.disposed || entry.liveId !== liveId) return
         const e = typeof err === 'object' && err !== null ? (err as { code?: unknown; typed?: unknown }) : {}
-        // The text is already in the agent's input and only the Enter was withheld: a retry would type it twice, so the
+        // The text is already in the session's input and only the Enter was withheld: a retry would type it twice, so the
         // round ends here (the schedule stays and the next round starts clean).
-        if (entry.agent && e.typed === true) {
+        if (e.typed === true) {
           entry.rejections = 0
           this.deps.log(`schedule round dropped session=${liveId}: typed, Enter withheld (${err instanceof Error ? err.message : String(err)})`)
           // The agent tab says so once (App toasts it for an agent terminal tab only)

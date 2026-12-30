@@ -81,7 +81,8 @@ export function codexTurnOf(a: {
 }): CodexTurn {
   if (a.said?.state === 'blocked') return { state: 'waiting', prompt: a.said.prompt }
   if (a.said?.state === 'working') return { state: 'working', prompt: null }
-  if (a.screen !== null) return { state: 'waiting', prompt: a.screen }
+  // A command is approved during a turn. After one, what the screen asks is a menu Codex opened by itself.
+  if (a.screen !== null) return { state: 'waiting', prompt: a.mark === null || a.mark.kind === 'started' ? a.screen : 'question' }
   if (a.mark === null || a.mark.kind === 'failed') return { state: 'unknown', prompt: null }
   if (a.mark.kind === 'started' && (a.said === null || a.now - a.said.at < CUT_AFTER_MS)) return { state: 'working', prompt: null }
   // Typed into since: a turn may be about to begin, a menu may have been answered, or a few keys sit in the box

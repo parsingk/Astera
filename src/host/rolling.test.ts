@@ -87,6 +87,7 @@ type Over = {
   onNativeSession?: (sessionId: string, nativeSessionId: string) => void
   readAccounts?: () => Promise<Account[]>
   hookTap?: (sessionId: string, payload: unknown) => void
+  asks?: (sessionId: string) => Promise<boolean>
 }
 const rig = async (over: Over = {}) => {
   // Preflight C8: a profile per rig, removed after the test (the Host writes host/rolling.json there).
@@ -135,7 +136,8 @@ const rig = async (over: Over = {}) => {
     log: () => {},
     logCodex: () => {},
     watchHooks: false,
-    ...(over.hookTap ? { hookTap: over.hookTap } : {})
+    ...(over.hookTap ? { hookTap: over.hookTap } : {}),
+    ...(over.asks ? { asks: over.asks } : {})
   })
   return { profileDir, registry, ptys, open, payloads, spawned, events, rolled, rolling, ownerQuestion: (e: { sessionId: string; asked: boolean }) => ownerQuestion(e) }
 }
@@ -146,6 +148,16 @@ const payload = (pct: number) => ({ session_id: 'cs', transcript_path: path.join
 beforeEach(() => vi.useFakeTimers())
 
 describe('createHostRolling (S6 Task 9)', () => {
+  // Mobile M3b design §4.1: without it a carry-on line goes into a menu, and its Enter picks the menu's first choice
+  it('gives the codex coordinator the Host’s word on whether a session asks a person something', async () => {
+    const before = captured.codexDeps.length
+    const r = await rig({ asks: async (id) => id === 's1' })
+    const deps = captured.codexDeps[before] as CodexRollingDeps
+    expect(await deps.asks?.('s1')).toBe(true)
+    expect(await deps.asks?.('s2')).toBe(false)
+    r.rolling.dispose()
+  })
+
   // Task D review Minor 5: the codex coordinator asks whose codex holds a rollout about the session's pty process. Lost,
   // that wiring went back to folder and time without a word.
   it('gives the codex coordinator the session’s pty pid and this platform’s owner reader', async () => {

@@ -3271,6 +3271,7 @@ export const en: Record<keyof typeof ko, string> = {
   'slack.inbox.tooLong': '⚠️ The reply was too long to deliver (up to {max} characters)',
   'slack.inbox.sessionEnded': '⚠️ This session has ended, so the input could not be delivered',
   'slack.inbox.injectFailed': '⚠️ The input could not be delivered',
+  'slack.inbox.asks': '⚠️ Not typed: the session is waiting for an answer. Answer it in the app first.',
   // Release step 5: an Antigravity or OpenCode session's thread (core/slack/notifier.ts, core/slack/inbox.ts).
   'slack.agentSessionEnded': '⏹ Session ended',
   'slack.agentNotTyped': 'Not typed: the session is working or waiting for a confirmation. Answer confirmations in the app.',

@@ -28,6 +28,25 @@ export interface SessionDriver {
   deliver(sessionId: string, text: string, by?: ForPerson): Promise<void>
 }
 
+/** Whether the session shows a person something to answer now: a permission, a question, a menu its CLI opened by itself.
+ *  A text typed then is lost in the menu, and the Enter after it picks the menu's first choice (measured on Codex 0.172). */
+export type Asks = (sessionId: string) => Promise<boolean>
+
+/** A text held back from a session that asks a person something. `typed`: it is in the session's input already, and only
+ *  its Enter was held; sent again, it would stand there twice. */
+export class SessionAsks extends Error {
+  constructor(
+    sessionId: string,
+    readonly typed: boolean
+  ) {
+    super(
+      `session ${sessionId} asks a person something on its screen, which has to be answered there first` +
+        (typed ? '; the text is in its input, not sent' : '')
+    )
+    this.name = 'SessionAsks'
+  }
+}
+
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
 /** Waits from a text written into a pty until its Enter may go: ENTER_DELAY_MS, then, given the session's output,
@@ -61,10 +80,14 @@ export function ptyDriver(deps: {
   lastOutputAt?: (sessionId: string) => number | null
   /** Asked once the text is drawn, right before Enter: false leaves the text in the session's input without one. */
   mayEnter?: () => Promise<boolean>
+  /** Asked before the text, and again before its Enter: a session that asks a person something gets neither, and the
+   *  delivery rejects with SessionAsks. */
+  asks?: Asks
 }): SessionDriver {
   const lastOutputAt = deps.lastOutputAt
   return {
     async deliver(sessionId, text, by) {
+      if (deps.asks && (await deps.asks(sessionId))) throw new SessionAsks(sessionId, false)
       const wroteAt = Date.now()
       deps.write(sessionId, text, by) // a throw here is the rejection — no Enter follows a failed paste
       await untilEnter({
@@ -80,6 +103,7 @@ export function ptyDriver(deps: {
           : {})
       })
       if (deps.mayEnter && !(await deps.mayEnter())) return
+      if (deps.asks && (await deps.asks(sessionId))) throw new SessionAsks(sessionId, true)
       deps.write(sessionId, '\r', by)
     }
   }

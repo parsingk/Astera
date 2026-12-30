@@ -43,7 +43,7 @@ import {
 import { t, type Lang, type Message } from '../i18n'
 import { rollRefusalMessage } from '../sandbox/unavailable'
 import { ROLL_SNAPSHOT_VERSION, snapshotKey, type RollSnapshot, type RollRespawnExtra } from './snapshot'
-import { untilEnter } from '../sessions/sessionDriver'
+import { untilEnter, type Asks } from '../sessions/sessionDriver'
 
 const TICK_MS = 15_000 // how often state is refreshed and the fallback trigger checked (mirrors claudeCoordinator.ts)
 const LOCATE_POLL_MS = 1_000 // how often we poll to map the rollout
@@ -123,6 +123,9 @@ export interface CodexRollingDeps {
   kill(sessionId: string): void
   /** Writes into a live session's PTY. Used only to dismiss the model-switch prompt (answerModelChoice). */
   write(sessionId: string, data: string): void
+  /** Whether that session asks a person something now (sessions/sessionDriver.ts Asks): a carry-on line is not typed into
+   *  it, and the resume is looked at again in a tick. Absent: the line is typed. */
+  asks?: Asks
   /** Tells the person, in the live session's tab, why a roll is waiting when its respawn would start without the sandbox
    *  the chain runs in (sandbox design §6, E5), such as an account whose Windows sandbox is not set up: `reason` is the
    *  catalog message, and the wiring words it for the session's kind (a terminal's `[Astera]` line as output, never as
@@ -1288,11 +1291,11 @@ export class CodexRollingCoordinator {
     void resumed.finally(() => this.snap(chain))
   }
 
-  /** A same-account resume the chain may not make now (S6 R26) — the claude side's `requeueResume`: no
-   *  banner, no typing, the episode's one in-place resume not spent, looked at again in a tick. */
+  /** A same-account resume the chain may not make now (S6 R26), or one whose session asks a person something — the claude
+   *  side's `requeueResume`: no banner, no typing, the episode's one in-place resume not spent, looked at again in a tick. */
   private requeueResume(chain: Chain, why: string): void {
     if (chain.waitTimer || chain.disposed) return
-    this.deps.log(`codex resume in place held — another process holds this pty (${why}) session=${chain.liveId}`)
+    this.deps.log(`codex resume in place held — ${why} session=${chain.liveId}`)
     const plan = { target: chain.cycle.currentIndex, retryAt: this.now() + TICK_MS, weekly: false }
     chain.waitPlan = plan
     chain.waitTimer = setTimeout(() => this.fireWait(chain, plan), TICK_MS)
@@ -1425,7 +1428,7 @@ export class CodexRollingCoordinator {
    *  would be left published as 'nudged' with the scheduler's suppression still on. The realistic case
    *  is deps.write throwing on a PTY that died during the wait. */
   private async resumeInPlace(chain: Chain): Promise<void> {
-    if (!this.acts(chain)) return this.requeueResume(chain, 'quiet at entry')
+    if (!this.acts(chain)) return this.requeueResume(chain, 'another process holds this pty (quiet at entry)')
     try {
       if (chain.rolloutPath && chain.codexSessionId)
         this.attachRollout(chain, chain.codexSessionId, chain.rolloutPath) // ①
@@ -1439,10 +1442,6 @@ export class CodexRollingCoordinator {
       // chain would sit on a reset account for the rest of its life unable to tear up a false record
       // another chain wrote about it.
       chain.chatValveSpent = false
-      // 'nudged' is the right state — this is a reset resume, not an account switch, the renderer
-      // treats it as a momentary event, and the Slack mapping (slack.limitReset) already exists. Same
-      // choice as the claude-side resumeInPlace.
-      this.pushState(chain, 'nudged')
       const liveId = chain.liveId
       this.deps.log(`codex limit reset → resume in place session=${liveId}`)
       // The baseline the deadline compares against, read **before** anything is submitted. An earlier
@@ -1458,14 +1457,25 @@ export class CodexRollingCoordinator {
         ? await this.rolloutSize(chain.rolloutPath).catch(() => null)
         : null
       const { prompt } = await this.resumePromptFor(chain, liveId, 'update', true)
+      const asks = this.deps.asks ? await this.deps.asks(liveId) : false
       if (chain.disposed || chain.liveId !== liveId) return // the across-await state guard
-      // The two reads are awaits, and another process may have attached this pty inside them (S6 R26).
+      // The reads are awaits, and another process may have attached this pty inside them (S6 R26).
       // Nothing was typed, so the episode's one in-place resume is given back.
       if (!this.acts(chain)) {
         chain.inPlaceUsed = false
-        this.requeueResume(chain, 'quiet before the write')
+        this.requeueResume(chain, 'another process holds this pty (quiet before the write)')
         return
       }
+      if (asks) {
+        chain.inPlaceUsed = false
+        this.requeueResume(chain, 'the session asks a person something')
+        return
+      }
+      // Said once the line is about to be typed: a resume held above is looked at every tick, and Slack posts each one.
+      // 'nudged' is the right state — this is a reset resume, not an account switch, the renderer
+      // treats it as a momentary event, and the Slack mapping (slack.limitReset) already exists. Same
+      // choice as the claude-side resumeInPlace.
+      this.pushState(chain, 'nudged')
       const stateSeq = chain.stateSeq // captures the generation at scheduling time — the same convention as the claude side
       // Enter waits for codex to have drawn the line and gone quiet (untilEnter): it swallows an Enter that comes
       // right after a paste (openai/codex#56982), and a fixed 150 ms could leave the line in its composer. Output
@@ -1479,8 +1489,18 @@ export class CodexRollingCoordinator {
         outputAfter: () => (chain.lastOutputAt > outputBefore ? chain.lastOutputAt : null),
         now: this.now
       })
-        .then(() => {
+        .then(async () => {
+          const opened = this.deps.asks ? await this.deps.asks(liveId) : false
           if (chain.disposed || chain.liveId !== liveId) return
+          if (opened) {
+            // A menu opened over the line: its Enter would pick the menu's first choice. Nothing was sent, so there is no
+            // turn for settleInPlace to judge, and the resume is asked for again.
+            if (chain.healthyTimer) clearTimeout(chain.healthyTimer)
+            chain.healthyTimer = null
+            chain.inPlaceUsed = false
+            this.requeueResume(chain, 'the session asks a person something, the line is in its input')
+            return
+          }
           this.deps.write(liveId, '\r')
           // 'none' has to be published after Enter for the scheduler's suppression to lift (same order
           // as the claude side). If a more recent state was published in between, ours is stale and is

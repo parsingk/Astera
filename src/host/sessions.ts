@@ -234,6 +234,9 @@ export function redactedScreen(s: SessionScreen): SessionScreen {
   return { ...s, scrollback: kept.slice(0, s.scrollback.length), screen: kept.slice(s.scrollback.length) }
 }
 
+/** Whether that turn shows a person something to answer now: a permission, a question, a menu the CLI opened by itself. */
+export const asksPerson = (t: SessionTurn | null): boolean => t !== null && t.alive && t.state === 'waiting' && t.prompt !== null
+
 export function registrySessions(a: {
   ptys: Pick<PtyRegistry, 'list' | 'buffer' | 'write' | 'size' | 'lastWrite' | 'lastOutput' | 'readScreen'>
   procs: Pick<ProcRegistry, 'list' | 'write'>

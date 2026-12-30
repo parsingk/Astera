@@ -6,6 +6,7 @@ import { PtyRegistry, type RegistryPty } from './registry'
 import { ProcRegistry } from './procRegistry'
 import { composeHostSlack, hostSlackLog, HOST_SLACK_START_GRACE_MS } from './slackWiring'
 import { flushAllLogsSync } from '../core/log/logWriter'
+import { t } from '../core/i18n'
 import type { HostSlackSdk } from './slackSdk'
 import type { SlackConfig } from '../core/slack/config'
 import type { Account } from '../core/types'
@@ -144,7 +145,7 @@ const acpRecord = (id: string, o: Partial<AcpSessionRecord> = {}): AcpSessionRec
     ...o
   }) as AcpSessionRecord
 
-async function rig(o: { keep?: boolean; sdk?: boolean; delay?: number; profileDir?: string; readConfig?: (() => Promise<SlackConfig>) | null; statusLinePayload?: () => Promise<unknown>; hostChains?: string[]; manualGrace?: boolean; agentTerminals?: ReturnType<typeof fakeAgentTerminals>; acp?: ReturnType<typeof fakeAcp>; agentInput?: AgentInput } = {}) {
+async function rig(o: { asks?: (sessionId: string) => Promise<boolean>; keep?: boolean; sdk?: boolean; delay?: number; profileDir?: string; readConfig?: (() => Promise<SlackConfig>) | null; statusLinePayload?: () => Promise<unknown>; hostChains?: string[]; manualGrace?: boolean; agentTerminals?: ReturnType<typeof fakeAgentTerminals>; acp?: ReturnType<typeof fakeAcp>; agentInput?: AgentInput } = {}) {
   const slack = fakeSlack({ delay: o.delay })
   const ptys = new Map<string, ReturnType<typeof fakePty>>()
   let next = ''
@@ -181,7 +182,8 @@ async function rig(o: { keep?: boolean; sdk?: boolean; delay?: number; profileDi
     after,
     agentTerminals: () => o.agentTerminals ?? null,
     acp: () => o.acp ?? null,
-    agentInput: () => o.agentInput ?? null
+    agentInput: () => o.agentInput ?? null,
+    ...(o.asks ? { asks: o.asks } : {})
   })
   /** An agent terminal session's own pty (S5b), as the agent terminal manager opens it. */
   const openAgentPty = (id: string) => {
@@ -306,6 +308,20 @@ describe('composeHostSlack (Slack in the Host Task 5, S1, S2, S4)', () => {
     socket.emit('message', { ack: async () => {}, event: { ts: '9.2', thread_ts: 'nope', channel: 'C1', user: 'U1', text: 'hi' } })
     await vi.waitFor(() => expect(h.slack.posts.some((m) => m.thread_ts === 'nope')).toBe(true))
     expect(h.ptys.get('p-s1')?.sent.filter((d) => d === 'hi')).toHaveLength(1)
+    await h.wiring.dispose()
+  })
+
+  // Mobile M3b design §4.1: a Codex menu loses the reply, and its Enter picks the menu's first choice
+  it('types no reply into a session that asks a person something, and says so in its thread', async () => {
+    const h = await rig({ asks: async (id) => id === 's1' })
+    h.wiring.start()
+    await h.active()
+    h.openSession('s1')
+    await vi.waitFor(() => expect(h.slack.posts).toHaveLength(1))
+    h.slack.clients[0].emit('message', { ack: async () => {}, event: { ts: '9.1', thread_ts: 't1', channel: 'C1', user: 'U1', text: 'hi' } })
+    await vi.waitFor(() => expect(h.slack.posts).toHaveLength(2))
+    expect(h.slack.posts[1]).toMatchObject({ thread_ts: 't1', text: t('en', 'slack.inbox.asks') })
+    expect(h.ptys.get('p-s1')?.sent).toEqual([])
     await h.wiring.dispose()
   })
 
