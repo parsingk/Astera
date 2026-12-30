@@ -7,8 +7,9 @@ import type { Platform } from '../src/platform'
 
 type Frame = Record<string, unknown> & { t: string }
 
-/** Waits up to this are the client's pauses between two tries; anything longer is a limit, and stays as it is. */
-const PAUSE_MS = 8_000
+/** The client's pauses between two tries: up to 8 seconds, or a wait to connect again, which is put a little off by chance and so
+ *  is of no whole second. Anything else is a limit, and stays as it is. */
+const isPause = (ms: number): boolean => ms <= 8_000 || ms % 1_000 !== 0
 
 export function nodePlatform() {
   const kept = new Map<string, string>()
@@ -77,7 +78,7 @@ export function nodePlatform() {
     newId: () => randomUUID(),
     now: () => Date.now(),
     after: (ms, run) => {
-      const t = setTimeout(run, ms <= PAUSE_MS ? ms / 50 : ms)
+      const t = setTimeout(run, isPause(ms) ? ms / 50 : ms)
       return () => clearTimeout(t)
     },
     shown: { is: () => at.shown, on: (cb) => (watching.add(cb), () => void watching.delete(cb)) },
