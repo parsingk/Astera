@@ -15,10 +15,12 @@
 //
 // - One attempt (Phase 3 Part 4): that attempt's own range, its base..head as the Host recorded them, in its folder and
 //   then in the project.
+// - An attempt on another computer: the range of the result it came back with, whose commits are in the project. The folder
+//   on its record is the Run's root, where none of it was done, so that folder's working tree is never read for it.
 import { isSamePath } from '../files/tree'
 import { runRootOf } from './integrate'
 import type { OrchState } from './state'
-import type { Dispatch } from './types'
+import type { Dispatch, GitRange } from './types'
 import { CHANGES_MAX_FILES, type ChangedFile } from '../git/changedFile'
 
 export interface GitReadRange {
@@ -36,23 +38,43 @@ export interface ChangesPart {
 
 const uniq = (xs: string[]): string[] => [...new Set(xs)]
 
-function taskRanges(attempts: Dispatch[], project: string): GitReadRange[] {
-  const open = [...attempts].reverse().find((d) => d.endedAt === undefined)
-  const last = [...attempts].reverse().find((d) => d.git?.head !== undefined)
-  const firstBaseIn = (cwd: string): string | undefined => attempts.find((d) => d.git?.base !== undefined && isSamePath(d.cwd, cwd))?.git?.base
+/** The commits one attempt worked over: as the Host recorded them here, or what an attempt on another computer came back
+ *  with, which is none until it has. */
+export const rangeOf = (d: Dispatch): GitRange | undefined => {
+  if (d.remote === undefined) return d.git
+  const { result } = d.remote
+  return result && { base: result.base, head: result.head }
+}
+
+const inFolderAndProject = (cwd: string, project: string, base: string, head: string): GitReadRange[] => [
+  { repo: cwd, base, head },
+  ...(project && !isSamePath(project, cwd) ? [{ repo: project, base, head }] : [])
+]
+
+function taskRanges(all: Dispatch[], project: string): GitReadRange[] {
+  // One that still works on another computer has nothing here: what was done before it shows until it comes back
+  const attempts = all.filter((d) => d.remote === undefined || d.remote.result !== undefined)
+  const open = [...attempts].reverse().find((d) => d.endedAt === undefined && d.remote === undefined)
+  const last = [...attempts].reverse().find((d) => rangeOf(d)?.head !== undefined)
+  const firstBaseIn = (cwd: string): string | undefined => attempts.find((d) => d.remote === undefined && d.git?.base !== undefined && isSamePath(d.cwd, cwd))?.git?.base
   const ranges: GitReadRange[] = []
   if (open) {
     const base = firstBaseIn(open.cwd)
     if (base !== undefined) ranges.push({ repo: open.cwd, base, head: null })
     return ranges
   }
+  if (last?.remote?.result) {
+    // It may have gone on from the commit an earlier attempt of the Task ended at: that one's work is in it too
+    let { base } = last.remote.result
+    for (const d of attempts.slice(0, attempts.indexOf(last)).reverse()) {
+      const before = rangeOf(d)
+      if (before?.head === base && before.base !== undefined) base = before.base
+    }
+    return inFolderAndProject(last.cwd, project, base, last.remote.result.head)
+  }
   if (last) {
     const base = firstBaseIn(last.cwd)
-    if (base !== undefined) {
-      ranges.push({ repo: last.cwd, base, head: last.git!.head! })
-      if (project && !isSamePath(project, last.cwd)) ranges.push({ repo: project, base, head: last.git!.head! })
-      ranges.push({ repo: last.cwd, base, head: null })
-    }
+    if (base !== undefined) ranges.push(...inFolderAndProject(last.cwd, project, base, last.git!.head!), { repo: last.cwd, base, head: null })
     return ranges
   }
   // Ended with no head recorded: its folder as it is, if it is still there.
@@ -77,14 +99,11 @@ export function attemptRanges(s: OrchState, runId: string, dispatchId: string): 
   if (!task) return null
   const run = s.runs.find((r) => r.id === runId)
   const project = s.jobs.find((j) => j.id === run?.jobId)?.cwd ?? ''
-  const base = d.git?.base
+  const { base, head } = rangeOf(d) ?? {}
   const ranges: GitReadRange[] = []
   if (base !== undefined) {
-    if (d.endedAt === undefined || d.git?.head === undefined) ranges.push({ repo: d.cwd, base, head: null })
-    else {
-      ranges.push({ repo: d.cwd, base, head: d.git.head })
-      if (project && !isSamePath(project, d.cwd)) ranges.push({ repo: project, base, head: d.git.head })
-    }
+    if (head === undefined || (d.endedAt === undefined && d.remote === undefined)) ranges.push({ repo: d.cwd, base, head: null })
+    else ranges.push(...inFolderAndProject(d.cwd, project, base, head))
   }
   return { parts: ranges.length > 0 ? [{ taskId: task.id, ranges }] : [], reported: task.filesModified ?? [], dispatch: d }
 }
@@ -120,7 +139,7 @@ export function rangesFor(s: OrchState, runId: string, taskId?: string): { parts
   const parts: ChangesPart[] = []
   const base = run.git?.base
   if (base !== undefined) {
-    const openInRoot = tasks.some((t) => attemptsOf(t.id).some((d) => d.endedAt === undefined && isSamePath(d.cwd, root)))
+    const openInRoot = tasks.some((t) => attemptsOf(t.id).some((d) => d.endedAt === undefined && d.remote === undefined && isSamePath(d.cwd, root)))
     const live: GitReadRange = { repo: root, base, head: null }
     const recorded: GitReadRange[] =
       run.git?.head !== undefined ? [{ repo: project || root, base, head: run.git.head }] : []
@@ -130,7 +149,7 @@ export function rangesFor(s: OrchState, runId: string, taskId?: string): { parts
   }
   for (const t of tasks) {
     const attempts = attemptsOf(t.id)
-    if (attempts.length === 0 || attempts.every((d) => isSamePath(d.cwd, root))) continue
+    if (attempts.length === 0 || attempts.every((d) => d.remote === undefined && isSamePath(d.cwd, root))) continue
     const ranges = taskRanges(attempts, project)
     if (ranges.length > 0) parts.push({ taskId: t.id, ranges })
   }

@@ -169,7 +169,7 @@ export function createRunGitRecorder(d: RunGitRecorderDeps): RunGitRecorder {
         )
       }
       for (const x of s.dispatches) {
-        // On another computer: its `cwd` is only the Run's root, and its driver records the range with the result
+        // On another computer: its `cwd` is only the Run's root, and its range is its result's (changedFiles.ts rangeOf)
         if (x.remote !== undefined) continue
         if (x.git?.base === undefined) {
           // An account's attempt is opened before its folder is settled, and the work it builds on is merged there after

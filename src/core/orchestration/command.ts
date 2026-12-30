@@ -74,7 +74,7 @@ import {
   type Res
 } from './state'
 import { CLI_PROTOCOL } from './cliOutput'
-import { attemptRanges, collectChanges, rangesFor, type ChangesPart } from './changedFiles'
+import { attemptRanges, collectChanges, rangeOf, rangesFor, type ChangesPart } from './changedFiles'
 import { attributeChangedFiles } from '../review/changesAttribution'
 import { diffFindings } from '../review/diffFindings'
 import type { ChangedFile } from '../git/changes'
@@ -3838,8 +3838,8 @@ async function changedPathsOf(deps: OrchServerDeps, s: OrchState, task: Task, re
   if (last === undefined || task.runId === undefined) return undefined
   // Its range is only read once it has ended: until then it is not that none was recorded
   if (last.endedAt === undefined) return { unavailable: 'changed paths are unknown: the attempt has not ended yet' }
-  const range = last.git?.base !== undefined && last.git.head !== undefined ? last.git : undefined
-  if (range === undefined) return { unavailable: 'changed paths are unknown: the attempt recorded no commit range' }
+  const range = rangeOf(last)
+  if (range?.base === undefined || range.head === undefined) return { unavailable: 'changed paths are unknown: the attempt recorded no commit range' }
   const one = attemptRanges(s, task.runId, last.id)
   if (one === null || one.parts.length === 0) return { unavailable: 'changed paths are unknown: the attempt recorded no commit range' }
   if (!deps.changes) return { unavailable: 'changed paths could not be read: this caller cannot read git where the run lives' }

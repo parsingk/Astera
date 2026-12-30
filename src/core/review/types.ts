@@ -15,7 +15,9 @@ export interface AttemptEvidence {
   provider?: Provider
   accountId?: string
   externalAgent?: { id: string; name: string }
-  sessionId: string
+  /** The other computer it ran on, by name: its account and its session are that computer's, and not known here. */
+  computer?: string
+  sessionId?: string
   nativeSessionId?: string
   cwd: string
   base: string

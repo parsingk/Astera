@@ -38,6 +38,15 @@ describe('attributeFiles', () => {
     expect(got['src/a.ts'].evidence).toEqual([{ dispatchId: 'd1', taskId: 't1', externalAgent: { id: 'ext_0a1b2c3d', name: 'Antigravity' }, sessionId: 'acp:work-1', cwd: 'F:\\proj-wt', base: 'aaaaaaa', head: 'bbbbbbb' }])
   })
 
+  it('credits an attempt on another computer, which shares its time with others and no folder', () => {
+    const { git, ...there } = dispatch({ id: 'd1', accountId: '', sessionId: 'remote:1' })
+    const remote = { key: 'plc_1', runtimeId: 'rt_1', computer: 'build-box', base: git!.base!, phase: 'fetching', result: git } as unknown as Dispatch['remote']
+    const got = attributeFiles(['src/a.ts', 'src/b.ts'], [attempt({ ...there, remote }, ['src/a.ts']), attempt(dispatch({ id: 'd2' }), ['src/b.ts'])], [], NOW, 'win32')
+    // Which account it ran on there is not known here
+    expect(got['src/a.ts']).toEqual({ kind: 'agent', level: 'recorded-range', evidence: [{ dispatchId: 'd1', taskId: 't1', provider: 'claude', computer: 'build-box', cwd: 'F:\\proj-wt', base: 'aaaaaaa', head: 'bbbbbbb' }] })
+    expect(got['src/b.ts'].kind).toBe('agent')
+  })
+
   it('credits a file changed by an attempt and then by its repair in the same folder to both', () => {
     const d1 = dispatch({ id: 'd1' })
     const d2 = dispatch({ id: 'd2', provider: 'codex', startedAt: '2026-11-27T10:20:00.000Z', endedAt: '2026-11-27T10:30:00.000Z', git: { base: 'bbbbbbb', head: 'ccccccc' }, repair: 'review-failure' })

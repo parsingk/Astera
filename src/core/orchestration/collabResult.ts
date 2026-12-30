@@ -14,6 +14,7 @@ import { catalogIdOf } from '../agents/catalog'
 import type { ExternalReviewer } from '../settings/externalReviewers'
 import { presetOf } from '../settings/externalReviewers'
 import { UNKNOWN_MODEL_PROVIDER } from '../modelProfiles/usage'
+import { rangeOf } from './changedFiles'
 import { commitDuty } from './exec/coordinator'
 import { independenceOf } from './reviewer'
 import type { OrchState } from './state'
@@ -227,7 +228,7 @@ export function collaborationResultOf(
   // Told to commit (commitDuty, as its brief was) and its range is empty: what it changed, if anything, is in no commit a
   // review or a merge reads (measured 2026-12-18)
   const projectFolder = s.jobs.find((j) => j.id === run?.jobId)?.cwd ?? ''
-  if (last.git?.base !== undefined && last.git.base === last.git.head && commitDuty(task.delegation !== undefined, last.cwd, projectFolder).committing)
+  if (last.remote === undefined && last.git?.base !== undefined && last.git.base === last.git.head && commitDuty(task.delegation !== undefined, last.cwd, projectFolder).committing)
     limitations.push('the attempt was asked to commit its work and made no commit: its result commit is the commit it began from')
   // Checked and reviewed on its own computer, which said what came of it (several-remotes design §8)
   const there = last.remote?.result
@@ -236,6 +237,7 @@ export function collaborationResultOf(
   const { agentId, instance } = workerOf(last, registrations)
   // The model the attempt ran on: its Dispatch's binding, recorded at its start, else unknown
   const bound = last.modelBinding
+  const range = rangeOf(last)
 
   return {
     ...shared,
@@ -250,8 +252,8 @@ export function collaborationResultOf(
     taskStatus: task.status,
     report: last.report !== undefined ? { text: last.report, untrusted: true } : null,
     observed: {
-      ...(last.git?.base !== undefined ? { baseCommit: last.git.base } : {}),
-      ...(last.git?.head !== undefined ? { resultCommit: last.git.head } : {}),
+      ...(range?.base !== undefined ? { baseCommit: range.base } : {}),
+      ...(range?.head !== undefined ? { resultCommit: range.head } : {}),
       changedPaths: changed !== undefined && 'paths' in changed ? [...changed.paths] : [],
       checks: observedChecks,
       ...(review !== undefined ? { review } : {})

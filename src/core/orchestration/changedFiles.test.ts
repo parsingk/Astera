@@ -111,6 +111,57 @@ describe('attemptRanges', () => {
   })
 })
 
+// Work another computer did comes back as a branch in the project: its range is the one its result names, and the folder on
+// its record is only the Run's root, where none of it was done.
+describe('an attempt on another computer', () => {
+  const there = (over: Rec = {}): Rec => ({ key: 'plc_1', runtimeId: 'rt_1', computer: 'build-box', base: 'b1', phase: 'placed', ...over })
+  const came = there({ phase: 'fetching', branch: 'x', result: { base: 'b1', head: 'h1' } })
+  const run = { id: 'run1', jobId: 'job1', git: { base: 'b', head: 'h' } }
+  it('is read from the range of its result, and never from the folder as it is', () => {
+    const s = state({ runs: [run], dispatches: [{ id: 'd1', taskId: 't1', cwd: 'P', startedAt: '1', endedAt: '2', remote: came }] })
+    const parts = [{ taskId: 't1', ranges: [{ repo: 'P', base: 'b1', head: 'h1' }] }]
+    expect(rangesFor(s, 'run1', 't1')!.parts).toEqual(parts)
+    expect(attemptRanges(s, 'run1', 'd1')!.parts).toEqual(parts)
+    // The Run's list has it before it is merged, as it has a worktree's
+    expect(rangesFor(s, 'run1')!.parts).toEqual([{ ranges: [{ repo: 'P', base: 'b', head: 'h' }] }, ...parts])
+  })
+  it('in a Run with a worktree of its own: there, then in the project', () => {
+    const s = state({ runs: [{ ...run, worktree: 'W' }], dispatches: [{ id: 'd1', taskId: 't1', cwd: 'W', startedAt: '1', endedAt: '2', remote: came }] })
+    expect(rangesFor(s, 'run1', 't1')!.parts[0].ranges).toEqual([{ repo: 'W', base: 'b1', head: 'h1' }, { repo: 'P', base: 'b1', head: 'h1' }])
+  })
+  it('while it works there is nothing of it here, and what the attempt before it did still shows', () => {
+    const working = { id: 'd2', taskId: 't1', cwd: 'P', startedAt: '3', remote: there() }
+    const alone = state({ runs: [run], dispatches: [working] })
+    expect([rangesFor(alone, 'run1', 't1')!.parts, attemptRanges(alone, 'run1', 'd2')!.parts]).toEqual([[], []])
+    // The project folder is not being worked in: a person's edits there are not the Run's
+    expect(rangesFor(alone, 'run1')!.parts).toEqual([{ ranges: [{ repo: 'P', base: 'b', head: 'h' }] }])
+    const after = state({ runs: [run], dispatches: [{ id: 'd1', taskId: 't1', cwd: 'P', startedAt: '1', endedAt: '2', remote: came }, working] })
+    expect(rangesFor(after, 'run1', 't1')!.parts).toEqual([{ taskId: 't1', ranges: [{ repo: 'P', base: 'b1', head: 'h1' }] }])
+  })
+  it('is read from its own base, whatever was done in that folder before it', () => {
+    const s = state({
+      runs: [run],
+      dispatches: [
+        { id: 'd1', taskId: 't1', cwd: 'P', startedAt: '1', endedAt: '2', git: { base: 'b0', head: 'h0' } },
+        { id: 'd2', taskId: 't1', cwd: 'P', startedAt: '3', endedAt: '4', remote: came }
+      ]
+    })
+    expect(rangesFor(s, 'run1', 't1')!.parts[0].ranges).toEqual([{ repo: 'P', base: 'b1', head: 'h1' }])
+  })
+  it('a repair that went on from what the attempt before it made has both', () => {
+    const again = there({ phase: 'fetching', branch: 'y', result: { base: 'h1', head: 'h2' } })
+    const s = state({
+      runs: [run],
+      dispatches: [
+        { id: 'd1', taskId: 't1', cwd: 'P', startedAt: '1', endedAt: '2', remote: came },
+        { id: 'd2', taskId: 't1', cwd: 'P', startedAt: '3', endedAt: '4', remote: again }
+      ]
+    })
+    expect(rangesFor(s, 'run1', 't1')!.parts[0].ranges).toEqual([{ repo: 'P', base: 'b1', head: 'h2' }])
+    expect(attemptRanges(s, 'run1', 'd2')!.parts[0].ranges).toEqual([{ repo: 'P', base: 'h1', head: 'h2' }])
+  })
+})
+
 describe('scopeAttempts', () => {
   it('the attempts of a Run, a Task or one attempt, oldest first, review attempts left out', () => {
     const s = state({

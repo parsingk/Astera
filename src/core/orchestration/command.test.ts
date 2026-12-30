@@ -12402,6 +12402,31 @@ describe('a Task that ran on another computer, afterwards', () => {
     expect((await as('tasks-findings')).body).toMatchObject({ findings: [{ text: 'error npm test: expected 1 to be 2' }, { text: expect.stringContaining('a.ts:3 Review: the flag is lost') }] })
   })
 
+  it('has the files it changed there, read here from the branch it came back as', async () => {
+    const { deps, taskId } = await setup()
+    const asked: unknown[] = []
+    Object.assign(deps, {
+      changes: {
+        read: async (repo: string, base: string, head: string | null) => {
+          asked.push([repo, base, head])
+          return [{ id: 'f1', path: 'a.ts', status: 'modified', additions: 2, deletions: 1 }]
+        },
+        isAncestor: async () => true
+      }
+    })
+    const run = deps.getState().runs[0].id
+    const range = { base: result.base, head: result.head }
+    expect((await call(deps, 'runs-changed-files', { id: run, taskId, attribution: true }, APP_CALLER)).body).toMatchObject({
+      git: { files: [{ path: 'a.ts', additions: 2 }], live: false, total: 1 },
+      ranges: [range],
+      attribution: { [`f1~${taskId}`]: { kind: 'agent', evidence: [{ dispatchId: 'dsp_r', computer: 'build-box', ...range }] } }
+    })
+    expect(asked[0]).toEqual([dir, result.base, result.head])
+    const told = (await call(deps, 'tasks-result', { id: taskId }, APP_CALLER)).body as { observed: object; limitations: string[] }
+    expect(told.observed).toMatchObject({ baseCommit: result.base, resultCommit: result.head, changedPaths: ['a.ts'] })
+    expect(told.limitations.join()).not.toContain('changed paths')
+  })
+
   it('is repaired by another attempt there, on its own commits, that is told what is wrong', async () => {
     const { deps, as, task, taskId } = await setup()
     expect((await as('tasks-repair', { dryRun: true })).body).toEqual({ taskId, via: 'revision', asked: 2 })

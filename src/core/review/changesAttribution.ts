@@ -4,7 +4,7 @@
 // Keyed by the list's file ids, so a Task part's file keeps its own. Attempts are read a few at a time.
 import { isSamePath } from '../files/tree'
 import type { ChangedFile } from '../git/changedFile'
-import { attemptRanges, scopeAttempts } from '../orchestration/changedFiles'
+import { attemptRanges, rangeOf, scopeAttempts } from '../orchestration/changedFiles'
 import type { OrchState } from '../orchestration/state'
 import type { Dispatch } from '../orchestration/types'
 import { attributeFiles, type AttemptChanges, type FileAttribution } from './attribution'
@@ -25,11 +25,11 @@ export async function attributeChangedFiles(
 ): Promise<Record<string, FileAttribution>> {
   const run = s.runs.find((r) => r.id === a.runId)
   const project = s.jobs.find((j) => j.id === run?.jobId)?.cwd ?? ''
-  const attempts = scopeAttempts(s, a.runId, a.taskId, a.dispatchId).filter((x) => x.git?.base !== undefined)
+  const attempts = scopeAttempts(s, a.runId, a.taskId, a.dispatchId).filter((x) => rangeOf(x)?.base !== undefined)
   // Attempts past the bound are not read, so a file only they changed is unknown for want of a reading (final review M4)
-  const someUnread = scopeAttempts(s, a.runId, a.taskId, a.dispatchId, Infinity).filter((x) => x.git?.base !== undefined).length > attempts.length
+  const someUnread = scopeAttempts(s, a.runId, a.taskId, a.dispatchId, Infinity).filter((x) => rangeOf(x)?.base !== undefined).length > attempts.length
   const readOne = async (x: Dispatch): Promise<AttemptChanges> => {
-    const base = x.git!.base!
+    const base = rangeOf(x)!.base!
     let files: string[] | null = null
     let fastForward: boolean | null = null
     for (const range of attemptRanges(s, a.runId, x.id)?.parts[0]?.ranges ?? []) {
