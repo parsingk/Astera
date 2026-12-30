@@ -1184,6 +1184,12 @@ describe('snapshotFor — 검사 결과와 자동 수정 진행', () => {
     expect(taskOf(settled)).not.toHaveProperty('resumeAt')
   })
 
+  it('a finished Task whose checks run again says since when, so the block that shows them reads them anew', () => {
+    const again = (o: object): JobTask => taskOf(withRuns([run('r1', absPath('p'))], [{ ...task('t1', 'r1', 'completed'), ...o }]))
+    expect(again({ recheck: { at: '2026-12-30T05:41:00.000Z' } }).recheckAt).toBe('2026-12-30T05:41:00.000Z')
+    expect(again({})).not.toHaveProperty('recheckAt')
+  })
+
   // 5c final review M2: a skip of the round's last check leaves nothing to run, and the graph marks no check
   it('a resumed round with nothing left to run says so, rather than leaving the first check to be marked', () => {
     const round: CheckResult[] = [

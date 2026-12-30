@@ -66,6 +66,7 @@ import { hostPidFilePath, parseHostPidFile } from '../core/host/pidFile'
 import { ensureAppKey, readHostKey } from '../core/host/hostKey'
 import { hostAddress, retireOlderHosts } from '../host/address'
 import { folderHead, folderState } from '../host/folderCommit'
+import { isFolder } from '../core/files/isFolder'
 import { createHostPtyFactory } from './host/ptyFactory'
 import { createHostProcFactory } from './host/procFactory'
 import { APP_CALLER } from '../core/host/driver'
@@ -141,7 +142,7 @@ import { hostRollConfigPath, readRollConfigKey } from '../core/rolling/config'
 import { DataBatcher } from '../core/sessions/batcher'
 import { BusyScanner } from '../core/terminal/busy'
 import { isOnlyTerminalReports } from '../core/terminal/reports'
-import type { Account, CoreEvents, HistoryPageRequest, HistoryProjectsPageRequest, HostHoldings, HostStatus, OrchHostGate, OrchSnapshot, RunDetail, CompletionDetail, Provider, RateLimitWindow, ResumeStrategy, RollStateEvent, RunConfig, RunStatus, ScheduleConfig, SessionInfo } from '../core/types'
+import type { Account, CoreEvents, HistoryPageRequest, HistoryProjectsPageRequest, HostHoldings, HostStatus, OrchHostGate, OrchSnapshot, RunDetail, CompletionView, Provider, RateLimitWindow, ResumeStrategy, RollStateEvent, RunConfig, RunStatus, ScheduleConfig, SessionInfo } from '../core/types'
 import { providerOf } from '../core/providers/meta'
 import { orchAccountsFor } from '../core/accounts/accountsFile'
 import { descriptorOf } from '../core/providers/descriptor'
@@ -264,7 +265,7 @@ function idsOfProject(
 }
 import { timelineFor } from '../core/orchestration/timeline'
 import { layersOf } from '../core/orchestration/graph'
-import { completionForTaskOf } from '../core/orchestration/completion'
+import { completionViewOf } from '../core/orchestration/completionView'
 import { repoPathOf } from '../core/worktrees/repo'
 import type { OrchState } from '../core/orchestration/state'
 import { makeLimitProbe } from '../core/orchestration/exec/limitProbe'
@@ -5344,7 +5345,7 @@ export function registerIpc(
    *  **Task 가 그 Run 의 것인지 한 번 더 본다** — Run 소유만 보고 taskId 를 믿으면 이 문이 남의
    *  Run 의 Task 를 읽는 우회로가 된다. 두 판정 중 하나라도 어긋나면 null 이다: 이유를 구분해 돌려
    *  주면 그 차이가 "그 Task 는 있다" 를 알려 주는 신호가 된다. */
-  const orchLocalCompletion = async (projectPath: string, runId: string, taskId: string): Promise<CompletionDetail | null> => {
+  const orchLocalCompletion = async (projectPath: string, runId: string, taskId: string): Promise<CompletionView | null> => {
     await assertAllowedPath(projectPath)
     if (!orch) return null
     const project = repoPathOf(core.worktrees.list(), projectPath)
@@ -5355,7 +5356,7 @@ export function registerIpc(
     }
     const completionRunId = resolveRunId(state, runId)
     if (completionRunId === undefined) return null
-    return completionForTaskOf(state.tasks, completionRunId, taskId)
+    return completionViewOf(state, completionRunId, taskId, { now: new Date().toISOString(), folderExists: isFolder, folderState })
   }
   // The check itself is core's ownerMismatchOf (orchestration/ownerCheck.ts), its tables and their reasons with it
   const orchOwnerMismatch = (state: OrchState, project: string, cmd: string, args: Record<string, unknown>): string | null =>
@@ -5377,6 +5378,10 @@ export function registerIpc(
   const hostFindings = createHostRoute({
     call: (m) => orchCall(m),
     notRunning: "The Astera Host is not running, and it keeps the findings' states. Start it and try again."
+  })
+  const hostChecks = createHostRoute({
+    call: (m) => orchCall(m),
+    notRunning: 'The Astera Host is not running, and it runs the checks. Start it and try again.'
   })
   // Who may review a Task, and a Task made with its own reviewer (universal agents Task 18, `needsHostAgents`): the agents
   // are the Host's, and this process's copy of the command layer answered both 409.
@@ -5473,6 +5478,8 @@ export function registerIpc(
       if (needsHostAcpSessions(cmd, args ?? {})) return (cmd === 'sessions-resume' || opensPastConversation(cmd, args ?? {}) ? hostAcpResume : cmd === 'sessions-create' ? hostAcpStart : hostAcpSessions)(cmd, args ?? {})
       // A person's dismissals are the Host's records: written there, then pushed here (Phase 3 Part 1b)
       if (hostWritesFinding(cmd)) return hostFindings(cmd, args ?? {})
+      // Finished work checked again (mobile results, design 4): the checks run in the Host
+      if (cmd === 'tasks-recheck') return hostChecks(cmd, args ?? {})
       try {
         return await orchHandleCommand(orch.deps, { sessionId: UI_CALLER }, cmd, args ?? {})
       } catch (err) {

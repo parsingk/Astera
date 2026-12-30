@@ -269,6 +269,7 @@ function jobTaskOf(
         }
       : {}),
     ...(resume ? { resumeAt: resume.rest[0] ?? null } : {}),
+    ...(task.recheck !== undefined ? { recheckAt: task.recheck.at } : {}),
     // 예산과 진행은 정책 있는 Run 에만(U3)
     ...(policy
       ? {

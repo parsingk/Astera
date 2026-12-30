@@ -23,8 +23,8 @@ import { DIAGNOSTICS_CAPABILITY } from '../../core/diagnostics/types'
 import { resolveRunId, type OrchState } from '../../core/orchestration/state'
 import { layersOf } from '../../core/orchestration/graph'
 import { timelineFor } from '../../core/orchestration/timeline'
-import { completionForTaskOf } from '../../core/orchestration/completion'
-import type { CompletionDetail, OrchSnapshot, RunDetail, RuntimeView } from '../../core/types'
+import { completionViewOf } from '../../core/orchestration/completionView'
+import type { CompletionView, OrchSnapshot, RunDetail, RuntimeView } from '../../core/types'
 
 export interface RemoteMirror {
   state: OrchState | null
@@ -60,7 +60,7 @@ export interface RemoteRuntimeClient {
   /** A reply to a call made on this client's link from outside it (the report read, remote governance design §5.4),
    *  noted as this client's own calls are, so status() and last seen agree with it (ruling R16-1). */
   noteReply(reply: unknown): void
-  completion(runId: string, taskId: string): Promise<CompletionDetail | null>
+  completion(runId: string, taskId: string): Promise<CompletionView | null>
   command(cmd: string, args: Record<string, unknown>): Promise<{ status: number; body: unknown }>
   /** A pty's output on the Runtime (Phase 9b), kept going across gaps and reconnects by the link. Returns the
    *  unsubscribe. */
@@ -351,7 +351,7 @@ export function createRemoteRuntimeClient(a: {
       const state = m.state
       if (!state) return null
       const id = resolveRunId(state, runId)
-      return id === undefined ? null : completionForTaskOf(state.tasks, id, taskId)
+      return id === undefined ? null : completionViewOf(state, id, taskId)
     },
     command: async (cmd, args) => {
       // What a Runtime does not offer is refused here, as the CLI and MCP refuse it (review M-4).

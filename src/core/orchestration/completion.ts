@@ -55,6 +55,18 @@ export interface CompletionDetail {
   reviewFileToolsOnly?: true
 }
 
+/** What the app's completion block shows of the Task beside that (completionView.ts). */
+export interface CompletionView extends CompletionDetail {
+  /** The commit the checks ran on, and the one their folder is at now; absent when it cannot be said. */
+  commit?: { checked: string; now: string; changed: boolean }
+  /** The checks run again now, since `at`; the results are the last round's. */
+  recheck?: { at: string }
+  /** Why the last such round could not be made. */
+  recheckFailed?: string
+  /** `tasks-recheck` would take this Task now. */
+  recheckMay?: true
+}
+
 /**
  * 보여 줄 것이 하나도 없으면 `null` — 검사도, 이슈도, 의심 파일도 없는 Task 다. 빈 블록을 열어
  * 두면 사람이 "아직 안 왔나" 와 "없다" 를 구별할 수 없다.
@@ -96,22 +108,6 @@ export function completionDetailOf(task: Task): CompletionDetail | null {
     policyChanged,
     ...(fileToolsOnly ? { reviewFileToolsOnly: true as const } : {})
   }
-}
-
-/**
- * Run 과 Task 를 함께 확인하고 투영한다 — `orch.completion` 핸들러의 판정 전부.
- *
- * Task 가 **그 Run 의 것인지** 보는 것이 핵심이다. 호출자가 Run 소유만 확인하고 taskId 를 믿으면,
- * 그 문이 남의 Run 의 Task 를 읽는 우회로가 된다. 없는 Task 와 남의 Task 를 같은 `null` 로 답하는
- * 것도 의도다: 이유를 구분해 주면 그 차이가 "그 Task 는 있다" 를 알려 주는 신호가 된다.
- *
- * 핸들러가 아니라 여기 있는 이유는 첫 조각 U11 과 같다 — main 의 ipcMain 핸들러에는 테스트가 붙지
- * 않는다(이 저장소에 orch 핸들러를 부르는 테스트 파일이 없다). 판정을 순수 함수로 내리면 그 판정만은
- * 고정된다.
- */
-export function completionForTaskOf(tasks: readonly Task[], runId: string, taskId: string): CompletionDetail | null {
-  const task = tasks.find((t) => t.id === taskId && t.runId === runId)
-  return task ? completionDetailOf(task) : null
 }
 
 /** The last line of a check's output with anything on it, cut to a length a summary can carry. */

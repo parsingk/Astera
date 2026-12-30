@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
-import type { CompletionDetail } from '../../../core/types'
+import type { CompletionView } from '../../../core/types'
 import { useI18n } from '../i18n/I18nProvider'
+import { toast } from '../lib/toast'
+import { replyNote } from '../lib/orchDoor'
 import { CompletionChecks } from './CompletionChecks'
 
 /**
@@ -18,21 +20,31 @@ export function CompletionBlock({
   projectPath,
   runId,
   taskId,
+  completed,
+  recheckAt,
   runtimeId
 }: {
   projectPath: string
   runId: string
   /** 고른 노드. 바뀌면 다시 가져온다 */
   taskId: string
+  /** Nothing stopped it: what is here is what its checks came to, not why it failed. */
+  completed: boolean
+  /** Since when its checks run again (JobTask.recheckAt): what is shown is read again when that begins and when it ends */
+  recheckAt?: string
   /** A paired Runtime's Task (remote runtime design Phase 6); absent for this computer's own. */
   runtimeId?: string
 }): React.JSX.Element | null {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   /** undefined = 아직 안 가져왔다, null = 가져왔는데 보여 줄 것이 없다 */
-  const [detail, setDetail] = useState<CompletionDetail | null | undefined>(undefined)
+  const [detail, setDetail] = useState<CompletionView | null | undefined>(undefined)
   /** 꼬리를 펼친 검사들 */
   const [tails, setTails] = useState<Set<string>>(new Set())
+  /** The checks were asked to run again, and the answer is not here yet */
+  const [asking, setAsking] = useState(false)
+  /** Counts the asks that were answered: what may be done now is read again after each */
+  const [asked, setAsked] = useState(0)
 
   // 노드를 바꾸면 접고 비운다 — 안 그러면 새 Task 를 열었는데 이전 Task 의 꼬리가 펼쳐진 채 남는다.
   useEffect(() => {
@@ -57,7 +69,17 @@ export function CompletionBlock({
     return () => {
       alive = false
     }
-  }, [open, projectPath, runId, taskId, runtimeId])
+  }, [open, projectPath, runId, taskId, runtimeId, recheckAt, asked])
+
+  const recheck = async (): Promise<void> => {
+    setAsking(true)
+    const r = await window.api.orch
+      .command(projectPath, 'tasks-recheck', { task: taskId }, runtimeId)
+      .catch((e: unknown) => ({ status: 0, body: { error: e instanceof Error ? e.message : String(e) } }))
+    if (r.status !== 200) toast.error(replyNote(r, t as never, t('jobs.recheck.failed', { reason: String((r.body as { error?: unknown } | null)?.error ?? r.status) })))
+    setAsking(false)
+    setAsked((n) => n + 1)
+  }
 
   const toggleTail = (configId: string): void =>
     setTails((prev) => {
@@ -70,7 +92,7 @@ export function CompletionBlock({
   return (
     <div className="detail-completion">
       <button className="detail-completion-head" onClick={() => setOpen((p) => !p)}>
-        {open ? t('jobs.completion.hide') : t('jobs.completion.show')}
+        {open ? t('jobs.completion.hide') : t(completed ? 'jobs.completion.showChecks' : 'jobs.completion.show')}
       </button>
       {open && detail === undefined && <p className="modal-hint">{t('files.editor.loading')}</p>}
       {open && detail === null && <p className="modal-hint">{t('jobs.completion.empty')}</p>}
@@ -82,6 +104,11 @@ export function CompletionBlock({
             onToggleTail={toggleTail}
             // main checks the link again (parseAllowedExternalUrl) before the browser opens it
             onOpenLink={(url) => void window.api.system.openExternal(url)}
+            commit={detail.commit}
+            recheck={detail.recheck}
+            recheckFailed={detail.recheckFailed}
+            asking={asking}
+            onRecheck={detail.recheckMay ? () => void recheck() : undefined}
           />
 
           {detail.blockingIssues.length > 0 && (

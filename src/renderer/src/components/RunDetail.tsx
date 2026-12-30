@@ -27,6 +27,7 @@ import { useI18n } from '../i18n/I18nProvider'
 import { mergeFailure, replyNote, type CheckPluginRow, type OrchDoor } from '../lib/orchDoor'
 import { confirmModal } from '../lib/confirm'
 import { ChangedFilesBlock } from './ChangedFilesBlock'
+import { workingOn } from '../lib/changesView'
 import { CompletionBlock } from './CompletionBlock'
 import { GateAnswer } from './GateAnswer'
 import { PermissionAsk } from './PermissionAsk'
@@ -1333,11 +1334,11 @@ export function RunDetail({
                     <PermissionAsk key={tk.permissionAsk!.id} task={tk} door={door} />
                   ))}
                 {selectedTask && (
-                  <CompletionBlock projectPath={projectPath} runId={runId} taskId={selectedTask.id} runtimeId={runtimeId} />
+                  <CompletionBlock projectPath={projectPath} runId={runId} taskId={selectedTask.id} completed={selectedTask.status === 'completed'} recheckAt={selectedTask.recheckAt} runtimeId={runtimeId} />
                 )}
                 {/* What the Task, or with none chosen the whole Run, changed (Phase 10): from git where the Run lives,
                     beside what its workers reported. */}
-                <ChangedFilesBlock door={door} runId={runId} {...(selectedTask ? { taskId: selectedTask.id } : {})} reviewOn={reviewOn} onDraftRepair={onDraftRepair} taskTitleOf={(id) => tasks.find((tk) => tk.id === id)?.title} onFixFinding={onFixFinding ? (f, path) => onFixFinding(f, path, { job: run ? jobName(run) : runId, task: tasks.find((tk) => tk.id === f.taskId)?.title ?? f.taskId }) : undefined} />
+                <ChangedFilesBlock door={door} runId={runId} {...(selectedTask ? { taskId: selectedTask.id } : {})} away={workingOn(tasks, selectedTask?.id ?? null)} reviewOn={reviewOn} onDraftRepair={onDraftRepair} taskTitleOf={(id) => tasks.find((tk) => tk.id === id)?.title} onFixFinding={onFixFinding ? (f, path) => onFixFinding(f, path, { job: run ? jobName(run) : runId, task: tasks.find((tk) => tk.id === f.taskId)?.title ?? f.taskId }) : undefined} />
                 <JournalBusy journal={detail?.journal} />
                 <div className="detail-list">
                   {/* 목록은 오래된 것이 위다 — 더 오래된 저널 줄을 부르는 자리도 맨 위다 */}

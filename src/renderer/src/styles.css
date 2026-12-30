@@ -3619,6 +3619,14 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 .diff-finding-revision { font-family: var(--font-mono, monospace); }
 .diff-draft { float: right; margin-left: 8px; padding: 0 6px; font-family: var(--sans); font-size: 11px; line-height: 1.5; white-space: nowrap; }
 .diff-meta td { color: var(--text-dim); }
+.detail-completion-title { display: flex; align-items: center; gap: 8px; min-height: 24px; font-size: 12px; }
+.detail-completion-title .detail-completion-label { margin: 0; font-weight: 600; }
+.detail-completion-changed { padding: 1px 8px; border-radius: 5px; font-size: 11.5px; color: var(--warn-ink); background: var(--warn-bg); }
+.detail-completion-running { display: flex; align-items: center; gap: 6px; color: var(--text-dim); }
+.detail-completion-again { margin-left: auto; padding: 3px 10px; font-size: 12px; }
+/* The last round's, while another runs */
+.detail-completion-checks.is-over { opacity: .5; }
+.detail-completion-commit { display: flex; flex-wrap: wrap; gap: 2px 10px; margin: 0; font-size: 12px; color: var(--text-dim); }
 .detail-completion-checks, .detail-completion-issues, .detail-completion-files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
 .detail-completion-checks > li, .detail-completion-issues > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
 .detail-completion-name { font-weight: 600; }

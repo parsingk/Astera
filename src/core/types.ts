@@ -100,9 +100,9 @@ export type { ConvTurn } from './history/convTypes'
 // incidental. Either way the wrong fix for a genuinely missing import is "types": ["node"] — it hands
 // the renderer typecheck every Node global, which is the guard this note stands to protect.
 import type { CheckResult, GateKind, JobSourceRef, MessageType, Outcome, RepairReason, TaskStatus } from './orchestration/types'
-import type { CompletionDetail } from './orchestration/completion'
+import type { CompletionView } from './orchestration/completion'
 import type { McpHttpState, WorkspaceEvent, WorkspaceSummary } from './host/protocol'
-export type { CompletionDetail, CompletionCheckDetail } from './orchestration/completion'
+export type { CompletionDetail, CompletionCheckDetail, CompletionView } from './orchestration/completion'
 export type { MessageType, TaskStatus } from './orchestration/types'
 
 // providers/meta.ts owns Provider. It is re-exported here so that the files which already imported
@@ -748,6 +748,9 @@ export interface JobTask {
   /** A round a person let go on without a check (plugin Phase 5 C9 skip-check) runs the checks after it: the one it
    *  runs now, or null when the skipped check was the round's last. Absent when no such round is live. */
   resumeAt?: string | null
+  /** Its checks run again since then though it is over (Task.recheck): the completion block reads them anew when that
+   *  begins and when it ends. */
+  recheckAt?: string
   /** 자동 수정 정책이 있는 Run 의 Task 만 갖는다(`policyOf !== null`). 검사가 없는 Task 도 Run 에 정책이 있으면
    *  갖는다 — 검토만 걸린 Task 의 라운드를 그리기 위해서다. 없는 Run 에 실으면 의미 없는 3/2 가 모든 카드를
    *  따라다닌다. */
@@ -2697,7 +2700,7 @@ export interface OrchApi {
    *
    *  `null` 은 둘 중 하나다 — 보여 줄 것이 없거나, 이 프로젝트가 볼 수 없는 Run·Task 다.
    *  구분해 주지 않는 것이 의도다(ipc.ts 의 orch.completion). */
-  completion(projectPath: string, runId: string, taskId: string, runtimeId?: string): Promise<CompletionDetail | null>
+  completion(projectPath: string, runId: string, taskId: string, runtimeId?: string): Promise<CompletionView | null>
   /** UI 가 오케스트레이션 상태를 바꾸는 유일한 통로 — server.ts 의 명령 표면을 그대로 부른다.
    *  cmd 는 CLI 와 같은 이름이고(`task-create`, `worker-start`, …) args 도 같은 키를 쓴다.
    *
