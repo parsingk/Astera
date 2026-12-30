@@ -201,7 +201,7 @@ export const ko = {
   'note.other-computer': '등록한 PC가 아닙니다',
   'note.other-computer.sub': '같은 주소에서 다른 컴퓨터가 응답했습니다',
 
-  'jobs.waiting': '답 기다림',
+  'jobs.waiting': '응답 대기',
   'jobs.running': '진행 중',
   'jobs.later': '시작 전',
   'jobs.today': '오늘 끝남',
@@ -235,7 +235,7 @@ export const ko = {
   'job.gone': '이 Job을 찾을 수 없습니다',
   'job.gone.sub': 'PC에서 지웠거나 볼 수 있는 프로젝트가 바뀌었습니다',
 
-  'mark.ask': '답 기다림',
+  'mark.ask': '응답 대기',
   'mark.run': '작업 중',
   'mark.pause': '대기',
   'mark.done': '완료',
@@ -254,7 +254,7 @@ export const ko = {
   'task.limit': '사용 한도에 도달함, {when}에 초기화',
 
   'search': '찾기',
-  'sessions.waiting': '답 기다림',
+  'sessions.waiting': '응답 대기',
   'sessions.working': '작업 중',
   'sessions.recent': '최근',
   'sessions.empty': '아직 세션이 없습니다',
@@ -333,7 +333,7 @@ export const ko = {
   'search.clear': '지우기',
   'search.projects': '모든 프로젝트',
   'search.states': '모든 상태',
-  'search.waiting': '답 기다림',
+  'search.waiting': '응답 대기',
   'search.running': '진행 중',
   'search.done': '완료',
   'search.failed': '실패',
