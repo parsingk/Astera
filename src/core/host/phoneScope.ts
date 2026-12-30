@@ -90,7 +90,7 @@ export function phoneSessionRow(s: HostSession, projectId: string, mark?: string
 /** Whether what a command names is in the phone's world. `projectOf` answers a session's project by its id. What is not
  *  there and what is another project's answer alike. */
 export async function phoneTargetIn(target: PhoneTarget, args: Record<string, unknown>, world: OrchState, projectOf: (sessionId: string) => Promise<string | undefined>): Promise<boolean> {
-  const id = target === 'project' ? args.project : args.id
+  const id = target === 'project' ? args.project : target === 'task' ? args.task : args.id
   if (typeof id !== 'string' || id === '') return false
   const has = (list: readonly { id: string }[]): boolean => list.some((x) => x.id === id)
   switch (target) {
@@ -100,6 +100,8 @@ export async function phoneTargetIn(target: PhoneTarget, args: Record<string, un
       return has(world.jobs)
     case 'run':
       return has(world.runs)
+    case 'task':
+      return has(world.tasks)
     case 'question':
       return has(world.gates) || permissionQuestions(world).some((q) => q.question.id === id)
     case 'session': {

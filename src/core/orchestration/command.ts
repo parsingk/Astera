@@ -3523,7 +3523,7 @@ function carriedRefusal(latest: OrchState, caller: { sessionId: string }, runId:
  *  on, so nothing awaits between that read and its commit. A process without the Host's session registry, or one whose
  *  registry did not answer, guesses nobody gone: a stop is never taken as confirmed on a guess either
  *  (dispatchLoop.ts sessionGone). */
-async function sessionAliveOf(deps: OrchServerDeps, cmd: string): Promise<(sessionId: string) => boolean> {
+export async function sessionAliveOf(deps: OrchServerDeps, cmd: string): Promise<(sessionId: string) => boolean> {
   const sessions = deps.listSessions
     ? await deps.listSessions().catch((e: unknown) => {
         deps.log?.(`${cmd}: the session list could not be read, so no driver is taken to be gone: ${e instanceof Error ? e.message : String(e)}`)

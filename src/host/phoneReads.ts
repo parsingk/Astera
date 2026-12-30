@@ -8,14 +8,17 @@ import type { ControllerPrincipal } from '../core/host/orchProtocol'
 import { PHONE_COMMANDS } from '../core/host/phoneGate'
 import { jobGlance, sessionGlance, taskGlances, type GlanceFrom, type TurnSaid } from '../core/host/phoneGlance'
 import { phoneHears, phoneReadDeps, phoneSessionRow, phoneTargetIn, phoneWorld } from '../core/host/phoneScope'
+import { isFolder } from '../core/files/isFolder'
 import { mediaKindOf } from '../core/files/media'
 import { notFound, readablePath } from '../core/files/remoteFiles'
-import { handleCommand, type HostSession, type OrchServerDeps } from '../core/orchestration/command'
-import { findProjectByKey } from '../core/orchestration/projects'
+import { attemptsOf, resultStatusOf } from '../core/orchestration/collabResult'
+import { handleCommand, sessionAliveOf, type HostSession, type OrchServerDeps } from '../core/orchestration/command'
+import { findProjectByKey, jobInProject } from '../core/orchestration/projects'
 import { sessionProjectId } from '../core/orchestration/sessionProject'
 import { askedFor } from '../core/orchestration/exec/permissionText'
 import { permissionQuestions, type OrchState } from '../core/orchestration/state'
-import type { Dispatch } from '../core/orchestration/types'
+import { taskNext } from '../core/orchestration/taskNext'
+import type { CheckResult, Dispatch } from '../core/orchestration/types'
 import type { RuntimeOverview } from '../core/remote/overview'
 import type { PhoneGrant } from '../core/remote/phoneGrant'
 import { sanitizeForController } from '../core/remote/sanitize'
@@ -69,6 +72,9 @@ const chosen = (from: unknown, keys: readonly string[]): Args => {
   return Object.fromEntries(keys.filter((k) => r[k] !== undefined).map((k) => [k, r[k]]))
 }
 
+/** A check with what its tests said and only the length of its output, which `tasks-check-output` reads. */
+const withoutOutput = ({ outputTail, ...c }: CheckResult): object => (outputTail === undefined ? c : { ...c, outputTailLength: outputTail.length })
+
 export interface PhoneReads {
   answer(cmd: string, args: Args, principal: PhonePrincipal): Promise<Reply>
   /** Whether what a command names is in a project this phone may see. */
@@ -78,7 +84,7 @@ export interface PhoneReads {
 }
 
 /** What a target the phone may not see answers, and one that is not there. */
-export const phoneNotFound = (args: Args): Reply => coded(404, 'NOT_FOUND', `there is no ${JSON.stringify(args.id ?? args.project ?? null)} this phone may see`)
+export const phoneNotFound = (args: Args): Reply => coded(404, 'NOT_FOUND', `there is no ${JSON.stringify(args.id ?? args.task ?? args.project ?? null)} this phone may see`)
 
 /** `sessions-create` as the command layer takes it, for a project found in the phone's world. An account's session is a chat:
  *  its permission prompts are cards a phone can answer, where a terminal draws them on a screen it does not see. */
@@ -206,6 +212,31 @@ export function createPhoneReads(h: PhoneReadsHost): PhoneReads {
       const from = await glanceFrom(state, at.tasks)
       return { status: 200, body: { ...job, ...jobGlance(at, state.runs.find((run) => run.id === job.run?.id), from), tasks: taskGlances(at.tasks, from) } }
     }
+    if (cmd === 'tasks-result') {
+      const alive = await sessionAliveOf(h.deps(), cmd)
+      // One state for all of it: Git is read for the answer, and the Task may be sent back meanwhile
+      const whole = h.state()
+      const mine = phoneWorld(whole, grant)
+      const task = mine.tasks.find((t) => t.id === args.id)
+      if (!task) return phoneNotFound(args)
+      // One sent back and not begun again has nothing of its own yet: what it last came to, beside a row that says it waits
+      const last = args.revision === undefined && resultStatusOf(task, mine.dispatches) === null ? attemptsOf(mine, task.id).at(-1) : undefined
+      const state = sanitizeForController(mine)
+      const r = await handleCommand({ ...deps, getState: () => state }, caller, cmd, last ? { ...args, revision: last.revision ?? 1 } : args)
+      if (r.status === 404) return phoneNotFound(args)
+      if (r.status !== 200) return r
+      const job = mine.jobs.find((j) => j.id === (r.body as { jobId: string }).jobId)
+      const of = job && mine.projects.find((p) => jobInProject(whole, job, p))
+      return {
+        status: 200,
+        body: {
+          ...(r.body as object),
+          ...(of ? { project: of.id } : {}),
+          task: { ...chosen(task, ['id', 'title', 'status', 'revision', 'reviewIssues', 'recheck', 'recheckFailed']), ...(task.checks ? { checks: task.checks.map(withoutOutput) } : {}) },
+          next: taskNext(whole, task.id, h.deps().now?.() ?? new Date().toISOString(), { folderExists: isFolder, sessionAlive: alive })
+        }
+      }
+    }
     if (cmd === 'jobs-list') {
       const r = await handleCommand(deps, caller, cmd, project ? { project: project.path } : {})
       if (r.status !== 200) return r
@@ -243,7 +274,12 @@ export function createPhoneReads(h: PhoneReadsHost): PhoneReads {
   }
 
   const told = async <R extends Reply>(cmd: string, r: R, principal: PhonePrincipal): Promise<R> => {
-    if (r.status !== 200 || !Object.hasOwn(RECORD_READS, cmd)) return r
+    if (r.status !== 200) return r
+    if (cmd === 'tasks-revise') {
+      const { task, revision } = r.body as { task: { id: string }; revision: number }
+      return { ...r, body: { taskId: task.id, revision } }
+    }
+    if (!Object.hasOwn(RECORD_READS, cmd)) return r
     const { id } = r.body as Args
     const read = await answer(RECORD_READS[cmd], { id }, principal)
     return { ...r, body: read.status === 200 ? read.body : { id } }

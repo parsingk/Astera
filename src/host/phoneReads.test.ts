@@ -25,6 +25,8 @@ let glanced: string[]
 const LATER = '2026-12-30T09:00:00.000Z'
 let ring: EventRing
 let sessions: HostSession[]
+/** Done while Git is read. */
+let meanwhile: (() => Promise<unknown>) | null
 
 const row = (id: string, cwd: string | null, over: Partial<HostSession> = {}): HostSession => ({ id, kind: 'terminal', title: `${cwd} title`, accountId: 'acc_1', cwd, alive: true, state: 'waiting', ptyId: `pty_${id}`, ...over })
 
@@ -49,6 +51,7 @@ beforeEach(async () => {
   ]
   asked = []
   glanced = []
+  meanwhile = null
   ring = createEventRing({ boot: '0123456789ab', retainEvents: 100, retainChars: 1_000_000 })
   ring.append(
     [
@@ -104,7 +107,7 @@ beforeEach(async () => {
     } as never,
     rolling: { stateOf: (id: string) => (id === 'term_tree_a' ? { sessionId: id, state: 'waiting', nextRetryAt: LATER } : null) } as never,
     changes: {
-      read: async (repo: string) => [{ id: 'f1', path: repo === roots.mine ? `${CONTENT}.ts` : `${SECRET}.ts`, status: 'modified', added: 1, removed: 0 }] as never,
+      read: async (repo: string) => (await meanwhile?.(), [{ id: repo === roots.mine ? 'f1' : `f_${SECRET}`, path: repo === roots.mine ? `${CONTENT}.ts` : `${SECRET}.ts`, status: 'modified', added: 1, removed: 0 }]) as never,
       diff: async () => ({ diff: `+${CONTENT}`, truncated: false }),
       isAncestor: async () => true
     },
@@ -344,6 +347,79 @@ describe('what a phone’s reads say', () => {
     expect(JSON.stringify((await ask('runs-checks', { id: MINE.run })).body)).not.toContain(`${CONTENT} tail`)
     expect(JSON.stringify((await ask('runs-report', { id: MINE.run })).body)).toContain(`${CONTENT} report`)
     expect(JSON.stringify((await ask('jobs-get', { id: MINE.job })).body)).not.toContain(`${CONTENT} report`)
+  })
+  describe('what a Task came to', () => {
+    type Result = { status: string; revision: number; taskStatus: string; report: { text: string } | null; project?: string; next: unknown; task: Record<string, unknown> & { checks?: Record<string, unknown>[] } }
+    const result = async (args: Record<string, unknown> = {}): Promise<Result> => {
+      const r = await ask('tasks-result', { id: MINE.task, ...args })
+      expect(r.status, JSON.stringify(r.body)).toBe(200)
+      return r.body as Result
+    }
+    /** The Task as it stands: over, once, unless told otherwise. */
+    const over = (task: Record<string, unknown> = {}, dispatch: Record<string, unknown> | null = {}): Promise<void> => {
+      const state = phoneTestState(roots)
+      Object.assign(state.tasks.find((t) => t.id === MINE.task)!, { status: 'completed', ...task })
+      Object.assign(state.dispatches.find((d) => d.id === MINE.dispatch)!, { outcome: 'succeeded', endedAt: NOW, ...dispatch })
+      if (dispatch === null) state.dispatches = state.dispatches.filter((d) => d.id !== MINE.dispatch)
+      return fs.writeFile(path.join(dir, 'orchestration.json'), JSON.stringify(state))
+    }
+    it('comes with its row, its project and what may be done with it next', async () => {
+      await over({ validateConfigIds: ['cfg'], recheckFailed: `${CONTENT} stopped` })
+      expect(await result()).toMatchObject({
+        status: 'succeeded',
+        project: MINE.project,
+        next: { ask: 'github', recheck: true },
+        task: { id: MINE.task, title: 'NAME-A task', status: 'completed', reviewIssues: [{ title: `${CONTENT} issue`, file: `${CONTENT}.ts`, line: 1 }], recheckFailed: `${CONTENT} stopped` }
+      })
+      expect(Object.keys((await result()).task).sort()).toEqual(['checks', 'id', 'recheckFailed', 'reviewIssues', 'status', 'title'])
+    })
+    it('says why a test failed, and of an output only how long it is', async () => {
+      await over()
+      const [check] = (await result()).task.checks!
+      expect(check).toMatchObject({ status: 'failed', outputTailLength: `${CONTENT} tail`.length, diagnostics: [{ message: `${CONTENT} diagnostic`, detail: `${CONTENT} detail` }] })
+      expect(JSON.stringify(await result())).not.toContain(`${CONTENT} tail`)
+    })
+    it('is under way while it is worked on', async () => {
+      expect(await result()).toMatchObject({ status: 'running', taskStatus: 'dispatched', task: { status: 'dispatched' }, next: { ask: 'not-over', recheck: 'not-over' } })
+    })
+    it('is not there before it was begun, in the words of one that never was', async () => {
+      await over({ status: 'ready' }, null)
+      const r = await ask('tasks-result', { id: MINE.task })
+      expect(r).toMatchObject({ status: 404, body: { code: 'NOT_FOUND' } })
+      expect(without(r.body, { id: MINE.task })).toBe(without((await ask('tasks-result', { id: 'none' })).body, { id: 'none' }))
+    })
+    it('is what it last came to, once it was sent back and is not begun again', async () => {
+      await over({ status: 'ready', revision: 2, checks: undefined })
+      expect(await result()).toMatchObject({ revision: 1, report: { text: `${CONTENT} worker report` }, task: { status: 'ready', revision: 2 }, next: { ask: 'not-over' } })
+      // Asked for by its number, it is that one's
+      expect((await ask('tasks-result', { id: MINE.task, revision: 2 })).status).toBe(404)
+    })
+    it('the Task’s row and its result are of one state', async () => {
+      const failed = { status: 'failed', checks: undefined }
+      await over(failed)
+      // Sent back by somebody at the computer while Git is read for the answer
+      meanwhile = async () => {
+        meanwhile = null
+        const r = await orch.call({ cmd: 'tasks-revise', args: { task: MINE.task, instruction: 'again' }, sessionId: '', from: { role: 'app', toOthers: () => {} } })
+        expect(r.status, JSON.stringify(r.body)).toBe(200)
+      }
+      expect(await result()).toMatchObject({ revision: 1, status: 'failed', taskStatus: 'failed', task: { status: 'failed' }, next: { ask: true } })
+      expect(orch.state().tasks.find((t) => t.id === MINE.task)).toMatchObject({ status: 'ready', revision: 2 })
+    })
+  })
+  // A phone names what it was shown; a name of another project's put beside one of its own finds nothing (AMC-38)
+  it('finds no file and no attempt of another project’s run in its own', async () => {
+    for (const [cmd, args] of [
+      ['runs-diff', { id: MINE.run, file: `f_${SECRET}` }],
+      ['runs-diff', { id: MINE.run, file: 'f1', dispatchId: THEIRS.dispatch }],
+      ['runs-diff', { id: MINE.run, file: 'f1', taskId: THEIRS.task }],
+      ['runs-changed-files', { id: MINE.run, dispatchId: THEIRS.dispatch }],
+      ['runs-changed-files', { id: MINE.run, taskId: THEIRS.task }]
+    ] as const) {
+      const r = await ask(cmd, args)
+      expect([cmd, r.status], JSON.stringify(args)).toEqual([cmd, 404])
+      expect(without(r.body, args)).not.toContain(SECRET)
+    }
   })
   it('reads pictures and videos, and no other file', async () => {
     for (const p of ['notes.ts', '.env', 'shot.png/../notes.ts', '../SECRET-B/clip.mp4']) {

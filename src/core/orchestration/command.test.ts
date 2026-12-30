@@ -5426,7 +5426,7 @@ describe('run-merge', () => {
     expect(deps.getState().runs[0].mergedAt).toBe(NOW)
     expect(await handleCommand(deps, { sessionId: '', role: 'cli' }, 'tasks-revise', { task: 'tsk_w', instruction: 'x' })).toEqual({
       status: 409,
-      body: { error: `run ${runId} was merged into its project folder at ${NOW}: its work has moved on, so a completed Task of it is not revised` }
+      body: { error: `run ${runId} was merged into its project folder at ${NOW}: its work has moved on, so a completed Task of it is not revised`, reason: 'merged' }
     })
     const none = await withFinishedWorktree()
     Object.assign(none.deps, { mergeWorktrees: async () => ({ ok: true as const, merged: [] as string[], uncommitted: 0, notMerged: ['D:/wt/a'] }) })
@@ -14165,10 +14165,10 @@ describe('tasks-revise (task-revise)', () => {
 
   it('refuses while a Task built on it has started, and the sixth revision', async () => {
     const started = setup({ ...seeded(), tasks: seeded().tasks.map((t) => (t.id === 'tB' ? { ...t, status: 'dispatched' as const } : t)) })
-    expect(await started.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: 'task tB (B) already started on its result' } })
+    expect(await started.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: 'task tB (B) already started on its result', reason: 'built-on' } })
     const five = Array.from({ length: 5 }, (_, i) => ({ revision: i + 2, instruction: `change ${i + 2}`, by: 'person', at: NOW }))
     const capped = setup(seeded({}, { revision: 6, revisionRequests: five }))
-    expect(await capped.as(person, { task: 'tA', instruction: 'once more' })).toEqual({ status: 409, body: { error: 'this Task has had 5 revisions' } })
+    expect(await capped.as(person, { task: 'tA', instruction: 'once more' })).toEqual({ status: 409, body: { error: 'this Task has had 5 revisions', reason: 'no-more' } })
   })
 
   // Fix round 1, Important 1: a revision nobody would place is refused; the Host's session registry says who runs
@@ -14196,18 +14196,18 @@ describe('tasks-revise (task-revise)', () => {
 
     it('refuses a Task its coordinator places once that coordinator ended, and while its stop is pending', async () => {
       const ended = withSessions(coordinated(), [])
-      expect(await ended.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: waits } })
+      expect(await ended.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: waits, reason: 'nobody' } })
       expect(ended.task().revision).toBeUndefined()
       const exited = withSessions(coordinated('coordV'), [session('coordV', false)])
-      expect(await exited.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: waits } })
+      expect(await exited.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: waits, reason: 'nobody' } })
       const stopping = coordinated('coordV')
       const pending = withSessions({ ...stopping, runs: stopping.runs.map((r) => (r.id === 'rV' ? { ...r, coordinatorStopPending: NOW } : r)) }, [session('coordV', true)])
-      expect(await pending.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: waits } })
+      expect(await pending.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: waits, reason: 'nobody' } })
     })
 
     it('refuses in a run-create Run whose outside session is gone, a failed Task too', async () => {
       const gone = withSessions(seeded({ external: 'sess-drv' }, { status: 'failed' }), [session('sess-drv', false)])
-      expect(await gone.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: waits } })
+      expect(await gone.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: waits, reason: 'nobody' } })
     })
 
     it('takes it while the coordinator runs, for a delegated Task whatever the driver, and in a Run Astera drives', async () => {
@@ -14256,7 +14256,7 @@ describe('tasks-revise (task-revise)', () => {
   it('refuses when the folder its next attempt works in is gone', async () => {
     const gone = path.join(dir, 'gone')
     const { as, task } = setup({ ...seeded(), jobs: seeded().jobs.map((j) => ({ ...j, cwd: gone })) })
-    expect(await as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: `the folder its next attempt works in is gone: ${gone}` } })
+    expect(await as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: `the folder its next attempt works in is gone: ${gone}`, reason: 'folder-gone' } })
     expect(task().revision).toBeUndefined()
   })
 

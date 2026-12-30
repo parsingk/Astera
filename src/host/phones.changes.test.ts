@@ -29,6 +29,8 @@ let typed: SessionTurn | null
 let cards: Array<{ id: string; kind: 'approval'; about: { tool: string; lines: string[] }; decisions: string[] }>
 let created: Array<Record<string, unknown>>
 let sessions: HostSession[]
+/** Whether this Host runs the checks. */
+let drives: boolean
 
 const row = (id: string, cwd: string, over: Partial<HostSession> = {}): HostSession => ({ id, kind: 'terminal', title: 't', accountId: 'acc_1', cwd, alive: true, state: 'waiting', ptyId: `pty_${id}`, ...over }) as HostSession
 const waiting: SessionTurn = { alive: true, state: 'waiting', prompt: null }
@@ -52,6 +54,7 @@ beforeEach(async () => {
     row(`chat_${SECRET}`, roots.theirs, { kind: 'chat', ptyId: undefined } as never)
   ]
   did = []
+  drives = false
   created = []
   turns = [waiting]
   typed = waiting
@@ -87,6 +90,7 @@ beforeEach(async () => {
     onState: () => {},
     log: () => {},
     chats,
+    drive: { owns: () => drives, checks: { recheck: async (a: { taskId: string }) => (did.push(`recheck ${a.taskId}`), { ok: true }) } } as never,
     createSession: async (o: Record<string, unknown>) => (created.push(o), did.push('create'), { id: 'term_new' }) as never,
     sessions: {
       listSessions: async () => sessions,
@@ -139,6 +143,8 @@ const CHANGES: Record<string, (s: Side) => Record<string, unknown>> = {
   'sessions-cancel': (s) => ({ id: s === MINE ? 'chat_a' : `chat_${SECRET}` }),
   'sessions-stop': (s) => ({ id: s.worker }),
   'sessions-create': (s) => ({ project: s.project, account: 'acc_1', prompt: 'hello' }),
+  'tasks-revise': (s) => ({ task: s.task, instruction: 'the empty case too' }),
+  'tasks-recheck': (s) => ({ task: s.task }),
   'jobs-run': (s) => ({ id: s.job })
 }
 const names = Object.keys(CHANGES)
@@ -156,8 +162,9 @@ describe('every change of the phone’s table', () => {
       const r = await ask(cmd, args, all, { request: `r-${s.job}` })
       expect([r.status, code(r)], JSON.stringify(r.body)).toEqual([404, 'NOT_FOUND'])
       // The same words as for one that never was
-      const gone = await ask(cmd, { ...args, ...(args.id ? { id: 'nothing' } : { project: 'nothing' }) })
-      const asked = String(args.id ?? args.project)
+      const by = ['id', 'task', 'project'].find((k) => k in args)!
+      const gone = await ask(cmd, { ...args, [by]: 'nothing' })
+      const asked = String(args[by])
       expect(JSON.stringify(r.body).replaceAll(asked, '*')).toBe(JSON.stringify(gone.body).replaceAll('nothing', '*'))
     }
     expect(did).toEqual([])
@@ -168,7 +175,7 @@ describe('every change of the phone’s table', () => {
     expect([r.status, code(r)]).toEqual([403, 'PHONE_NOT_ALLOWED'])
     expect(did).toEqual([])
   })
-  it.each(names.filter((n) => n !== 'runs-resume' && n !== 'jobs-run'))('%s acts on a project it was given', async (cmd) => {
+  it.each(names.filter((n) => n !== 'runs-resume' && n !== 'jobs-run' && n !== 'tasks-recheck'))('%s acts on a project it was given', async (cmd) => {
     cards = [card]
     const r = await ask(cmd, CHANGES[cmd](MINE))
     expect(r.status, JSON.stringify(r.body)).toBe(200)
@@ -199,6 +206,27 @@ describe('every change of the phone’s table', () => {
       expect(run.body).toEqual((await ask('runs-get', { id: MINE.run }, grant)).body)
       if (grant === names) for (const key of ['git', 'githubState']) expect(run.body, key).not.toHaveProperty(key)
     }
+  })
+  it('sends a Task back to its agent with the words typed, and is told no more than which revision it is on', async () => {
+    const r = await ask('tasks-revise', { task: MINE.task, instruction: 'the empty case too' }, all, { request: 'r-more' })
+    expect(r).toMatchObject({ status: 200, body: { taskId: MINE.task, revision: 2 } })
+    expect(Object.keys(r.body).sort()).toEqual(['revision', 'taskId'])
+    expect(orch.state().tasks.find((t) => t.id === MINE.task)).toMatchObject({ status: 'ready', revision: 2, revisionRequests: [{ revision: 2, instruction: 'the empty case too', by: 'person' }] })
+    // Sent twice, asked once
+    expect(await ask('tasks-revise', { task: MINE.task, instruction: 'the empty case too' }, all, { request: 'r-more', retry: true })).toMatchObject({ body: { revision: 2 }, replayed: true })
+    expect(await ask('tasks-revise', { task: MINE.task, instruction: 'and more' })).toMatchObject({ status: 409, body: { reason: 'not-over' } })
+  })
+  it('is told why the checks of a Task are not run again now', async () => {
+    expect(await ask('tasks-recheck', { task: MINE.task })).toMatchObject({ status: 409, body: { reason: 'not-over' } })
+  })
+  it('has the checks of a finished Task run again', async () => {
+    const state = phoneTestState(roots)
+    Object.assign(state.tasks.find((t) => t.id === MINE.task)!, { status: 'completed', validateConfigIds: ['cfg'] })
+    Object.assign(state.dispatches.find((d) => d.id === MINE.dispatch)!, { endedAt: NOW, outcome: 'succeeded' })
+    await fs.writeFile(path.join(dir, 'orchestration.json'), JSON.stringify(state))
+    drives = true
+    expect(await ask('tasks-recheck', { task: MINE.task })).toEqual({ status: 200, body: { taskId: MINE.task, checks: 1 } })
+    expect(did).toEqual([`recheck ${MINE.task}`])
   })
   it('reaches a job to run it: this one has a run going', async () => {
     const r = await ask('jobs-run', { id: MINE.job })

@@ -6,7 +6,7 @@ import type { PhoneAction, PhoneGrant } from '../remote/phoneGrant'
 
 /** What a change acts on: its project is found before it runs (phoneScope.ts phoneTargetIn). A read needs none, as it is
  *  answered from the phone's own world, except where it names a session, which the state does not hold. */
-export type PhoneTarget = 'session' | 'project' | 'job' | 'run' | 'question'
+export type PhoneTarget = 'session' | 'project' | 'job' | 'run' | 'task' | 'question'
 
 export interface PhoneCommand {
   /** `see` and `leave` are always on. */
@@ -57,12 +57,16 @@ export const PHONE_COMMANDS: Readonly<Record<string, PhoneCommand>> = {
   'media-probe': { action: 'see', content: true, args: ['root', 'path'] },
 
   'sessions-send': { action: 'reply', args: ['id', 'text'], target: 'session' },
+  // Not the command's `key`, which keeps an agent's retry from asking twice: a phone's call has a request id for that
+  'tasks-revise': { action: 'reply', args: ['task', 'instruction'], target: 'task' },
   'sessions-answer': { action: 'approve', args: ['id', 'request', 'answer', 'proc'], target: 'session' },
   'questions-answer': { action: 'approve', args: ['id', 'answer'], target: 'question' },
   'runs-stop': { action: 'control', args: ['id'], target: 'run' },
   'runs-resume': { action: 'control', args: ['id'], target: 'run' },
   'sessions-cancel': { action: 'control', args: ['id'], target: 'session' },
   'sessions-stop': { action: 'control', args: ['id'], target: 'session' },
+  // The Task's own checks: the phone names none, and no command
+  'tasks-recheck': { action: 'control', args: ['task'], target: 'task' },
   // The folder is the project's, and how checks are asked is the computer's own setting: neither is the phone's to say, nor
   // an agent profile, which may start a session with no checks
   'sessions-create': { action: 'start', args: ['project', 'account', 'agent', 'prompt', 'title'], target: 'project' },

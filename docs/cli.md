@@ -1699,7 +1699,9 @@ would wait for a driver: run <id>'s coordinator is not running; restart it from 
 run whose session is gone, run `astera check --run <runId>` from a live session, then revise`). A coordinator whose stop
 is pending counts as not running, and one being started counts as running. A completed task is a 6 too once its run was
 merged into its project folder (`run-merge`) or carried through GitHub, since its work has moved on; a failed or blocked
-one is not. The answer is the task and its revision:
+one is not. `error.details.reason` says which it was in one word: `not-over` (it is not finished, or was never begun),
+`busy` (an attempt is open, or its checks are running again), `built-on`, `merged`, `github`, `folder-gone`, `nobody`,
+`cancelled` or `no-more` (its 5 revisions are used). The answer is the task and its revision:
 
 ```json
 {"ok":true,"data":{"task":{"id":"tsk_7","runId":"run_9f8e","title":"Fix the parser","status":"ready","revision":2,"revisionRequests":[{"revision":2,"instruction":"Keep the old flag as an alias.","by":"person","at":"2026-12-10T10:00:00.000Z"}]},"revision":2}}

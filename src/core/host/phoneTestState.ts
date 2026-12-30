@@ -34,7 +34,7 @@ export const NESTED = idsOf(`${SECRET}_nested`)
 
 /** One project's records with every field a text can hide in. `name` marks what is a name, `text` everything else. */
 function side(ids: Side, root: string, name: string, text: string, byFolder: boolean): Record<string, unknown[]> {
-  const check = { configId: `cfg_${name}`, name: `${name} check`, status: 'failed', exitCode: 1, outputTail: `${text} tail`, summary: `${text} summary`, diagnostics: [{ message: `${text} diagnostic`, file: `${text}.ts` }], externalUrl: `https://x/${text}`, startedAt: AT, endedAt: AT }
+  const check = { configId: `cfg_${name}`, name: `${name} check`, status: 'failed', exitCode: 1, outputTail: `${text} tail`, summary: `${text} summary`, diagnostics: [{ message: `${text} diagnostic`, file: `${text}.ts`, detail: `${text} detail` }], externalUrl: `https://x/${text}`, startedAt: AT, endedAt: AT }
   const issue = { id: 'i1', severity: 'major', blocking: true, title: `${text} issue`, description: `${text} description`, file: `${text}.ts`, line: 1, suggestedFix: `${text} fix` }
   return {
     projects: [{ id: ids.project, path: root, name: `${name} project`, addedAt: AT }],

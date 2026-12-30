@@ -50,6 +50,18 @@ describe('phoneRefusal', () => {
       expect(phoneRefusal(cmd, { id: 'x' }, { ...seeOnly, actions: [action as 'reply'] }), cmd).toBeNull()
     }
   })
+  it('sends a Task back to its agent with leave to reply, and has its checks run again with leave to control', () => {
+    const ask = { task: 't', instruction: 'the empty case too' }
+    expect(phoneRefusal('tasks-revise', ask, { ...seeOnly, actions: ['reply'] })).toBeNull()
+    expect(code(phoneRefusal('tasks-revise', ask, { ...all, actions: ['approve', 'control', 'start'] }))).toEqual([403, 'PHONE_NOT_ALLOWED'])
+    expect(phoneRefusal('tasks-recheck', { task: 't' }, { ...seeOnly, actions: ['control'] })).toBeNull()
+    expect(code(phoneRefusal('tasks-recheck', { task: 't' }, { ...all, actions: ['reply', 'approve', 'start'] }))).toEqual([403, 'PHONE_NOT_ALLOWED'])
+    // A Task by its one name, and nothing of what the commands take besides
+    for (const cmd of ['tasks-revise', 'tasks-recheck']) for (const key of ['key', 'finding', 'id', 'taskId']) expect(code(phoneRefusal(cmd, { task: 't', [key]: 'x' }, all)), `${cmd} ${key}`).toEqual([400, 'INVALID_ARGUMENT'])
+    // Words go to its agent, which a phone of names only does not read; its checks are a state
+    expect(code(phoneRefusal('tasks-revise', ask, { ...all, namesOnly: true }))).toEqual([403, 'NAMES_ONLY'])
+    expect(phoneRefusal('tasks-recheck', { task: 't' }, { ...all, namesOnly: true })).toBeNull()
+  })
   it('lets any phone leave, and only itself', () => {
     for (const grant of [all, { ...seeOnly, namesOnly: true }]) {
       expect(phoneRefusal('phones-leave', {}, grant)).toBeNull()

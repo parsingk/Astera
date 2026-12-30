@@ -113,13 +113,14 @@ describe('phoneTargetIn', () => {
     ['project', { project: MINE.project }, { project: THEIRS.project }],
     ['job', { id: MINE.job }, { id: THEIRS.job }],
     ['run', { id: MINE.run }, { id: THEIRS.run }],
+    ['task', { task: MINE.task }, { task: THEIRS.task }],
     ['question', { id: MINE.question }, { id: THEIRS.question }]
   ] as const
   it.each(cases)('a %s of its project is there, another’s is not, and neither is one named by no id', async (target, mine, theirs) => {
     expect(await phoneTargetIn(target, mine, world, projectOf)).toBe(true)
     expect(await phoneTargetIn(target, theirs, world, projectOf)).toBe(false)
     expect(await phoneTargetIn(target, {}, world, projectOf)).toBe(false)
-    expect(await phoneTargetIn(target, { id: 7, project: 7 }, world, projectOf)).toBe(false)
+    expect(await phoneTargetIn(target, { id: 7, project: 7, task: 7 }, world, projectOf)).toBe(false)
   })
 })
 
