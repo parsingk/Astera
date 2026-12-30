@@ -22,7 +22,7 @@ function pick<T extends object, K extends keyof T>(from: T, keys: readonly K[]):
 // Names and states, chosen field by field: a field added to a record later is a text until somebody adds it here
 const CHECK_NAMES = ['configId', 'name', 'status', 'exitCode', 'startedAt', 'endedAt', 'unstable', 'skipped', 'unknown'] as const satisfies readonly (keyof CheckResult)[]
 const jobNames = (j: Job): Job => ({
-  ...pick(j, ['id', 'cwd', 'projectId', 'createdAt', 'concurrency', 'coordinatorAccountId', 'coordinatorAgentId', 'coordinatorAgentKind', 'workerAccountId', 'autoDispatch', 'schedule', 'fireCount', 'pendingStart', 'paused']),
+  ...pick(j, ['id', 'cwd', 'projectId', 'createdAt', 'concurrency', 'coordinatorAccountId', 'coordinatorAgentId', 'coordinatorAgentKind', 'workerAccountId', 'autoDispatch', 'schedule', 'fireCount', 'pendingStart', 'paused', 'convergence']),
   objective: j.objective.split('\n', 1)[0].slice(0, NAME_MAX)
 })
 const runNames = (r: JobRun): JobRun =>
@@ -30,6 +30,8 @@ const runNames = (r: JobRun): JobRun =>
 const taskNames = (t: Task): Task => ({
   ...pick(t, ['id', 'runId', 'jobId', 'title', 'deps', 'parentId', 'status', 'kind', 'accountIds', 'externalAgentId', 'revision', 'validateConfigId', 'validateConfigIds', 'reviewRequested', 'consecutiveFailures', 'createdAt', 'updatedAt']),
   spec: '',
+  // Which of a review's findings block is what turned the work down (runChecks.ts): without them it would read as passed
+  ...(t.reviewIssues ? { reviewIssues: t.reviewIssues.map((i) => ({ ...pick(i, ['id', 'severity', 'blocking']), title: '', description: '' })) } : {}),
   ...(t.checks ? { checks: t.checks.map((c) => pick(c, CHECK_NAMES)) } : {})
 })
 const dispatchNames = (d: Dispatch): Dispatch => ({

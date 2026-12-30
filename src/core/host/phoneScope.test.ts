@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { HostSession } from '../orchestration/command'
 import type { PhoneGrant } from '../remote/phoneGrant'
 import { phoneHears, phoneSessionRow, phoneTargetIn, phoneWorld } from './phoneScope'
+import { checksForRun } from '../orchestration/runChecks'
 import { sessionProjectId } from '../orchestration/sessionProject'
 import { CONTENT, MINE, NESTED, phoneTestState, SECRET, THEIRS } from './phoneTestState'
 
@@ -42,6 +43,8 @@ describe('phoneWorld', () => {
     expect(said).not.toContain(SECRET)
     expect(w.jobs[0].objective).toBe('NAME-A job')
     expect(w.tasks[0]).toMatchObject({ title: 'NAME-A task', status: 'dispatched', checks: [{ name: 'NAME-A check', status: 'failed' }] })
+    // How many findings a review left and which of them block is a state, and what makes it one that was turned down
+    expect(w.tasks[0].reviewIssues).toEqual([{ id: 'i1', severity: 'major', blocking: true, title: '', description: '' }])
     expect(w.gates[0]).toMatchObject({ id: MINE.question, status: 'open', question: '' })
     expect(w.dispatches[0]).toMatchObject({ sessionId: MINE.worker, workerState: 'running' })
     // That a usage limit stopped it is a state
@@ -49,6 +52,17 @@ describe('phoneWorld', () => {
     const s = phoneTestState()
     const stopped = { ...s, dispatches: s.dispatches.map((d) => ({ ...d, resumes: [{ ...stop, said: `${CONTENT} limit` }] })) }
     expect(phoneWorld(stopped, { ...grant, namesOnly: true }).dispatches[0].resumes).toEqual([stop])
+  })
+})
+
+describe('a review that turned the work down', () => {
+  it('reads as one to a phone of names only too', () => {
+    const s = phoneTestState()
+    // The reviewer's own attempt ends well: what it found is what turns the work down, by the Job's policy
+    const review = { ...s.dispatches[0], id: 'dsp_review', review: true as const, outcome: 'succeeded' as const, startedAt: '2099', endedAt: '2099' }
+    const reviewed = { ...s, jobs: s.jobs.map((j) => ({ ...j, convergence: {} })), dispatches: [...s.dispatches, review] }
+    for (const namesOnly of [false, true])
+      expect(checksForRun(phoneWorld(reviewed, { ...grant, namesOnly }), MINE.run)!.tasks[0].review, String(namesOnly)).toMatchObject({ status: 'failed', verdict: 'rejected' })
   })
 })
 
