@@ -1,15 +1,33 @@
 // The one client of the app, and how a screen follows it.
 import Constants from 'expo-constants'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Platform } from 'react-native'
-import { createMobileClient, type ComputerView, type JobDetail, type LinkState, type PairStep, type Talk, type View, jobDetail } from '../../../packages/mobile-client/src'
+import { Appearance, Platform } from 'react-native'
+import { createMobileClient, jobDetail, loadOf, usageRows, type ComputerView, type JobDetail, type LinkState, type Load, type PairStep, type Talk, type UsageRow, type View } from '../../../packages/mobile-client/src'
 import Link, { type NetworkKind } from '../modules/astera-link'
-import { steady } from './lib/link'
+import { chosenOf } from './lib/computer'
+import { isComing, steady } from './lib/link'
 import { createPairing } from './lib/pairing'
+import { createPrefs, type Prefs } from './lib/prefs'
 import { createPlatform } from './platform'
 
 export const client = createMobileClient({ platform: createPlatform(), version: Constants.expoConfig?.version ?? '', os: Platform.OS === 'ios' ? 'ios' : 'android' })
-export const pairing = createPairing(client.pair, () => Link.phoneName())
+export const prefs = createPrefs({ get: (k) => Link.read(k), set: (k, v) => Link.write(k, v) })
+export const pairing = createPairing(
+  (text, name, step) =>
+    client.pair(text, name, (s) => {
+      // Whoever pairs with a computer wants to see that one
+      if (s.at === 'paired') prefs.set({ computer: s.computer.runtimeId })
+      step(s)
+    }),
+  () => Link.phoneName()
+)
+
+/** What the system draws for this app (the keyboard, a question of its own) goes by the choice too. */
+const dress = (): void => {
+  const { theme } = prefs.now()
+  Appearance.setColorScheme(theme === 'system' ? 'unspecified' : theme)
+}
+prefs.on(dress)
 
 /** What was kept of the last time: being read, read, or not readable. */
 export type Start = 'reading' | 'ready' | 'unread'
@@ -21,7 +39,13 @@ const now = (s: Start): void => {
 }
 export function load(): void {
   now('reading')
-  client.load().then(() => now('ready'), () => now('unread'))
+  void prefs
+    .load()
+    .then(() => {
+      if (prefs.now().theme !== 'system') dress()
+      return client.load()
+    })
+    .then(() => now('ready'), () => now('unread'))
 }
 load()
 
@@ -33,12 +57,20 @@ export const useStart = (): Start =>
 
 export const useComputers = (): readonly ComputerView[] => useSyncExternalStore(client.on, client.computers)
 export const useComputer = (runtimeId: string): ComputerView | undefined => useComputers().find((c) => c.runtimeId === runtimeId)
+export const usePrefs = (): Prefs => useSyncExternalStore(prefs.on, prefs.now)
 /** The one whose lists the tabs show. */
-export const useChosen = (): ComputerView | undefined => useComputers()[0]
+export const useChosen = (): ComputerView | undefined => chosenOf(useComputers(), usePrefs().computer)
 
 const states = new Map<string, LinkState>()
+/** What came of the last try to connect, and when. */
+const ends = new Map<string, { state: LinkState; at: number }>()
 // Before any screen hears of a change, for this module is there before the first of them
-client.on(() => client.computers().forEach((c) => states.set(c.runtimeId, steady(states.get(c.runtimeId), c.state))))
+client.on(() =>
+  client.computers().forEach(({ runtimeId, state }) => {
+    states.set(runtimeId, steady(states.get(runtimeId), state))
+    if (!isComing(state) && ends.get(runtimeId)?.state !== state) ends.set(runtimeId, { state, at: Date.now() })
+  })
+)
 /** How the connection to it is shown. */
 export const stateOf = (c: ComputerView): LinkState => states.get(c.runtimeId) ?? c.state
 
@@ -47,6 +79,45 @@ export const useNetwork = (): NetworkKind =>
     const s = Link.addListener('network', cb)
     return () => s.remove()
   }, () => Link.network())
+
+/** How the connection stands as of when, and a look at it anew. */
+export function useCheck(c: ComputerView): { state: LinkState; at: number | null; again(): void } {
+  const [asked, setAsked] = useState<{ state: LinkState; readAt: number } | null>(null)
+  // An answer to anything shows that it stands
+  const readAt = Math.max(...[c.jobs, c.sessions, c.questions, c.projects].map((v) => (v.kept ? 0 : (v.readAt ?? 0))))
+  const came = asked !== null && !isComing(c.state) && (c.state !== asked.state || (c.state.at === 'live' && readAt !== asked.readAt))
+  useEffect(() => {
+    if (came) setAsked(null)
+  }, [came])
+  const looks = asked !== null && !came
+  const end = ends.get(c.runtimeId)
+  return {
+    state: !looks ? stateOf(c) : isComing(c.state) ? c.state : { at: 'connecting' },
+    at: looks || !end ? null : c.state.at === 'live' ? Math.max(readAt, end.at) : end.at,
+    again: () => {
+      setAsked({ state: c.state, readAt })
+      c.refresh()
+    }
+  }
+}
+
+/** How much of it is in use, and of the accounts on it: null until it says, or where it does not. */
+export function useFares(c: ComputerView): { load: Load | null; usage: UsageRow[] | null } {
+  const [load, setLoad] = useState<Load | null>(null)
+  const [usage, setUsage] = useState<UsageRow[] | null>(null)
+  const { runtimeId } = c
+  useEffect(() => {
+    setLoad(null)
+    setUsage(null)
+    const at = client.computers().find((x) => x.runtimeId === runtimeId)
+    const stops = [
+      at?.watch('runtime-overview', {}, { read: loadOf, hears: () => false, onView: (v) => setLoad(v.value), every: 10_000 }),
+      at?.watch('accounts-usage', {}, { read: usageRows, hears: () => false, onView: (v) => setUsage(v.value) })
+    ]
+    return () => stops.forEach((stop) => stop?.())
+  }, [runtimeId])
+  return { load, usage }
+}
 
 /** One Job with its Tasks, kept current while a screen shows it. */
 export function useJob(c: ComputerView, id: string): View<JobDetail> | null {

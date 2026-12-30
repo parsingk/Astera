@@ -1,0 +1,57 @@
+// A question over the screen it is of, at the bottom where a thumb is.
+import type { ReactNode } from 'react'
+import { Modal, Pressable, ScrollView, View } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { useLook } from './Look'
+import { Text } from './Text'
+
+export function Sheet({ onClose, children }: { onClose(): void; children: ReactNode }): ReactNode {
+  const { c, t } = useLook()
+  const edge = useSafeAreaInsets()
+  return (
+    <Modal transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
+      <View style={{ flex: 1, justifyContent: 'flex-end' }}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t('close')} onPress={onClose} style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, backgroundColor: c.scrim }} />
+        <View accessibilityViewIsModal style={{ maxHeight: '85%', borderTopLeftRadius: 26, borderTopRightRadius: 26, backgroundColor: c.sheet }}>
+          <ScrollView bounces={false} contentContainerStyle={{ paddingTop: 10, paddingHorizontal: 20, paddingBottom: Math.max(edge.bottom, 16) + 8, gap: 18 }}>
+            <View style={{ alignSelf: 'center', width: 38, height: 5, borderRadius: 3, backgroundColor: c.dim, opacity: 0.5 }} />
+            {children}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  )
+}
+
+/** One of a few, chosen by pressing it. */
+export function Choices<T extends string>({ title, all, chosen, say, onChoose, onClose }: { title: string; all: readonly T[]; chosen: T; say(v: T): string; onChoose(v: T): void; onClose(): void }): ReactNode {
+  const { c } = useLook()
+  return (
+    <Sheet onClose={onClose}>
+      <Text as="sheet">{title}</Text>
+      <View accessibilityRole="radiogroup" style={{ gap: 8 }}>
+        {all.map((v) => {
+          const on = v === chosen
+          return (
+            <Pressable
+              key={v}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: on }}
+              onPress={() => {
+                onChoose(v)
+                onClose()
+              }}
+              style={({ pressed }) => ({
+                flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 14, borderWidth: 1.5,
+                borderColor: on ? c.accent : 'transparent', backgroundColor: on ? c.accentSoft : pressed ? c.fill : c.ground
+              })}
+            >
+              <View style={{ width: 22, height: 22, borderRadius: 11, borderWidth: on ? 7 : 2, borderColor: on ? c.accent : c.dim }} />
+              <Text as="name" style={{ flex: 1, fontWeight: '500' }}>{say(v)}</Text>
+            </Pressable>
+          )
+        })}
+      </View>
+    </Sheet>
+  )
+}

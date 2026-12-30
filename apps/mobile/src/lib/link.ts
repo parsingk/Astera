@@ -6,7 +6,7 @@ import type { Key, Language, Say } from '../words'
 import { at, clock, elapsed } from './time'
 
 /** Whether it is being connected to, with nothing yet to say of why it was not. */
-const isComing = (s: LinkState): boolean => s.at === 'off' || s.at === 'connecting' || s.at === 'signing-in' || (s.at === 'waiting' && s.why === 'lost')
+export const isComing = (s: LinkState): boolean => s.at === 'off' || s.at === 'connecting' || s.at === 'signing-in' || (s.at === 'waiting' && s.why === 'lost')
 
 export function headLine(s: LinkState, list: View<unknown>, now: number, language: Language, t: Say): { is: 'on' | 'coming' | 'off'; said: string } {
   if (isComing(s)) return { is: 'coming', said: t('link.coming') }
@@ -25,7 +25,7 @@ export interface Notice {
   icon: IconName
   title: Key
   sub: Key
-  action?: 'retry'
+  action?: 'retry' | 'diagnose'
 }
 
 /** A computer this phone is not paired with any more has a screen of its own in place of its lists. */
@@ -42,7 +42,7 @@ export function notice(s: LinkState, net: NetworkKind): Notice | null {
     case 'computer-older':
       return { icon: 'pc', title: 'note.computer-older', sub: 'failed.computer-older.sub' }
     case 'other-computer':
-      return { icon: 'lock', title: 'note.other-computer', sub: 'note.other-computer.sub' }
+      return { icon: 'lock', title: 'note.other-computer', sub: 'note.other-computer.sub', action: 'diagnose' }
     default:
       return null
   }

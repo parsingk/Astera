@@ -3,12 +3,10 @@ import type { ReactElement, ReactNode } from 'react'
 import { SectionList, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { ComputerView, View as Read } from '../../../../packages/mobile-client/src'
-import { stateOf, useNetwork } from '../client'
-import { notice } from '../lib/link'
 import { Head } from './Head'
 import { CardPart } from './LineRow'
+import { LinkNote, useNotice } from './LinkNote'
 import { useLook } from './Look'
-import { Note } from './Note'
 import { useRefresh } from './refresh'
 import { Skeleton } from './Skeleton'
 import { Text } from './Text'
@@ -32,7 +30,7 @@ export function Sections<T extends { id: string }>({ computer, list, now, title,
 }): ReactNode {
   const { t } = useLook()
   const edge = useSafeAreaInsets()
-  const note = notice(stateOf(computer), useNetwork())
+  const note = useNotice(computer)
   const pull = useRefresh(computer, list)
   return (
     <View style={{ flex: 1, paddingTop: edge.top }}>
@@ -46,7 +44,7 @@ export function Sections<T extends { id: string }>({ computer, list, now, title,
         ListHeaderComponent={
           <View style={{ gap: 20 }}>
             <Text as="page">{title}</Text>
-            {note && <Note icon={note.icon} title={t(note.title)} sub={t(note.sub)} button={note.action && { label: t('note.retry'), onPress: computer.refresh }} />}
+            <LinkNote computer={computer} />
             {list.value === null && note === null && <Skeleton label={t('jobs.reading')} />}
           </View>
         }

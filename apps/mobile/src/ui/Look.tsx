@@ -2,6 +2,7 @@
 import { useLocales } from 'expo-localization'
 import { createContext, use, useMemo, type ReactNode } from 'react'
 import { useColorScheme } from 'react-native'
+import { usePrefs } from '../client'
 import { languageOf, sayIn, type Language, type Say } from '../words'
 import { colours, type Mode, type Palette } from './theme'
 
@@ -15,8 +16,11 @@ export interface Look {
 const Current = createContext<Look | null>(null)
 
 export function LookProvider({ children }: { children: ReactNode }): ReactNode {
-  const mode: Mode = useColorScheme() === 'light' ? 'light' : 'dark'
-  const language = languageOf(useLocales().map((l) => l.languageCode))
+  const chosen = usePrefs()
+  const system = useColorScheme()
+  const mode: Mode = (chosen.theme === 'system' ? system : chosen.theme) === 'light' ? 'light' : 'dark'
+  const languages = useLocales().map((l) => l.languageCode)
+  const language = chosen.language === 'system' ? languageOf(languages) : chosen.language
   const look = useMemo(() => ({ c: colours[mode], mode, t: sayIn(language), language }), [mode, language])
   return <Current value={look}>{children}</Current>
 }

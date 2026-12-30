@@ -38,7 +38,7 @@ describe('the note over the lists', () => {
     expect(notice(waiting('off'), 'wifi')).toEqual({ icon: 'phone', title: 'note.off', sub: 'note.off.sub' })
     expect(notice(ended('phone-older'), 'wifi')).toEqual({ icon: 'save', title: 'note.phone-older', sub: 'failed.phone-older.sub' })
     expect(notice(ended('computer-older'), 'wifi')).toEqual({ icon: 'pc', title: 'note.computer-older', sub: 'failed.computer-older.sub' })
-    expect(notice(ended('other-computer'), 'wifi')).toEqual({ icon: 'lock', title: 'note.other-computer', sub: 'note.other-computer.sub' })
+    expect(notice(ended('other-computer'), 'wifi')).toEqual({ icon: 'lock', title: 'note.other-computer', sub: 'note.other-computer.sub', action: 'diagnose' })
   })
   it.each<LinkState>([{ at: 'off' }, { at: 'connecting' }, { at: 'signing-in' }, live, waiting('lost')])('is not there: %j', (s) => expect(notice(s, 'wifi')).toBeNull())
 })

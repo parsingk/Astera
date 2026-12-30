@@ -101,7 +101,7 @@ function Connected({ name, grant }: Extract<PairStep, { at: 'paired' }>['compute
   const router = useRouter()
   return (
     // Down to the first screen, which is the lists now
-    <Screen back={false} foot={<Button label={t('connected.jobs')} onPress={() => router.dismissAll()} />}>
+    <Screen back={false} foot={<Button label={t('connected.jobs')} onPress={() => router.dismissTo('/jobs')} />}>
       <View style={{ gap: 20 }}>
         <Badge icon="check" ground="goodSoft" ink="good" />
         <Text as="hero">{t('connected.title', { name })}</Text>

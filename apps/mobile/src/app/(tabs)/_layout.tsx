@@ -1,15 +1,20 @@
 import { Tabs } from 'expo-router/js-tabs'
 import type { ReactNode } from 'react'
 import type { ColorValue } from 'react-native'
+import { useChosen } from '../../client'
+import { isGone } from '../../lib/computer'
 import { Icon, type IconName } from '../../ui/Icon'
 import { useLook } from '../../ui/Look'
+import { Revoked } from '../../ui/Revoked'
 import { Text } from '../../ui/Text'
 import type { Key } from '../../words'
 
-const TABS = [['jobs', 'jobs', 'tab.jobs'], ['sessions', 'chat', 'tab.sessions']] as const satisfies readonly (readonly [string, IconName, Key])[]
+const TABS = [['jobs', 'jobs', 'tab.jobs'], ['sessions', 'chat', 'tab.sessions'], ['settings', 'gear', 'tab.settings']] as const satisfies readonly (readonly [string, IconName, Key])[]
 
 export default function Lists(): ReactNode {
   const { c, t } = useLook()
+  const computer = useChosen()
+  if (computer && isGone(computer)) return <Revoked computer={computer} />
   return (
     <Tabs screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: c.ground }, tabBarStyle: { backgroundColor: c.ground, borderTopColor: c.line, borderTopWidth: 1, elevation: 0 } }}>
       {TABS.map(([name, icon, label]) => (

@@ -1,21 +1,23 @@
 // What was said in one session, the newest at the bottom, and what it waits for or is at below that.
-import { Redirect, useLocalSearchParams } from 'expo-router'
+import { useLocalSearchParams } from 'expo-router'
 import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { FlatList, Pressable, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { ComputerView, SessionRow, Talk as Said } from '../../../../../../packages/mobile-client/src'
-import { stateOf, useComputer, useNetwork, useTalk } from '../../../client'
+import { stateOf, useComputer, useTalk } from '../../../client'
+import { isGone } from '../../../lib/computer'
 import { agentName, limitSaid, nameOf } from '../../../lib/jobs'
-import { notice } from '../../../lib/link'
 import { agentOf } from '../../../lib/sessions'
 import { asked, showOf, talkRows, workingSince, type Show } from '../../../lib/talk'
 import { elapsed } from '../../../lib/time'
 import { plain } from '../../../lib/words'
 import { Bar } from '../../../ui/Bar'
+import { Down } from '../../../ui/Down'
 import { Icon, Ring, type IconName } from '../../../ui/Icon'
+import { LinkNote, useNotice } from '../../../ui/LinkNote'
 import { Dark, useLook } from '../../../ui/Look'
-import { Note } from '../../../ui/Note'
 import { useNow } from '../../../ui/now'
+import { Revoked } from '../../../ui/Revoked'
 import { Badge } from '../../../ui/Row'
 import { Text } from '../../../ui/Text'
 import { TERMINAL } from '../../../ui/theme'
@@ -25,16 +27,16 @@ import type { Key } from '../../../words'
 export default function Talk(): ReactNode {
   const { computer: runtimeId, id, job } = useLocalSearchParams<{ computer: string; id: string; /** The title of the Job it was opened from. */ job?: string }>()
   const computer = useComputer(runtimeId)
-  return computer ? <TalkOf key={`${runtimeId} ${id}`} computer={computer} id={id} job={job} /> : <Redirect href="/" />
+  return !computer ? <Down /> : isGone(computer) ? <Revoked computer={computer} /> : <TalkOf key={`${runtimeId} ${id}`} computer={computer} id={id} job={job} />
 }
 
 function TalkOf({ computer, id, job }: { computer: ComputerView; id: string; job?: string }): ReactNode {
   const { c, t } = useLook()
   const edge = useSafeAreaInsets()
   const state = stateOf(computer)
-  const note = notice(state, useNetwork())
+  const note = useNotice(computer)
   const { namesOnly } = computer.grant
-  const { view, older } = useTalk(computer, id, !namesOnly && !(state.at === 'ended' && state.why === 'not-paired'))
+  const { view, older } = useTalk(computer, id, !namesOnly)
   const row = computer.sessions.value?.find((s) => s.id === id)
   const show = showOf({ state, namesOnly, row, view })
   const terminal = row?.kind === 'terminal'
@@ -50,7 +52,7 @@ function TalkOf({ computer, id, job }: { computer: ComputerView; id: string; job
       <Bar title={row ? nameOf(row.title ?? '', t) : ''} sub={[of, project && plain(project)].filter(Boolean).join(', ')} />
       {note && (
         <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
-          <Note icon={note.icon} title={t(note.title)} sub={t(note.sub)} button={note.action && { label: t('note.retry'), onPress: computer.refresh }} />
+          <LinkNote computer={computer} />
         </View>
       )}
       {show === 'talk' && view?.value ? (

@@ -7,7 +7,8 @@ import type { Palette } from './theme'
 
 const KINDS = {
   primary: ['accent', 'onAccent'],
-  plain: ['fill', 'strong']
+  plain: ['fill', 'strong'],
+  danger: ['badSoft', 'bad']
 } as const satisfies Record<string, readonly [keyof Palette, keyof Palette]>
 
 export function Button({ label, kind = 'primary', icon, height = 52, disabled, onPress }: { label: string; kind?: keyof typeof KINDS; icon?: IconName; height?: number; disabled?: boolean; onPress(): void }): ReactNode {

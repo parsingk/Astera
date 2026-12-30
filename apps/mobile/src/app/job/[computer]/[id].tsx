@@ -1,21 +1,24 @@
 // One Job: what it is for, how far it is, and each of its Tasks.
-import { Redirect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router'
+import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Pressable, View } from 'react-native'
 import type { ComputerView, JobDetail, TaskRow } from '../../../../../../packages/mobile-client/src'
-import { stateOf, useComputer, useJob, useNetwork, useTalk } from '../../../client'
+import { useComputer, useJob, useTalk } from '../../../client'
+import { isGone } from '../../../lib/computer'
 import { jobLine, taskLine } from '../../../lib/jobs'
-import { notice } from '../../../lib/link'
 import { activity, type ToolsSaid } from '../../../lib/talk'
 import { plain } from '../../../lib/words'
 import { Avatar } from '../../../ui/Avatar'
+import { Down } from '../../../ui/Down'
 import { Icon } from '../../../ui/Icon'
 import { LineRow } from '../../../ui/LineRow'
+import { LinkNote } from '../../../ui/LinkNote'
 import { Long } from '../../../ui/Long'
 import { useLook } from '../../../ui/Look'
 import { Note } from '../../../ui/Note'
 import { useNow } from '../../../ui/now'
 import { useRefresh } from '../../../ui/refresh'
+import { Revoked } from '../../../ui/Revoked'
 import { Badge, Group } from '../../../ui/Row'
 import { Screen } from '../../../ui/Screen'
 import { Strip } from '../../../ui/Strip'
@@ -25,7 +28,7 @@ import type { Key } from '../../../words'
 export default function Job(): ReactNode {
   const { computer: runtimeId, id } = useLocalSearchParams<{ computer: string; id: string }>()
   const computer = useComputer(runtimeId)
-  return computer ? <JobOf key={`${runtimeId} ${id}`} computer={computer} id={id} /> : <Redirect href="/" />
+  return !computer ? <Down /> : isGone(computer) ? <Revoked computer={computer} /> : <JobOf key={`${runtimeId} ${id}`} computer={computer} id={id} />
 }
 
 function JobOf({ computer, id }: { computer: ComputerView; id: string }): ReactNode {
@@ -33,7 +36,6 @@ function JobOf({ computer, id }: { computer: ComputerView; id: string }): ReactN
   const now = useNow()
   const read = useJob(computer, id)
   const pull = useRefresh(computer, read)
-  const note = notice(stateOf(computer), useNetwork())
   // Its row, until it was read and where it cannot be
   const row = computer.jobs.value?.find((j) => j.id === id)
   const job: JobDetail | undefined = read?.value ?? (row && { ...row, about: '', tasks: null })
@@ -70,7 +72,7 @@ function JobOf({ computer, id }: { computer: ComputerView; id: string }): ReactN
           <Text as="sub" numberOfLines={1} style={{ marginLeft: 'auto', flexShrink: 1 }}>{[plain(computer.name), project && plain(project)].filter(Boolean).join(', ')}</Text>
         </View>
       </View>
-      {note && <Note icon={note.icon} title={t(note.title)} sub={t(note.sub)} button={note.action && { label: t('note.retry'), onPress: computer.refresh }} />}
+      <LinkNote computer={computer} />
       {names && <Note icon="lock" ink="dim" title={t('job.names')} sub={t('job.names.sub')} />}
       {job.tasks && job.tasks.length === 0 && <Text colour="dim">{t('job.noTasks')}</Text>}
       {job.tasks && job.tasks.length > 0 && (names ? <Names tasks={job.tasks} now={now} /> : <Tasks computer={computer} job={job.title} tasks={job.tasks} now={now} still={computer.state.at !== 'live'} />)}

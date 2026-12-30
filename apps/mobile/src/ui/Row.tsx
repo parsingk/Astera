@@ -1,6 +1,6 @@
 // A card of rows, as every list of the app is one.
 import { Children, type ReactNode } from 'react'
-import { View } from 'react-native'
+import { Pressable, View } from 'react-native'
 import { Icon, type IconName } from './Icon'
 import { useLook } from './Look'
 import { Text } from './Text'
@@ -50,5 +50,38 @@ export function Badge({ icon, ground, ink }: { icon: IconName; ground: keyof Pal
     <View style={{ width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center', backgroundColor: c[ground] }}>
       <Icon name={icon} size={32} colour={ink} width={icon === 'check' ? 2.6 : 1.8} />
     </View>
+  )
+}
+
+/** A list under its name, and how many are in it. */
+export function Part({ title, count, children }: { title: string; count?: number; children: ReactNode }): ReactNode {
+  return (
+    <View style={{ gap: 10 }}>
+      <View accessible style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, paddingHorizontal: 4 }}>
+        <Text as="section" style={{ flexShrink: 1 }}>{title}</Text>
+        {count !== undefined && <Text as="section" colour="dim" style={{ fontWeight: '400' }}>{String(count)}</Text>}
+      </View>
+      {children}
+    </View>
+  )
+}
+
+/** A line of the settings: what it is, how it is set, and where it leads. */
+export function Setting({ icon, title, value, ink = 'dim', onPress }: { icon: IconName; title: string; value?: string; ink?: keyof Palette; onPress?(): void }): ReactNode {
+  const { c } = useLook()
+  return (
+    <Pressable
+      accessible
+      accessibilityRole={onPress ? 'button' : 'text'}
+      accessibilityLabel={value === undefined ? title : `${title}, ${value}`}
+      disabled={!onPress}
+      onPress={onPress}
+      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: pressed ? c.fill : undefined })}
+    >
+      <Tile icon={icon} />
+      <Text as="name" style={{ flex: 1, fontWeight: '400' }}>{title}</Text>
+      {value !== undefined && <Text colour={ink} style={{ flexShrink: 1, maxWidth: '45%', textAlign: 'right', fontWeight: ink === 'dim' ? '400' : '600' }}>{value}</Text>}
+      {onPress && <Icon name="right" size={18} colour="dim" />}
+    </Pressable>
   )
 }
