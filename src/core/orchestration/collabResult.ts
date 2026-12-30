@@ -77,7 +77,7 @@ export interface CollaborationResult {
 
 export type ResultStatus = 'running' | 'succeeded' | 'failed' | 'cancelled' | 'blocked' | 'unknown'
 
-const dispatchRevision = (d: Dispatch): number => d.revision ?? 1
+export const dispatchRevision = (d: Dispatch): number => d.revision ?? 1
 
 /** The attempts at a Task's work (a review is no attempt), oldest first. */
 export const attemptsOf = (s: OrchState, taskId: string): Dispatch[] => s.dispatches.filter((d) => d.taskId === taskId && !d.review)

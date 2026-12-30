@@ -180,6 +180,8 @@ const READS: Record<string, ((s: Side) => Record<string, unknown>) | null> = {
   'runs-diff': (s) => ({ id: s.run, file: 'f1' }),
   'tasks-result': (s) => ({ id: s.task }),
   'tasks-check-output': (s) => ({ id: s.task }),
+  'tasks-media': (s) => ({ id: s.task }),
+  'tasks-media-chunk': (s) => ({ id: s.task, file: 'clip.mp4', offset: 0, length: 100 }),
   'sessions-conversation': (s) => ({ id: s.worker }),
   'files-image': (s) => ({ root: s.project, path: 'shot.png' }),
   'files-chunk': (s) => ({ root: s.project, path: 'clip.mp4', offset: 0, length: 100 }),
@@ -505,6 +507,16 @@ describe('what a phone’s reads say', () => {
     // Given that one too, it is read by its own name
     const both = { ...all, projects: [MINE.project, NESTED.project] }
     expect((await ask('files-image', { root: NESTED.project, path: 'shot.png' }, both)).status).toBe(200)
+  })
+  it('is told a Task’s videos and images by their names in its folder, and no folder', async () => {
+    const r = await ask('tasks-media', { id: MINE.task })
+    const { files } = r.body as { files: { rel: string }[] }
+    expect(files.map((f) => f.rel).sort()).toEqual(['clip.mp4', 'shot.png'])
+    expect(JSON.stringify(r.body)).not.toContain(JSON.stringify(dir).slice(1, -1))
+    for (const file of [`${SECRET}-inner/clip.mp4`, 'notes.ts', '.env', `../${SECRET}/clip.mp4`]) {
+      const no = await ask('tasks-media-chunk', { id: MINE.task, file, offset: 0, length: 100 })
+      expect([file, no.status >= 400], JSON.stringify(no.body)).toEqual([file, true])
+    }
   })
   it('of a project that is gone, nothing; of the state it never sees, nothing', async () => {
     expect(ids(await ask('jobs-list', {}, { ...all, projects: ['prj_gone'] }))).toEqual([])

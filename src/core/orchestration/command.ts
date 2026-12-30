@@ -73,7 +73,7 @@ import {
   type RepairTarget,
   type Res
 } from './state'
-import { foldersLetGo } from './taskOutputs'
+import { foldersLetGo, outputSpan } from './taskOutputs'
 import { CLI_PROTOCOL } from './cliOutput'
 import { attemptRanges, collectChanges, rangeOf, rangesFor, type ChangesPart } from './changedFiles'
 import { attributeChangedFiles } from '../review/changesAttribution'
@@ -83,7 +83,7 @@ import type { SwitchedCommand } from './cliAgentContext'
 import { findProject, findProjectByKey, findProjectByPath, findProjectContaining, jobInProject } from './projects'
 import type { Refused } from '../files/remoteFiles'
 import type { FilesPort } from '../files/filesPort'
-import type { ResultFiles } from '../files/resultFiles'
+import type { PieceAsked, ResultFiles } from '../files/resultFiles'
 import type { ServerShellCommand, ServerShellsPort } from '../remote/serverShells'
 import type { GitWriteReply } from '../git/panelTypes'
 import { SERVER_GIT_WRITES, type NoGit as ServerNoGit, type ServerGitCommand, type ServerGitPort, type ServerGitRefusal } from '../remote/serverGit'
@@ -2666,6 +2666,23 @@ const filesRefused = (r: Refused): Reply => ({
   body: { error: r.refused.message, code: r.refused.code, ...(r.refused.current !== undefined ? { current: r.refused.current } : {}) }
 })
 
+/** The piece of a file a `-chunk` command asks for; what it reads checks the numbers. */
+function pieceOf(args: Record<string, unknown>): PieceAsked | Reply {
+  const since = args.since
+  if (
+    since !== undefined &&
+    (typeof since !== 'object' || since === null || typeof (since as { identity?: unknown }).identity !== 'string' || typeof (since as { size?: unknown }).size !== 'number')
+  )
+    return bad('--since is the identity and size the first piece gave')
+  if (args.bytes !== undefined && typeof args.bytes !== 'boolean') return bad('`bytes` is true or false')
+  return {
+    offset: args.offset as number,
+    length: args.length as number,
+    ...(since !== undefined ? { since: since as { identity: string; size: number } } : {}),
+    ...(args.bytes === false ? { bytes: false } : {})
+  }
+}
+
 /** Who a write record names (remote files design, Records and logs): a controller by its name and its declared kind, a
  *  session by its id, an agent's shell, an MCP client or a plugin by what it is, and anyone else as the person. */
 function fileWriterOf(caller: RuleCaller): string {
@@ -2898,24 +2915,9 @@ async function filesCommand(deps: OrchServerDeps, caller: RuleCaller, cmd: Files
       if (!port.chunk) return notOffered()
       const p = pathOf(false)
       if ('status' in p) return p
-      const since = args.since
-      if (
-        since !== undefined &&
-        (typeof since !== 'object' || since === null || typeof (since as { identity?: unknown }).identity !== 'string' || typeof (since as { size?: unknown }).size !== 'number')
-      )
-        return bad('--since is the identity and size the first piece gave')
-      if (args.bytes !== undefined && typeof args.bytes !== 'boolean') return bad('`bytes` is true or false')
-      const r = await port.chunk(
-        project.path,
-        p.rel,
-        {
-          offset: args.offset as number,
-          length: args.length as number,
-          ...(since !== undefined ? { since: since as { identity: string; size: number } } : {}),
-          ...(args.bytes === false ? { bytes: false } : {})
-        },
-        { credentials }
-      )
+      const piece = pieceOf(args)
+      if ('status' in piece) return piece
+      const r = await port.chunk(project.path, p.rel, piece, { credentials })
       return 'refused' in r ? filesRefused(r) : okBody(r)
     }
     case 'files-list': {
@@ -8122,6 +8124,32 @@ export async function handleCommand(
       if (caller.role === 'controller' && instance?.kind === 'external')
         return okBody({ ...result, instance: { kind: 'external', id: instance.id, name: instance.name, command: '', args: [], ...(instance.preset === undefined ? {} : { preset: instance.preset }) } })
       return okBody(result)
+    }
+    // The videos and images a Task made (Mobile M3d design §3), looked for in its folder now, and one of them by the piece
+    case 'tasks-media':
+    case 'tasks-media-chunk': {
+      if (agentCaller(caller)) return denied('a Task’s videos and images are shown to a person: read them in your own folder')
+      const id = str(args.id)
+      if (!id) return bad('--id is required')
+      const task = s.tasks.find((t) => t.id === id)
+      if (!task) return notFound(`unknown task: ${id}`)
+      const revision = args.revision
+      if (revision !== undefined && !(typeof revision === 'number' && Number.isInteger(revision) && revision > 0)) return bad('--revision must be a whole number from 1')
+      const file = str(args.file)
+      if (routed === 'tasks-media-chunk' && !file) return bad('--file is required: a name from tasks-media')
+      if (!deps.resultFiles) return conflict('a Task’s files are read where it ran, and this caller cannot read files there')
+      const span = outputSpan(task, s.dispatches, revision)
+      if (routed === 'tasks-media-chunk') {
+        const piece = pieceOf(args)
+        if ('status' in piece) return piece
+        if (!span) return notFound(`task ${id} has no attempt that made ${JSON.stringify(file)}`)
+        const r = await deps.resultFiles.chunk(span, file!, piece)
+        return 'refused' in r ? filesRefused(r) : okBody(r)
+      }
+      const r = span ? await deps.resultFiles.list(span) : { total: 0, cut: false, files: [] }
+      if ('refused' in r) return filesRefused(r)
+      // Where it lies on this computer is for its own window
+      return okBody(caller.role === 'controller' ? { ...r, files: r.files.map(({ dir: _, ...f }) => f) } : r)
     }
     case 'agents-eligible': {
       // Who may take which role in a Run (universal agents Task 9). A read like agents-list: nothing is started.

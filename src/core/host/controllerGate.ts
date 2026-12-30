@@ -27,6 +27,9 @@ export const CONTROLLER_READ_COMMANDS = [
   'runs-completion',
   'runs-checks',
   'tasks-check-output',
+  // The videos and images a Task made, and one by the piece; a person's (command.ts)
+  'tasks-media',
+  'tasks-media-chunk',
   'tasks-output',
   'runs-follow',
   // Long-poll reads (Phase 4 ruling): §3.1 counts them among a connection's in-flight calls.

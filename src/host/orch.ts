@@ -905,7 +905,8 @@ export function createHostOrch(a: {
   // Built at the first ask: only a call that marks the default needs the descriptors.
   let descriptors: ReturnType<typeof makeDescriptors> | undefined
   const loggedIn = a.isLoggedIn ?? ((x: Account) => isLoggedIn(x, (descriptors ??= makeDescriptors(process.platform))))
-  const resultFiles = createResultFiles()
+  const probe = a.serverRuns?.probe
+  const resultFiles = createResultFiles(probe ? { probe: (real) => probe.probe(real) } : {})
   const placementFiles = createPlacementFiles(path.join(a.profileDir, 'placements'))
   const drive = a.drive
   // Only a Host that drives Jobs can carry one out

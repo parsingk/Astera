@@ -399,6 +399,24 @@ const SESSION = {
     summary: 'the dispatches of one Task',
     flags: [req('task', '<taskId>', 'the Task to list them for')]
   },
+  'tasks-media': {
+    summary: 'the videos and images a Task made, looked for in its work folder now or where they were kept',
+    detail: 'Twenty at most, videos first, and how many there are. For a person: an agent session is refused.',
+    flags: [req('id', '<taskId>', 'the Task'), { name: 'revision', value: '<n>', about: 'an earlier revision (default the last one tried)' }]
+  },
+  'tasks-media-chunk': {
+    summary: 'one piece of a video or image a Task made',
+    detail: 'For a person: an agent session is refused.',
+    flags: [
+      req('id', '<taskId>', 'the Task'),
+      req('file', '<path>', 'the file, as tasks-media names it'),
+      req('offset', '<n>', 'where the piece starts, in bytes'),
+      req('length', '<n>', 'how many bytes, 4 MiB at most'),
+      { name: 'revision', value: '<n>', about: 'the revision tasks-media was asked for' },
+      { name: 'since', value: '<json>', about: 'the identity and size the first piece gave: another file is refused' },
+      { name: 'bytes', value: '<true|false>', about: 'false for the hash alone' }
+    ]
+  },
   'tasks-check-output': {
     summary: "a failed check's captured output, sliced by character (the MCP server's get_check_output)",
     flags: [

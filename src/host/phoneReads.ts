@@ -170,7 +170,15 @@ export function createPhoneReads(h: PhoneReadsHost): PhoneReads {
       }
     }
 
-    const deps = phoneReadDeps(h.deps(), WHOLE.has(cmd) ? world : cmd === 'questions-list' || cmd === 'questions-get' ? () => withPermissions(shown()) : shown)
+    // As `ofAnother`: a Task that worked in the project's own folder has the folders of others below it
+    const trees = h.worktrees()
+    const at = new Map<string, string | undefined>()
+    const lies = (cwd: string): string | undefined => {
+      if (!at.has(cwd)) at.set(cwd, sessionProjectId(h.state(), { id: '', cwd }, trees))
+      return at.get(cwd)
+    }
+    const hidden = (folder: string, rel: string): boolean => lies(path.dirname(path.join(folder, rel))) !== lies(path.join(folder))
+    const deps = phoneReadDeps(h.deps(), WHOLE.has(cmd) ? world : cmd === 'questions-list' || cmd === 'questions-get' ? () => withPermissions(shown()) : shown, hidden)
     const caller = { sessionId: '', role: 'controller' as const, principal }
     if (cmd === 'agents-list') {
       const r = await handleCommand(deps, caller, cmd, {})

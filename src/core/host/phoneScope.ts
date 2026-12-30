@@ -113,11 +113,12 @@ export async function phoneTargetIn(target: PhoneTarget, args: Record<string, un
 
 /** The command layer's parts a phone's read may use, named one by one, over its world. Nothing here starts, writes or types,
  *  and a part a command comes to need later is missing until it is named. */
-export function phoneReadDeps(deps: OrchServerDeps, world: () => OrchState): OrchServerDeps {
+/** `hidden`: whether a file in a Task's folder is of a project that is not the Task's. */
+export function phoneReadDeps(deps: OrchServerDeps, world: () => OrchState, hidden: (folder: string, rel: string) => boolean): OrchServerDeps {
   const closed = (name: string) => async (): Promise<never> => {
     throw new Error(`a phone's read does not reach ${name}`)
   }
-  const { files } = deps
+  const { files, resultFiles } = deps
   return {
     getState: world,
     setState: closed('the state'),
@@ -128,6 +129,13 @@ export function phoneReadDeps(deps: OrchServerDeps, world: () => OrchState): Orc
     readChat: closed('a chat'),
     listAccounts: (provider, opts) => deps.listAccounts(provider, opts),
     ...pick(deps, ['now', 'log', 'changes', 'auditWrites', 'spentTokens', 'blockedSessions', 'readAgentProfiles', 'sessionTurn', 'agents', 'listSessions', 'acpSessions', 'agentTerminals']),
+    ...(resultFiles && {
+      resultFiles: {
+        kept: closed('what a delete takes'),
+        list: (span) => resultFiles.list(span, (rel) => hidden(span.folder, rel)),
+        chunk: (span, file, a) => resultFiles.chunk(span, file, a, (rel) => hidden(span.folder, rel))
+      }
+    }),
     ...(files && {
       files: {
         list: closed('a folder'),

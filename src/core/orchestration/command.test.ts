@@ -3812,6 +3812,55 @@ describe('worker_done → 검증 실행 → 결과 (배선 통합)', () => {
 
 // 자동 정리(store.ts 의 TTL)는 **끝난** Run 만, 그것도 30일 뒤에 버린다. 끝나지 않은 Run 은 영원히
 // 남으므로 사람이 물러나게 할 길이 있어야 한다 — 이 명령이 그 자리다.
+describe('tasks-media and tasks-media-chunk', () => {
+  const seeded = (): ReturnType<typeof makeDeps> & { asked: unknown[] } => {
+    const tried = { id: 'd1', taskId: 't1', sessionId: 's', accountId: 'acc1', provider: 'codex', cwd: 'D:/wt/a', startedAt: NOW, endedAt: NOW, outcome: 'succeeded' }
+    const deps = makeDeps({
+      ...emptyState(),
+      tasks: [{ id: 't1', title: 't', spec: 's', status: 'completed', deps: [], createdAt: NOW, updatedAt: NOW }, { id: 't2', title: 'u', spec: 's', status: 'ready', deps: [], createdAt: NOW, updatedAt: NOW }] as never,
+      dispatches: [tried] as never
+    })
+    const asked: unknown[] = []
+    deps.resultFiles = {
+      kept: async () => ({ files: 0, bytes: 0 }),
+      list: async (span) => (asked.push(span), { total: 1, cut: false, files: [{ rel: 'a.mp4', kind: 'video', size: 6, mtimeMs: 1, dir: 'D:/wt/a' }] }),
+      chunk: async (span, file, a) => (asked.push([span, file, a]), { refused: { status: 409, code: 'FILE_REPLACED', message: 'again' } })
+    }
+    return Object.assign(deps, { asked })
+  }
+  const span = { folder: 'D:/wt/a', since: Date.parse(NOW), until: Date.parse(NOW) }
+  const person = { role: 'controller', sessionId: '', principal: { clientId: 'c', name: 'laptop', permission: 'read-only', kind: 'person' } } as never
+  it('lists what the Task made, with its folder for this computer’s own window only', async () => {
+    const deps = seeded()
+    expect((await call(deps, 'tasks-media', { id: 't1' })).body).toMatchObject({ files: [{ rel: 'a.mp4', dir: 'D:/wt/a' }] })
+    const afar = await handleCommand(deps, person, 'tasks-media', { id: 't1' })
+    expect(afar.body).toEqual({ total: 1, cut: false, files: [{ rel: 'a.mp4', kind: 'video', size: 6, mtimeMs: 1 }] })
+    expect(deps.asked).toEqual([span, span])
+    expect((await call(deps, 'tasks-media', { id: 't2' })).body).toEqual({ total: 0, cut: false, files: [] })
+  })
+  it('reads a piece, and says why not in the port’s own code', async () => {
+    const deps = seeded()
+    const since = { identity: '1:2', size: 6 }
+    const r = await call(deps, 'tasks-media-chunk', { id: 't1', file: 'a.mp4', offset: 2, length: 4, since })
+    expect(deps.asked).toEqual([[span, 'a.mp4', { offset: 2, length: 4, since }]])
+    expect(r).toMatchObject({ status: 409, body: { code: 'FILE_REPLACED' } })
+    expect((await call(deps, 'tasks-media-chunk', { id: 't1', offset: 0, length: 1 })).status).toBe(400)
+    expect((await call(deps, 'tasks-media-chunk', { id: 't1', file: 'a.mp4', offset: 0, length: 1, since: 3 })).status).toBe(400)
+    expect((await call(deps, 'tasks-media-chunk', { id: 't2', file: 'a.mp4', offset: 0, length: 1 })).status).toBe(404)
+  })
+  it('is for a person, of a Task that exists and a revision it had, where its files are', async () => {
+    const deps = seeded()
+    for (const cmd of ['tasks-media', 'tasks-media-chunk']) {
+      expect((await handleCommand(deps, { role: 'cli', sessionId: 'sess1' }, cmd, { id: 't1', file: 'a.mp4' })).status, cmd).toBe(403)
+      expect((await call(deps, cmd, { id: 'nope', file: 'a.mp4' })).status, cmd).toBe(404)
+      expect((await call(deps, cmd, { file: 'a.mp4' })).status, cmd).toBe(400)
+      expect((await call(deps, cmd, { id: 't1', file: 'a.mp4', revision: 0 })).status, cmd).toBe(400)
+    }
+    delete deps.resultFiles
+    expect((await call(deps, 'tasks-media', { id: 't1' })).status).toBe(409)
+  })
+})
+
 describe('runs-kept', () => {
   const at = (runId: string, cwd: string): OrchState['dispatches'][number] =>
     ({ id: `d_${runId}_${cwd}`, taskId: `t_${runId}`, sessionId: 's', accountId: 'acc1', provider: 'codex', attempt: 1, startedAt: NOW, endedAt: NOW, cwd }) as never
@@ -3826,7 +3875,7 @@ describe('runs-kept', () => {
       dispatches: [at(ids[0], 'D:/wt/a'), at(ids[0], 'D:/wt/a'), at(ids[0], 'D:/wt/shared'), at(ids[1], 'D:/wt/shared')]
     })
     const asked: string[][] = []
-    deps.resultFiles = { kept: async (folders) => (asked.push([...folders]), { files: 3, bytes: 70 }) }
+    deps.resultFiles = { kept: async (folders: readonly string[]) => (asked.push([...folders]), { files: 3, bytes: 70 }) } as never
     return Object.assign(deps, { asked, ids })
   }
   it('says what goes with a Run, of the folders no other Run names, and deletes nothing', async () => {
