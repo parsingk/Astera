@@ -25,11 +25,11 @@ import { enforceUnavailable, type EnforceStart } from '../audit/enforce'
 import type { EnforceFilesResult } from './statusline'
 import type { GitLayout } from '../sandbox/gitLayout'
 import { appServerSandboxArgs, codexSandboxEnv } from '../sandbox/codexProfile'
-import { buildCodexAppServerCommand, buildCodexSandboxCommand } from './commands'
+import { buildCodexAppServerCommand, buildCodexSandboxCommand, type SpawnCommand } from './commands'
 import { checkShell } from '../sandbox/checkShell'
 import { srtConfigOf, type SrtCheckRunner } from '../sandbox/srtCheck'
 import { CHECK_STARTED_MARK, type CodexCheckRunner } from '../sandbox/checkRunner'
-import { fitsOnTheLine } from '../sandbox/prepared'
+import { fitsOnTheLine, isOnTheLine } from '../sandbox/prepared'
 import { sandboxUnavailable } from '../sandbox/unavailable'
 import { sandboxKindOf } from '../sandbox/coverage'
 import { PreparedLayouts, codexSessionLinks, codexVersionBlocker, prepareCodexSandbox, sessionSandboxArgs, type CodexVersionProbe, type CodexWindowsReady } from '../sandbox/prepared'
@@ -252,6 +252,9 @@ export class SessionManager {
   /** Enforce: the CLI's version check (asked at prepare and at spawn), and for a session without a statusLine (Codex)
    *  the arguments that make it run the blocking hook, or null when it cannot (E5). */
   enforce?: EnforceStart
+  /** A Codex terminal's hooks (codexHooks.ts): with `enforce` the one that blocks a tool call, with `asks` the one that
+   *  writes to `hookOutPath` when Codex asks for a permission. Null when Enforce is asked and its hook is not in place. */
+  codexHooks?: (id: string, o: { enforce: boolean; asks: boolean }) => { args: string[]; hookOutPath: string } | null
   /** The Git Bash `prepare` found, per PATH string, and when — held here, not read back from the
    *  resolver's cache, so an entry that expires between a prepare and its spawn cannot send the spawn
    *  to the sync search. Trusted as long as a confirmed folder is. */
@@ -652,10 +655,12 @@ export class SessionManager {
     const shellRoute = claudeShell?.on === true ? claudeScope?.shell : undefined
     const wrapFile = shellRoute && sl?.shell === true ? (sl.shellWrapFile ?? null) : null
     if (claudeShell?.on === true && (shellRoute === undefined || wrapFile === null)) throw sandboxUnavailable('not-prepared')
-    const enforceArgs = enforce && !d.usesStatusLine ? (this.enforce?.args(providerOf(opts.account)) ?? null) : []
-    if (enforceArgs === null) throw enforceUnavailable('no-interpreter')
+    const codexHooksWith = (asks: boolean): { args: string[]; hookOutPath: string } | null =>
+      d.usesStatusLine ? null : (this.codexHooks?.(id, { enforce, asks }) ?? null)
+    let codexHooks = codexHooksWith(true)
+    if (enforce && !d.usesStatusLine && codexHooks === null) throw enforceUnavailable('no-interpreter')
     // A sandboxed Codex approves its shared servers' tools, as the bypass the sandbox stands for does (resolve.ts)
-    const extraArgs = [...claudeAskArgs(caps, providerOf(opts.account), opts.bypassPermissions === true), ...(caps?.args ?? []), ...(sandboxedCodex ? sandboxedCodexApprovals(caps?.given ?? []) : []), ...enforceArgs]
+    const extraArgs = [...claudeAskArgs(caps, providerOf(opts.account), opts.bypassPermissions === true), ...(caps?.args ?? []), ...(sandboxedCodex ? sandboxedCodexApprovals(caps?.given ?? []) : [])]
     const observed = observe && (d.usesStatusLine ? sl?.observed === true : true)
     // Whether an observed Claude session got the hooks that report a typed command and an agent's start (lifecycle design
     // §4.12, ruling R6-8): the Host marks one that did not, so the findings cannot read it as unused. A Codex session has
@@ -706,19 +711,31 @@ export class SessionManager {
             codexHome: env.CODEX_HOME ?? path.join(this.homeDir, '.codex')
           }) ?? undefined)
         : undefined
-    const { file, args } = d.buildCommand({
-      resumeSessionId: opts.resumeSessionId,
-      settingsFile: sl?.settingsFile,
-      bypassPermissions: opts.bypassPermissions,
-      addDirs: this.sessionReadDirs,
-      resumePrompt: opts.resumePrompt,
-      initialPrompt: opts.initialPrompt,
-      developerInstructions,
-      ...(extraArgs.length > 0 ? { extraArgs } : {}),
-      ...(sandboxArgs ? { sandboxArgs } : {})
-    })
-    // On Windows the profile names every worktree's git files: a line too long to launch is refused, not launched broken
-    if (sandboxedCodex) fitsOnTheLine(this.checks.platform, { file, args })
+    const commandWith = (hookArgs: string[]): SpawnCommand => {
+      const all = [...extraArgs, ...hookArgs]
+      return d.buildCommand({
+        resumeSessionId: opts.resumeSessionId,
+        settingsFile: sl?.settingsFile,
+        bypassPermissions: opts.bypassPermissions,
+        addDirs: this.sessionReadDirs,
+        resumePrompt: opts.resumePrompt,
+        initialPrompt: opts.initialPrompt,
+        developerInstructions,
+        ...(all.length > 0 ? { extraArgs: all } : {}),
+        ...(sandboxArgs ? { sandboxArgs } : {})
+      })
+    }
+    let command = commandWith(codexHooks?.args ?? [])
+    // On Windows the profile names every worktree's git files: a line too long to launch is refused, not launched broken.
+    // The hook that only tells of a question goes before that
+    if (sandboxedCodex) {
+      if (!isOnTheLine(this.checks.platform, command)) {
+        codexHooks = codexHooksWith(false)
+        command = commandWith(codexHooks?.args ?? [])
+      }
+      fitsOnTheLine(this.checks.platform, command)
+    }
+    const { file, args } = command
     // npm's cache in TEMP, and on Windows the repository named safe for the sandbox's own account and the copy of the
     // person's git excludes it can read; after the shared extensions' values, so none of them can undo it. Claude's: the
     // same cache, and on Linux the git excludes srt's placeholders need (core/sandbox/claudeStart.ts)
@@ -755,6 +772,7 @@ export class SessionManager {
       env.ASTERA_STATUSLINE_ORIGINAL = sl.originalCommand ?? ''
       if (sl.hookOutPath) env.ASTERA_HOOK_OUT = sl.hookOutPath
     }
+    if (codexHooks && codexHooks.args.length > 0) env.ASTERA_HOOK_OUT = codexHooks.hookOutPath
     if (opts.orchEnv) {
       // ASTERA_CLI is kept as-is — some places need the absolute path (scripts, debugging), and the
       // stub's "tool check" uses whether this value is empty to decide "this is not an app-spawned

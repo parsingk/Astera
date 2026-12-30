@@ -1,3 +1,4 @@
+import { hookEventsDirIn, hookEventsFileIn } from '../core/hooks/sessionState'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { promises as fs, realpathSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
@@ -954,6 +955,20 @@ describe('the roll spawn (S6 R5, R6)', () => {
     await h.spawner.prepareRollSpawn(account, h.cwd, 'ap_bypass')
     h.spawner.rollSpawn({ account, cwd: h.cwd, rollAccountIds: [account.id], agentProfileId: 'ap_bypass', bypassPermissions: false })
     expect(last()).not.toMatch(SKIP)
+  })
+  // Mobile M3b design §4.1: Codex tells nobody but a hook that it asks for a permission. The hook runs in a shared daemon's
+  // environment where there is one, which is another session's
+  it('a Codex terminal takes the hook that says when it asks, unless its tools would run in a shared daemon', async () => {
+    await fs.writeFile(path.join(profile, 'accounts.json'), JSON.stringify({ accounts: [
+      { id: 'acc2', label: 'two', configDir: path.join(dir, 'cfg2'), color: '#888', createdAt: NOW, provider: 'codex' }
+    ] }))
+    for (const daemonless of [true, false]) {
+      const h = rig({ codexNoDaemon: Object.assign(() => daemonless, { warm: async () => {} }) })
+      const { id } = await h.spawner!.createSession({ accountId: 'acc2', cwd: repo, rollAccountIds: [] })
+      const args = (h.spawned[0].args as string[]).filter((a) => a.startsWith('hooks.')).map((a) => a.split('=')[0])
+      expect(args).toEqual(daemonless ? ['hooks.PermissionRequest', 'hooks.state'] : [])
+      expect(h.spawned[0].opts.env.ASTERA_HOOK_OUT).toBe(daemonless ? hookEventsFileIn(hookEventsDirIn(profile), id) : undefined)
+    }
   })
   // Sandbox design §6: a roll's successor stays in the sandbox its chain started in. The coordinator carries the flag
   // (codexCoordinator.test.ts); the prepare reads the folder for it before the kill, and the respawn starts in it

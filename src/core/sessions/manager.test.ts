@@ -1558,7 +1558,10 @@ describe('observe mode at spawn', () => {
     manager.observeHooks = observeHooks
     const enforceHooks = vi.fn(async () => (filesWritten ? ('ok' as const) : ('no-interpreter' as const)))
     manager.enforceHooks = enforceHooks
-    manager.enforce = { args: (provider) => (filesWritten && provider === 'codex' ? ['-c', 'hooks.PreToolUse=[x]', '-c', 'hooks.state={y}'] : null) }
+    manager.codexHooks = (id, o) =>
+      o.enforce && !filesWritten
+        ? null
+        : { args: ['-c', `hooks.state={${[...(o.enforce ? ['blocks'] : []), ...(o.asks ? ['asks'] : [])].join()}}`], hookOutPath: `/h/${id}.jsonl` }
     return { manager, spawned, argv, asked, observeHooks, enforceHooks }
   }
 
@@ -1589,6 +1592,20 @@ describe('observe mode at spawn', () => {
     expect(o.spawned).toHaveLength(1)
   })
 
+  it('a Codex terminal says when it asks for a permission, in every mode, and a Claude one takes no Codex hook', async () => {
+    const c = rig(null)
+    const { id } = c.manager.spawn({ account: codexAccount, cwd: '/work' })
+    expect(c.argv[0]).toContain('hooks.state={asks}')
+    expect(c.spawned[0].env.ASTERA_HOOK_OUT).toBe(`/h/${id}.jsonl`)
+    c.manager.spawn({ account, cwd: '/work' })
+    expect(argsText(c.argv[1])).not.toContain('hooks.state')
+    // No hook can be given: the session starts as before, with nowhere to write
+    c.manager.codexHooks = () => ({ args: [], hookOutPath: '/h/x.jsonl' })
+    c.manager.spawn({ account: codexAccount, cwd: '/work' })
+    expect(argsText(c.argv[2])).not.toContain('hooks.')
+    expect(c.spawned[2].env).not.toHaveProperty('ASTERA_HOOK_OUT')
+  })
+
   it('a Codex session started in enforce carries the hook args, an observe one does not', async () => {
     const e = rig('enforce')
     await e.manager.prepare({ account: codexAccount, cwd: '/work' })
@@ -1596,13 +1613,14 @@ describe('observe mode at spawn', () => {
     e.manager.spawn({ account: codexAccount, cwd: '/work', initialPrompt: 'go' })
     const a = e.argv[0] as string[]
     // Root options, ahead of the prompt, so they reach `resume` too
-    expect(a.slice(a.indexOf('hooks.PreToolUse=[x]') - 1, a.indexOf('hooks.PreToolUse=[x]') + 3)).toEqual(['-c', 'hooks.PreToolUse=[x]', '-c', 'hooks.state={y}'])
-    expect(a.indexOf('hooks.PreToolUse=[x]')).toBeLessThan(a.indexOf('go'))
+    const at = a.indexOf('hooks.state={blocks,asks}')
+    expect(a[at - 1]).toBe('-c')
+    expect(at).toBeLessThan(a.indexOf('go'))
     expect(e.spawned[0].meta?.restore).toMatchObject({ observed: true, enforced: true })
     const o = rig('observe')
     await o.manager.prepare({ account: codexAccount, cwd: '/work' })
     o.manager.spawn({ account: codexAccount, cwd: '/work' })
-    expect(o.argv[0]).not.toContain('hooks.PreToolUse=[x]')
+    expect(o.argv[0]).toContain('hooks.state={asks}')
     expect(o.spawned[0].meta?.restore).not.toHaveProperty('enforced')
     // No hook: refused at the prepare, and at the spawn
     const n = rig('enforce', false)
@@ -1970,6 +1988,16 @@ describe('the sandbox at spawn', () => {
     plain.manager.capabilities = { get: () => caps, refresh: async () => {} }
     plain.manager.spawn({ account: codexAccount, cwd, bypassPermissions: true })
     expect(codexArgs(plain.argv[0])).not.toContain(approve)
+  })
+
+  it('a sandboxed win32 Codex start gives up the hook that tells of a question before it is refused for its length', async () => {
+    const { manager, spawned, argv } = rig('win32')
+    manager.codexHooks = (_id, o) => ({ args: o.asks ? ['-c', 'x'.repeat(40_000)] : [], hookOutPath: '/h/x.jsonl' })
+    const cwd = repo()
+    await manager.prepare({ account: codexAccount, cwd, sandbox: true })
+    manager.spawn({ account: codexAccount, cwd, sandbox: true })
+    expect(argsText(argv[0])).not.toContain('xxx')
+    expect(spawned[0].env).not.toHaveProperty('ASTERA_HOOK_OUT')
   })
 
   // Final fix pass (minor 4): on Windows the profile names every worktree's git files, and with enough of them the command
@@ -2527,7 +2555,7 @@ describe('the sandbox at spawn', () => {
       refresh: async () => {}
     }
     manager.enforceHooks = async () => 'ok'
-    manager.enforce = { args: () => ['-c', 'hooks.PreToolUse=[x]', '-c', 'hooks.state={y}'] }
+    manager.codexHooks = () => ({ args: ['-c', 'hooks.PreToolUse=[x]', '-c', 'hooks.state={y}'], hookOutPath: '/h/x.jsonl' })
     await manager.prepare({ account: codexAccount, cwd, sandbox: true })
     manager.spawn({ account: codexAccount, cwd, sandbox: true, initialPrompt: 'go' })
     const want = await expected('linux', cwd)

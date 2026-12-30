@@ -589,7 +589,7 @@ export function createHostSpawner(d: HostSpawnerDeps): HostSpawner | null {
   sessions.enforceHooks = () => statusLine.ensureEnforceFiles()
   const noDaemon = d.codexNoDaemon ?? codexNoDaemonProbe(platform)
   const enforce: EnforceStart = {
-    args: (provider) => (provider === 'claude' ? statusLine.enforceChatArgs() : statusLine.enforceCodexArgs()),
+    args: (provider) => (provider === 'claude' ? statusLine.enforceChatArgs() : statusLine.codexHookArgs({ enforce: true, asks: false })),
     blocker: (provider, kind) =>
       enforceBlocker(provider, cliVersions(provider)) ??
       (provider === 'claude' && managedHooks.off() ? 'ENFORCE_UNAVAILABLE: hooks-off' : null) ??
@@ -598,6 +598,11 @@ export function createHostSpawner(d: HostSpawnerDeps): HostSpawner | null {
     warm: enforceWarm({ cliVersions, managedHooks, noDaemon })
   }
   sessions.enforce = enforce
+  // Not to a codex without --no-daemon: a daemon another session started would run the hook, with that session's file
+  sessions.codexHooks = (id, o) => {
+    const args = statusLine.codexHookArgs({ enforce: o.enforce, asks: o.asks && noDaemon() })
+    return args && { args, hookOutPath: statusLine.hookOutOf(id) }
+  }
   // The sandbox for Claude (sandbox design §6): its settings twins, the version floor Enforce asks (one probe for both),
   // npm's cache folder and on Linux the git excludes, prepared by a sandboxed start here or in the Host's chat sessions.
   // On Windows its shell runs in Codex's sandbox when it can (claude shell sandbox design D4), as the app's does: under the

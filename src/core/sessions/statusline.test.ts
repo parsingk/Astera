@@ -20,7 +20,7 @@ import {
 } from './statusline'
 import { previewShotsDir, previewShotsReadRule } from '../preview/shotsDir'
 import enforceHookSource from 'virtual:astera-enforce-hook'
-import { codexEnforceArgs } from './codexEnforce'
+import { codexHookArgs } from './codexHooks'
 import { dirIdentity } from '../files/watchedDir'
 import { createAttentionState } from './attention'
 import { hookEventState, latestEventLine } from '../hooks/sessionState'
@@ -985,9 +985,24 @@ describe('StatusLineManager enforce mode', () => {
     expect(args?.[0]).toBe('--settings')
     expect(JSON.parse(await read(args![1]))).toEqual({ disableAllHooks: false, hooks: { PreToolUse: [pre] } })
     // A Codex session takes the same hook, for codex, through -c
-    expect(mgr.enforceCodexArgs()).toEqual(
-      codexEnforceArgs({ command: `ELECTRON_RUN_AS_NODE=1 "/opt/astera/astera" "${path.join(dir, ENFORCE_HOOK_FILE).replace(/\\/g, '/')}" codex`, platform: 'linux' })
-    )
+    const run = (file: string): string => `ELECTRON_RUN_AS_NODE=1 "/opt/astera/astera" "${path.join(dir, file).replace(/\\/g, '/')}"`
+    const blocks = { event: 'PreToolUse' as const, command: `${run(ENFORCE_HOOK_FILE)} codex` }
+    expect(mgr.codexHookArgs({ enforce: true, asks: false })).toEqual(codexHookArgs({ hooks: [blocks], platform: 'linux' }))
+    // A terminal session takes with it the hook that says when Codex asks for a permission (Mobile M3b design §4.1)
+    const asks = { event: 'PermissionRequest' as const, command: run('astera-hook-capture.cjs') }
+    expect(mgr.codexHookArgs({ enforce: true, asks: true })).toEqual(codexHookArgs({ hooks: [blocks, asks], platform: 'linux' }))
+    expect(mgr.codexHookArgs({ enforce: false, asks: true })).toEqual(codexHookArgs({ hooks: [asks], platform: 'linux' }))
+    expect(mgr.codexHookArgs({ enforce: false, asks: false })).toEqual([])
+    expect(mgr.hookOutOf('s1')).toBe(mgr.spawnConfig('s1', account).hookOutPath)
+  })
+
+  it('leaves out the hook that tells of a question where it would keep a Codex session from starting', async () => {
+    // A path neither shell can quote singly takes double quotes, which a codex.cmd cannot be handed (codexHooks.test.ts)
+    const odd = path.join(dir, "it's")
+    const mgr = new StatusLineManager(odd, 'C:/rt/astera-host.exe', () => {}, { platform: 'win32', execPath: 'C:/x/electron.exe' })
+    expect(mgr.codexHookArgs({ enforce: false, asks: true })).toEqual([])
+    await mgr.init()
+    expect(mgr.codexHookArgs({ enforce: false, asks: true })).toEqual([])
   })
 
   // Final review M2: a file that could not be written is not a missing interpreter
@@ -1030,7 +1045,7 @@ describe('StatusLineManager enforce mode', () => {
     expect(await mgr.ensureEnforceFiles()).toBe('no-interpreter')
     expect(mgr.spawnConfig('s1', account, { observe: true, enforce: true })).not.toHaveProperty('enforced')
     expect(mgr.enforceChatArgs()).toBeNull()
-    expect(mgr.enforceCodexArgs()).toBeNull()
+    expect(mgr.codexHookArgs({ enforce: true, asks: true })).toBeNull()
   })
 })
 
