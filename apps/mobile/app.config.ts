@@ -7,9 +7,11 @@ const config: ExpoConfig = {
   scheme: 'astera',
   orientation: 'portrait',
   userInterfaceStyle: 'automatic',
+  icon: './assets/icon.png',
   platforms: ['android', 'ios'],
   android: {
     package: 'run.astera.app',
+    adaptiveIcon: { foregroundImage: './assets/icon-android.png', backgroundColor: '#0f1523' },
     // Names, states and the paired computers are of this phone alone, and its keys cannot go with them
     allowBackup: false,
     // Expo's defaults ask for more than the app does
@@ -19,7 +21,25 @@ const config: ExpoConfig = {
   plugins: [
     'expo-router',
     ['expo-camera', { cameraPermission: 'Astera scans the QR code your computer shows.', recordAudioAndroid: false }],
-    './plugins/withAndroid'
+    [
+      'expo-font',
+      {
+        android: {
+          fonts: [
+            {
+              fontFamily: 'IBM Plex Mono',
+              fontDefinitions: [
+                { path: './assets/fonts/IBMPlexMono-Regular.ttf', weight: 400 },
+                { path: './assets/fonts/IBMPlexMono-Medium.ttf', weight: 500 }
+              ]
+            }
+          ]
+        },
+        ios: { fonts: ['./assets/fonts/IBMPlexMono-Regular.ttf', './assets/fonts/IBMPlexMono-Medium.ttf'] }
+      }
+    ],
+    // The theme's own (src/ui/theme.ts), which cannot be read from here
+    ['./plugins/withAndroid', { ground: { light: '#f3f3f6', dark: '#17171a' } }]
   ],
   experiments: { typedRoutes: true }
 }

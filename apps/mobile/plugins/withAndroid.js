@@ -1,5 +1,5 @@
 // What the made Android project has that Expo has no setting for.
-const { withAppBuildGradle, withGradleProperties } = require('expo/config-plugins')
+const { AndroidConfig, withAndroidColors, withAndroidColorsNight, withAndroidManifest, withAndroidStyles, withAppBuildGradle, withGradleProperties } = require('expo/config-plugins')
 
 /** Android 10 and later: the first with TLS 1.3 of its own (Mobile M3a design §11). A property instead of a package that
  *  sets it. */
@@ -20,4 +20,35 @@ const withShortNames = (config) =>
     return c
   })
 
-module.exports = (config) => withShortNames(withFloor(config))
+/** What reads the QR code (ML Kit) writes down how it is used and sends that to Google, by way of these. Without them it has
+ *  nowhere to send it and keeps nothing: this app reports to nobody. */
+const REPORTS = {
+  service: ['com.google.android.datatransport.runtime.backends.TransportBackendDiscovery', 'com.google.android.datatransport.runtime.scheduling.jobscheduling.JobInfoSchedulerService'],
+  receiver: ['com.google.android.datatransport.runtime.scheduling.jobscheduling.AlarmManagerSchedulerBroadcastReceiver']
+}
+const withNoReports = (config) =>
+  withAndroidManifest(config, (c) => {
+    c.modResults = AndroidConfig.Manifest.ensureToolsAvailable(c.modResults)
+    const app = AndroidConfig.Manifest.getMainApplicationOrThrow(c.modResults)
+    for (const [kind, names] of Object.entries(REPORTS)) {
+      const others = (app[kind] ?? []).filter((x) => !names.includes(x.$['android:name']))
+      app[kind] = [...others, ...names.map((name) => ({ $: { 'android:name': name, 'tools:node': 'remove' } }))]
+    }
+    return c
+  })
+
+/** The colour the app is on while it starts, light or dark: Android's own is white for both. */
+const withGround = (config, ground) => {
+  const name = 'splashscreen_background'
+  const put = (value) => (c) => ({ ...c, modResults: AndroidConfig.Colors.assignColorValue(c.modResults, { name, value }) })
+  const value = `@color/${name}`
+  return withAndroidStyles(withAndroidColorsNight(withAndroidColors(config, put(ground.light)), put(ground.dark)), (c) => {
+    const say = (xml, style, item, targetApi) => AndroidConfig.Styles.assignStylesValue(xml, { add: true, parent: { name: style }, name: item, value, targetApi })
+    // Before the app runs (one of Android 12's own, and the window itself before that), and until it has drawn
+    const start = say(c.modResults, 'Theme.App.SplashScreen', 'android:windowBackground')
+    c.modResults = say(say(start, 'Theme.App.SplashScreen', 'android:windowSplashScreenBackground', '31'), 'AppTheme', 'android:windowBackground')
+    return c
+  })
+}
+
+module.exports = (config, { ground }) => withGround(withNoReports(withShortNames(withFloor(config))), ground)

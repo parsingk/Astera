@@ -1,0 +1,54 @@
+// Text in the sizes the mockups use. It grows with the person's own text size.
+import type { ReactNode } from 'react'
+import { Platform, Text as Native, useWindowDimensions, type TextProps, type TextStyle } from 'react-native'
+import { flow, whole } from '../lib/words'
+import { useLook } from './Look'
+import type { Palette } from './theme'
+
+/** Size, line height, weight and colour of each. */
+const KINDS = {
+  /** What a whole screen asks or says. */
+  hero: [28, 38, '700', 'strong'],
+  /** The name of a tab. */
+  page: [28, 36, '700', 'strong'],
+  sheet: [22, 29, '700', 'strong'],
+  section: [15, 20, '600', 'strong'],
+  /** A row's name. */
+  name: [16, 22, '600', 'strong'],
+  lead: [18, 28, '400', 'text'],
+  body: [15, 23, '400', 'text'],
+  sub: [14, 20, '400', 'dim'],
+  small: [13, 19, '400', 'dim']
+} as const satisfies Record<string, readonly [number, number, TextStyle['fontWeight'], keyof Palette]>
+
+export type TextKind = keyof typeof KINDS
+const TITLES: ReadonlySet<TextKind> = new Set<TextKind>(['hero', 'page', 'sheet', 'section'])
+
+export const MONO = 'IBM Plex Mono'
+
+export function Text({
+  as = 'body',
+  colour,
+  mono,
+  center,
+  style,
+  children,
+  ...rest
+}: TextProps & { as?: TextKind; colour?: keyof Palette; mono?: boolean; center?: boolean; children?: ReactNode }): ReactNode {
+  const { c } = useLook()
+  const { fontScale } = useWindowDimensions()
+  const [fontSize, lineHeight, fontWeight, ink] = KINDS[as]
+  const said = typeof children === 'string' && !mono && !rest.selectable && rest.numberOfLines !== 1 ? flow(children, fontScale) : null
+  const drawn = said !== null && Platform.OS === 'android' ? whole(said) : said
+  return (
+    <Native
+      accessibilityRole={TITLES.has(as) ? 'header' : undefined}
+      lineBreakStrategyIOS="hangul-word"
+      accessibilityLabel={drawn === said ? undefined : (said ?? undefined)}
+      {...rest}
+      style={[{ fontSize, lineHeight, fontWeight, color: c[colour ?? ink] }, mono && { fontFamily: MONO, fontWeight: '400' }, center && { textAlign: 'center' }, style]}
+    >
+      {drawn ?? children}
+    </Native>
+  )
+}

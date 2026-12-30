@@ -1,0 +1,10 @@
+// Where a line may end. Android ends a Korean one after any letter; iOS is told not to (`lineBreakStrategyIOS`).
+const JOINER = String.fromCharCode(0x2060)
+
+/** The text, with nothing but its spaces to break a line at where it is Korean. For the eye alone: it is not what is copied or
+ *  read aloud. */
+export const whole = (text: string): string => text.replace(/[가-힣](?=\S)|\S(?=[가-힣])/gu, `$&${JOINER}`)
+
+const LARGE = 1.3
+/** Where a person has large text, a line that was broken by hand inside a sentence runs on. */
+export const flow = (text: string, scale: number): string => (scale > LARGE ? text.replace(/(?<![.?!])\n/g, ' ') : text)

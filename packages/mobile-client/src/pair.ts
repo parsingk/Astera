@@ -27,8 +27,8 @@ export interface Computer {
 export type PairFailure = 'not-a-code' | 'phone-older' | 'computer-older' | 'unreachable' | 'other-computer' | 'off' | 'used' | 'ended' | 'refused' | 'failed' | 'cancelled'
 export type PairStep =
   | { at: 'connecting' }
-  /** The computer shows the same digits, and waits until then for the person. */
-  | { at: 'confirm'; digits: string; until: number }
+  /** The computer shows the same digits, and waits until then for the person. `platform` is Node's word for its system. */
+  | { at: 'confirm'; digits: string; until: number; name: string; platform: string }
   | { at: 'paired'; computer: Computer }
   | { at: 'failed'; why: PairFailure }
 
@@ -69,7 +69,7 @@ export function startPairing(o: { text: string; name: string; os: 'ios' | 'andro
     if (typeof wire === 'string') return fail(wire)
     if (over) return wire.close()
     const onFrame = (f: PhoneIn): void => {
-      if (f.t === 'phone-waiting') return o.onStep({ at: 'confirm', digits, until: platform.now() + f.ms })
+      if (f.t === 'phone-waiting') return o.onStep({ at: 'confirm', digits, until: platform.now() + f.ms, name: f.displayName, platform: f.platform })
       if (f.t === 'phone-refused') return refused(f)
       if (f.t !== 'phone-paired') return
       if (f.runtimeId !== offer.runtimeId) return fail('other-computer')

@@ -6,6 +6,7 @@ import { olderSide, startPairing, type PairStep } from './pair'
 const PIN = 'F'.repeat(43)
 const OFFER: PhoneOffer = { address: '192.168.0.10', port: 47_831, offer: 'O'.repeat(22), fingerprint: PIN, runtimeId: 'rt_1', protocol: { min: 1, max: 1 } }
 const grant = { actions: ['reply'], projects: ['p1'], namesOnly: false }
+const waiting = { t: 'phone-waiting', ms: 120_000, displayName: 'studio', platform: 'win32' }
 const paired = { t: 'phone-paired', device: 'ph_1', runtimeId: 'rt_1', displayName: 'studio', grant }
 
 const start = (over: Partial<PhoneOffer> = {}, p: FakePlatform = fakePlatform(), text = formatPhoneOffer({ ...OFFER, ...over })) => {
@@ -26,8 +27,8 @@ describe('pairing', () => {
       signature: `signed_${phonePairText({ fingerprint: PIN, offer: OFFER.offer, key: `KEY_${key}` }).split('\n').filter(Boolean).at(-1)}`
     })
     expect(steps).toEqual([{ at: 'connecting' }])
-    p.wire().gives({ t: 'phone-waiting', ms: 120_000 })
-    expect(steps.at(-1)).toEqual({ at: 'confirm', digits: '000007', until: p.clock.now() + 120_000 })
+    p.wire().gives(waiting)
+    expect(steps.at(-1)).toEqual({ at: 'confirm', digits: '000007', until: p.clock.now() + 120_000, name: 'studio', platform: 'win32' })
     p.wire().gives(paired)
     const computer = { runtimeId: 'rt_1', name: 'studio', device: 'ph_1', pin: PIN, port: 47_831, addresses: ['192.168.0.10'], keyId: key, grant, pairedAt: p.clock.now() }
     expect(await pairing.done).toEqual({ at: 'paired', computer })
@@ -100,7 +101,7 @@ describe('pairing', () => {
     // The computer confirms in two minutes or says it did not
     const quiet = start()
     await settled()
-    quiet.p.wire().gives({ t: 'phone-waiting', ms: 120_000 })
+    quiet.p.wire().gives(waiting)
     quiet.p.wire().gives({ t: 'closing', code: 'PHONE_REFUSED' })
     expect(await quiet.pairing.done).toEqual(failed('refused'))
     expect([lost, quiet].map((x) => x.p.keys.size)).toEqual([0, 0])
@@ -114,7 +115,7 @@ describe('pairing', () => {
     expect(soon.p.wires.every((w) => w.closed && w.sent.length === 0)).toBe(true)
     const late = start()
     await settled()
-    late.p.wire().gives({ t: 'phone-waiting', ms: 120_000 })
+    late.p.wire().gives(waiting)
     late.pairing.cancel()
     expect(await late.pairing.done).toEqual(failed('cancelled'))
     late.pairing.cancel()

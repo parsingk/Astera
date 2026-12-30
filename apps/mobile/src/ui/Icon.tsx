@@ -1,0 +1,53 @@
+// The app's icons: one path each, drawn in lines on a square of 24.
+import { useEffect, type ReactNode } from 'react'
+import { AccessibilityInfo, Animated, Easing, useAnimatedValue } from 'react-native'
+import Svg, { Circle, Path } from 'react-native-svg'
+import { useLook } from './Look'
+import type { Palette } from './theme'
+
+const PATHS = {
+  check: 'M5 12.5l4.5 4.5L19 7.5',
+  x: 'M6 6l12 12M18 6L6 18',
+  left: 'M15 5l-7 7 7 7',
+  pc: 'M3 5h18v11.5H3zM9 20.5h6M12 16.5v4',
+  phone: 'M7 2.5h10v19H7zM11 18.5h2',
+  chat: 'M4 5.5h16v11H10l-4.5 3.5v-3.5H4z',
+  eye: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12M12 9.5a2.5 2.5 0 1 0 .01 0',
+  flash: 'M13 3L5 13.5h6L10 21l8-10.5h-6z',
+  copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
+  globe: 'M12 3a9 9 0 1 0 .01 0M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
+  off: 'M3 3l18 18M8.5 15.5a5 5 0 0 1 5.4-1M5.5 12a9.5 9.5 0 0 1 3.4-2.1M12.5 9a9.6 9.6 0 0 1 6 3M2.5 8.5a14 14 0 0 1 3.3-2.2M10 5.1a14.2 14.2 0 0 1 11.5 3.4M12 19h.1'
+} as const
+export type IconName = keyof typeof PATHS
+
+export function Icon({ name, size = 20, colour = 'strong', width = 1.8 }: { name: IconName; size?: number; colour?: keyof Palette; width?: number }): ReactNode {
+  const { c } = useLook()
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={c[colour]} strokeWidth={width} strokeLinecap="round" strokeLinejoin="round">
+      <Path d={PATHS[name]} />
+    </Svg>
+  )
+}
+
+/** Something is on its way. It stands still where the person asked for less motion. */
+export function Ring({ size = 20, colour = 'accent', width = 2.4 }: { size?: number; colour?: keyof Palette; width?: number }): ReactNode {
+  const { c } = useLook()
+  const turn = useAnimatedValue(0)
+  useEffect(() => {
+    const loop = Animated.loop(Animated.timing(turn, { toValue: 1, duration: 1100, easing: Easing.linear, useNativeDriver: true }))
+    let gone = false
+    void AccessibilityInfo.isReduceMotionEnabled().then((less) => gone || less || loop.start())
+    return () => {
+      gone = true
+      loop.stop()
+    }
+  }, [turn])
+  return (
+    <Animated.View style={{ width: size, height: size, transform: [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] }) }] }}>
+      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={c[colour]} strokeWidth={width}>
+        <Circle cx={12} cy={12} r={9} strokeOpacity={0.28} />
+        <Path d="M12 3a9 9 0 0 1 9 9" strokeLinecap="round" />
+      </Svg>
+    </Animated.View>
+  )
+}

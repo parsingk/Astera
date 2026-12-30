@@ -293,7 +293,7 @@ describe('what a screen does wrong', () => {
       throw new Error('step')
     })
     await settled()
-    c.wire('a').gives({ t: 'phone-waiting', ms: 1_000 })
+    c.wire('a').gives({ t: 'phone-waiting', ms: 1_000, displayName: 'n', platform: 'win32' })
     c.wire('a').gives({ t: 'phone-paired', device: 'ph_new', runtimeId: 'rt_a', displayName: 'n', grant })
     expect((await done).at).toBe('paired')
     expect((await c.client.pair('no code', 'Pixel', () => {

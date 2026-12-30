@@ -34,6 +34,8 @@ export default defineConfig({
       'src/pluginHost/**/*.test.ts',
       'src/sandboxCheck/**/*.test.ts', 'src/piAcp/**/*.test.ts',
       'packages/*/src/**/*.test.ts',
+      // The phone app's words, colours and what its screens decide: no React in any of it
+      'apps/mobile/src/**/*.test.ts',
       'examples/**/*.test.ts',
       // The official plugins (plugins/README.md): their DOM-free modules, tested in Node as the app is
       'plugins/*/test/**/*.test.ts',

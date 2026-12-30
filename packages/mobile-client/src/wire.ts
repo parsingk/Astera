@@ -32,7 +32,7 @@ export function readFrame(v: unknown): PhoneIn | null {
     case 'closing':
       return str(v.code) ? { t: 'closing', code: v.code } : null
     case 'phone-waiting':
-      return num(v.ms) ? { t: 'phone-waiting', ms: v.ms } : null
+      return num(v.ms) && str(v.displayName) && str(v.platform) ? { t: 'phone-waiting', ms: v.ms, displayName: v.displayName, platform: v.platform } : null
     case 'phone-challenge':
       return str(v.nonce) && num(v.protocol) ? { t: 'phone-challenge', nonce: v.nonce, protocol: v.protocol } : null
     case 'phone-refused': {

@@ -90,9 +90,11 @@ describe('one connection', () => {
 })
 
 describe('a frame', () => {
+  const waiting = { t: 'phone-waiting', ms: 120_000, displayName: 'studio', platform: 'win32' }
+
   it('is read field by field, and what it does not know goes no further', () => {
     expect(readFrame({ ...ready, token: 'x', grant: { ...grant, more: 1 } })).toEqual(ready)
-    expect(readFrame({ t: 'phone-waiting', ms: 120_000 })).toEqual({ t: 'phone-waiting', ms: 120_000 })
+    expect(readFrame({ ...waiting, more: 1 })).toEqual(waiting)
     expect(readFrame({ t: 'phone-challenge', nonce: 'n', protocol: 1 })).toEqual({ t: 'phone-challenge', nonce: 'n', protocol: 1 })
     expect(readFrame({ t: 'phone-paired', device: 'ph_1', runtimeId: 'rt_1', displayName: 's', grant })).toEqual({ t: 'phone-paired', device: 'ph_1', runtimeId: 'rt_1', displayName: 's', grant })
     expect(readFrame({ t: 'phone-refused', code: 'PHONE_PROTOCOL', protocol: { min: 2, max: 3 } })).toEqual({ t: 'phone-refused', code: 'PHONE_PROTOCOL', protocol: { min: 2, max: 3 } })
@@ -107,7 +109,8 @@ describe('a frame', () => {
     ['a grant that is none', { ...ready, grant: { actions: [], projects: [] } }],
     ['no device', { ...ready, device: null }],
     ['a boot that is a number', { ...ready, bootId: 7 }],
-    ['a wait that is none', { t: 'phone-waiting', ms: '2' }],
+    ['a wait that is none', { ...waiting, ms: '2' }],
+    ['a wait at a computer with no name', { ...waiting, displayName: undefined }],
     ['no nonce', { t: 'phone-challenge', protocol: 1 }],
     ['a refusal with no code', { t: 'phone-refused' }]
   ])('with %s is none', (_what, f) => expect(readFrame(f)).toBeNull())

@@ -1,0 +1,58 @@
+import { describe, expect, it } from 'vitest'
+import { sayIn } from '../words'
+import { ago, at, elapsed } from './time'
+
+const ko = sayIn('ko')
+// Local times, as the person's clock says them
+const now = new Date(2026, 11, 30, 14, 41, 10).getTime()
+const iso = (...a: [number, number, number, number, number, number?]): string => new Date(...a).toISOString()
+const before = (ms: number): string => new Date(now - ms).toISOString()
+const [MIN, HOUR, DAY] = [60_000, 3_600_000, 86_400_000]
+
+describe('how long ago', () => {
+  it.each([
+    [0, '방금'],
+    [59_999, '방금'],
+    [MIN, '1분'],
+    [59 * MIN, '59분'],
+    [HOUR, '1시간'],
+    [23.9 * HOUR, '23시간']
+  ])('%i ms is %s', (ms, want) => expect(ago(before(ms), now, 'ko', ko)).toBe(want))
+
+  it('is a day once it is longer than one', () => {
+    expect(ago(before(DAY), now, 'ko', ko)).toBe('어제')
+    expect(ago(before(2 * DAY), now, 'ko', ko)).toBe('12월 28일')
+  })
+
+  it('is now for a time still to come: one of the two clocks is wrong', () => {
+    expect(ago(before(-5 * HOUR), now, 'ko', ko)).toBe('방금')
+    expect(elapsed(before(-5 * HOUR), now, ko)).toBe('방금')
+  })
+
+  it.each(['', 'soon', '2026-13-45T00:00:00Z'])('is nothing for %j', (s) => {
+    expect([ago(s, now, 'ko', ko), at(s, now, 'ko', ko), elapsed(s, now, ko)]).toEqual(['', '', ''])
+  })
+})
+
+describe('how long something has gone on', () => {
+  it.each([[30_000, '방금'], [34 * MIN, '34분'], [HOUR, '1시간'], [25 * HOUR, '1일'], [9 * DAY, '9일']])('%i ms is %s', (ms, want) => expect(elapsed(before(ms), now, ko)).toBe(want))
+})
+
+describe('when something ended', () => {
+  it('is a time today, and a day before that', () => {
+    expect(at(iso(2026, 11, 30, 13, 52), now, 'ko', ko)).toBe('오후 1:52')
+    expect(at(iso(2026, 11, 30, 0, 5), now, 'ko', ko)).toBe('오전 12:05')
+    expect(at(iso(2026, 11, 29, 23, 59), now, 'ko', ko)).toBe('어제')
+    expect(at(iso(2026, 11, 26, 9, 0), now, 'ko', ko)).toBe('12월 26일')
+    expect(at(iso(2025, 11, 26, 9, 0), now, 'ko', ko)).toBe('2025년 12월 26일')
+  })
+
+  it('is in the language of the app', () => {
+    const en = sayIn('en')
+    expect(at(iso(2026, 11, 30, 13, 52), now, 'en', en).replace(/\s/g, ' ')).toBe('1:52 PM')
+    expect(at(iso(2026, 11, 29, 9, 0), now, 'en', en)).toBe('Yesterday')
+    expect(at(iso(2026, 11, 26, 9, 0), now, 'en', en)).toBe('Dec 26')
+  })
+
+  it('is a time today where the computer is ahead', () => expect(at(iso(2026, 11, 31, 1, 0), now, 'ko', ko)).toBe('방금'))
+})

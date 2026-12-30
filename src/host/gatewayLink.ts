@@ -280,10 +280,10 @@ export function attachGatewayLink(o: {
         if (!phones?.on()) return refusePhone(f.conn, 'PHONE_OFF')
         if (pickProtocol(PHONE_PROTOCOL, f.protocol) === null) return refusePhone(f.conn, 'PHONE_PROTOCOL')
         const { t: _t, protocol: _protocol, ...asked } = f
-        const r = await phones.registry.ask({ linkGen: o.linkGen, ...asked, waiting: (ms) => toPhone(f.conn, 'wait', { t: 'phone-waiting', ms }) })
+        const { runtimeId, displayName, platform } = o.hello()
+        const r = await phones.registry.ask({ linkGen: o.linkGen, ...asked, waiting: (ms) => toPhone(f.conn, 'wait', { t: 'phone-waiting', ms, displayName, platform }) })
         if (!r.ok) return r.reason === 'left' ? undefined : refusePhone(f.conn, ASKED_REFUSAL[r.reason])
         o.log(`remote: paired phone ${r.phone.id}`)
-        const { runtimeId, displayName } = o.hello()
         return toPhone(f.conn, 'close', { t: 'phone-paired', device: r.phone.id, runtimeId, displayName, grant: r.phone.grant })
       }
       case 'phone-hello': {

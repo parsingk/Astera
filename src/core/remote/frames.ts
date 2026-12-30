@@ -44,7 +44,8 @@ export type PhoneRefusal =
 
 /** What a phone is sent before it is signed in, and as it is. */
 export type PhoneServerFrame =
-  | { t: 'phone-waiting'; ms: number }
+  /** The person at this computer is asked, for so long. */
+  | { t: 'phone-waiting'; ms: number; displayName: string; platform: string }
   | { t: 'phone-paired'; device: string; runtimeId: string; displayName: string; grant: PhoneGrant }
   | { t: 'phone-challenge'; nonce: string; protocol: number }
   | {

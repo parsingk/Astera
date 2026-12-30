@@ -684,7 +684,7 @@ describe('phones on the link', () => {
     const s = await link()
     const id = await s.pair()
     expect(s.frames).toEqual([
-      { t: 'phone', conn: 'pairing', then: 'wait', frame: { t: 'phone-waiting', ms: 120_000 } },
+      { t: 'phone', conn: 'pairing', then: 'wait', frame: { t: 'phone-waiting', ms: 120_000, displayName: 'd', platform: 'win32' } },
       { t: 'phone', conn: 'pairing', then: 'close', frame: { t: 'phone-paired', device: id, runtimeId: 'rt', displayName: 'd', grant: { actions: ['reply'], projects: ['p1'], namesOnly: false } } }
     ])
     const ready = await s.signIn('c1', id)
