@@ -1,19 +1,32 @@
 import { describe, expect, it } from 'vitest'
-import { en } from './en'
-import { languageOf, sayIn, type Key } from './index'
+import { CATALOGS as OF_THE_PC } from '../../../../src/core/i18n'
+import { CATALOGS, languageOf, sayIn, type Key, type Language } from './index'
 import { ko } from './ko'
 
+const LANGUAGES = Object.keys(CATALOGS) as Language[]
 const keys = Object.keys(ko) as Key[]
 const valuesIn = (s: string): string[] => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort()
 
 describe('the words of the app', () => {
-  it('are there in both languages, with the same values', () => {
-    expect(Object.keys(en).sort()).toEqual([...keys].sort())
-    for (const k of keys) expect([k, valuesIn(en[k])]).toEqual([k, valuesIn(ko[k])])
+  it('are in the languages of the PC app', () => expect([...LANGUAGES].sort()).toEqual(Object.keys(OF_THE_PC).sort()))
+
+  it.each(LANGUAGES)('are all there in %s, with the same values', (l) => {
+    expect(Object.keys(CATALOGS[l]).sort()).toEqual([...keys].sort())
+    for (const k of keys) expect([k, valuesIn(CATALOGS[l][k])]).toEqual([k, valuesIn(ko[k])])
+  })
+
+  it.each(LANGUAGES)('call what is on the PC by its name there, in %s', (l) => {
+    const { 'settings.title': settings, 'settings.tab.phones': phones, 'settings.phones.add': add, 'settings.phones.pair.show': show, 'settings.remote.connect.button': connect } = OF_THE_PC[l].messages as Record<string, string>
+    const says = CATALOGS[l]
+    expect(says['scan.where']).toContain(`${settings} › ${phones} › ${add}`)
+    for (const k of ['failed.off.sub', 'find.allowed.sub', 'connected.change', 'remove.away', 'remove.untold.sub', 'note.off.sub'] as const) expect([k, says[k].replace('\n', ' ')]).toEqual([k, expect.stringContaining(`${settings} › ${phones}`)])
+    for (const k of ['manual.where', 'failed.not-a-code.sub'] as const) expect([k, says[k]]).toEqual([k, expect.stringContaining(add)])
+    expect(says['manual.where']).toContain(show)
+    expect(says['pairing.press']).toContain(connect)
   })
 
   it('are never empty, and hold no dash that joins two sentences', () => {
-    for (const k of keys) for (const s of [ko[k], en[k]]) expect([k, s.trim() === s && s !== '', /[–—]| - /.test(s)]).toEqual([k, true, false])
+    for (const l of LANGUAGES) for (const k of keys) expect([l, k, CATALOGS[l][k].trim() === CATALOGS[l][k] && CATALOGS[l][k] !== '', /[–—]| - /.test(CATALOGS[l][k])]).toEqual([l, k, true, false])
   })
 
   it('call the device 모바일 in Korean', () => {
@@ -33,7 +46,8 @@ describe('the words of the app', () => {
 describe('the language of the phone', () => {
   it.each([
     [['ko'], 'ko'],
-    [['ja', 'ko', 'en'], 'ko'],
+    [['ja', 'ko', 'en'], 'ja'],
+    [['fr', 'es'], 'es'],
     [['de', 'fr'], 'en'],
     [[null, 'en', 'ko'], 'en'],
     [['constructor'], 'en'],

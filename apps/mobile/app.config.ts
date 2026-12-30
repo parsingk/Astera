@@ -3,7 +3,9 @@ import type { ExpoConfig } from 'expo/config'
 /** What an iPhone asks the person with, in their language. Android asks in words of its own. */
 const ASKS = {
   en: { NSCameraUsageDescription: 'Astera scans the QR code on your PC.', NSLocalNetworkUsageDescription: 'Astera connects to your PC on the same network.' },
-  ko: { NSCameraUsageDescription: 'PC에 나온 QR 코드를 읽습니다.', NSLocalNetworkUsageDescription: '같은 네트워크에 있는 PC와 연결합니다.' }
+  ko: { NSCameraUsageDescription: 'PC에 나온 QR 코드를 읽습니다.', NSLocalNetworkUsageDescription: '같은 네트워크에 있는 PC와 연결합니다.' },
+  ja: { NSCameraUsageDescription: 'PCに表示されたQRコードを読み取ります。', NSLocalNetworkUsageDescription: '同じネットワークにあるPCに接続します。' },
+  es: { NSCameraUsageDescription: 'Astera escanea el código QR de tu PC.', NSLocalNetworkUsageDescription: 'Astera se conecta a tu PC en la misma red.' }
 }
 /** The theme's own (src/ui/theme.ts), which cannot be read from here. */
 const ground = { light: '#f3f3f6', dark: '#17171a' }
@@ -30,7 +32,7 @@ const config: ExpoConfig = {
     supportsTablet: false,
     infoPlist: { CFBundleAllowMixedLocalizations: true, NSLocalNetworkUsageDescription: ASKS.en.NSLocalNetworkUsageDescription }
   },
-  locales: { en: { ios: ASKS.en }, ko: { ios: ASKS.ko } },
+  locales: { en: { ios: ASKS.en }, ko: { ios: ASKS.ko }, ja: { ios: ASKS.ja }, es: { ios: ASKS.es } },
   plugins: [
     'expo-router',
     ['expo-camera', { cameraPermission: ASKS.en.NSCameraUsageDescription, microphonePermission: false, recordAudioAndroid: false }],

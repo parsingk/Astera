@@ -52,6 +52,9 @@ describe('when something ended', () => {
     expect(at(iso(2026, 11, 30, 13, 52), now, 'en', en).replace(/\s/g, ' ')).toBe('1:52 PM')
     expect(at(iso(2026, 11, 29, 9, 0), now, 'en', en)).toBe('Yesterday')
     expect(at(iso(2026, 11, 26, 9, 0), now, 'en', en)).toBe('Dec 26')
+    const [ja, es] = [sayIn('ja'), sayIn('es')]
+    expect([at(iso(2026, 11, 30, 13, 52), now, 'ja', ja), at(iso(2026, 11, 26, 9, 0), now, 'ja', ja), at(iso(2025, 11, 26, 9, 0), now, 'ja', ja)]).toEqual(['13:52', '12月26日', '2025年12月26日'])
+    expect([at(iso(2026, 11, 30, 13, 52), now, 'es', es), at(iso(2026, 11, 26, 9, 0), now, 'es', es), at(iso(2025, 11, 26, 9, 0), now, 'es', es)]).toEqual(['13:52', '26 dic', '26 dic 2025'])
   })
 
   it('is a time today where the computer is ahead', () => expect(at(iso(2026, 11, 31, 1, 0), now, 'ko', ko)).toBe('방금'))

@@ -12,9 +12,9 @@ describe('what the person chose for this app', () => {
     const none = make(null)
     await none.prefs.load()
     expect(none.prefs.now()).toEqual({ theme: 'system', language: 'system', computer: null })
-    const kept = make('{"theme":"light","language":"en","computer":"rt_1"}')
+    const kept = make('{"theme":"light","language":"es","computer":"rt_1"}')
     await kept.prefs.load()
-    expect(kept.prefs.now()).toEqual({ theme: 'light', language: 'en', computer: 'rt_1' })
+    expect(kept.prefs.now()).toEqual({ theme: 'light', language: 'es', computer: 'rt_1' })
   })
 
   it('takes what it does not know for nothing chosen, each by itself', async () => {
@@ -55,8 +55,8 @@ describe('what the person chose for this app', () => {
   it('holds for this run where it could not be kept', async () => {
     const { prefs } = make(null, { set: () => Promise.reject(new Error('full')) })
     await prefs.load()
-    prefs.set({ language: 'en' })
+    prefs.set({ language: 'ja' })
     await new Promise((r) => setTimeout(r))
-    expect(prefs.now().language).toBe('en')
+    expect(prefs.now().language).toBe('ja')
   })
 })

@@ -1,12 +1,14 @@
 // What the person chose for this app. It is the phone's own, not of a computer.
+import type { Language } from '../words'
+
 export interface Prefs {
   theme: 'system' | 'light' | 'dark'
-  language: 'system' | 'ko' | 'en'
+  language: 'system' | Language
   /** The computer whose lists the tabs show; null until one was chosen. */
   computer: string | null
 }
 export const THEMES = ['system', 'light', 'dark'] as const satisfies readonly Prefs['theme'][]
-export const LANGUAGES = ['system', 'ko', 'en'] as const satisfies readonly Prefs['language'][]
+export const LANGUAGES = ['system', 'ko', 'en', 'ja', 'es'] as const satisfies readonly Prefs['language'][]
 
 const KEY = 'prefs'
 const NONE: Prefs = { theme: 'system', language: 'system', computer: null }

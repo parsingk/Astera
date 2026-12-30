@@ -19,7 +19,7 @@ import { Text } from '../../ui/Text'
 import type { Key } from '../../words'
 
 const THEME_WORDS = { system: 'pick.system', light: 'theme.light', dark: 'theme.dark' } as const satisfies Record<Prefs['theme'], Key>
-const LANGUAGE_WORDS = { system: 'pick.system', ko: 'language.ko', en: 'language.en' } as const satisfies Record<Prefs['language'], Key>
+const LANGUAGE_WORDS = { system: 'pick.system', ko: 'language.ko', en: 'language.en', ja: 'language.ja', es: 'language.es' } as const satisfies Record<Prefs['language'], Key>
 const STANDS = { ok: 'diagnose.short.ok', bad: 'diagnose.short.bad', unknown: 'diagnose.looking' } as const satisfies Record<string, Key>
 
 export default function Settings(): ReactNode {

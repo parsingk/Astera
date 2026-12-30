@@ -59,7 +59,9 @@ describe('toolsSaid', () => {
   it('counts several by what they did, in the order they began, a file once', () => {
     expect(toolsSaid([tool('Read', 'a'), tool('Edit', 'a'), tool('Read', 'b'), tool('Read', 'a')], t).text).toBe('파일 2개를 읽고 파일 1개를 고침')
     expect(toolsSaid([tool('Bash', 'x'), tool('Bash', 'x'), tool('Task', '1'), tool('Skill', '2')], t).text).toBe('명령 2개를 실행하고 도구 2개를 사용함')
-    expect(toolsSaid([tool('Read', 'a'), tool('Edit', 'a')], sayIn('en')).text).toBe('Read 1 file, edited 1 file')
+    const both = [tool('Read', 'a'), tool('Edit', 'a')]
+    expect((['en', 'ja', 'es'] as const).map((l) => toolsSaid(both, sayIn(l)).text)).toEqual(['Read 1 file, edited 1 file', 'ファイル1件を読み取り、ファイル1件を編集', 'Leyó 1 archivo, editó 1 archivo'])
+    expect((['en', 'ja', 'es'] as const).map((l) => toolsSaid([tool('Read', 'src/a.ts')], sayIn(l)).text)).toEqual(['Read a.ts', 'a.ts を読み取り', 'Leyó a.ts'])
   })
   it('says how many did not work', () => {
     const failed = { outcome: { ok: false, detail: 'exit 1' } }

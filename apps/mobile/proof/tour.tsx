@@ -1,9 +1,10 @@
-// Goes through the app's own screens with a made-up computer (stage/), for a picture of each: dark, light, and in large text.
+// Goes through the app's own screens with a made-up computer (stage/), for a picture of each: dark, light, in large text, and in
+// every other language of its.
 import { router, type Href } from 'expo-router'
 import { App } from 'expo-router/build/qualified-entry'
 import { useEffect, type ReactNode } from 'react'
 import Link from '../modules/astera-link'
-import { client, pairing } from '../src/client'
+import { client, pairing, prefs } from '../src/client'
 import { createPlatform } from '../src/platform'
 import { toJobs } from '../src/ui/Down'
 import type { Start } from './cases'
@@ -92,6 +93,11 @@ async function tour(at: Start): Promise<void> {
       await screens('large')
       await done({ do: 'look', dark: true, large: false })
     }
+    for (const language of ['en', 'ja', 'es'] as const) {
+      prefs.set({ language })
+      await screens(language)
+    }
+    prefs.set({ language: 'system' })
     tell({ do: 'away' })
     await until('the computer to be gone', () => client.computers()[0].state.at === 'waiting')
     router.navigate('/jobs')

@@ -111,6 +111,8 @@ export const ko = {
   'theme.dark': '다크 모드',
   'language.ko': '한국어',
   'language.en': 'English',
+  'language.ja': '日本語',
+  'language.es': 'Español',
   'forget.title': '저장된 내용을 지울까요?',
   'forget.text': 'PC에서 받은 이름과 상태를 지웁니다.\n연결된 PC의 내용은 바로 다시 불러옵니다.',
   'forget.do': '지우기',

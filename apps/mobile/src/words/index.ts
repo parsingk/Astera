@@ -1,12 +1,14 @@
 // The words of the app, by key. A text that is the computer's or an agent's own is never one of them.
 import { en } from './en'
+import { es } from './es'
+import { ja } from './ja'
 import { ko } from './ko'
 
 export type Key = keyof typeof ko
-export type Language = 'ko' | 'en'
+export type Language = 'ko' | 'en' | 'ja' | 'es'
 export type Say = (key: Key, values?: Record<string, string | number>) => string
 
-const CATALOGS: Readonly<Record<Language, Record<Key, string>>> = { ko, en }
+export const CATALOGS: Readonly<Record<Language, Record<Key, string>>> = { ko, en, ja, es }
 
 export const sayIn =
   (language: Language): Say =>

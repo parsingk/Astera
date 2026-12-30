@@ -22,6 +22,11 @@ describe('lines broken by hand', () => {
     expect(flow('연결 코드를\n붙여 넣어 주세요', 2)).toBe('연결 코드를 붙여 넣어 주세요')
     expect(flow('다른 컴퓨터일 수 있습니다.\n연결하지 마세요.', 2)).toBe('다른 컴퓨터일 수 있습니다.\n연결하지 마세요.')
   })
+  it('run on with no space in Japanese, which has none between its words', () => {
+    expect(flow('接続コードを\n貼り付けてください', 2)).toBe('接続コードを貼り付けてください')
+    expect(flow('PCの\nAstera を更新', 2)).toBe('PCのAstera を更新')
+    expect(flow('接続しないでください。\n番号が違います。', 2)).toBe('接続しないでください。\n番号が違います。')
+  })
 })
 
 describe('inside', () => {
