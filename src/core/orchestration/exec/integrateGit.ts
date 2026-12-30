@@ -13,6 +13,7 @@ import { isSamePath } from '../../files/tree'
 import { createWorktree } from '../../worktrees/create'
 import { workerBaseFailure } from '../../worktrees/base'
 import { detectBaseRef, git as realGit, gitDir, gitVersionAtLeast, listGitWorktrees, toFullRef, GIT_WRITE_TIMEOUT_MS, type GitWorktreeRow } from '../../worktrees/git'
+import { keepOutputs, keptDirOf } from '../../worktrees/keepOutputs'
 import { dropMergedBranch, removeWorktree } from '../../worktrees/remove'
 import { askUntilAnswered, defaultActionPresenceCheck, type CheckResult, type PresenceCheck } from '../../worktrees/presence'
 import type { WorktreeStore } from '../../worktrees/registry'
@@ -579,7 +580,7 @@ export interface ReapContext {
     anyRunningIn(worktreePath: string): boolean
     kill(id: string): void
   }
-  dispatches(): readonly { sessionId: string; retained?: boolean; outcome?: unknown; endedAt?: string }[]
+  dispatches(): readonly { sessionId: string; retained?: boolean; outcome?: unknown; endedAt?: string; cwd?: string; startedAt?: string; git?: { base?: string } }[]
   isPathInUse(p: string): string | null
   log(m: string): void
   /** Asked right before the folder is removed, after its sessions are closed: a tag of what still
@@ -631,10 +632,13 @@ export async function reapWorktree(worktreePath: string, ctx: ReapContext, onBra
     return false
   }
   try {
-    if (ctx.beforeRemove) {
-      const busy = await ctx.beforeRemove(worktreePath)
-      if (busy !== null) throw new Error(`IN_USE: ${busy}`)
-    }
+    // Asked here too, not by the removal alone: nothing is taken out of a folder that stays
+    const busy = ctx.isPathInUse(worktreePath) ?? (await ctx.beforeRemove?.(worktreePath)) ?? null
+    if (busy !== null) throw new Error(`IN_USE: ${busy}`)
+    // A render the project ignores is in no commit, and `force` below removes it with the folder
+    const first = ctx.dispatches().filter((d) => d.cwd !== undefined && d.startedAt !== undefined && isSamePath(d.cwd, worktreePath)).sort((a, b) => Date.parse(a.startedAt!) - Date.parse(b.startedAt!))[0]
+    const { kept, left } = await keepOutputs(worktreePath, { since: Date.parse(first?.startedAt ?? entry.createdAt), base: first?.git?.base })
+    if (kept > 0) ctx.log(`kept ${kept} result file(s) of ${worktreePath} in ${keptDirOf(worktreePath)}${left > 0 ? `, and ${left} more went with the folder` : ''}`)
     const removed = await removeWorktree({
       id: entry.id,
       force: true,

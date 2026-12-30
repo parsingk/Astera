@@ -10,6 +10,7 @@ import { LEASE_MS, UNHEARD_MS } from '../../core/orchestration/remotePlacement'
 import type { PlacementEvidence } from '../../core/orchestration/types'
 import { BUNDLE_MAX, PIECE_BYTES, type PlacementReport } from '../../core/remote/placements'
 import { removeFixture } from '../../core/testFixtures'
+import { keptDirOf } from '../../core/worktrees/keepOutputs'
 import { gitSync, makeRepo, tempDir } from '../../core/worktrees/testRepo'
 import { shownPath } from './commands'
 import { commitFile, startTestHost, until, type Answer, type TestHost } from './testHost'
@@ -370,6 +371,22 @@ describe('what became of work that was handed over', { timeout: 60_000 }, () => 
     expect(host.logs.some((l) => l.includes(key.slice(0, 12)) && l.includes('was not written'))).toBe(true)
     const waited = await laptop('placements-wait', { keys: [{ key }], timeoutMs: 0 })
     expect(Math.abs(Date.parse(waited.body.now as string) - Date.now())).toBeLessThan(60_000)
+  })
+
+  it('keeps a render the project ignores when its folder is let go', async () => {
+    const key = newKey()
+    await hand(key)
+    await until(() => expect(host.starts).toHaveLength(1))
+    const [s] = host.starts
+    await commitFile(s.cwd, '.gitignore', 'out/\n')
+    await fs.mkdir(path.join(s.cwd, 'out'))
+    await fs.writeFile(path.join(s.cwd, 'out', 'intro.mp4'), 'a film')
+    await host.reports(s)
+    await until(async () => expect((await reportOf(key)).state.at).toBe('done'))
+    expect((await laptop('placements-fetch', { key, index: 0 })).status).toBe(200)
+    expect(await laptop('placements-release', { key })).toEqual({ status: 200, body: { released: true } })
+    await expect(fs.stat(s.cwd)).rejects.toThrow()
+    expect(await fs.readFile(path.join(keptDirOf(s.cwd), 'out', 'intro.mp4'), 'utf8')).toBe('a film')
   })
 
   it('of a failed task comes back the same way, and one that made no commit has no bundle', async () => {

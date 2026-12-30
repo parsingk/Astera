@@ -5,7 +5,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { projectReadRules, scanOutputs } from './serverOutputs'
+import { projectReadRules, scanOutputs } from './outputs'
 
 let bases: string[] = []
 afterEach(async () => {

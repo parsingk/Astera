@@ -14,6 +14,7 @@ import {
   type ReapContext
 } from './integrateGit'
 import type { End } from '../integrate'
+import { keptDirOf, keptNoteOf } from '../../worktrees/keepOutputs'
 import { createActionPresenceCheck } from '../../worktrees/presence'
 import { PROBE_TIMEOUT_MS } from '../../sessions/pathProbe'
 
@@ -561,11 +562,66 @@ describe('reapWorktree (rule 11)', SLOW_IO, () => {
     await expect(fs.stat(a)).rejects.toThrow()
     expect(registry.list()).toEqual([])
   })
-  it('removes nothing while something else still holds the folder', async () => {
-    const a = await worked('a')
+  /** A worktree whose project ignores `out/`, with a render there: no commit has it, and git does not name it. */
+  const filmed = async (name: string): Promise<{ wt: string; kept: string }> => {
+    const wt = await worked(name, '.gitignore', `out/\n# ${name}\n`)
+    await fs.mkdir(path.join(wt, 'out'))
+    await fs.writeFile(path.join(wt, 'out', 'intro.mp4'), 'a film')
+    expect(gitSync(wt, ['status', '--porcelain'])).toBe('')
+    return { wt, kept: path.join(keptDirOf(wt), 'out', 'intro.mp4') }
+  }
+  // Mobile M3d design §2: released in 1.5.12 and 1.5.13, each of these removed the only copy and said nothing
+  it('keeps a render the project ignores, whoever has the folder removed', async () => {
+    const reap = (p: string): Promise<boolean> => reapWorktree(p, reapCtx())
+    const merged = await filmed('merged')
+    expect((await integrateWorktrees(repo, [merged.wt], {}, ctx({ reap }))).kind).toBe('merged')
+    const deleted = await filmed('deleted')
+    expect(await worktreeDeps({ integrate: async () => { throw new Error('must not merge') }, reap, log: logTo() }).removeWorktrees([deleted.wt])).toMatchObject({ failed: [] })
+    const over = await filmed('over')
+    expect(await reap(over.wt)).toBe(true)
+    for (const { wt, kept } of [merged, deleted, over]) {
+      await expect(fs.stat(wt)).rejects.toThrow()
+      expect(await fs.readFile(kept, 'utf8')).toBe('a film')
+    }
+  })
+  it('keeps what was written since the first attempt there, against the commit that one began on', async () => {
+    const { wt } = await filmed('a')
+    await fs.writeFile(path.join(wt, 'before.png'), 'x')
+    gitSync(wt, ['add', '.']); gitSync(wt, ['commit', '-m', 'before'])
+    const base = gitSync(wt, ['rev-parse', 'HEAD'])
+    await fs.writeFile(path.join(wt, 'cover.png'), 'made')
+    gitSync(wt, ['add', '.']); gitSync(wt, ['commit', '-m', 'made'])
+    const old = new Date(Date.now() - 3_600_000)
+    await fs.writeFile(path.join(wt, 'out', 'old.mp4'), 'x')
+    await fs.utimes(path.join(wt, 'out', 'old.mp4'), old, old)
+    const startedAt = new Date(Date.now() - 60_000).toISOString()
+    const ended = { endedAt: 'T', outcome: 'succeeded' }
+    const dispatches = [
+      { sessionId: 's2', cwd: wt, startedAt: new Date().toISOString(), git: { base: gitSync(wt, ['rev-parse', 'HEAD']) }, ...ended },
+      { sessionId: 's1', cwd: wt, startedAt, git: { base }, ...ended },
+      { sessionId: 's0', cwd: repo, startedAt: old.toISOString(), ...ended }
+    ]
+    expect(await reapWorktree(wt, reapCtx({ dispatches: () => dispatches }))).toBe(true)
+    expect((await fs.readdir(keptDirOf(wt))).sort()).toEqual(['.astera-kept.json', 'cover.png', 'out'])
+    expect(await fs.readdir(path.join(keptDirOf(wt), 'out'))).toEqual(['intro.mp4'])
+    expect(logs.join('\n')).toContain('kept 2 result file(s)')
+  })
+  it('leaves the folder where a render cannot be moved out of it', async () => {
+    const { wt, kept } = await filmed('a')
+    await fs.mkdir(path.join(kept, 'in the way'), { recursive: true })
+    expect(await reapWorktree(wt, reapCtx())).toBe(false)
+    expect(await fs.readFile(path.join(wt, 'out', 'intro.mp4'), 'utf8')).toBe('a film')
+    expect(registry.list().map((w) => w.path)).toEqual([wt])
+    await fs.rm(kept, { recursive: true })
+    expect(await reapWorktree(wt, reapCtx())).toBe(true)
+    expect(await fs.readFile(kept, 'utf8')).toBe('a film')
+    expect((await keptNoteOf(wt))?.left).toBe(0)
+  })
+  it('removes and moves nothing while something else still holds the folder', async () => {
+    const { wt: a } = await filmed('a')
     expect(await reapWorktree(a, reapCtx({ isPathInUse: () => 'RUN:dev' }))).toBe(false)
     expect(logs.join('\n')).toMatch(/IN_USE: RUN:dev/)
-    await expect(fs.stat(a)).resolves.toBeTruthy()
+    await expect(fs.stat(path.join(a, 'out', 'intro.mp4'))).resolves.toBeTruthy()
   })
   // Only a session in this worktree holds it. Mutation check: any open Dispatch anywhere holds; red.
   it('is not held by a working session in another folder', async () => {

@@ -14,11 +14,11 @@ describe('the Host and a run\'s outputs', () => {
   })
   it('finds ffprobe on the login shell\'s PATH and reads a file by the project\'s read rules', () => {
     expect(src).toMatch(/createMediaProbe\(\{\s*find: \(\) => findFfprobe\(\{ loginPath, env: process\.env, platform: process\.platform \}\)/)
-    // The rules are the project's own, as an agent's reader meets them (projectReadRules in runs/serverOutputs.ts,
-    // which serverOutputs.rules.test.ts runs against real folders), and a run that is let go is read no further
+    // The rules are the project's own, as an agent's reader meets them (projectReadRules in core/files/outputs.ts,
+    // which outputs.rules.test.ts runs against real folders), and a run that is let go is read no further
     expect(src).toMatch(/createRunOutputs\(\{\s*\.\.\.projectReadRules\(\),\s*probe: mediaProbe,/)
     expect(src).toMatch(/held: \(runId\) => serverRuns\.rootOf\(runId\) !== null/)
-    const rules = readFileSync(path.join(__dirname, 'runs', 'serverOutputs.ts'), 'utf8')
+    const rules = readFileSync(path.join(__dirname, '..', 'core', 'files', 'outputs.ts'), 'utf8')
     expect(rules).toMatch(/export function projectReadRules\(\)[\s\S]{0,400}readablePath\(root, rel, \{ credentials: false \}\)[\s\S]{0,200}closed: isCredentialFile/)
   })
   it('scans a finished run for outputs beside its test result', () => {
