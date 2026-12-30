@@ -381,6 +381,17 @@ describe('createTaskValidation', () => {
     expect(h.task().checks?.[0]?.diagnostics).toEqual([expect.objectContaining({ file: 'src/a.test.ts', message: expect.stringContaining('adds'), severity: 'error' })])
   })
 
+  it('names a check the round stopped before by its configuration, and by its id once that is gone', async () => {
+    const stored: RunConfig[] = [{ id: 'cfg-types', name: 'Type check', type: 'npm', script: 'types' }]
+    const h = rig({ stored, checks: ['seed:npm:test', 'cfg-types', 'cfg-gone'] })
+    h.validation.startValidation({ taskId: h.taskId, cwd: h.cwd })
+    await h.finish(1)
+    expect(h.task().checks?.slice(1)).toEqual([
+      { configId: 'cfg-types', name: 'Type check', status: 'not-run' },
+      { configId: 'cfg-gone', name: 'cfg-gone', status: 'not-run' }
+    ])
+  })
+
   it('records the commit the folder was at with the verdict, whether it passed or not', async () => {
     for (const exitCode of [0, 1]) {
       const asked: string[] = []

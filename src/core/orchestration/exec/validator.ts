@@ -346,8 +346,8 @@ export class TaskValidator {
       return
     }
     if (!passed)
-      // RunConfig 를 다시 조회하지 않으므로 이름을 모른다 — configId 를 이름 대신 쓴다. 화면에는
-      // 아이디가 이름 대신 보인다는 뜻이고, 조회를 들이는 비용을 아직 치르지 않았다.
+      // 돌리지 않은 check 의 이름은 여기서 모른다 — configId 를 적어 두면 받는 쪽(validation.ts 의 named)이
+      // 구성에서 이름을 찾아 채운다.
       for (const rest of head.configIds.slice(head.index + 1))
         head.results.push({ configId: rest, name: rest, status: 'not-run' })
     void (async () => {

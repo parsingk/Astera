@@ -22,6 +22,7 @@ import {
   applyValidationResult,
   blockForValidation,
   jobOf,
+  jobOfRunId,
   liveCheckResume,
   settleLifecycleCi,
   stampPolicySnapshot,
@@ -208,6 +209,27 @@ export function createTaskValidation(c: ValidationContext): TaskValidation {
         ? t(c.lang(), 'jobs.recheck.timedOut', { check: cause.timedOut })
         : reason.replace(/^Error: /, '')
 
+  /** The results with the checks the round stopped before named by their configurations: the validator starts none of them
+   *  and knows only their ids. One whose configuration is gone, or that has none, keeps its id. */
+  const named = async (taskId: string, results: CheckResult[]): Promise<CheckResult[]> => {
+    const nameless = (r: CheckResult): boolean => r.status === 'not-run' && r.name === r.configId
+    if (!results.some(nameless)) return results
+    try {
+      const s = c.getState()
+      const projectPath = jobOfRunId(s, s.tasks.find((x) => x.id === taskId)?.runId ?? '')?.cwd ?? ''
+      const { configs } = await loadRunConfigs({
+        projectPath,
+        stored: await c.storedConfigs(projectPath),
+        assertAllowedPath: (p) => c.assertAllowedPath(p)
+      })
+      const names = new Map(configs.map((x) => [x.id, x.name]))
+      return results.map((r) => (nameless(r) ? { ...r, name: names.get(r.configId) ?? r.name } : r))
+    } catch (e) {
+      c.log(`check names not read task=${taskId}: ${String(e)}`)
+      return results
+    }
+  }
+
   // 검증 실행. runner 는 prepareRun + RunManager 이고, 결과는 서버의 setState 로 되돌아간다.
   // dispatchOf 로 cwd 에서 Task 를 되찾지 않는 이유: TaskValidator 가 taskId 를 들고 있다.
   const validator = new TaskValidator({
@@ -343,7 +365,8 @@ export function createTaskValidation(c: ValidationContext): TaskValidation {
         return c.pluginCheck(pluginIdOfCheck(configId)!, input, { timeoutMs })
       }
     },
-    onSettled: async ({ taskId, cwd, results, recheck }) => {
+    onSettled: async ({ taskId, cwd, results: raw, recheck }) => {
+      const results = await named(taskId, raw)
       if (recheck !== undefined) return endRecheck(taskId, recheck, cwd, { results })
       const checked = (await c.folderState?.(cwd).catch(() => null)) ?? undefined
       // 서버가 applyWorkerDone 에 넘기는 것과 같은 값들이다 — 이 배선에는 startReview 가 있다. repair 는 convergence Run 에서
