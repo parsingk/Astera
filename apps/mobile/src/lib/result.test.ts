@@ -41,7 +41,7 @@ describe('what a result says first', () => {
     ['dispatched', 'run: 작업하고 있습니다'],
     ['validating', 'run: 검사하고 있습니다'],
     ['reviewing', 'run: 다른 에이전트가 검토하고 있습니다'],
-    ['blocked', 'ask: 답을 기다리고 있습니다'],
+    ['blocked', 'ask: 응답을 기다리고 있습니다'],
     ['ready', 'pause: 아직 시작하지 않았습니다'],
     ['pending', 'pause: 아직 시작하지 않았습니다']
   ] as const)('work under way is not said by the last round: %s', (status, want) => {

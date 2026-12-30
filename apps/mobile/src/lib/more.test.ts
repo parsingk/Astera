@@ -19,7 +19,7 @@ describe('why finished work cannot be sent back', () => {
   it('is one sentence, and none where it can', () => {
     expect(said(true)).toBeNull()
     expect(ASK_WHYS.map((w) => said(w)!.said)).toEqual([
-      '이미 프로젝트에 합친 작업입니다', '이미 GitHub에 올린 작업입니다', '다음 Task가 이 결과로 시작했습니다', '작업 폴더가 없습니다', '이 Job을 맡은 세션이 꺼져 있습니다',
+      '이미 프로젝트에 합친 작업입니다', '이미 GitHub에 올린 작업입니다', '다음 Task가 이미 이 결과를 이어받았습니다', '작업 폴더가 없습니다', '이 Job을 맡은 세션이 꺼져 있습니다',
       '아직 끝나지 않은 작업입니다', '같은 폴더에서 다른 작업을 하고 있습니다', '취소한 작업입니다', '더 이상 이어서 요청할 수 없는 작업입니다'
     ])
     expect(said('unknown')).toEqual({ said: '지금은 이어서 요청할 수 없습니다', sub: 'PC에서 확인해 주세요.', anew: false })
