@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import { View } from 'react-native'
 import type { ComputerView, Said, TaskResult } from '../../../../packages/mobile-client/src'
 import { agentName, type Mark } from '../lib/jobs'
-import { checkSaid, commitSaid, failuresOf, headline, isCurrent, isOver, restOf, short, underHeadline, type Ink } from '../lib/result'
+import { checkSaid, commitSaid, commitsOf, failuresOf, headline, isCurrent, isOver, restOf, short, underHeadline, type Ink } from '../lib/result'
 import { plain } from '../lib/words'
 import type { Key } from '../words'
 import { Button } from './Button'
@@ -115,19 +115,16 @@ export function Result({ computer, id, r }: { computer: ComputerView; id: string
 }
 
 /** The commit its checks ran on, beside the one the code is at. */
-function Commits({ commit: { checked, now } }: { commit: TaskResult['commit'] }): ReactNode {
+function Commits({ commit }: { commit: TaskResult['commit'] }): ReactNode {
   const { c, t } = useLook()
   return (
     <View style={{ flexDirection: 'row', gap: 10 }}>
-      {([['result.commit.then', checked, 'dim'], ['result.commit.now', now, 'strong']] as const).map(
-        ([title, commit, ink]) =>
-          commit !== undefined && (
-            <View key={title} accessible style={{ flex: 1, gap: 3, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 14, backgroundColor: c.card }}>
-              <Text as="small">{t(title)}</Text>
-              <Text as="name" mono colour={ink}>{short(commit)}</Text>
-            </View>
-          )
-      )}
+      {commitsOf(commit).map(([title, id]) => (
+        <View key={title} accessible style={{ flex: 1, gap: 3, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 14, backgroundColor: c.card }}>
+          <Text as="small">{t(title)}</Text>
+          <Text as="name" mono colour={title === 'result.commit.now' ? 'strong' : 'dim'}>{short(id)}</Text>
+        </View>
+      ))}
     </View>
   )
 }

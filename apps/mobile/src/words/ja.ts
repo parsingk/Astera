@@ -441,6 +441,7 @@ export const ja: Record<Key, string> = {
   'result.check.late': 'チェックが時間切れになりました',
   'result.check.error': 'チェックを実行できませんでした',
   'result.review.failed': 'レビューを通過していません',
+  'result.review.unknown': 'レビューの結果は不明です',
   'result.review.passed': 'レビューで承認されました',
   'result.failed': '作業を終えられませんでした',
   'result.skipped': 'スキップしたチェックがあります',

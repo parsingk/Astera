@@ -28,6 +28,8 @@ describe('phoneRefusal', () => {
   it('lets a phone see names and states whatever it was allowed', () => {
     expect(phoneRefusal('jobs-list', {}, seeOnly)).toBeNull()
     expect(phoneRefusal('jobs-list', {}, { ...seeOnly, namesOnly: true })).toBeNull()
+    // The list of a conversation's models is asked of its CLI: that is the conversation's, which it does not read
+    expect(code(phoneRefusal('sessions-models', { id: 's' }, { ...seeOnly, namesOnly: true }))).toEqual([403, 'NAMES_ONLY'])
     expect(phoneRefusal('runs-diff', { id: 'r', file: 'f' }, seeOnly)).toBeNull()
   })
   it('refuses a command that is not in the table, and a name that every object has', () => {

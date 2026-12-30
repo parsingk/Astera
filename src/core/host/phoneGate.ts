@@ -34,7 +34,6 @@ export const PHONE_COMMANDS: Readonly<Record<string, PhoneCommand>> = {
   'questions-get': { action: 'see', args: ['id'] },
   'sessions-list': { action: 'see', args: ['project', 'status'] },
   'sessions-facts': { action: 'see', args: ['id'], target: 'session' },
-  'sessions-models': { action: 'see', args: ['id'], target: 'session' },
   'requests-show': { action: 'see', args: ['id'] },
   // The computer's own figures; its rows, checks and counts speak of every project (host/phoneReads.ts)
   'runtime-overview': { action: 'see', args: [] },
@@ -53,6 +52,7 @@ export const PHONE_COMMANDS: Readonly<Record<string, PhoneCommand>> = {
   'tasks-result': { action: 'see', content: true, args: ['id', 'revision'] },
   'tasks-check-output': { action: 'see', content: true, args: ['id', 'check', 'offset', 'limit'] },
   'sessions-conversation': { action: 'see', content: true, args: ['id', 'before'], target: 'session' },
+  'sessions-models': { action: 'see', content: true, args: ['id'], target: 'session' },
   // Pictures and videos only, by their names (host/phoneReads.ts): a phone reads no other file
   'files-image': { action: 'see', content: true, args: ['root', 'path'] },
   'files-chunk': { action: 'see', content: true, args: ['root', 'path', 'offset', 'length', 'since', 'bytes'] },

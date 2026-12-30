@@ -10,7 +10,7 @@ export type DiffRow =
   /** The line above is the last, and does not end. */
   | { kind: 'note'; note: 'no-newline' }
 
-const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)$/
+const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?([^]*)$/
 const KINDS = { '+': 'add', '-': 'del', ' ': 'same' } as const
 /** Of a longer line the start is shown: one of a bundle or of data can be the whole file. */
 const LINE_MAX = 2_000

@@ -47,6 +47,7 @@ export function headline(r: TaskResult): Headline {
   if (r.review?.verdict === 'changes-requested') return { mark: 'fail', key: 'result.review.failed' }
   if (r.status === 'failed') return { mark: 'fail', key: 'result.failed' }
   if (r.checks.some((c) => c.skipped)) return { mark: 'none', key: 'result.skipped' }
+  if (r.review?.verdict === 'unknown') return { mark: 'none', key: 'result.review.unknown' }
   const seen = r.checks.length > 0 ? r.checks.every((c) => c.status === 'passed') : r.review?.verdict === 'approved'
   return seen ? { mark: 'done', key: 'result.passed' } : { mark: 'none', key: 'result.unchecked' }
 }
@@ -96,6 +97,14 @@ export function commitSaid({ checked, now }: TaskResult['commit'], t: Say): [str
   if (checked === undefined) return null
   const [before, after] = t(now === checked ? 'result.commit.same' : 'result.commit.checked', { commit: '\n' }).split('\n')
   return [before, short(checked), after]
+}
+
+/** Of a result whose code changed since: the commit its checks ran on, and the one it is at where that is another. */
+export function commitsOf({ checked, now }: TaskResult['commit']): [title: 'result.commit.then' | 'result.commit.now', commit: string][] {
+  const rows: ReturnType<typeof commitsOf> = []
+  if (checked !== undefined) rows.push(['result.commit.then', checked])
+  if (now !== undefined && now !== checked) rows.push(['result.commit.now', now])
+  return rows
 }
 
 export interface FilesSaid {

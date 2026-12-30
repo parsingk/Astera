@@ -3,8 +3,8 @@ import { useLocalSearchParams } from 'expo-router'
 import { useCallback, useState, type ReactNode } from 'react'
 import { View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { diffRead, type ComputerView, type FileRow, type TaskResult } from '../../../../../../packages/mobile-client/src'
-import { useComputer, useFiles, useRead, useResult } from '../../../client'
+import { type ComputerView, type FileRow, type TaskResult } from '../../../../../../packages/mobile-client/src'
+import { useComputer, useDiff, useFiles, useResult } from '../../../client'
 import { isGone } from '../../../lib/computer'
 import { nameOf } from '../../../lib/jobs'
 import { filesSaid } from '../../../lib/result'
@@ -78,7 +78,7 @@ function DiffOf({ computer, id, begin }: { computer: ComputerView; id: string; b
 
 function One({ computer, id, r, file, line, under }: { computer: ComputerView; id: string; r: TaskResult; file: FileRow; line?: number; under: number }): ReactNode {
   const { t } = useLook()
-  const { got, again } = useRead(computer, 'runs-diff', file.binary ? null : { id: r.runId, taskId: id, file: file.id }, diffRead)
+  const { got, again } = useDiff(computer, id, r, file)
   if (file.binary) return <Nothing title={t('diff.binary')} sub={t('diff.binary.sub')} />
   if (!got || 'problem' in got) return <Missing computer={computer} problem={got ? got.problem : null} gone="files.unread" reading="diff.reading" again={again} />
   const { patch, cut } = got.value

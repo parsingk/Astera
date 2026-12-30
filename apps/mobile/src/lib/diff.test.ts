@@ -105,6 +105,12 @@ describe('a diff', () => {
     expect(row).toMatchObject({ kind: 'add', now: 1 })
     expect('text' in row && row.text).toBe(`${'x'.repeat(2_000)}…`)
   })
+  it('keeps a hunk whatever character the line git found it in holds', () => {
+    for (const odd of ['\r', String.fromCharCode(0x2028)]) {
+      const rows = diffRows(['@@ -3 +3 @@ function a() {' + odd, '-old', '+new', ''].join('\n'))
+      expect(rows.map((r) => r.kind)).toEqual(['hunk', 'del', 'add'])
+    }
+  })
   it('that is none, is no rows', () => {
     for (const p of ['', 'nothing of git', 'diff --git a/x b/x\nBinary files a/x and b/x differ\n']) expect(diffRows(p)).toEqual([])
   })

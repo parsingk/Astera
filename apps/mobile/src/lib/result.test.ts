@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { CheckRow, FilesRead, Finding, TaskResult, TaskRow } from '../../../../packages/mobile-client/src'
 import { CATALOGS, sayIn } from '../words'
-import { checkSaid, commitSaid, failuresOf, filesSaid, findingsOf, headline, isEarly, locationOf, opens, restOf, severityOf, underHeadline } from './result'
+import { checkSaid, commitSaid, commitsOf, failuresOf, filesSaid, findingsOf, headline, isEarly, locationOf, opens, restOf, severityOf, underHeadline } from './result'
 
 const ko = sayIn('ko')
 const check = (id: string, status: CheckRow['status'], over: Partial<CheckRow> = {}): CheckRow => ({ id, name: id, status, failures: [], more: 0, output: false, ...over })
@@ -29,7 +29,9 @@ describe('what a result says first', () => {
     ['checks that run again', { recheck: { at: '2026-12-30T05:41:00Z' }, commit: { changed: true } }, 'run: 다시 검사하고 있습니다'],
     ['turned down by a review', { status: 'failed', review: { verdict: 'changes-requested', blocking: 1 } }, 'fail: 검토를 통과하지 못했습니다'],
     ['nothing was checked', { checks: [] }, 'none: 검사하지 않은 작업입니다'],
-    ['nothing was told by a review', { checks: [], review: { verdict: 'unknown', blocking: 0 } }, 'none: 검사하지 않은 작업입니다'],
+    ['nothing was told by a review', { checks: [], review: { verdict: 'unknown', blocking: 0 } }, 'none: 검토 결과를 알 수 없습니다'],
+    ['checks that passed, and a review that told nothing', { review: { verdict: 'unknown', blocking: 0 } }, 'none: 검토 결과를 알 수 없습니다'],
+    ['a check a person let go, and a review that told nothing', { checks: [check('test', 'failed', { skipped: true })], review: { verdict: 'unknown', blocking: 0 } }, 'none: 건너뛴 검사가 있습니다'],
     ['checks that never ran', { checks: [check('test', 'not-run')] }, 'none: 검사하지 않은 작업입니다'],
     ['a check a person let go', { checks: [check('test', 'failed', { skipped: true }), check('types', 'passed')] }, 'none: 건너뛴 검사가 있습니다'],
     ['work that failed with nothing to check', { status: 'failed', checks: [] }, 'fail: 작업을 끝내지 못했습니다'],
@@ -153,6 +155,15 @@ describe('the commit of a result', () => {
     [{ now: '9b1c7de0', changed: false }, null],
     [{ changed: false }, null]
   ] as const)('%j', (commit, want) => expect(commitSaid(commit, ko)).toEqual(want))
+})
+
+describe('the commits of a result whose code changed since', () => {
+  it('are the one its checks ran on and the one it is at', () => {
+    expect(commitsOf({ checked: '7d10b3e4', now: 'c58e2f41', changed: true })).toEqual([['result.commit.then', '7d10b3e4'], ['result.commit.now', 'c58e2f41']])
+  })
+  it('is the first alone where only edits nobody committed came since, or it is not known where it is', () => {
+    for (const now of ['7d10b3e4', undefined]) expect(commitsOf({ checked: '7d10b3e4', now, changed: true })).toEqual([['result.commit.then', '7d10b3e4']])
+  })
 })
 
 describe('the changed files of a result', () => {

@@ -439,6 +439,7 @@ export const ko = {
   'result.check.late': '검사 시간이 초과되었습니다',
   'result.check.error': '검사를 실행하지 못했습니다',
   'result.review.failed': '검토를 통과하지 못했습니다',
+  'result.review.unknown': '검토 결과를 알 수 없습니다',
   'result.review.passed': '검토를 통과했습니다',
   'result.failed': '작업을 끝내지 못했습니다',
   'result.skipped': '건너뛴 검사가 있습니다',

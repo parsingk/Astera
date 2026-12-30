@@ -2,7 +2,7 @@
 import Constants from 'expo-constants'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Appearance, AppState, Platform } from 'react-native'
-import { agentRows, createMobileClient, filesRead, jobDetail, loadOf, sessionModels, taskResult, usageRows, type AgentRow, type ComputerView, type FilesRead, type JobDetail, type LinkState, type Load, type PairStep, type Said, type SessionModels, type Talk, type TaskResult, type UsageRow, type View } from '../../../packages/mobile-client/src'
+import { agentRows, createMobileClient, diffRead, filesRead, jobDetail, loadOf, sessionModels, taskResult, usageRows, type AgentRow, type ComputerView, type DiffRead, type FileRow, type FilesRead, type JobDetail, type LinkState, type Load, type PairStep, type Said, type SessionModels, type Talk, type TaskResult, type UsageRow, type View } from '../../../packages/mobile-client/src'
 import Link, { type NetworkKind } from '../modules/astera-link'
 import { createAnswers, type Answered } from './lib/ask'
 import { createSends, type Sent } from './lib/changes'
@@ -308,11 +308,13 @@ export function useResult(c: ComputerView, id: string): View<TaskResult> | null 
 
 export type Got<T> = { value: T } | { problem: Said }
 /** What is read once for a screen, and again where the connection was not there for it: `got` is null until it is here. `of`
- *  is what it is read of: another is another. Where there are no `args` yet nothing is asked. */
-export function useRead<T>(c: ComputerView, cmd: string, args: Record<string, unknown> | null, read: (body: unknown) => T | null, of = ''): { got: Got<T> | null; again(): void } {
+ *  is what it is read of: another is another, and `last` is what was read of an earlier one. Where there are no `args` yet
+ *  nothing is asked. */
+export function useRead<T>(c: ComputerView, cmd: string, args: Record<string, unknown> | null, read: (body: unknown) => T | null, of = ''): { got: Got<T> | null; last: Got<T> | null; again(): void } {
   const [turn, setTurn] = useState(0)
   const { runtimeId } = c
-  const got = (useHeld(args ? JSON.stringify([cmd, runtimeId, args, of, turn]) : '', (put) => {
+  const what = args ? JSON.stringify([cmd, runtimeId, args]) : ''
+  const got = (useHeld(args ? JSON.stringify([what, of, turn]) : '', (put) => {
     const at = client.computers().find((x) => x.runtimeId === runtimeId)
     if (args && at) void at.read(cmd, args, read).then(put)
     return () => {}
@@ -324,18 +326,26 @@ export function useRead<T>(c: ComputerView, cmd: string, args: Record<string, un
     if (live && missed) again()
     // One that was not reached while the connection stood is the person's to ask for again
   }, [live])
-  return { got, again }
+  const [last, setLast] = useState<{ what: string; got: Got<T> } | null>(null)
+  useEffect(() => {
+    if (got && 'value' in got) setLast({ what, got })
+  }, [got, what])
+  return { got, last: last?.what === what ? last.got : null, again }
 }
+
+/** The moment of a Task its files and their diffs are read of. */
+const momentOf = (r: TaskResult): string => [r.status, r.revision, r.commit.now].join(' ')
 
 /** The files a Task changed. While those of a later moment are read the earlier ones stay, and while it is worked on they stay
  *  where that reading failed too: another comes. */
 export function useFiles(c: ComputerView, id: string, r: TaskResult | null): { got: Got<FilesRead> | null; again(): void } {
-  const { got, again } = useRead(c, 'runs-changed-files', r && { id: r.runId, taskId: id }, filesRead, r ? [r.status, r.revision, r.commit.now].join(' ') : '')
-  const [last, setLast] = useState<Got<FilesRead> | null>(null)
-  useEffect(() => {
-    if (got && 'value' in got) setLast(got)
-  }, [got])
+  const { got, last, again } = useRead(c, 'runs-changed-files', r && { id: r.runId, taskId: id }, filesRead, r ? momentOf(r) : '')
   const missed = got !== null && 'problem' in got && r !== null && !isOver(r)
   return { got: (missed ? null : got) ?? last ?? got, again }
+}
+/** What changed in one of them. */
+export function useDiff(c: ComputerView, id: string, r: TaskResult, file: FileRow): { got: Got<DiffRead> | null; again(): void } {
+  const { got, last, again } = useRead(c, 'runs-diff', file.binary ? null : { id: r.runId, taskId: id, file: file.id }, diffRead, momentOf(r))
+  return { got: got ?? last, again }
 }
 export const usePairing = (): PairStep | null => useSyncExternalStore(pairing.on, pairing.step)

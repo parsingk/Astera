@@ -441,6 +441,7 @@ export const es: Record<Key, string> = {
   'result.check.late': 'Una comprobación agotó su tiempo',
   'result.check.error': 'No se pudo ejecutar una comprobación',
   'result.review.failed': 'La revisión no lo aprobó',
+  'result.review.unknown': 'No se conoce el resultado de la revisión',
   'result.review.passed': 'La revisión lo aprobó',
   'result.failed': 'No se terminó el trabajo',
   'result.skipped': 'Se omitió una comprobación',

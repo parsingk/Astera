@@ -441,6 +441,7 @@ export const en: Record<Key, string> = {
   'result.check.late': 'A check ran out of time',
   'result.check.error': 'A check could not run',
   'result.review.failed': 'The review did not approve it',
+  'result.review.unknown': 'The review’s result is unknown',
   'result.review.passed': 'The review approved it',
   'result.failed': 'The work was not finished',
   'result.skipped': 'A check was skipped',
