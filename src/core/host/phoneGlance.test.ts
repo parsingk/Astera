@@ -24,6 +24,11 @@ describe('resultGlance', () => {
     expect(resultGlance({}, tries, 1, o)).toEqual({ agent: 'Copilot', mark: 'copilot', startedAt: '1', reviewedBy: { agent: 'Goose' } })
     expect(resultGlance({ placement: { provider: 'codex' } }, [attempt()], 1, o)).toEqual({ agent: 'codex', startedAt: '1' })
   })
+  it('counts from when it was sent back, and not the days between', () => {
+    const tries = [attempt({ startedAt: '1', endedAt: '2' }), attempt({ startedAt: '7', endedAt: '8', revision: 2 }), attempt({ startedAt: '8', endedAt: '9', revision: 2 })]
+    expect(resultGlance({}, tries, 2, o)).toEqual({ agent: 'claude', startedAt: '7', endedAt: '9' })
+    expect(resultGlance({}, tries, 1, o)).toEqual({ agent: 'claude', startedAt: '1', endedAt: '2' })
+  })
   it('names the reviewer of the asked revision alone, the last of them', () => {
     const tries = [attempt(), review({ provider: 'claude' }), review({ provider: 'codex' }), attempt({ revision: 2 }), review({ revision: 2, externalReviewer: { id: 'x', name: 'Copilot' } })]
     expect(resultGlance({}, tries, 1, o)).toMatchObject({ reviewedBy: { agent: 'codex' } })
@@ -173,6 +178,13 @@ describe('taskGlances', () => {
   it('still says who did it once it is over, and when that was', () => {
     expect(of(task({ status: 'completed' }), [attempt({ externalAgent: { id: 'x', name: 'Copilot' }, endedAt: '5' })], { ...all, markOf: () => 'copilot' })).toEqual({ id: 't', title: 'Task', status: 'completed', agent: 'Copilot', mark: 'copilot', startedAt: '1', endedAt: '5' })
     expect(of(task({ status: 'completed', computer: { name: 'mini', provider: 'codex' } }), [attempt({ endedAt: '5' })])).toMatchObject({ agent: 'codex' })
+  })
+  it('is told by the attempts since it was sent back last', () => {
+    const before = [attempt({ startedAt: '1', endedAt: '2' }), attempt({ startedAt: '2', endedAt: '3' })]
+    expect(of(task({ status: 'dispatched', provider: 'claude' }), [...before, attempt({ startedAt: '7', revision: 2 })])).toEqual({ id: 't', title: 'Task', status: 'dispatched', agent: 'claude', working: true, startedAt: '7' })
+    expect(of(task({ status: 'completed' }), [...before, attempt({ startedAt: '7', endedAt: '8', revision: 2 }), attempt({ startedAt: '8', endedAt: '9', revision: 2 })])).toMatchObject({ attempts: 2, startedAt: '7', endedAt: '9' })
+    // Nothing of its own yet: when it was at work last
+    expect(of(task({ status: 'ready' }), before)).toMatchObject({ attempts: 2, startedAt: '1' })
   })
   it('is not over while its checks run, whoever stopped', () => expect(of(task({ status: 'validating' }), [attempt({ endedAt: '5' })])).not.toHaveProperty('endedAt'))
   it('counts no review and no attempt that another took the place of', () => {

@@ -82,7 +82,12 @@ const cut = (text: string, max: number): string => {
 const agentOf = (t: JobTask): { name: string; id?: string } | undefined => (t.provider ? (t.externalReviewer ?? t.externalAgent ?? { name: t.computer?.provider ?? t.provider }) : undefined)
 /** The attempts at the work itself: not a review of it, nor one another took the place of. */
 const workOf = (attempts: readonly Dispatch[]): Dispatch[] => attempts.filter((d) => !d.review && !d.superseded)
-const triesOf = (t: JobTask, o: GlanceFrom): Dispatch[] => workOf(o.attemptsOf(t.id))
+const ofRevision = (attempts: readonly Dispatch[], n: number): Dispatch[] => attempts.filter((d) => (d.revision ?? 1) === n)
+/** Those since it was sent back last: the days between are no part of how long it took. */
+const triesOf = (t: JobTask, o: GlanceFrom): Dispatch[] => {
+  const tries = workOf(o.attemptsOf(t.id))
+  return ofRevision(tries, tries.at(-1)?.revision ?? 1)
+}
 /** `there`: what runs on the other computer the Task is on, for which the attempt's own provider stands. */
 const didOf = (there: string | undefined, last: Dispatch | undefined): { name: string; id?: string } | undefined => last && (last.externalAgent ?? { name: there ?? last.provider })
 const agentSaid = (agent: { name: string; id?: string } | undefined, o: Pick<GlanceFrom, 'markOf'>): Pick<Glance, 'agent' | 'mark'> => {
@@ -179,9 +184,10 @@ export function taskGlances(tasks: readonly JobTask[], o: GlanceFrom): TaskGlanc
 
 /** `attempts`: all of the Task's, the oldest first. `revision`: the one whose result is told. */
 export function resultGlance(task: { placement?: Pick<TaskPlacement, 'provider'> }, attempts: readonly Dispatch[], revision: number, o: Pick<GlanceFrom, 'markOf'>): ResultGlance {
-  const tries = workOf(attempts)
+  const its = ofRevision(attempts, revision)
+  const tries = workOf(its)
   const last = tries.at(-1)
-  const review = attempts.filter((d) => d.review && (d.revision ?? 1) === revision).at(-1)
+  const review = its.filter((d) => d.review).at(-1)
   return {
     ...agentSaid(didOf(task.placement?.provider, last), o),
     ...(tries[0] ? { startedAt: tries[0].startedAt } : {}),
