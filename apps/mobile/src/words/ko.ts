@@ -98,7 +98,7 @@ export const ko = {
   'usage.weekly': '주간',
   'usage.unknown': '사용량을 알 수 없습니다',
 
-  'settings.access': '이 기기의 권한',
+  'settings.access': '권한 설정',
   'settings.projects': '볼 수 있는 프로젝트',
   'settings.projects.n': '{n}개',
   'settings.diagnose': '연결 진단',
