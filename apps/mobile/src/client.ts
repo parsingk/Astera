@@ -89,6 +89,8 @@ prefs.on(dress)
 const guarded = (): boolean => prefs.now().lock && client.computers().length > 0
 export const lock = createLock({ lockable: () => Link.lockable(), now: Date.now, on: guarded })
 export const useLocked = (): boolean => useSyncExternalStore(lock.on, lock.is) === 'locked'
+/** One that comes back locked is locked still: only this tells that it came. */
+export const useLockTimes = (): number => useSyncExternalStore(lock.on, lock.times)
 let covers = false
 const cover = (): void => {
   if (guarded() === covers) return

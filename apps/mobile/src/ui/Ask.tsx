@@ -17,7 +17,7 @@ import { LinkNote } from './LinkNote'
 import { useLook } from './Look'
 import { Copy } from './Markdown'
 import { Sheet } from './Sheet'
-import { MONO, Text } from './Text'
+import { hint, MONO, Text } from './Text'
 import { Underway } from './Underway'
 
 /** A press in the first moment of a button was meant for what was in its place. */
@@ -192,7 +192,7 @@ function Own({ form, text, off, onText }: { form: AskForm; text: string; off: bo
   return (
     <TextInput
       accessibilityLabel={t('ask.own')}
-      placeholder={t(lone ? 'say.reply' : 'ask.own')}
+      placeholder={hint(t(lone ? 'say.reply' : 'ask.own'))}
       placeholderTextColor={c.dim}
       value={text}
       onChangeText={(v) => onText(cleanOther(v))}

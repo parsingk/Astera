@@ -13,7 +13,7 @@ import { CardPart } from '../ui/LineRow'
 import { useLook } from '../ui/Look'
 import { useNow } from '../ui/now'
 import { SessionRow } from '../ui/SessionRow'
-import { Text } from '../ui/Text'
+import { hint, Text } from '../ui/Text'
 
 export default function Search(): ReactNode {
   const { c, t } = useLook()
@@ -48,7 +48,7 @@ export default function Search(): ReactNode {
             value={q}
             onChangeText={setQ}
             accessibilityLabel={t('search.what')}
-            placeholder={t('search.what')}
+            placeholder={hint(t('search.what'))}
             placeholderTextColor={c.dim}
             selectionColor={c.accent}
             returnKeyType="search"

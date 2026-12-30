@@ -15,7 +15,7 @@ import { Icon, Ring } from './Icon'
 import { LinkNote } from './LinkNote'
 import { useLook } from './Look'
 import { Sheet } from './Sheet'
-import { Text } from './Text'
+import { hint, Text } from './Text'
 import { Underway } from './Underway'
 
 type Side = 'session' | 'job'
@@ -126,7 +126,7 @@ function Session({ computer, off, foot, onGo }: Side_): ReactNode {
             setText(s)
             drafts.set(runtimeId, NEW, s)
           }}
-          placeholder={t('start.hint')}
+          placeholder={hint(t('start.hint'))}
           placeholderTextColor={c.dim}
           accessibilityLabel={t('start.what')}
           selectionColor={c.accent}

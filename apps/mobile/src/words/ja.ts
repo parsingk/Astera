@@ -378,7 +378,7 @@ export const ja: Record<Key, string> = {
   'ask.allow': '許可',
   'ask.always': 'このセッションでは常に許可',
   'ask.deny': '拒否',
-  'ask.whole.command': 'コマンド全体を表示',
+  'ask.whole.command': '全体を表示',
   'ask.whole': 'すべて表示',
   'ask.own': '直接入力',
   'ask.best': 'おすすめ',

@@ -3,7 +3,7 @@ import { useCallback, useEffect, type ReactNode } from 'react'
 import { BackHandler, Image, Keyboard, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Link from '../../modules/astera-link'
-import { lock } from '../client'
+import { lock, useLockTimes } from '../client'
 import { Button } from './Button'
 import { useLook } from './Look'
 import { SKY, Stars } from './Stars'
@@ -19,7 +19,7 @@ export function Lock(): ReactNode {
   const { c, mode, t } = useLook()
   const edge = useSafeAreaInsets()
   const ask = useAsk()
-  const times = lock.times()
+  const times = useLockTimes()
   useEffect(() => void lock.prove(ask), [times])
   useEffect(() => {
     Keyboard.dismiss()

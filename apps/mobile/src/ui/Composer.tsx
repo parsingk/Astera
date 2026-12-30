@@ -8,7 +8,7 @@ import type { Low } from '../lib/talk'
 import { AgentMark } from './Avatar'
 import { Icon, Ring } from './Icon'
 import { useLook } from './Look'
-import { Text } from './Text'
+import { hint, Text } from './Text'
 
 const LINE = 24
 const LINES = 6
@@ -74,7 +74,7 @@ export function Composer({ runtimeId, id, low, live, busy, after, agent, termina
         multiline
         value={text}
         onChangeText={write}
-        placeholder={what}
+        placeholder={hint(what)}
         placeholderTextColor={c.dim}
         accessibilityLabel={what}
         selectionColor={c.accent}

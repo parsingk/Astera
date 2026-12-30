@@ -27,6 +27,9 @@ const TITLES: ReadonlySet<TextKind> = new Set<TextKind>(['hero', 'page', 'title'
 
 export const MONO = 'IBM Plex Mono'
 
+/** What an empty field says, its words kept whole as `Text` keeps them. A screen reader has the field's own label. */
+export const hint = (said: string): string => (Platform.OS === 'android' ? whole(said) : said)
+
 export function Text({
   as = 'body',
   colour,
