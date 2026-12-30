@@ -108,8 +108,8 @@ node scripts/mac-check/mobile.mjs
 - 시뮬레이터 창은 뜨지 않고, 만든 시뮬레이터는 끝나면 지웁니다. 이 Mac의 Astera, 로그인, 다른 시뮬레이터는 건드리지 않습니다.
 - 다 끝나면 `git worktree remove --force ~/astera-iphone`으로 지웁니다.
 
-시뮬레이터로는 볼 수 없어서 실제 iPhone에서 봐야 하는 것이 둘 있습니다. 로컬 네트워크 접근을 허용하지 않았을 때의 안내와,
-열쇠를 Secure Enclave에 만드는 것입니다.
+시뮬레이터로는 볼 수 없어서 실제 iPhone에서 봐야 하는 것이 셋 있습니다. 로컬 네트워크 접근을 허용하지 않았을 때의 안내,
+열쇠를 Secure Enclave에 만드는 것, Face ID나 암호로 앱 잠금을 푸는 것입니다.
 
 세션이 돌릴 때도 백그라운드로 돌립니다. `FAIL`이나 `FAILED`가 나오면 기록을 읽고 `apps/mobile/modules/astera-link/ios`부터 봅니다.
 고친 것은 커밋해서 사람에게 보여 주고, push는 먼저 묻습니다.
