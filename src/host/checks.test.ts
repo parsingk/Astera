@@ -706,7 +706,7 @@ describe('createHostChecks — recheck', () => {
     const h = await completed()
     await h.checks.recheck({ taskId: h.taskId })
     await vi.waitFor(() => expect(h.opened()).toHaveLength(1))
-    expect(await h.checks.recheck({ taskId: h.taskId })).toMatchObject({ ok: false, error: expect.any(String) })
+    expect(await h.checks.recheck({ taskId: h.taskId })).toMatchObject({ ok: false, error: expect.any(String), why: 'busy' })
     h.exitLast(0)
     await vi.waitFor(() => expect(h.task()).not.toHaveProperty('recheck'))
     expect(h.opened()).toHaveLength(1)

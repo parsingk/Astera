@@ -33,7 +33,7 @@ import { knowledgeIn } from '../core/orchestration/exec/coordinator'
 import { performRepair, repairOnce, repairTargetFor, type RepairDeps } from '../core/orchestration/exec/repair'
 import { createResumeSweep } from '../core/orchestration/exec/resumeSweep'
 import { createReviewStarter } from '../core/orchestration/exec/review'
-import { planRecheck } from '../core/orchestration/recheck'
+import { planRecheck, type RecheckWhy } from '../core/orchestration/recheck'
 import { isFolder } from '../core/files/isFolder'
 import { externalReviewIo } from '../core/orchestration/exec/externalReviewIo'
 import { nodeProcFactory } from '../core/sessions/nodeProcFactory'
@@ -75,7 +75,7 @@ export interface HostChecks {
   repairTargetFor(taskId: string): RepairTarget | null
   repairOnce(a: { taskId: string; from?: OrchState }): Promise<{ ok: true } | { ok: false; error: string }>
   /** Marks a finished Task and starts its checks again (recheck.ts), in one turn; or refuses, with nothing committed. */
-  recheck(a: { taskId: string }): Promise<{ ok: true } | { ok: false; error: string }>
+  recheck(a: { taskId: string }): Promise<{ ok: true } | { ok: false; error: string; why?: RecheckWhy }>
   /** Reads app-settings.json now, and refreshes langNow's value (R13). */
   lang(): Promise<Lang>
   /** The value lang() last read, synchronously, for the moved bodies that take a sync lang (B3).
@@ -634,7 +634,7 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
       if (d.retiring?.() === true) return { ok: false, error: 'this Host is being replaced; ask again in a moment' }
       const at = d.now()
       const plan = planRecheck(d.deps().getState(), taskId, at, { folderExists: isFolder })
-      if (!plan.ok) return { ok: false, error: plan.error }
+      if (!plan.ok) return { ok: false, error: plan.error, why: plan.why }
       const saved = d.deps().setState(plan.next)
       validation.startRecheck({ taskId, cwd: plan.cwd, at })
       await saved

@@ -33,6 +33,7 @@ import {
 import { applyRecheck, dropRecheck, recheckIdsOf } from '../recheck'
 import { dispatchesWorkingIn } from '../integrate'
 import { isFolder } from '../../files/isFolder'
+import { isSamePath } from '../../files/tree'
 import { cutTail } from '../taskOutput'
 import type { CheckResult, Dispatch, FolderState, Task } from '../types'
 import { isLifecycleTask } from '../lifecycleTask'
@@ -178,7 +179,7 @@ export function createTaskValidation(c: ValidationContext): TaskValidation {
 
   /** Ends a recheck: its results in place of the last ones, or why it could not be made, which leaves them. **Never
    *  through commitVerdict**: no review and no repair starts of it. A folder that went, or that other work began in
-   *  meanwhile, says nothing of this Task's code, whatever its checks came to. */
+   *  meanwhile, over by now or not, says nothing of this Task's code, whatever its checks came to. */
   const endRecheck = async (taskId: string, at: string, cwd: string | undefined, said: { results: CheckResult[] } | { reason: string }): Promise<void> => {
     const checked = 'results' in said && cwd !== undefined ? ((await c.folderState?.(cwd).catch(() => null)) ?? undefined) : undefined
     const s = c.getState()
@@ -189,7 +190,7 @@ export function createTaskValidation(c: ValidationContext): TaskValidation {
         ? t(lang, 'jobs.recheck.folderGone')
         : 'reason' in said
           ? said.reason
-          : cwd !== undefined && dispatchesWorkingIn(s, cwd).length > 0
+          : cwd !== undefined && (dispatchesWorkingIn(s, cwd).length > 0 || s.dispatches.some((d) => d.startedAt > at && d.remote === undefined && isSamePath(d.cwd, cwd)))
             ? t(lang, 'jobs.recheck.folderBusy')
             : unmade
               ? `${unmade.name}: ${unmade.summary ?? ''}`

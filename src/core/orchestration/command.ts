@@ -153,7 +153,7 @@ import {
 } from './types'
 import { endName, mergedEnds, resultBranches, runRootOf, runWorktrees, startEnds, workingInRunRoot, type End } from './integrate'
 import { capAsked, readyForRepair, repairEligibility, repairInstruction } from './taskRepair'
-import { planRecheck, recheckIdsOf } from './recheck'
+import { planRecheck, recheckIdsOf, type RecheckWhy } from './recheck'
 import { isFolder } from '../files/isFolder'
 import { taskFindings, taskFoldersOf, taskRowRefs } from '../problems/completionProblems'
 import { cleanNote, findingRevision, findingSourceOf, moveFinding } from '../problems/findingStates'
@@ -974,7 +974,7 @@ export interface OrchServerDeps {
   repairOnce?(a: { taskId: string; from?: OrchState; asked?: readonly AskedFinding[] }): Promise<{ ok: true } | { ok: false; error: string }>
   /** Runs a finished Task's checks again (recheck.ts): marks it and starts them in one turn, or refuses with nothing
    *  committed. Only the Host that drives has it: absent, the command refuses. */
-  recheck?(a: { taskId: string }): Promise<{ ok: true } | { ok: false; error: string }>
+  recheck?(a: { taskId: string }): Promise<{ ok: true } | { ok: false; error: string; why?: RecheckWhy }>
   /** Gate 문구의 언어. 배선이 앱 언어를 넘긴다(applyValidationResult/applyReviewResult 의 `lang`
    *  으로 그대로 간다); 주입되지 않으면 영어다.
    *
@@ -7800,7 +7800,7 @@ export async function handleCommand(
       if (!plan.ok) return { status: 409, body: { error: plan.error, reason: plan.why } }
       if (!deps.recheck) return conflict('the checks cannot be run here')
       const begun = await deps.recheck({ taskId })
-      if (!begun.ok) return conflict(`the checks could not be run again: ${begun.error}`)
+      if (!begun.ok) return { status: 409, body: { error: `the checks could not be run again: ${begun.error}`, ...(begun.why !== undefined ? { reason: begun.why } : {}) } }
       return okBody({ taskId, checks: recheckIdsOf(task).length })
     }
     /**

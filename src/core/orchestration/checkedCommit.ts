@@ -11,11 +11,14 @@ import { runRootOf } from './integrate'
 import type { OrchState } from './state'
 import type { Dispatch, FolderState, Task } from './types'
 
+/** When the last of its checks ended; empty while none has. */
+export const checkedAtOf = (task: Pick<Task, 'checks'>): string => (task.checks ?? []).reduce((last, c) => (c.endedAt !== undefined && c.endedAt > last ? c.endedAt : last), '')
+
 /** Where to look: a folder as it is now, or a commit already recorded. Null when nothing can be said. */
 export function sinceChecks(s: Pick<OrchState, 'jobs' | 'runs' | 'tasks' | 'dispatches'>, task: Task): { checked: FolderState; at: { folder: string } | { head: string } } | null {
   const { checked } = task
   const run = s.runs.find((r) => r.id === task.runId)
-  const checkedAt = (task.checks ?? []).reduce((last, c) => (c.endedAt !== undefined && c.endedAt > last ? c.endedAt : last), '')
+  const checkedAt = checkedAtOf(task)
   if (checked === undefined || run === undefined || checkedAt === '') return null
   const works = s.dispatches.filter((d) => !d.review)
   const inOrder = (a: Dispatch, b: Dispatch): number => a.startedAt.localeCompare(b.startedAt)

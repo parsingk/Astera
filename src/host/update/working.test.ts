@@ -70,6 +70,12 @@ describe('a Job', () => {
     expect(ask({ state: s, checking: ['a'] }).working).toEqual([])
   })
 
+  it('is at work while the checks of a finished Task run again', () => {
+    const over = { endedAt: AT }
+    expect(ask({ state: state([task('a', { status: 'completed', recheck: { at: AT } })], [], over) }).working).toEqual([JOB])
+    expect(ask({ state: state([task('a', { status: 'completed' })], [], over) }).working).toEqual([])
+  })
+
   it('is named once however many of its Tasks are at work', () => {
     const s = state([task('a', { status: 'dispatched' }), task('b', { status: 'reviewing' })], [dispatch('a')])
     expect(ask({ state: s, checking: ['b'] }).working).toEqual([JOB])

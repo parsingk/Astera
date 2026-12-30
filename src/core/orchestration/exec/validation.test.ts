@@ -1071,6 +1071,29 @@ describe('createTaskValidation — a recheck', () => {
     expect(h.task()).toMatchObject({ status: 'completed', checks: OLD, recheckFailed: t('en', 'jobs.recheck.folderBusy') })
   })
 
+  it('nor while other work began there and was over before the checks were', async () => {
+    const h = begun()
+    await h.started()
+    const s = h.state()
+    const other = { ...s.dispatches[0], id: 'd_other', taskId: 'tsk_other', startedAt: '2026-12-30T05:42:00.000Z', endedAt: '2026-12-30T05:43:00.000Z', outcome: 'succeeded' as const }
+    Object.assign(s, { dispatches: [...s.dispatches, other] })
+    h.validation.validator.onRunExit({ runId: h.lastRunId(), exitCode: 1 })
+    await over(h)
+    expect(h.task()).toMatchObject({ checks: OLD, recheckFailed: t('en', 'jobs.recheck.folderBusy') })
+  })
+
+  it('work that ended there before, or began in another folder, is no other work', async () => {
+    const h = begun()
+    await h.started()
+    const s = h.state()
+    const other = { ...s.dispatches[0], taskId: 'tsk_other', outcome: 'succeeded' as const }
+    const late = '2026-12-30T05:42:00.000Z'
+    Object.assign(s, { dispatches: [...s.dispatches, { ...other, id: 'd_before', startedAt: NOW, endedAt: late }, { ...other, id: 'd_beside', cwd: `${h.cwd}-2`, startedAt: late, endedAt: late }] })
+    h.validation.validator.onRunExit({ runId: h.lastRunId(), exitCode: 1 })
+    await over(h)
+    expect(h.task()).not.toHaveProperty('recheckFailed')
+  })
+
   it('a check that could not be made leaves the results', async () => {
     const refused = begun({ guard: async () => Promise.reject(new Error('not an allowed path')) })
     await over(refused)

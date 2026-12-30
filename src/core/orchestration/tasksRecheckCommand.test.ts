@@ -57,6 +57,11 @@ describe('tasks-recheck', () => {
     expect(recheck).not.toHaveBeenCalled()
   })
 
+  it('refuses with the reason the Host finds as it begins, too', async () => {
+    const taken = depsOver(seeded(), async () => ({ ok: false, error: 'other work began there', why: 'busy' }))
+    expect(await handleCommand(taken.deps, CLI, 'tasks-recheck', { task: 't1' })).toMatchObject({ status: 409, body: { reason: 'busy', error: expect.stringContaining('other work began there') } })
+  })
+
   it('a Host that does not drive says so, and nothing is committed', async () => {
     const none = depsOver(seeded())
     expect(await handleCommand(none.deps, CLI, 'tasks-recheck', { task: 't1' })).toMatchObject({ status: 409 })

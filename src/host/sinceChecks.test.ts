@@ -24,7 +24,7 @@ const runsOf = (s: OrchState): Set<string> => new Set(s.runs.map((r) => r.id))
 
 /** Its reads, each answered when the test says. */
 function reader(o: { answer?: (folder: string) => FolderState | null } = {}) {
-  let now = 0
+  let now = Date.parse(at(59))
   const asked: string[] = []
   const logged: string[] = []
   const open: ((s: FolderState | null) => void)[] = []
@@ -39,7 +39,9 @@ function reader(o: { answer?: (folder: string) => FolderState | null } = {}) {
   const settle = async (): Promise<void> => {
     for (let i = 0; i < 100; i++) await Promise.resolve()
   }
-  return { asked, logged, since, settle, pass: (ms: number) => (now += ms), answer: async (s: FolderState | null) => (await settle(), open.shift()!(s), settle()), of: (s: OrchState) => [...since.of(s, runsOf(s))].sort() }
+  /** The Run of `finished([1])` with its checks run again, over at this moment, on `checked`. */
+  const rechecked = (checked: FolderState): OrchState => finished([1], { task: { checked, checks: [{ configId: 'c', name: 'c', status: 'passed', endedAt: new Date(now).toISOString() }] } })
+  return { asked, logged, since, settle, rechecked, pass: (ms: number) => (now += ms), answer: async (s: FolderState | null) => (await settle(), open.shift()!(s), settle()), of: (s: OrchState) => [...since.of(s, runsOf(s))].sort() }
 }
 
 describe('createSinceChecks', () => {
@@ -100,6 +102,31 @@ describe('createSinceChecks', () => {
     x.of(s)
     await x.settle()
     expect(x.asked).toHaveLength(2)
+  })
+  it('what a folder said before the checks ran again is not said of them, and it is read again without the wait', async () => {
+    const x = reader()
+    x.of(finished([1]))
+    await x.answer(CHECKED)
+    x.pass(20_000)
+    const s = x.rechecked(MOVED)
+    expect(x.of(s)).toEqual([])
+    await x.settle()
+    expect(x.asked).toHaveLength(2)
+    await x.answer(MOVED)
+    expect(x.of(s)).toEqual([])
+    await x.settle()
+    expect(x.asked).toHaveLength(2)
+  })
+  it('nor is what a read says that was under way as they ended', async () => {
+    const x = reader()
+    x.of(finished([1]))
+    await x.settle()
+    x.pass(1_000)
+    const s = x.rechecked(MOVED)
+    await x.answer(CHECKED)
+    expect(x.of(s)).toEqual([])
+    await x.answer({ head: 'ccc', clean: true })
+    expect(x.of(s)).toEqual(['t1'])
   })
   it('two Tasks of one folder are one read', async () => {
     const x = reader({ answer: () => MOVED })

@@ -57,7 +57,7 @@ export function workingNow(a: {
         // GitHub's checks run there: the wait for them is recorded, and the next Host goes on with it
         t.ciWait === undefined &&
         // A reviewer that runs is an open Dispatch: `checking` answers only until it is there
-        ((t.status === 'dispatched' || t.status === 'reviewing') && openTasks.has(t.id) || (t.status === 'validating' || t.status === 'reviewing') && a.checking(t.id))
+        ((t.status === 'dispatched' || t.status === 'reviewing') && openTasks.has(t.id) || (t.status === 'validating' || t.status === 'reviewing') && a.checking(t.id) || t.recheck !== undefined)
     )
   }
 
