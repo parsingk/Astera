@@ -6,7 +6,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { ControllerPrincipal } from '../core/host/orchProtocol'
 import { PHONE_COMMANDS } from '../core/host/phoneGate'
-import { jobGlance } from '../core/host/phoneGlance'
+import { jobGlance, taskGlances, type GlanceFrom } from '../core/host/phoneGlance'
 import { phoneHears, phoneReadDeps, phoneSessionRow, phoneTargetIn, phoneWorld } from '../core/host/phoneScope'
 import { mediaKindOf } from '../core/files/media'
 import { notFound, readablePath } from '../core/files/remoteFiles'
@@ -14,10 +14,12 @@ import { handleCommand, type HostSession, type OrchServerDeps } from '../core/or
 import { findProjectByKey } from '../core/orchestration/projects'
 import { sessionProjectId } from '../core/orchestration/sessionProject'
 import type { OrchState } from '../core/orchestration/state'
+import type { Dispatch } from '../core/orchestration/types'
 import type { RuntimeOverview } from '../core/remote/overview'
 import type { PhoneGrant } from '../core/remote/phoneGrant'
 import { sanitizeForController } from '../core/remote/sanitize'
-import type { JobRow, OrchSnapshot, WorktreeInfo } from '../core/types'
+import type { JobRow, JobTask, OrchSnapshot, WorktreeInfo } from '../core/types'
+import { terminalPresetOf } from '../core/agents/catalog'
 import type { AgentRow } from '../core/agents/view'
 import type { AccountsUsage } from './accountsUsage'
 import type { HostEventLog } from './eventLog'
@@ -151,15 +153,56 @@ export function createPhoneReads(h: PhoneReadsHost): PhoneReads {
       const rows = (r.body as AgentRow[]).flatMap((row) => row.instances.flatMap((i) => (i.kind === 'external' ? [{ id: i.id, agentId: row.agentId, name: i.name, state: i.state }] : [])))
       return { status: 200, body: rows }
     }
+    // Which agent each registration is of
+    const marks = async (): Promise<(registrationId: string) => string | undefined> => {
+      const r = await deps.agents?.command({ cmd: 'agents-list', args: {}, accounts: async () => [] }).catch(() => null)
+      const of = new Map(((r?.status === 200 ? r.body : []) as AgentRow[]).flatMap((row) => row.instances.flatMap((i) => (i.kind === 'external' ? [[i.id, terminalPresetOf(row.agentId)] as const] : []))))
+      return (id) => of.get(id) ?? undefined
+    }
+    const glanceFrom = async (state: OrchState, tasks: readonly JobTask[]): Promise<GlanceFrom> => {
+      // A prompt began to wait with the last thing said before it
+      const prompts = tasks.flatMap((t) => (t.needsPerson && t.sessionId ? [t.sessionId] : []))
+      const times = new Map(
+        await Promise.all(
+          prompts.map(async (id) => {
+            const s = await h.session(id)
+            return [id, s ? (await h.glance(s)).lastAt : undefined] as const
+          })
+        )
+      )
+      const attempts = new Map<string, Dispatch[]>()
+      for (const d of state.dispatches) attempts.set(d.taskId, [...(attempts.get(d.taskId) ?? []), d])
+      return {
+        namesOnly: grant.namesOnly,
+        markOf: await marks(),
+        askedAt: (id) => times.get(id) ?? [...state.gates, ...state.messages].find((x) => x.id === id)?.createdAt,
+        attemptsOf: (id) => attempts.get(id) ?? []
+      }
+    }
+    // The Jobs of these projects as their cards on the desktop are drawn
+    const cards = async (state: OrchState, projects: readonly { id: string }[]): Promise<Map<string, JobRow>> => {
+      const views = await Promise.all(projects.map((p) => h.jobs('jobs-view', { project: p.id }, () => state, false)))
+      return new Map(views.flatMap((v) => (v.status === 200 ? (v.body as { snapshot: OrchSnapshot }).snapshot.runs : [])).map((row) => [row.id, row]))
+    }
+    if (cmd === 'jobs-get') {
+      const r = await handleCommand(deps, caller, cmd, args)
+      if (r.status !== 200) return r
+      const job = r.body as { id: string; projectId?: string; run?: { id: string } }
+      const state = shown()
+      const card = (await cards(state, state.projects.filter((p) => p.id === job.projectId))).get(job.id)
+      // The Run it was asked for, where the card holds that one's Tasks
+      const at = card?.children?.find((c) => c.id === job.run?.id) ?? (card?.children || (job.run && card?.foldedRunId && card.foldedRunId !== job.run.id) ? undefined : card)
+      return { status: 200, body: { ...job, ...(at ? { tasks: taskGlances(at.tasks, await glanceFrom(state, at.tasks)) } : {}) } }
+    }
     if (cmd === 'jobs-list') {
       const r = await handleCommand(deps, caller, cmd, project ? { project: project.path } : {})
       if (r.status !== 200) return r
-      // What each is at, from the fold its card on the desktop is drawn from
+      // What each is at
       const state = shown()
-      const views = await Promise.all((project ? [project] : state.projects).map((p) => h.jobs('jobs-view', { project: p.id }, () => state, false)))
-      const drawn = new Map(views.flatMap((v) => (v.status === 200 ? (v.body as { snapshot: OrchSnapshot }).snapshot.runs : [])).map((row) => [row.id, row]))
+      const drawn = await cards(state, project ? [project] : state.projects)
       const runs = new Map(state.runs.map((run) => [run.id, run]))
-      const glanceOf = (row: JobRow | undefined): object => (row ? jobGlance(row, runs.get(row.children?.[0]?.id ?? row.foldedRunId ?? ''), grant) : {})
+      const from = await glanceFrom(state, [...drawn.values()].flatMap((row) => (row.children?.[0] ?? row).tasks))
+      const glanceOf = (row: JobRow | undefined): object => (row ? jobGlance(row, runs.get(row.children?.[0]?.id ?? row.foldedRunId ?? ''), from) : {})
       return { status: 200, body: (r.body as { id: string }[]).map((j) => ({ ...j, ...glanceOf(drawn.get(j.id)) })) }
     }
     if (cmd === 'sessions-list') {
@@ -173,10 +216,11 @@ export function createPhoneReads(h: PhoneReadsHost): PhoneReads {
         const id = sessionProjectId(state, s, trees)
         return id !== undefined && seen.has(id) && (project === undefined || id === project.id) ? [{ s, id }] : []
       })
+      const markOf = rows.some(({ s }) => s.agent) ? await marks() : () => undefined
       const body = await Promise.all(
         rows.map(async ({ s, id }) => {
           const { last, lastAt } = await h.glance(s)
-          return { ...phoneSessionRow(s, id), ...(last && !grant.namesOnly ? { last } : {}), ...(lastAt ? { lastAt } : {}) }
+          return { ...phoneSessionRow(s, id, s.agent && markOf(s.agent.id)), ...(last && !grant.namesOnly ? { last } : {}), ...(lastAt ? { lastAt } : {}) }
         })
       )
       return { status: 200, body }

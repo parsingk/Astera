@@ -22,6 +22,7 @@ let orch: ReturnType<typeof createHostOrch>
 let asked: string[]
 let glanced: string[]
 let ring: EventRing
+let sessions: HostSession[]
 
 const row = (id: string, cwd: string | null, over: Partial<HostSession> = {}): HostSession => ({ id, kind: 'terminal', title: `${cwd} title`, accountId: 'acc_1', cwd, alive: true, state: 'waiting', ptyId: `pty_${id}`, ...over })
 
@@ -33,7 +34,7 @@ beforeEach(async () => {
     for (const f of ['shot.png', 'clip.mp4', 'notes.ts', '.env']) await fs.writeFile(path.join(root, f), `${text} ${f}`)
   }
   await fs.writeFile(path.join(dir, 'orchestration.json'), JSON.stringify(phoneTestState(roots)))
-  const sessions = [
+  sessions = [
     row(MINE.worker, 'E:/wt/one'),
     row(MINE.coordinator, roots.mine),
     row('term_plain_a', roots.mine),
@@ -113,7 +114,7 @@ beforeEach(async () => {
         body: [
           { agentId: 'claude', name: 'Claude Code', path: `C:/${SECRET}`, instances: [{ kind: 'account', provider: 'claude', accountIds: ['acc_1'] }] },
           {
-            agentId: 'copilot',
+            agentId: 'github-copilot-cli',
             name: 'GitHub Copilot',
             path: `C:/${SECRET}/copilot`,
             instances: [{ kind: 'external', id: 'ext_0000a9a9', name: 'My Copilot', command: `C:/${SECRET}/copilot`, args: [SECRET], env: [{ name: SECRET, secret: true }], trusted: true, ...(withState ? { state: 'ready' } : {}) }]
@@ -226,7 +227,7 @@ describe('what a phone’s reads say', () => {
   })
   it('says in its lists what each Job and session is at', async () => {
     const [job] = (await ask('jobs-list')).body as Record<string, unknown>[]
-    expect(job).toMatchObject({ id: MINE.job, agent: 'claude', now: 'NAME-A task', needs: 'permission', checks: { passed: 0, total: 1 }, startedAt: NOW })
+    expect(job).toMatchObject({ id: MINE.job, agent: 'claude', now: 'NAME-A task', needs: 'permission', askedAt: NOW, checks: { passed: 0, total: 1 }, startedAt: NOW })
     const last = (r: { body: unknown }): unknown[] => (r.body as Record<string, unknown>[]).map((s) => [s.id, s.last, s.lastAt])
     expect(last(await ask('sessions-list'))).toEqual([
       [MINE.worker, `${CONTENT} last`, NOW],
@@ -237,6 +238,17 @@ describe('what a phone’s reads say', () => {
     // Only the sessions it lists are read, and a phone of names is told when, not what
     expect(glanced.join()).not.toContain(SECRET)
     expect(last(await ask('sessions-list', {}, names))[0]).toEqual([MINE.worker, undefined, NOW])
+  })
+  it('says which mark an agent has that was given a name of its own', async () => {
+    const at = sessions.findIndex((s) => s.id === 'term_plain_a')
+    sessions[at] = { ...sessions[at], agent: { id: 'ext_0000a9a9', instanceId: 'i', name: 'My Copilot', adapter: 'pty' } }
+    const list = (await ask('sessions-list')).body as Record<string, unknown>[]
+    expect(list.find((s) => s.id === 'term_plain_a')!.agent).toEqual({ id: 'ext_0000a9a9', name: 'My Copilot', mark: 'copilot' })
+  })
+  it('says what each Task of one Job is at, and to a phone of names only without a text', async () => {
+    const tasks = async (grant?: PhoneGrant) => ((await ask('jobs-get', { id: MINE.job }, grant)).body as { tasks: Record<string, unknown>[] }).tasks
+    expect(await tasks()).toEqual([expect.objectContaining({ id: MINE.task, title: 'NAME-A task', agent: 'claude', working: true, sessionId: MINE.worker, needs: 'permission', checks: { passed: 0, total: 1 }, startedAt: NOW })])
+    expect(JSON.stringify(await tasks(names))).not.toContain(CONTENT)
   })
   it('says it of the Jobs of each project it was given', async () => {
     const r = await ask('jobs-list', {}, { ...all, projects: [MINE.project, NESTED.project] })
@@ -277,7 +289,7 @@ describe('what a phone’s reads say', () => {
     expect((await waiting).body).toMatchObject({ events: [{ type: 'job.created', jobId: id }] })
   })
   it('reads the agents it may start by id and name, without where or how they run', async () => {
-    expect((await ask('agents-list')).body).toEqual([{ id: 'ext_0000a9a9', agentId: 'copilot', name: 'My Copilot', state: 'ready' }])
+    expect((await ask('agents-list')).body).toEqual([{ id: 'ext_0000a9a9', agentId: 'github-copilot-cli', name: 'My Copilot', state: 'ready' }])
   })
   it('keeps the check output for the one read that is for it', async () => {
     expect(JSON.stringify((await ask('tasks-check-output', { id: MINE.task })).body)).toContain(`${CONTENT} tail`)

@@ -13,7 +13,25 @@ export interface ProjectRow {
   id: string
   name: string
 }
-export interface JobRow {
+/** What a Job, or a Task of one, is at. */
+interface Glance {
+  /** What works on it now, or did last: `claude`, `codex`, or the name an agent was given. */
+  agent?: string
+  /** Which agent one of a given name is, as its mark is called. */
+  mark?: string
+  /** What it waits for a person for, and the words of that, where the computer has them. */
+  needs?: 'permission' | 'answer' | 'input'
+  ask?: string
+  /** Since when it waits. */
+  askedAt?: string
+  /** How many answers it offers. */
+  choices?: number
+  checks?: { passed: number; total: number }
+  startedAt?: string
+  endedAt?: string
+}
+/** `startedAt` and `endedAt` are its newest run's. */
+export interface JobRow extends Glance {
   id: string
   /** The first line of what it is for. */
   title: string
@@ -24,16 +42,28 @@ export interface JobRow {
   total: number
   questionsOpen: number
   scheduled: boolean
-  /** What works on it now, and the Task that is worked on. */
-  agent?: string
+  /** The Task that is worked on. */
   now?: string
-  /** What it waits for a person for, and the words of that, where the computer has them. */
-  needs?: 'permission' | 'answer' | 'input'
-  ask?: string
-  checks?: { passed: number; total: number }
-  /** Its newest run's. */
-  startedAt?: string
-  endedAt?: string
+}
+export interface TaskRow extends Glance {
+  id: string
+  title: string
+  status: 'pending' | 'ready' | 'dispatched' | 'validating' | 'reviewing' | 'completed' | 'failed' | 'blocked' | 'unknown'
+  /** `agent` works on it now. */
+  working: boolean
+  /** Astera added it, for GitHub: its title is nobody's. */
+  added: boolean
+  /** How often it was begun, where that is more than once. */
+  attempts?: number
+  sessionId?: string
+  /** A usage limit stopped its agent until then. */
+  resetsAt?: string
+}
+export interface JobDetail extends JobRow {
+  /** What it is for beyond its title. */
+  about: string
+  /** null where the computer does not say. */
+  tasks: TaskRow[] | null
 }
 export interface QuestionRow {
   id: string
@@ -51,8 +81,9 @@ export interface SessionRow {
   title: string | null
   projectId?: string
   provider?: string
-  /** The name of the agent, where it is neither Claude nor Codex. */
+  /** The name of the agent, where it is neither Claude nor Codex, and which it is, as its mark is called. */
   agent?: string
+  mark?: string
   alive: boolean
   state: 'working' | 'waiting' | 'unknown'
   /** The last thing said in it, as one line, and when it last went on. */
@@ -77,14 +108,25 @@ const TITLE_MAX = 120
 
 export const projectRows = rows<ProjectRow>((v) => (text(v.name) ? { id: v.id as string, name: v.name } : null))
 
-export const jobRows = rows<JobRow>((v) => {
-  if (!text(v.objective) || !text(v.createdAt)) return null
-  const progress = isRecord(v.progress) ? v.progress : {}
+const titleOf = (objective: string): string => objective.trim().split('\n')[0].trim().slice(0, TITLE_MAX)
+
+const glanceOf = (v: Record<string, unknown>): Glance => {
   const { passed, total } = isRecord(v.checks) ? v.checks : {}
   const needs = (['permission', 'answer', 'input'] as const).find((n) => n === v.needs)
   return {
+    ...textsOf(v, ['agent', 'mark', 'ask', 'askedAt', 'startedAt', 'endedAt']),
+    ...(typeof v.choices === 'number' ? { choices: v.choices } : {}),
+    ...(needs ? { needs } : {}),
+    ...(typeof passed === 'number' && typeof total === 'number' ? { checks: { passed, total } } : {})
+  }
+}
+
+export const jobRows = rows<JobRow>((v) => {
+  if (!text(v.objective) || !text(v.createdAt)) return null
+  const progress = isRecord(v.progress) ? v.progress : {}
+  return {
     id: v.id as string,
-    title: v.objective.trim().split('\n')[0].trim().slice(0, TITLE_MAX),
+    title: titleOf(v.objective),
     ...(text(v.projectId) ? { projectId: v.projectId } : {}),
     createdAt: v.createdAt,
     outcome: oneOf(v.outcome, ['running', 'completed', 'failed', 'paused', 'pending'], 'unknown'),
@@ -92,11 +134,32 @@ export const jobRows = rows<JobRow>((v) => {
     total: count(progress.total),
     questionsOpen: count(v.questionsOpen),
     scheduled: isRecord(v.schedule),
-    ...textsOf(v, ['agent', 'now', 'ask', 'startedAt', 'endedAt']),
-    ...(needs ? { needs } : {}),
-    ...(typeof passed === 'number' && typeof total === 'number' ? { checks: { passed, total } } : {})
+    ...textsOf(v, ['now']),
+    ...glanceOf(v)
   }
 })
+
+const taskRows = rows<TaskRow>((v) => {
+  if (!text(v.title)) return null
+  return {
+    id: v.id as string,
+    title: v.title,
+    status: oneOf(v.status, ['pending', 'ready', 'dispatched', 'validating', 'reviewing', 'completed', 'failed', 'blocked'], 'unknown'),
+    working: v.working === true,
+    added: v.added === true,
+    ...(typeof v.attempts === 'number' ? { attempts: v.attempts } : {}),
+    ...textsOf(v, ['sessionId', 'resetsAt']),
+    ...glanceOf(v)
+  }
+})
+
+/** The answer of `jobs-get`. */
+export function jobDetail(body: unknown): JobDetail | null {
+  const row = jobRows([body])?.[0]
+  if (!row || !isRecord(body)) return null
+  const [first, ...rest] = (body.objective as string).trim().split('\n')
+  return { ...row, about: (first.trim() === row.title ? rest : [first, ...rest]).join('\n').trim(), tasks: taskRows(body.tasks) }
+}
 
 export const questionRows = rows<QuestionRow>((v) => {
   if (!text(v.runId) || !text(v.taskId) || !text(v.question) || !text(v.createdAt)) return null
@@ -120,7 +183,7 @@ export const sessionRows = rows<SessionRow>((v) => {
     title: text(v.customTitle) ? v.customTitle : text(v.title) ? v.title : null,
     ...(text(v.projectId) ? { projectId: v.projectId } : {}),
     ...(text(v.provider) ? { provider: v.provider } : {}),
-    ...(isRecord(v.agent) && text(v.agent.name) ? { agent: v.agent.name } : {}),
+    ...(isRecord(v.agent) && text(v.agent.name) ? { agent: v.agent.name, ...textsOf(v.agent, ['mark']) } : {}),
     alive: v.alive === true,
     state: oneOf(v.state, ['working', 'waiting'], 'unknown'),
     ...textsOf(v, ['last', 'lastAt'])

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { askedCalls } from '../test/asked'
 import { fakePlatform, settled, type FakePlatform } from '../test/fakes'
-import { createViews, jobRows, projectRows, questionRows, sessionRows } from './views'
+import { createViews, jobDetail, jobRows, projectRows, questionRows, sessionRows } from './views'
 
 const KEY = 'names:rt_1'
 const job = (id: string, over: Record<string, unknown> = {}) => ({ id, objective: `${id} title\nthe secret rest`, cwd: 'C:/x', projectId: 'p1', createdAt: 't', outcome: 'running', progress: { done: 1, total: 3 }, questionsOpen: 1, ...over })
@@ -33,9 +33,9 @@ describe('the lists', () => {
   })
 
   it('say what each Job and session is at, as far as the computer says it and in a shape that is known', () => {
-    const at = { agent: 'claude', now: 'write the tests', needs: 'permission', ask: 'Bash: npm test', checks: { passed: 2, total: 3 }, startedAt: 's', endedAt: 'e' }
+    const at = { agent: 'My Copilot', mark: 'copilot', now: 'write the tests', needs: 'answer', ask: 'Which one?', askedAt: 'a', choices: 3, checks: { passed: 2, total: 3 }, startedAt: 's', endedAt: 'e' }
     expect(jobRows([job('job_1', at)])).toEqual([{ ...jobRow('job_1'), ...at }])
-    expect(jobRows([job('job_1', { agent: 1, now: null, needs: 'coffee', ask: {}, checks: { passed: 'all' }, startedAt: 5, endedAt: [] })])).toEqual([jobRow('job_1')])
+    expect(jobRows([job('job_1', { agent: 1, now: null, needs: 'coffee', ask: {}, mark: 3, askedAt: 9, choices: 'many', checks: { passed: 'all' }, startedAt: 5, endedAt: [] })])).toEqual([jobRow('job_1')])
     expect(sessionRows([{ ...session('s1'), last: 'All 14 tests pass', lastAt: 't' }])![0]).toMatchObject({ last: 'All 14 tests pass', lastAt: 't' })
     expect(sessionRows([{ ...session('s1'), last: 7, lastAt: null }])).toEqual(sessionRows([session('s1')]))
   })
@@ -192,6 +192,26 @@ describe('names kept for the next start', () => {
     const v = await filled(p)
     await p.clock.pass(5_000)
     expect(v.views.jobs().value).toHaveLength(1)
+  })
+})
+
+describe('one Job', () => {
+  const job = { id: 'job_1', cwd: 'C:/x', objective: 'Move the DB\n\nOnly the payments.', createdAt: 'a', outcome: 'running', projectId: 'p', progress: { done: 1, total: 2 } }
+  it('is what its row is, the rest of what it is for, and its Tasks', () => {
+    const task = { id: 't1', title: 'Move', status: 'dispatched', agent: 'codex', working: true, sessionId: 's', attempts: 2, needs: 'permission', ask: 'run?', checks: { passed: 1, total: 2 }, startedAt: 'b', resetsAt: 'c' }
+    expect(jobDetail({ ...job, tasks: [task, { id: 't2', title: 'Test', status: 'sleeping', added: true }, { id: 't3' }] })).toEqual({
+      id: 'job_1', title: 'Move the DB', about: 'Only the payments.', projectId: 'p', createdAt: 'a', outcome: 'running', done: 1, total: 2, questionsOpen: 0, scheduled: false,
+      tasks: [{ ...task, added: false }, { id: 't2', title: 'Test', status: 'unknown', working: false, added: true }]
+    })
+  })
+  it('gives a first line that is too long for a name in full below it', () => {
+    const long = 'x'.repeat(200)
+    expect(jobDetail({ ...job, objective: long })).toMatchObject({ title: 'x'.repeat(120), about: long })
+    expect(jobDetail({ ...job, objective: 'One line' })).toMatchObject({ title: 'One line', about: '' })
+  })
+  it('of a computer that does not say its Tasks has none to show, and is no Job where the rest is wrong', () => {
+    expect(jobDetail(job)).toMatchObject({ tasks: null })
+    for (const b of [null, [], 'x', { id: 'job_1' }]) expect(jobDetail(b)).toBeNull()
   })
 })
 

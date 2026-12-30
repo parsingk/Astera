@@ -1,21 +1,51 @@
 // What a phone's lists say each Job and session is at (Mobile M3a design §4): a Job's from the fold its desktop card is drawn
 // from (orchestration/view.ts), a session's from the end of its conversation. A list is read at every event, so these are the
-// few values a row shows and not the records they come from.
-import type { JobRun } from '../orchestration/types'
+// few values a row shows and not the records they come from. The Tasks of one Job, on its own screen, are said the same way.
+import type { Dispatch, JobRun } from '../orchestration/types'
 import type { JobRow, JobTask } from '../types'
 
-export interface JobGlance {
-  /** What works on it now: `claude`, `codex`, or an agent's own name. */
+interface Glance {
+  /** What works on it now, or did last: `claude`, `codex`, or the name an agent was given. */
   agent?: string
-  /** The Task being worked on. */
-  now?: string
+  /** Which agent one of a given name is, for its mark. */
+  mark?: string
   /** What it waits for a person for, the most pressing first. */
   needs?: 'permission' | 'answer' | 'input'
   /** The words of that, where the computer has them. A text, not a name. */
   ask?: string
+  /** Since when, where that is known. */
+  askedAt?: string
+  /** How many answers it offers. */
+  choices?: number
   checks?: { passed: number; total: number }
   startedAt?: string
   endedAt?: string
+}
+export interface JobGlance extends Glance {
+  /** The Task being worked on. */
+  now?: string
+}
+export interface TaskGlance extends Pick<JobTask, 'id' | 'title' | 'status'>, Glance {
+  /** `agent` works on it now, and is not only who did. */
+  working?: true
+  sessionId?: string
+  /** How often it was begun, where that is more than once. */
+  attempts?: number
+  /** Its agent is stopped by a usage limit until then. */
+  resetsAt?: string
+  /** Astera added it, for GitHub: its title is nobody's. */
+  added?: true
+}
+
+/** What the rows do not say themselves. */
+export interface GlanceFrom {
+  namesOnly: boolean
+  /** The agent of a registration, as its mark is called. */
+  markOf(registrationId: string): string | undefined
+  /** When a question, a request or the prompt of a session began to wait. */
+  askedAt(id: string): string | undefined
+  /** Every time a Task was begun, the oldest first. */
+  attemptsOf(taskId: string): readonly Dispatch[]
 }
 
 const ASK_MAX = 500
@@ -29,38 +59,82 @@ const cut = (text: string, max: number): string => {
 }
 
 /** What works on a Task now: `provider` is there while something does, and stands for another where that has a name. */
-const agentOf = (t: JobTask): string | undefined => t.provider && (t.externalReviewer?.name ?? t.externalAgent?.name ?? t.computer?.provider ?? t.provider)
+const agentOf = (t: JobTask): { name: string; id?: string } | undefined => (t.provider ? (t.externalReviewer ?? t.externalAgent ?? { name: t.computer?.provider ?? t.provider }) : undefined)
+/** The attempts at the work itself: not a review of it, nor one another took the place of. */
+const triesOf = (t: JobTask, o: GlanceFrom): Dispatch[] => o.attemptsOf(t.id).filter((d) => !d.review && !d.superseded)
+const didOf = (t: JobTask, last: Dispatch | undefined): { name: string; id?: string } | undefined => last && (last.externalAgent ?? { name: t.computer?.provider ?? last.provider })
+const agentSaid = (agent: { name: string; id?: string } | undefined, o: GlanceFrom): Pick<Glance, 'agent' | 'mark'> => {
+  const mark = agent?.id === undefined ? undefined : o.markOf(agent.id)
+  return { ...(agent ? { agent: agent.name } : {}), ...(mark ? { mark } : {}) }
+}
 
 const NEEDS = ['permission', 'answer', 'input'] as const
 /** What a Task waits for a person for. A terminal's prompt is known by its kind alone. */
-const needsOf = (t: JobTask): { kind: (typeof NEEDS)[number]; ask?: string }[] => {
+const needsOf = (t: JobTask): { kind: (typeof NEEDS)[number]; id?: string; ask?: string; choices?: number }[] => {
   const kind = t.needsPerson?.kind
   return [
-    ...(t.permissionAsk ? [{ kind: 'permission' as const, ask: t.permissionAsk.question }] : []),
-    ...(t.gate ? [{ kind: 'answer' as const, ask: t.gate.question }] : []),
-    ...(kind ? [{ kind: kind === 'question' ? ('answer' as const) : kind }] : [])
+    ...(t.permissionAsk ? [{ kind: 'permission' as const, id: t.permissionAsk.id, ask: t.permissionAsk.question }] : []),
+    ...(t.gate ? [{ kind: 'answer' as const, id: t.gate.id, ask: t.gate.question, choices: t.gate.options?.length }] : []),
+    ...(kind ? [{ kind: kind === 'question' ? ('answer' as const) : kind, id: t.sessionId }] : [])
   ]
 }
 
+const waitsOf = (tasks: readonly JobTask[], o: GlanceFrom): Pick<Glance, 'needs' | 'ask' | 'askedAt' | 'choices'> => {
+  const waits = tasks.flatMap(needsOf)
+  const needs = NEEDS.find((k) => waits.some((w) => w.kind === k))
+  const its = waits.filter((w) => w.kind === needs)
+  const one = its.find((w) => w.ask) ?? its[0]
+  if (!one) return {}
+  const askedAt = one.id === undefined ? undefined : o.askedAt(one.id)
+  return { needs, ...(askedAt ? { askedAt } : {}), ...(one.ask && !o.namesOnly ? { ask: cut(one.ask, ASK_MAX), ...(one.choices ? { choices: one.choices } : {}) } : {}) }
+}
+const checksOf = (tasks: readonly JobTask[]): Pick<Glance, 'checks'> => {
+  const checks = tasks.flatMap((t) => t.checks ?? []).filter((c) => !c.skipped)
+  return checks.length > 0 ? { checks: { passed: checks.filter((c) => c.status === 'passed').length, total: checks.length } } : {}
+}
+
 /** `run` is the Run the row shows: its newest. */
-export function jobGlance(row: JobRow, run: Pick<JobRun, 'createdAt' | 'endedAt'> | undefined, o: { namesOnly: boolean }): JobGlance {
+export function jobGlance(row: JobRow, run: Pick<JobRun, 'createdAt' | 'endedAt'> | undefined, o: GlanceFrom): JobGlance {
   const tasks = (row.children?.[0] ?? row).tasks
   const working = tasks.find((t) => agentOf(t) !== undefined)
   // The Task Astera adds for GitHub has a title nobody wrote
   const at = tasks.find((t) => t.lifecycle === undefined && (agentOf(t) !== undefined || t.status === 'validating'))
-  const waits = tasks.flatMap(needsOf)
-  const needs = NEEDS.find((k) => waits.some((w) => w.kind === k))
-  const ask = o.namesOnly ? undefined : waits.find((w) => w.kind === needs && w.ask)?.ask
-  const checks = tasks.flatMap((t) => t.checks ?? []).filter((c) => !c.skipped)
+  const last = working ? [] : tasks.flatMap((t) => triesOf(t, o).slice(-1).map((d) => ({ t, d }))).sort((a, b) => b.d.startedAt.localeCompare(a.d.startedAt))
   return {
-    ...(working ? { agent: agentOf(working) } : {}),
+    ...agentSaid(working ? agentOf(working) : last[0] && didOf(last[0].t, last[0].d), o),
     ...(at ? { now: at.title } : {}),
-    ...(needs ? { needs } : {}),
-    ...(ask ? { ask: cut(ask, ASK_MAX) } : {}),
-    ...(checks.length > 0 ? { checks: { passed: checks.filter((c) => c.status === 'passed').length, total: checks.length } } : {}),
+    ...waitsOf(tasks, o),
+    ...checksOf(tasks),
     ...(run ? { startedAt: run.createdAt } : {}),
     ...(run?.endedAt ? { endedAt: run.endedAt } : {})
   }
+}
+
+/** The Tasks of a Job. A Task began with its first attempt, and is over once its state says so: its agent stops before its checks
+ *  run. */
+export function taskGlances(tasks: readonly JobTask[], o: GlanceFrom): TaskGlance[] {
+  return tasks.map((t) => {
+    const tries = triesOf(t, o)
+    const last = tries.at(-1)
+    const now = agentOf(t)
+    const agent = now ?? didOf(t, last)
+    const over = t.status === 'completed' || t.status === 'failed'
+    return {
+      id: t.id,
+      title: t.title,
+      status: t.status,
+      ...agentSaid(agent, o),
+      ...(now ? { working: true as const } : {}),
+      ...(t.sessionId ? { sessionId: t.sessionId } : {}),
+      ...(tries.length > 1 ? { attempts: tries.length } : {}),
+      ...waitsOf([t], o),
+      ...checksOf([t]),
+      ...(tries[0] ? { startedAt: tries[0].startedAt } : {}),
+      ...(over && last?.endedAt ? { endedAt: last.endedAt } : {}),
+      ...(t.waiting?.resetsAt ? { resetsAt: t.waiting.resetsAt } : {}),
+      ...(t.lifecycle ? { added: true as const } : {})
+    }
+  })
 }
 
 /** What was said, as one line: its marks of Markdown taken out, and no more of it than a row shows. */

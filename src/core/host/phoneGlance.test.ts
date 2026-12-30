@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest'
+import type { Dispatch } from '../orchestration/types'
 import type { JobRow, JobTask } from '../types'
-import { jobGlance, lastLine } from './phoneGlance'
+import { jobGlance, lastLine, taskGlances, type GlanceFrom } from './phoneGlance'
 
 const task = (over: Partial<JobTask> = {}): JobTask => ({ id: 't', title: 'Task', status: 'ready', openGates: 0, ...over })
 const row = (tasks: JobTask[], over: Partial<JobRow> = {}): JobRow =>
   ({ id: 'job_1', objective: 'o', outcome: 'running', done: 0, total: tasks.length, eventCount: 0, sharesProjectFolder: false, tasks, ...over }) as JobRow
-const all = { namesOnly: false }
+const all: GlanceFrom = { namesOnly: false, markOf: () => undefined, askedAt: () => undefined, attemptsOf: () => [] }
+const names: GlanceFrom = { ...all, namesOnly: true }
+const attempt = (over: Partial<Dispatch> = {}): Dispatch => ({ id: 'd', taskId: 't', provider: 'claude', startedAt: '1', workerState: 'stopped', ...over }) as Dispatch
 const gate = (question: string, over = {}): Partial<JobTask> => ({ gate: { id: 'g', question, ...over }, openGates: 1 })
 
 describe('jobGlance', () => {
@@ -48,10 +51,33 @@ describe('jobGlance', () => {
     expect(jobGlance(row([task({ provider: 'claude', needsPerson: { kind: 'question' } }), task(gate('first?')), task(gate('second?'))]), undefined, all)).toMatchObject({ needs: 'answer', ask: 'first?' })
   })
   it('gives no text to a phone of names only, and at most 500 characters to another', () => {
-    expect(jobGlance(row([task(gate('which?'))]), undefined, { namesOnly: true })).toEqual({ needs: 'answer' })
+    expect(jobGlance(row([task(gate('which?'))]), undefined, names)).toEqual({ needs: 'answer' })
     expect(jobGlance(row([task(gate('x'.repeat(900)))]), undefined, all).ask).toHaveLength(500)
     // Not half of a letter written in two units
     expect(jobGlance(row([task(gate(`${'x'.repeat(499)}😀`))]), undefined, all).ask).toBe('x'.repeat(499))
+  })
+
+  it('says who worked on it last, once nothing does', () => {
+    const o: GlanceFrom = { ...all, attemptsOf: (id) => ({ a: [attempt({ startedAt: '1' })], b: [attempt({ provider: 'codex', startedAt: '2' }), attempt({ review: true, startedAt: '3' })] })[id] ?? [] }
+    expect(jobGlance(row([task({ id: 'b', status: 'completed' }), task({ id: 'a', status: 'failed' })]), undefined, o)).toEqual({ agent: 'codex' })
+    expect(jobGlance(row([task({ id: 'b', status: 'completed' }), task({ id: 'c', provider: 'claude' })]), undefined, o)).toMatchObject({ agent: 'claude' })
+  })
+  it('says which mark an agent has whose name does not', () => {
+    const o: GlanceFrom = { ...all, markOf: (id) => (id === 'x' ? 'copilot' : undefined) }
+    const t = { provider: 'claude' as const, externalAgent: { id: 'x', name: 'The quick one' } }
+    expect(jobGlance(row([task(t)]), undefined, o)).toMatchObject({ agent: 'The quick one', mark: 'copilot' })
+    expect(jobGlance(row([task({ ...t, externalAgent: { id: 'y', name: 'Other' } })]), undefined, o)).not.toHaveProperty('mark')
+    expect(jobGlance(row([task({ provider: 'claude' })]), undefined, o)).not.toHaveProperty('mark')
+  })
+  it('says since when it waits, and how many choices there are, of the wait it shows', () => {
+    const at: Record<string, string> = { g: '2', p: '3', s: '1' }
+    const o: GlanceFrom = { ...all, askedAt: (id) => at[id] }
+    const input = task({ provider: 'claude', sessionId: 's', needsPerson: { kind: 'input' } })
+    expect(jobGlance(row([input]), undefined, o)).toMatchObject({ needs: 'input', askedAt: '1' })
+    expect(jobGlance(row([input, task(gate('which?', { options: ['a', 'b'] }))]), undefined, o)).toMatchObject({ ask: 'which?', askedAt: '2', choices: 2 })
+    // A permission has its own two answers
+    expect(jobGlance(row([task({ provider: 'claude', permissionAsk: { id: 'p', question: 'run?', options: ['y', 'n'] } })]), undefined, o)).toEqual({ agent: 'claude', now: 'Task', needs: 'permission', ask: 'run?', askedAt: '3' })
+    expect(jobGlance(row([task(gate('which?', { options: ['a', 'b'] }))]), undefined, { ...o, namesOnly: true })).toEqual({ needs: 'answer', askedAt: '2' })
   })
 
   it('counts the checks of the latest rounds, a skipped one in neither number', () => {
@@ -68,6 +94,37 @@ describe('jobGlance', () => {
     expect(jobGlance(row([]), { createdAt: 'a', endedAt: 'b' }, all)).toEqual({ startedAt: 'a', endedAt: 'b' })
     expect(jobGlance(row([]), { createdAt: 'a' }, all)).toEqual({ startedAt: 'a' })
   })
+})
+
+describe('taskGlances', () => {
+  const of = (t: JobTask, tries: Dispatch[] = [], o = all): object => taskGlances([t], { ...o, attemptsOf: () => tries })[0]
+
+  it('is a name and a state, for a Task nobody began', () => expect(of(task({ status: 'pending' }))).toEqual({ id: 't', title: 'Task', status: 'pending' }))
+  it('says who works on it, in which session, and since when', () => {
+    const t = task({ status: 'dispatched', provider: 'codex', sessionId: 's2', startedAt: '3' })
+    expect(of(t, [attempt({ startedAt: '1', endedAt: '2' }), attempt({ provider: 'codex', sessionId: 's2', startedAt: '3' })])).toEqual({
+      id: 't', title: 'Task', status: 'dispatched', agent: 'codex', working: true, sessionId: 's2', attempts: 2, startedAt: '1'
+    })
+  })
+  it('still says who did it once it is over, and when that was', () => {
+    expect(of(task({ status: 'completed' }), [attempt({ externalAgent: { id: 'x', name: 'Copilot' }, endedAt: '5' })], { ...all, markOf: () => 'copilot' })).toEqual({ id: 't', title: 'Task', status: 'completed', agent: 'Copilot', mark: 'copilot', startedAt: '1', endedAt: '5' })
+    expect(of(task({ status: 'completed', computer: { name: 'mini', provider: 'codex' } }), [attempt({ endedAt: '5' })])).toMatchObject({ agent: 'codex' })
+  })
+  it('is not over while its checks run, whoever stopped', () => expect(of(task({ status: 'validating' }), [attempt({ endedAt: '5' })])).not.toHaveProperty('endedAt'))
+  it('counts no review and no attempt that another took the place of', () => {
+    expect(of(task({ status: 'reviewing', provider: 'claude', externalReviewer: { id: 'x', name: 'Goose' } }), [attempt({ endedAt: '2' }), attempt({ superseded: true, startedAt: '0' }), attempt({ review: true, startedAt: '4' })])).toEqual({
+      id: 't', title: 'Task', status: 'reviewing', agent: 'Goose', working: true, startedAt: '1'
+    })
+  })
+  it('says what it waits for a person for, with the words to a phone that may read them', () => {
+    expect(of(task(gate('which?')))).toMatchObject({ needs: 'answer', ask: 'which?' })
+    expect(of(task(gate('which?')), [], names)).not.toHaveProperty('ask')
+  })
+  it('counts its checks, and says when a limit that stopped it ends', () => {
+    const c = (status: string) => ({ configId: status, name: status, status }) as never
+    expect(of(task({ checks: [c('passed'), c('failed')], waiting: { accountId: 'a', reason: 'waiting', resetsAt: '9' } }))).toMatchObject({ checks: { passed: 1, total: 2 }, resetsAt: '9' })
+  })
+  it('marks the Task Astera itself added', () => expect(of(task({ lifecycle: {} }))).toMatchObject({ added: true }))
 })
 
 describe('lastLine', () => {

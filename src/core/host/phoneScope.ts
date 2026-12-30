@@ -76,11 +76,11 @@ export function phoneHears(s: OrchState, e: Pick<AsteraEvent, 'jobId' | 'project
 }
 
 /** A session as a phone lists it: what it is called, where it belongs and how it is. Not how this computer holds it. */
-export function phoneSessionRow(s: HostSession, projectId: string): Record<string, unknown> {
+export function phoneSessionRow(s: HostSession, projectId: string, mark?: string): Record<string, unknown> {
   return {
     ...pick(s, ['id', 'kind', 'title', 'customTitle', 'accountId', 'cwd', 'alive', 'state', 'provider', 'skipsChecks', 'sandboxed', 'lifecycle']),
     projectId,
-    ...(s.agent ? { agent: { id: s.agent.id, name: s.agent.name } } : {})
+    ...(s.agent ? { agent: { id: s.agent.id, name: s.agent.name, ...(mark ? { mark } : {}) } } : {})
   }
 }
 
