@@ -8,8 +8,9 @@ that is no screen is `packages/mobile-client`; here are the screens and the nati
 | `src/app` | the screens, as expo-router names them |
 | `src/platform.ts` | the client's `Platform`, over the native module |
 | `modules/astera-link` | the native module: a TLS 1.3 connection to a pinned key, keys that stay in the phone's key store, the app's own records, the network |
-| `proof` | that native half, held to what the client counts on, on a phone |
-| `plugins` | what the made Android project has that Expo has no setting for |
+| `proof` | that native half, held to what the client counts on, on a phone; and a walk through the screens, for a picture of each |
+| `stage` | two made-up computers, for `proof` and for a look at the app: no agent runs, and nothing on a picture is anybody's |
+| `plugins` | what the made Android and Xcode projects have that Expo has no setting for |
 
 `android/` and `ios/` are made by `npx expo prebuild` and are not in the repository: a change belongs in `app.config.ts`,
 `plugins` or `modules`.
@@ -30,6 +31,19 @@ cd android && ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8
 
 On Windows, keep the repository's path short: ninja opens no path over 260 letters.
 
+## Building it for iPhone
+
+On a Mac, with Xcode 26.4 or later and CocoaPods:
+
+```bash
+npm ci
+npx expo prebuild --platform ios --no-install
+cd ios && pod install
+```
+
+`ios/Astera.xcworkspace` then opens in Xcode. For the simulator, `node scripts/mac-check/mobile.mjs` from the repository's root
+does all of it, and the checks below.
+
 ## Checking it
 
 ```bash
@@ -37,6 +51,17 @@ npm run typecheck
 npm run bundle          # both platforms' JavaScript, and that every import is found
 ```
 
-The native half is checked on a phone or an emulator. `EXPO_PUBLIC_PROOF=1` while building puts `proof/` in the app's place, and
-`node proof/drive.mjs --apk <file> --adb <file> --device <serial>` installs it, answers it and prints a line for each case.
-With `--cli "<an astera of a scratch profile that lets phones in>"` it also pairs there and reads its lists.
+The native half is checked on a phone, an emulator or a simulator. `EXPO_PUBLIC_PROOF=1` while building puts `proof/` in the
+app's place, and this installs it, answers it and prints a line for each case. It needs the repository's own `npm ci` too, for
+`stage/`.
+
+```bash
+node proof/drive.mjs --app <file.apk> --device <serial> --adb <file>       # Android
+node proof/drive.mjs --app <Astera.app> --device <udid>                    # iPhone simulator
+```
+
+`--shots <folder>` then goes through the screens, dark, light and in large text, and leaves a picture of each. On a phone of a
+person's own, how it looks and its network are left as they are.
+
+`node stage/index.mjs up` starts the made-up computers alone. `node stage/index.mjs offer` makes a pairing code, and the other
+commands are in `stage/stage.ts`.

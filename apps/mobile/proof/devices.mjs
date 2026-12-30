@@ -1,0 +1,103 @@
+// The phones the proof runs on, each with the same few things to do to it (drive.mjs).
+import { execFileSync, spawn } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
+import { setTimeout as sleep } from 'node:timers/promises'
+
+const APP = 'run.astera.app'
+const run = (file, args, over) => execFileSync(file, args, { encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'pipe'], ...over })
+/** Not waited for: the app connects while it starts, and drive.mjs has to answer it. */
+const go = (file, args) => {
+  const p = spawn(file, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'] })
+  return new Promise((r) => {
+    let out = ''
+    p.stdout.on('data', (d) => (out += d))
+    p.on('close', () => r(out))
+  })
+}
+const quietly = (what) => {
+  try {
+    what()
+  } catch {
+    /* it was not there */
+  }
+}
+
+/** An Android phone or emulator, by adb. */
+export function android({ device, adb: file = 'adb' }) {
+  const adb = (...a) => run(file, ['-s', device, ...a])
+  const start = (told) => void go(file, ['-s', device, 'shell', 'am', 'start', ...(told ? ['-a', 'android.intent.action.VIEW', '-d', `astera://proof/${told}`] : ['-n']), `${APP}${told ? '' : '/.MainActivity'}`])
+  const home = () => void adb('shell', 'input', 'keyevent', 'KEYCODE_HOME')
+  return {
+    os: 'android',
+    install(app) {
+      quietly(() => adb('uninstall', APP))
+      adb('install', app)
+      // As its first person reads it; before Android 13 an app has no language of its own
+      quietly(() => adb('shell', 'cmd', 'locale', 'set-app-locales', APP, '--user', '0', '--locales', 'ko-KR'))
+      adb('logcat', '-c')
+    },
+    /** The cable's way to this computer. */
+    reach: (port) => void adb('reverse', `tcp:${port}`, `tcp:${port}`),
+    /** `told` is given to the app with its first start. */
+    start,
+    stop: () => void adb('shell', 'am', 'force-stop', APP),
+    home,
+    /** What a connection left open would hold on to. */
+    held: () => ({ n: adb('shell', `ps -T -p $(pidof ${APP}) -o CMD`).split('\n').filter((l) => l.includes('astera-link')).length, of: 'threads' }),
+    // A cabled phone is a person's: its network is theirs, and so is how it looks
+    network: device.startsWith('emulator-')
+      ? async (on) => {
+          for (const what of ['wifi', 'data']) adb('shell', 'svc', what, on ? 'enable' : 'disable')
+          // The system takes seconds over it, and more on the way off than on
+          const there = () => !/Active default network: none/.test(adb('shell', 'dumpsys', 'connectivity'))
+          for (let i = 0; i < 40 && there() !== on; i++) await sleep(250)
+          return there() === on
+        }
+      : undefined,
+    look: device.startsWith('emulator-')
+      ? async ({ dark, large }) => {
+          // A person sets it in the settings, and comes back to the app: it asks for the size of the text then
+          home()
+          adb('shell', 'settings', 'put', 'system', 'font_scale', large ? '2.0' : '1.0')
+          adb('shell', 'cmd', 'uimode', 'night', dark ? 'yes' : 'no')
+          await sleep(2000)
+          start()
+          await sleep(2000)
+        }
+      : undefined,
+    shot: (to) => writeFileSync(to, run(file, ['-s', device, 'exec-out', 'screencap', '-p'], { encoding: 'buffer' })),
+    said: () => adb('logcat', '-d', '-t', '400').split('\n').filter((l) => /ReactNativeJS|AndroidRuntime|FATAL|astera/i.test(l)).slice(-40).join('\n'),
+    leave() {
+      quietly(() => adb('uninstall', APP))
+      quietly(() => adb('reverse', '--remove-all'))
+    }
+  }
+}
+
+/** An iPhone's simulator, by Xcode's simctl. 127.0.0.1 is this Mac there too. */
+export function iphone({ device }) {
+  const sim = (...a) => run('xcrun', ['simctl', ...a])
+  let pid = ''
+  return {
+    os: 'ios',
+    install(app) {
+      quietly(() => sim('uninstall', device, APP))
+      sim('install', device, app)
+    },
+    reach() {},
+    // An address would have the system ask whether to open the app
+    start: (told) => void go('xcrun', ['simctl', 'launch', device, APP, ...(told ? ['-proof', told] : [])]).then((said) => (pid = /: (\d+)/.exec(said)?.[1] ?? pid)),
+    stop: () => void sim('terminate', device, APP),
+    home: () => void sim('launch', device, 'com.apple.Preferences'),
+    held: () => ({ n: run('lsof', ['-nP', '-a', '-p', pid, '-i', 'TCP']).split('\n').filter((l) => l.includes('TCP')).length, of: 'connections' }),
+    network: undefined,
+    async look({ dark, large }) {
+      sim('ui', device, 'appearance', dark ? 'dark' : 'light')
+      sim('ui', device, 'content_size', large ? 'accessibility-large' : 'large')
+      await sleep(1000)
+    },
+    shot: (to) => void sim('io', device, 'screenshot', to),
+    said: () => sim('spawn', device, 'log', 'show', '--last', '2m', '--style', 'compact', '--predicate', 'process == "Astera"').split('\n').filter((l) => /error|fault|javascript|exception|Fatal/i.test(l)).slice(-40).join('\n'),
+    leave: () => quietly(() => sim('uninstall', device, APP))
+  }
+}

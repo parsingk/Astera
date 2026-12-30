@@ -90,6 +90,8 @@ export interface TestHostOptions {
   events?: true
   /** Another start of a Host has another. */
   bootId?: string
+  /** What it says it is. */
+  version?: string
   /** Agent terminals a person opened on it. */
   sessions?: TestSessions
 }
@@ -311,7 +313,7 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
   }
   const orch = createHostOrch({
     profileDir,
-    version: '9.9.9',
+    version: o.version ?? '9.9.9',
     now: () => new Date().toISOString(),
     hostStartedAt: () => NOW,
     runningSessions: () => registry.liveCount(),
@@ -407,7 +409,7 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
       phones: { registry: phones!, on: () => lets.phones },
       computersOn: () => lets.computers,
       hello: () => ({
-        runtimeId, displayName: o.name, asteraVersion: '9.9.9', hostProtocol: 4, gatewayProtocol: 1, bootId, platform: process.platform,
+        runtimeId, displayName: o.name, asteraVersion: o.version ?? '9.9.9', hostProtocol: 4, gatewayProtocol: 1, bootId, platform: process.platform,
         pathStyle: process.platform === 'win32' ? 'windows' : 'posix', capabilities: ['remote.jobs', PLACEMENTS_CAPABILITY]
       }),
       onReady: () => {}, onFailed: () => {}, onPhones: () => {}, onHardCap: () => {}

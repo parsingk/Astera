@@ -1,0 +1,143 @@
+// Two computers for looking at the app and for its proof: real Gateways over made-up Jobs and sessions, so that no agent runs
+// and no name of this PC is on a picture. `index.mjs` starts it with a folder and a port, and tells it what to do on that
+// port of 127.0.0.1; the computers are at the two after it.
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import http from 'node:http'
+import { startTestHost, type TestHost, type TestSessions } from '../../../src/host/placements/testHost'
+import { loadOrCreateIdentity } from '../../../src/core/remote/identity'
+import type { PhoneGrant } from '../../../src/core/remote/phoneGrant'
+import { openSecretStore } from '../../../src/core/secrets/secretStore'
+import { scene, type Scene } from './scenes'
+import { goOn, talks, type Talk } from './talks'
+
+const cleanups: Array<() => Promise<void> | void> = []
+interface Computer { h: TestHost; sessions: TestSessions; projects: Record<string, string>; talks: Map<string, Talk>; dir: string }
+const computers: Computer[] = []
+
+mkdirSync(process.argv[2], { recursive: true })
+// git tells of real paths alone, and a Mac's temporary folder is behind a link
+const HOME = realpathSync(process.argv[2])
+const PORT = Number(process.argv[3])
+
+const windowOf = (usedPercent: number) => ({ usedPercent, resetsAt: null })
+const USAGE = [
+  { id: 'a1', name: 'Claude 업무용', provider: 'claude', session: windowOf(36), weekly: windowOf(62), readAt: new Date().toISOString() },
+  { id: 'a2', name: 'Codex 개인', provider: 'codex', session: windowOf(91), weekly: windowOf(40), readAt: new Date().toISOString() },
+  { id: 'a3', name: 'Claude 예비', provider: 'claude', session: null, weekly: null, readAt: null }
+]
+async function computer(name: string, port: number, folders: Record<string, string>): Promise<void> {
+  const all = new Map<string, Talk>()
+  const sessions: TestSessions = { rows: [], typed: [], transcript: (id) => all.get(id)?.file }
+  // The same each time, so that the phone stays paired
+  const at = { profileDir: `${HOME}/${port}/profile`, home: `${HOME}/${port}/home` }
+  if (!existsSync(at.profileDir)) {
+    for (const d of [at.profileDir, at.home]) mkdirSync(d, { recursive: true })
+    writeFileSync(`${at.profileDir}/accounts.json`, '{"accounts":[]}')
+    writeFileSync(`${at.profileDir}/app-settings.json`, '{"orchAlwaysOnMigrated":true}')
+  }
+  rmSync(`${at.profileDir}/orch`, { recursive: true, force: true })
+  const h = await startTestHost({ name, version: '1.6.0', events: true, gateway: { port }, sessions, at }, cleanups)
+  h.lets.listen = '192.0.2.10'
+  const call = h.orch.call
+  h.orch.call = async (req, ...rest) => {
+    const r = (await call(req, ...rest)) as { status: number; body: unknown }
+    if (r.status !== 200 && req.cmd !== 'runtime-overview' && req.cmd !== 'accounts-usage') return r
+    r.status = 200
+    const of = (row: Record<string, unknown>): Record<string, unknown> => ({ ...row, ...all.get(String(row.id))?.over })
+    // The sessions made up here are none its pty registry knows
+    if (req.cmd === 'jobs-get') {
+      const job = r.body as { tasks?: { id: string }[] }
+      return { ...r, body: { ...job, tasks: job.tasks?.map((t) => { const id = `${t.id.replace('task', 'ses')}_1`; return all.has(id) ? { ...t, sessionId: id } : t }) } }
+    }
+    if (req.cmd === 'sessions-list') return { ...r, body: (r.body as Record<string, unknown>[]).map(of) }
+    if (req.cmd === 'runtime-overview') return { ...r, body: { ...(r.body as object), platform: 'win32', cpu: { percent: 42, cores: 16 }, memory: { total: 100, available: 32 }, disk: { free: 13, total: 100, where: 'projects' } } }
+    if (req.cmd === 'accounts-usage') return { ...r, body: { accounts: port === PORT + 1 ? USAGE : [] } }
+    if (req.cmd === 'sessions-facts') return { ...r, body: { ...(r.body as object), ...all.get(String(req.args.id))?.facts } }
+    return r
+  }
+  const projects: Record<string, string> = {}
+  await h.orch.ready()
+  for (const [key, title] of Object.entries(folders)) {
+    const dir = `${at.home}/${title}`
+    if (!existsSync(dir)) {
+      mkdirSync(dir)
+      execFileSync('git', ['init', '-q', dir], { windowsHide: true })
+    }
+    const known = (): string | undefined => h.state().projects.find((p) => p.name === title)?.id
+    if (!known()) await h.ok('projects-add', { path: dir })
+    projects[key] = known()!
+  }
+  computers.push({ h, sessions, projects, talks: all, dir: `${HOME}/${port}/talks` })
+}
+
+const COMMANDS: Record<string, (c: Computer, q: Record<string, string>) => unknown> = {
+  scene: async (c, q) => {
+    const made: Scene = scene(q.name, c.projects, (id) => c.h.state().projects.find((p) => p.id === id)!.path)
+    // Its events come from commands alone: the lists are read again by the pull, or within a minute
+    Object.assign(c.h.state(), made.state)
+    c.talks.clear()
+    for (const t of talks(q.name, c.dir, c.projects, (id) => c.h.state().projects.find((p) => p.id === id)!.path)) c.talks.set(t.row.id, t)
+    c.sessions.rows = [...c.talks.values()].map((t) => t.row)
+    return { jobs: made.state.jobs.length, sessions: c.talks.size }
+  },
+  // One more turn of a session: `me`, `ai`, or `run` a command; `n` of them, `every` so many ms
+  say: async (c, q) => {
+    const t = c.talks.get(q.id)!
+    const one = (i: number): void => goOn(t, [q.me ? { me: q.me } : { ai: [q.run ? ['Bash', { command: q.run }, 'ok'] : `${q.ai}${q.n ? ` ${i + 1}` : ''}`] }])
+    one(0)
+    for (let i = 1; i < Number(q.n ?? 1); i++) setTimeout(one, i * Number(q.every ?? 1000), i)
+  },
+  is: (c, q) => {
+    const t = c.talks.get(q.id)!
+    if (q.state) t.row.state = q.state as typeof t.row.state
+    if (q.alive) t.row.alive = q.alive === 'yes'
+    if (q.clear) { delete t.facts; for (const k of ['needs', 'askedAt', 'limit']) delete t.over[k] }
+  },
+  offer: (c) => c.h.qr(),
+  offered: (c, q) => c.h.phones!.offerState(q.id),
+  accept: (c, q) => c.h.phones!.answer({ id: q.id, digits: q.digits, accept: true, grant: grantOf(c, q) }),
+  grant: (c, q) => c.h.ok('phones-set', { id: c.h.phones!.list().at(-1)!.id, grant: grantOf(c, q) }),
+  revoke: (c) => c.h.ok('phones-revoke', { id: c.h.phones!.list().at(-1)!.id }),
+  phones: (c) => c.h.phones!.list().map(({ name, connected }) => ({ name, connected })),
+  // A key and its certificate as a computer has them, for a server that is none (proof/drive.mjs)
+  identity: async () => {
+    const { keyPem, certPem, spkiSha256 } = await loadOrCreateIdentity(await openSecretStore({ dir: `${HOME}/desk`, profileDir: HOME }), { displayName: 'desk' })
+    return { keyPem, certPem, spkiSha256 }
+  },
+  unplug: (c) => c.h.unplug(),
+  plug: (c) => c.h.plug(),
+  on: (c, q) => {
+    c.h.lets.phones = q.is !== 'no'
+    if (!c.h.lets.phones) c.h.closeConns(c.h.phones!.closeAll(), 'PHONE_OFF')
+  }
+}
+const grantOf = (c: Computer, q: Record<string, string>): PhoneGrant => ({
+  actions: (q.allow ? q.allow.split(',') : []) as PhoneGrant['actions'],
+  projects: (q.projects ? q.projects.split(',') : Object.keys(c.projects)).map((k) => c.projects[k]),
+  namesOnly: q.names === 'yes'
+})
+
+await computer('작업실 PC', PORT + 1, { shop: 'shop-api', video: 'product-video', admin: 'admin-web' })
+await computer('노트북', PORT + 2, { shop: 'shop-api', docs: 'team-docs' })
+http
+  .createServer(async (req, res) => {
+    const url = new URL(req.url!, 'http://x')
+    const { on = '0', ...q } = Object.fromEntries(url.searchParams)
+    let out: unknown
+    try {
+      const command = url.pathname.slice(1)
+      out = command in COMMANDS ? await COMMANDS[command](computers[Number(on)], q) : { error: 'no such command' }
+    } catch (e) {
+      out = { error: String(e) }
+    }
+    res.end(JSON.stringify(out ?? null))
+  })
+  .listen(PORT, '127.0.0.1', () => console.log('ready'))
+const end = async (): Promise<void> => {
+  for (const c of cleanups.splice(0).reverse()) await c()
+  process.exit(0)
+}
+process.on('SIGINT', end)
+process.on('SIGTERM', end)
+COMMANDS.end = () => void setTimeout(end, 50)

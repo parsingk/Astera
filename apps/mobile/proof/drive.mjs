@@ -1,103 +1,96 @@
-// The computer's side of the proof (index.tsx): installs the app, answers it, and prints what it says.
-//   node proof/drive.mjs --apk <file> --adb <file> --device <serial> [--cli "<command>"]
-// `--cli` is an `astera` of a scratch profile whose computer lets phones in: with it the app pairs there. The app reaches this
-// computer through `adb reverse`, and is removed at the end.
-import { execFileSync, spawn } from 'node:child_process'
-import { createHash, createPublicKey, verify, X509Certificate } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+// The computer's side of the proof (index.tsx): installs the app, answers it, and prints what it says, a line for each case.
+//   node proof/drive.mjs --app <.apk or .app> --device <serial or udid> [--adb <file>] [--shots <folder>] [--keep]
+// The app pairs with a made-up computer (stage/), whose Gateway is the real one. `--shots`: it then goes through its screens,
+// and a picture of each is left there. It is removed at the end unless `--keep`.
+import { createHash, createPublicKey, verify } from 'node:crypto'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createServer } from 'node:tls'
 import { parseArgs } from 'node:util'
+import { start as startStage } from '../stage/index.mjs'
+import { android, iphone } from './devices.mjs'
 
-const { values: o } = parseArgs({ options: { apk: { type: 'string' }, adb: { type: 'string' }, device: { type: 'string' }, cli: { type: 'string' }, keep: { type: 'boolean' } } })
-const APP = 'run.astera.app'
-const LIMIT_MS = 110_000
+const { values: o } = parseArgs({ options: { app: { type: 'string' }, device: { type: 'string' }, adb: { type: 'string' }, shots: { type: 'string' }, keep: { type: 'boolean' } } })
+/** No case takes as long without a word. */
+const SILENT_MS = 90_000
 
-const adb = (...a) => execFileSync(o.adb, ['-s', o.device, ...a], { encoding: 'utf8', windowsHide: true })
-const cli = (args) => {
-  const p = spawn(`${o.cli} ${args}`, { shell: true, windowsHide: true })
-  const got = { out: '', err: '' }
-  p.stdout.on('data', (d) => (got.out += d))
-  p.stderr.on('data', (d) => (got.err += d))
-  return { got, done: new Promise((r) => p.on('close', () => r(JSON.parse(got.out || '{}').data))) }
-}
-
+const phone = o.app.endsWith('.apk') ? android(o) : iphone(o)
 const folder = mkdtempSync(join(tmpdir(), 'astera-proof-'))
-const [keyFile, certFile] = [join(folder, 'key.pem'), join(folder, 'cert.pem')]
-execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-keyout', keyFile, '-out', certFile, '-days', '2', '-subj', '/CN=proof'], { stdio: 'ignore', env: { ...process.env, MSYS_NO_PATHCONV: '1' } })
-const [key, cert] = [readFileSync(keyFile), readFileSync(certFile)]
-rmSync(folder, { recursive: true })
-const pin = createHash('sha256').update(new X509Certificate(cert).publicKey.export({ type: 'spki', format: 'der' })).digest('base64url')
+// Not the port of one that is up for a look by hand
+const stage = await startStage(folder, 47_950)
+const { keyPem: key, certPem: cert, spkiSha256: pin } = await stage.say('identity')
+await stage.say('scene', { name: 'all' })
+if (o.shots) mkdirSync(o.shots, { recursive: true })
 
 let secured = 0
-let asked = null
 let failed = 0
+let offer = null
 const ends = async (code) => {
-  try {
-    if (!o.keep) adb('uninstall', APP)
-    adb('reverse', '--remove-all')
-  } catch {}
+  if (!o.keep) phone.leave()
+  await stage.end()
+  rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   process.exit(code)
 }
-setTimeout(() => {
-  console.log('NO ANSWER in time. What the phone logged:')
-  console.log(adb('logcat', '-d', '-t', '400').split('\n').filter((l) => /ReactNativeJS|AndroidRuntime|FATAL|astera/i.test(l)).slice(-40).join('\n'))
-  void ends(3)
-}, LIMIT_MS).unref()
+let silent
+const heard = () => {
+  clearTimeout(silent)
+  silent = setTimeout(() => {
+    console.log(`NO ANSWER in time. What the phone logged:\n${phone.said()}`)
+    void ends(3)
+  }, SILENT_MS)
+}
 
-/** Not waited for: the app connects while it starts, and this side has to answer it. */
-const start = (part) => spawn(o.adb, ['-s', o.device, 'shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', `astera://proof/${server.address().port}/${pin}/${part}`, APP], { windowsHide: true })
-
-const desk = async (sock, m) => {
-  const answer = (v) => sock.write(`${JSON.stringify(v)}\n`)
-  if (m.say) {
-    console.log(m.say)
-    if (m.say.startsWith('FAILED')) failed++
-  } else if (m.do === 'end') {
+const DOES = {
+  say({ text }) {
+    console.log(text)
+    if (text.startsWith('FAILED')) failed++
+  },
+  async end() {
     console.log(failed ? `ENDED with ${failed} failed` : 'ENDED, all held')
     await ends(failed ? 1 : 0)
-  } else if (m.do === 'again') {
-    adb('shell', 'am', 'force-stop', APP)
-    start('again')
-  } else if (m.do === 'count') answer(secured)
-  else if (m.do === 'threads') answer(adb('shell', `ps -T -p $(pidof ${APP}) -o CMD`).split('\n').filter((l) => l.includes('astera-link')).length)
-  else if (m.do === 'network') {
-    for (const what of ['wifi', 'data']) adb('shell', 'svc', what, m.on ? 'enable' : 'disable')
-    // The system takes seconds over it, and more on the way off than on
-    const there = () => !/Active default network: none/.test(adb('shell', 'dumpsys', 'connectivity'))
-    for (let i = 0; i < 40 && there() !== m.on; i++) await sleep(250)
-    answer(there() === m.on)
-  } else if (m.do === 'home') {
-    adb('shell', 'input', 'keyevent', 'KEYCODE_HOME')
-    await sleep(m.seconds * 1000)
-    const { phones } = await cli('phones status').done
-    start('first')
-    answer(phones.some((p) => p.connected))
-  }
-  else if (m.do === 'digest') answer(createHash('sha256').update(m.text, 'utf8').digest('hex'))
-  else if (m.do === 'verify') answer(verify('sha256', Buffer.from(m.text, 'utf8'), createPublicKey({ key: Buffer.from(m.publicKey, 'base64url'), format: 'der', type: 'spki' }), Buffer.from(m.signature, 'base64url')))
-  else if (m.do === 'pair') {
-    if (!o.cli) return answer(null)
-    asked = cli('phones pair')
-    asked.done.then((said) => said ?? (console.log(asked.got.err.trim()), ends(1)))
-    const look = setInterval(() => {
-      const text = /astera-phone:v1:\S+/.exec(asked.got.err)?.[0]
-      if (!text) return
-      clearInterval(look)
-
-      const port = /:(\d+):[\w-]{22}:/.exec(text)[1]
-      adb('reverse', `tcp:${port}`, `tcp:${port}`)
-      answer({ text, emulator: o.device.startsWith('emulator-') })
-    }, 100)
-  } else if (m.do === 'confirm') {
-    const said = await asked.done
-    console.log(`the digits are ${said.digits === m.digits ? 'the same' : 'NOT THE SAME'} on both sides`)
-    const { projects } = await cli('phones status').done
-    await cli(`phones approve ${m.digits} --project ${projects.map((p) => p.id).join(',')}`).done
+  },
+  again() {
+    phone.stop()
+    phone.start()
+  },
+  count: () => secured,
+  held: () => phone.held(),
+  network: ({ on }) => phone.network(on),
+  async home({ seconds }) {
+    phone.home()
+    await sleep(seconds * 1000)
+    const connected = (await stage.say('phones')).some((p) => p.connected)
+    phone.start()
+    return connected
+  },
+  digest: ({ text }) => createHash('sha256').update(text, 'utf8').digest('hex'),
+  verify: ({ text, publicKey, signature }) => verify('sha256', Buffer.from(text, 'utf8'), createPublicKey({ key: Buffer.from(publicKey, 'base64url'), format: 'der', type: 'spki' }), Buffer.from(signature, 'base64url')),
+  async pair() {
+    offer = await stage.say('offer')
+    phone.reach(Number(/:(\d+):[\w-]{22}:/.exec(offer.text)[1]))
+    return { text: offer.text, network: phone.network !== undefined }
+  },
+  async confirm({ digits }) {
+    const asked = await stage.say('offered', { id: offer.id })
+    console.log(`the digits are ${asked.digits === digits ? 'the same' : 'NOT THE SAME'} on both sides`)
+    if (asked.digits !== digits) failed++
+    await stage.say('accept', { id: offer.id, digits: asked.digits })
+  },
+  away: () => stage.say('unplug'),
+  shots: () => o.shots !== undefined,
+  async look(m) {
+    await phone.look?.(m)
+    return phone.look !== undefined
+  },
+  async shot({ name }) {
+    phone.shot(join(o.shots, `${name}.png`))
+    return true
   }
 }
+/** What the app is told nothing back for. */
+const UNANSWERED = new Set(['say', 'end', 'again', 'confirm', 'away'])
 
 const server = createServer({ key, cert, minVersion: 'TLSv1.3' }, (sock) => {
   secured++
@@ -112,8 +105,18 @@ const server = createServer({ key, cert, minVersion: 'TLSv1.3' }, (sock) => {
     held = lines.pop()
     for (const l of lines) {
       if (want === 'echo') sock.write(`${l}\n`)
-      else if (want === 'desk') void desk(sock, JSON.parse(l))
-      else {
+      else if (want === 'desk') {
+        heard()
+        const m = JSON.parse(l)
+        const does = async () => {
+          const v = await DOES[m.do](m)
+          if (!UNANSWERED.has(m.do)) sock.write(`${JSON.stringify(v)}\n`)
+        }
+        does().catch((e) => {
+          console.log(`FAILED on this side, at ${m.do}: ${e.stack}`)
+          void ends(3)
+        })
+      } else {
         const m = JSON.parse(l)
         want = m.want
         if (want === 'lines') {
@@ -140,8 +143,8 @@ const server = createServer({ key, cert, minVersion: 'TLSv1.3' }, (sock) => {
 server.on('tlsClientError', (e) => console.log(`(a connection that did not finish: ${e.code ?? e.message})`))
 server.listen(0, '127.0.0.1', () => {
   const { port } = server.address()
-  adb('install', '-r', o.apk)
-  adb('reverse', `tcp:${port}`, `tcp:${port}`)
-  adb('logcat', '-c')
-  start('first')
+  phone.install(o.app)
+  phone.reach(port)
+  heard()
+  phone.start(`${port}/${pin}`)
 })

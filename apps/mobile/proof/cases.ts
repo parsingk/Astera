@@ -1,3 +1,4 @@
+import { Platform } from 'react-native'
 import { createMobileClient, type ComputerView, type PairStep, type Talk, type Wire } from '../../../packages/mobile-client/src'
 import Link from '../modules/astera-link'
 import { createPlatform } from '../src/platform'
@@ -6,8 +7,17 @@ const HOST = '127.0.0.1'
 /** Nothing here takes as long: a case that waits longer has failed. */
 const LONGEST_MS = 20_000
 
-/** `again`: the app was stopped and started anew, and what it kept is all it has. */
-export async function prove(at: { port: number; pin: string }, again: boolean, show: (line: string) => void): Promise<void> {
+/** Where the computer's side is, and what this start of the app is for. */
+export interface Start {
+  port: number
+  pin: string
+  /** `again`: the app was stopped and started anew, and what it kept is all it has. `tour`: its screens, for a picture of each. */
+  part: 'first' | 'again' | 'tour'
+}
+/** The app's own record of its next start, which is told nothing. */
+export const NEXT = 'proof'
+
+export async function prove({ part, ...at }: Start, show: (line: string) => void): Promise<void> {
   const platform = createPlatform()
   const to = (over: { port?: number; pin?: string } = {}): Promise<Wire> => platform.connect({ address: HOST, ...at, ...over })
   const hex = async (text: string): Promise<string> => [...(await platform.sha256(text))].map((b) => b.toString(16).padStart(2, '0')).join('')
@@ -50,7 +60,7 @@ export async function prove(at: { port: number; pin: string }, again: boolean, s
   const desk = await ask({ want: 'desk' })
   const say = (line: string): void => {
     show(line)
-    desk.wire.send(JSON.stringify({ say: line }))
+    desk.wire.send(JSON.stringify({ do: 'say', text: line }))
   }
   const done = async (does: object): Promise<any> => {
     desk.wire.send(JSON.stringify(does))
@@ -66,9 +76,11 @@ export async function prove(at: { port: number; pin: string }, again: boolean, s
     }
   }
 
-  // The cable's way to the computer: `adb reverse` opens its port on this phone
-  const cabled = { ...platform, connect: (o: Parameters<typeof platform.connect>[0]) => platform.connect({ ...o, address: HOST }) }
-  const client = createMobileClient({ platform: cabled, version: '0.1.0', os: 'android' })
+  const next = async (part: Start['part']): Promise<void> => {
+    await platform.store.set(NEXT, JSON.stringify({ ...at, part }))
+    desk.wire.send(JSON.stringify({ do: 'again' }))
+  }
+  const client = createMobileClient({ platform, version: '0.1.0', os: Platform.OS === 'ios' ? 'ios' : 'android' })
   const until = <T>(what: string, read: (c: ComputerView | undefined) => T | undefined | false | null, ms = LONGEST_MS): Promise<T> =>
     new Promise((give, fail) => {
       const now = (): string => JSON.stringify(client.computers().map((c) => [c.state, c.jobs.problem, c.sessions.problem]))
@@ -85,7 +97,7 @@ export async function prove(at: { port: number; pin: string }, again: boolean, s
     })
   const live = (ms?: number): Promise<unknown> => until('live', (c) => c?.state.at === 'live', ms)
 
-  if (again) {
+  if (part === 'again') {
     await held('started anew, it knows its computer and signs in', async () => {
       await client.load()
       same(client.computers().length, 1)
@@ -95,6 +107,7 @@ export async function prove(at: { port: number; pin: string }, again: boolean, s
       await client.remove(client.computers()[0].runtimeId)
       same([client.computers().length, JSON.parse((await platform.store.get('computers'))!).computers], [0, []])
     })
+    if (await done({ do: 'shots' })) return next('tour')
     desk.wire.send(JSON.stringify({ do: 'end' }))
     return
   }
@@ -148,7 +161,7 @@ export async function prove(at: { port: number; pin: string }, again: boolean, s
     same([c.lines.length, c.ends()], [0, 1])
   })
   await held('50 connections leave nothing running', async () => {
-    const before = await done({ do: 'threads' })
+    const before = await done({ do: 'held' })
     for (let i = 0; i < 50; i++) {
       const c = await ask({ want: 'lines', n: 3 })
       await c.next()
@@ -156,8 +169,8 @@ export async function prove(at: { port: number; pin: string }, again: boolean, s
     }
     Link.close('of nobody')
     await pause(500)
-    same(await done({ do: 'threads' }), before)
-    return `${before} threads`
+    same(await done({ do: 'held' }), before)
+    return `${before.n} ${before.of}`
   })
   await held('nothing is told of one closed from here', async () => {
     const c = await ask({ want: 'lines', n: 1_000_000 })
@@ -191,56 +204,52 @@ export async function prove(at: { port: number; pin: string }, again: boolean, s
   await held('ids differ', async () => same(new Set(Array.from({ length: 1000 }, () => platform.newId())).size, 1000))
 
   const pairing = await done({ do: 'pair' })
-  if (pairing) {
-    await held('it pairs with an Astera', async () => {
-      await client.load()
-      for (const c of client.computers()) await client.remove(c.runtimeId)
-      const steps: PairStep[] = []
-      const { done: end } = client.pair(pairing.text, Link.phoneName(), (s) => {
-        steps.push(s)
-        if (s.at === 'confirm') desk.wire.send(JSON.stringify({ do: 'confirm', digits: s.digits }))
-      })
-      same((await end).at, 'paired')
-      return steps.map((s) => s.at).join(', ')
+  await held('it pairs with an Astera', async () => {
+    await client.load()
+    for (const c of client.computers()) await client.remove(c.runtimeId)
+    const steps: PairStep[] = []
+    const { done: end } = client.pair(pairing.text, Link.phoneName(), (s) => {
+      steps.push(s)
+      if (s.at === 'confirm') desk.wire.send(JSON.stringify({ do: 'confirm', digits: s.digits }))
     })
-    await held('it is connected and its lists are read', async () => {
-      await until('live', (c) => c?.state.at === 'live')
-      const c = await until('lists', (c) => c?.projects.value && c.jobs.value && c.sessions.value && c)
-      return `${c.projects.value!.length} projects, ${c.jobs.value!.length} jobs, ${c.sessions.value!.length} sessions`
+    same((await end).at, 'paired')
+    return steps.map((s) => s.at).join(', ')
+  })
+  await held('it is connected and its lists are read', async () => {
+    await until('live', (c) => c?.state.at === 'live')
+    const c = await until('lists', (c) => c?.projects.value && c.jobs.value && c.sessions.value && c)
+    return `${c.projects.value!.length} projects, ${c.jobs.value!.length} jobs, ${c.sessions.value!.length} sessions`
+  })
+  await held('a conversation is read', async () => {
+    const c = await until('a session', (c) => (c?.sessions.value?.length ? c : undefined))
+    const talk = await new Promise<Talk>((give, fail) => {
+      setTimeout(() => fail(new Error('no turns')), LONGEST_MS)
+      c.conversation(c.sessions.value![0].id, (v) => v.value?.turns.length && give(v.value))
     })
-    await held('a conversation is read', async () => {
-      const c = await until('a session', (c) => (c?.sessions.value?.length ? c : undefined))
-      const talk = await new Promise<Talk>((give, fail) => {
-        setTimeout(() => fail(new Error('no turns')), LONGEST_MS)
-        c.conversation(c.sessions.value![0].id, (v) => v.value?.turns.length && give(v.value))
-      })
-      return `${talk.turns.length} turns`
-    })
-    if (pairing.emulator)
-      await held('the network goes and comes, and it is connected again', async () => {
-        const told: string[] = []
-        const heard = Link.addListener('network', (e) => void told.push(e.kind))
-        let left = 0
-        const off = client.on(() => void (client.computers()[0].state.at !== 'live' && left++))
-        await done({ do: 'network', on: false })
-        await done({ do: 'network', on: true })
-        const from = Date.now()
-        while (!told.some((k) => k !== 'none') && Date.now() - from < LONGEST_MS) await pause(50)
-        await live(10_000)
-        heard.remove()
-        off()
-        same([told.includes('none'), left > 0], [true, true])
-        return told.join(', ')
-      })
-    await held('off screen its connection is closed, and it is back at once when shown', async () => {
-      same(await done({ do: 'home', seconds: 26 }), false)
+    return `${talk.turns.length} turns`
+  })
+  if (pairing.network)
+    await held('the network goes and comes, and it is connected again', async () => {
+      const told: string[] = []
+      const heard = Link.addListener('network', (e) => void told.push(e.kind))
+      let left = 0
+      const off = client.on(() => void (client.computers()[0].state.at !== 'live' && left++))
+      await done({ do: 'network', on: false })
+      await done({ do: 'network', on: true })
       const from = Date.now()
-      await live(5000)
-      return `live ${Date.now() - from} ms after`
+      while (!told.some((k) => k !== 'none') && Date.now() - from < LONGEST_MS) await pause(50)
+      await live(10_000)
+      heard.remove()
+      off()
+      same([told.includes('none'), left > 0], [true, true])
+      return told.join(', ')
     })
-    client.close()
-    desk.wire.send(JSON.stringify({ do: 'again' }))
-    return
-  }
-  desk.wire.send(JSON.stringify({ do: 'end' }))
+  await held('off screen its connection is closed, and it is back at once when shown', async () => {
+    same(await done({ do: 'home', seconds: 26 }), false)
+    const from = Date.now()
+    await live(5000)
+    return `live ${Date.now() - from} ms after`
+  })
+  client.close()
+  await next('again')
 }
