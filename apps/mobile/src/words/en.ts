@@ -98,7 +98,7 @@ export const en: Record<Key, string> = {
   'usage.weekly': 'Week',
   'usage.unknown': 'Usage is not known',
 
-  'settings.access': 'What this phone may do',
+  'settings.access': 'Permissions',
   'settings.projects': 'Projects it can see',
   'settings.projects.n': '{n}',
   'settings.diagnose': 'Check the connection',
