@@ -21,6 +21,13 @@ export function LookProvider({ children }: { children: ReactNode }): ReactNode {
   return <Current value={look}>{children}</Current>
 }
 
+/** What is always dark: a terminal. */
+export function Dark({ children }: { children: ReactNode }): ReactNode {
+  const look = useLook()
+  const dark = useMemo(() => ({ ...look, mode: 'dark' as const, c: colours.dark }), [look])
+  return <Current value={dark}>{children}</Current>
+}
+
 export function useLook(): Look {
   const look = use(Current)
   if (!look) throw new Error('no LookProvider above this')

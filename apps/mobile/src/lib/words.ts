@@ -5,6 +5,9 @@ const JOINER = String.fromCharCode(0x2060)
  *  read aloud. */
 export const whole = (text: string): string => text.replace(/[가-힣](?=\S)|\S(?=[가-힣])/gu, `$&${JOINER}`)
 
+/** The same of a piece of a line, with something drawn in another way before or after it. */
+export const inside = (text: string, before: boolean, after: boolean): string => `${before && /^\S/.test(text) ? JOINER : ''}${whole(text)}${after && /[가-힣]$/.test(text) ? JOINER : ''}`
+
 const LARGE = 1.3
 /** Where a person has large text, a line that was broken by hand inside a sentence runs on. */
 export const flow = (text: string, scale: number): string => (scale > LARGE ? text.replace(/(?<![.?!])\n/g, ' ') : text)

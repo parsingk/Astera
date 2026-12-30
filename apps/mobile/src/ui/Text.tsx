@@ -33,14 +33,15 @@ export function Text({
   colour,
   mono,
   center,
+  asWritten,
   style,
   children,
   ...rest
-}: TextProps & { as?: TextKind; colour?: keyof Palette; mono?: boolean; center?: boolean; children?: ReactNode }): ReactNode {
+}: TextProps & { as?: TextKind; colour?: keyof Palette; mono?: boolean; center?: boolean; /** By somebody, not by this app: its lines end where they did. */ asWritten?: boolean; children?: ReactNode }): ReactNode {
   const { c } = useLook()
   const { fontScale } = useWindowDimensions()
   const [fontSize, lineHeight, fontWeight, ink] = KINDS[as]
-  const said = typeof children === 'string' && !mono && !rest.selectable && rest.numberOfLines !== 1 ? flow(children, fontScale) : null
+  const said = typeof children !== 'string' || rest.selectable || rest.numberOfLines === 1 ? null : asWritten ? children : mono ? null : flow(children, fontScale)
   const drawn = said !== null && Platform.OS === 'android' ? whole(said) : said
   return (
     <Native

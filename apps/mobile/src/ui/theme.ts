@@ -29,6 +29,9 @@ export interface Palette {
 
 export type Mode = 'dark' | 'light'
 
+/** Behind a terminal, in the light too. */
+export const TERMINAL = '#0f0f12'
+
 export const colours: Readonly<Record<Mode, Palette>> = {
   dark: {
     ground: '#17171a', card: '#202025', fill: '#2b2b32', sheet: '#222228', line: '#2f2f37', wait: '#44444f',

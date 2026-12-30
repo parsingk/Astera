@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { flow, whole } from './words'
+import { flow, inside, plain, whole } from './words'
 
 const J = String.fromCharCode(0x2060)
 const seen = (s: string): string => s.replaceAll(J, '~')
@@ -21,5 +21,22 @@ describe('lines broken by hand', () => {
   it('run on where the text is large, and a new sentence keeps its line', () => {
     expect(flow('연결 코드를\n붙여 넣어 주세요', 2)).toBe('연결 코드를 붙여 넣어 주세요')
     expect(flow('다른 컴퓨터일 수 있습니다.\n연결하지 마세요.', 2)).toBe('다른 컴퓨터일 수 있습니다.\n연결하지 마세요.')
+  })
+})
+
+describe('inside', () => {
+  it('keeps a word whole over the edge of what is drawn in another way', () => {
+    expect(seen(inside('와 끝', true, false))).toBe('~와 끝')
+    expect(seen(inside('값은', false, true))).toBe('값~은~')
+    expect(seen(inside(' 두 ', true, true))).toBe(' 두 ')
+    expect(seen(inside('see ', false, true))).toBe('see ')
+  })
+})
+
+describe('plain', () => {
+  it('is one line, with nothing in it that turns the text around', () => {
+    const [rlo, isolate] = [0x202e, 0x2067].map((n) => String.fromCharCode(n))
+    expect(plain(` 가\n\t나${rlo}다${isolate}\u0007 `)).toBe('가 나다')
+    expect(plain('👩‍👩‍👧 عربي')).toBe('👩‍👩‍👧 عربي')
   })
 })

@@ -24,7 +24,8 @@ export function LineRow({ line, agent, meta, metaSaid, still, warn, onPress }: L
   const { fontScale } = useWindowDimensions()
   // Of the largest text one line holds a word or two
   const lines = fontScale > 1.3 ? 2 : 1
-  const said = [line.title, t(`mark.${line.mark}` as Key), line.said, line.code, line.more, line.when, metaSaid].filter(Boolean).join(', ')
+  // The mark may be said by the line too
+  const said = [...new Set([line.title, line.mark !== 'none' && t(`mark.${line.mark}` as Key), line.said, line.code, line.more, line.when, metaSaid])].filter(Boolean).join(', ')
   return (
     <Pressable
       accessibilityRole={onPress ? 'button' : 'text'}
@@ -39,7 +40,7 @@ export function LineRow({ line, agent, meta, metaSaid, still, warn, onPress }: L
           <Text as="name" numberOfLines={lines} style={{ flex: 1 }}>{line.title}</Text>
           {line.when !== '' && <Text as="small" style={{ lineHeight: 22 }}>{line.when}</Text>}
         </View>
-        <Text as="sub" colour={line.mark === 'ask' ? 'warn' : 'dim'} numberOfLines={lines} style={line.mark === 'ask' && { fontWeight: '600' }}>{line.said}</Text>
+        {line.said !== '' && <Text as="sub" colour={line.mark === 'ask' ? 'warn' : 'dim'} numberOfLines={lines} style={line.mark === 'ask' && { fontWeight: '600' }}>{line.said}</Text>}
         {line.code !== undefined && <Text as="small" mono colour="text" numberOfLines={1} style={{ marginTop: 3 }}>{line.code}</Text>}
         {line.more !== undefined && <Text as="small" style={{ marginTop: 3 }}>{line.more}</Text>}
         {meta}

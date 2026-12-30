@@ -40,7 +40,7 @@ export function jobSections(jobs: readonly JobRow[], now: number): Record<Sectio
   }
 }
 
-const nameOf = (title: string, t: Say): string => plain(title) || t('job.untitled')
+export const nameOf = (title: string, t: Say): string => plain(title) || t('job.untitled')
 
 /** Claude and Codex are said by their kind, every other agent by the name it was given. */
 export const agentName = (agent: string): string => (agent === 'claude' ? 'Claude' : agent === 'codex' ? 'Codex' : plain(agent))
@@ -75,7 +75,7 @@ export function jobLine(j: JobRow, now: number, language: Language, t: Say): Lin
 }
 
 /** When the limit ends is said while that is still to come. */
-const limitSaid = ({ resetsAt }: { resetsAt?: string }, now: number, language: Language, t: Say): string => {
+export const limitSaid = ({ resetsAt }: { resetsAt?: string }, now: number, language: Language, t: Say): string => {
   const when = resetsAt !== undefined && Date.parse(resetsAt) > now ? due(resetsAt, now, language, t) : ''
   return when ? t('task.limit', { when }) : t('task.limited')
 }

@@ -1,7 +1,8 @@
-// Finding a Job by its name, on every computer.
+// Finding a Job or a session by its name, on every computer.
 import { useRouter } from 'expo-router'
 import { useMemo, useState, type ReactNode } from 'react'
-import { FlatList, KeyboardAvoidingView, Pressable, ScrollView, TextInput, View } from 'react-native'
+import { KeyboardAvoidingView, Pressable, ScrollView, SectionList, TextInput, View } from 'react-native'
+import type { JobRow as Job, SessionRow as Session } from '../../../../packages/mobile-client/src'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useComputers } from '../client'
 import { found, projectsOf, STATES, type Filter } from '../lib/search'
@@ -11,6 +12,7 @@ import { JobRow } from '../ui/JobRow'
 import { CardPart } from '../ui/LineRow'
 import { useLook } from '../ui/Look'
 import { useNow } from '../ui/now'
+import { SessionRow } from '../ui/SessionRow'
 import { Text } from '../ui/Text'
 
 export default function Search(): ReactNode {
@@ -23,7 +25,14 @@ export default function Search(): ReactNode {
   const [filter, setFilter] = useState<Filter>({ state: null, project: null })
   const lists = useMemo(() => computers.map((x) => ({ runtimeId: x.runtimeId, jobs: x.jobs.value ?? [], sessions: x.sessions.value ?? [], projects: x.projects.value ?? [] })), [computers])
   const projects = useMemo(() => projectsOf(lists), [lists])
-  const { jobs } = useMemo(() => found(q, filter, lists, now), [q, filter, lists, now])
+  const sections = useMemo(() => {
+    const { jobs, sessions } = found(q, filter, lists, now)
+    const all: { key: 'jobs' | 'sessions'; data: ({ computer: string; job: Job } | { computer: string; session: Session })[] }[] = [
+      { key: 'jobs', data: jobs.map(({ computer, row }) => ({ computer, job: row })) },
+      { key: 'sessions', data: sessions.map(({ computer, row }) => ({ computer, session: row })) }
+    ]
+    return all.filter((s) => s.data.length > 0)
+  }, [q, filter, lists, now])
   const asked = q.trim() !== '' || filter.state !== null || filter.project !== null
   const placeOf = (computer: string, projectId?: string): string | undefined => {
     const at = computers.find((x) => x.runtimeId === computer)
@@ -57,9 +66,10 @@ export default function Search(): ReactNode {
           <Text as="name" colour="accent" style={{ fontWeight: '500' }}>{t('cancel')}</Text>
         </Pressable>
       </View>
-      <FlatList
-        data={jobs}
-        keyExtractor={(h) => `${h.computer} ${h.row.id}`}
+      <SectionList
+        sections={sections}
+        keyExtractor={(h) => `${h.computer} ${'job' in h ? h.job.id : h.session.id}`}
+        stickySectionHeadersEnabled={false}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         contentContainerStyle={{ paddingBottom: Math.max(edge.bottom, 16) + 8 }}
@@ -67,21 +77,24 @@ export default function Search(): ReactNode {
           <View style={{ paddingTop: 8 }}>
             {projects.length > 1 && <Chips all={t('search.projects')} items={projects.map((p) => [p, plain(p)])} on={filter.project} pick={(project) => setFilter({ ...filter, project })} />}
             <Chips all={t('search.states')} items={STATES.map((s) => [s, t(`search.${s}`)])} on={filter.state} pick={(state) => setFilter({ ...filter, state })} />
-            {jobs.length > 0 && (
-              <View accessible style={{ flexDirection: 'row', gap: 6, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 10 }}>
-                <Text as="section">{t('search.jobs')}</Text>
-                <Text as="section" colour="dim" style={{ fontWeight: '400' }}>{String(jobs.length)}</Text>
-              </View>
-            )}
           </View>
         }
-        renderItem={({ item, index }) => (
-          <View style={{ paddingHorizontal: 16 }}>
-            <CardPart first={index === 0} last={index === jobs.length - 1}>
-              <JobRow computer={item.computer} job={item.row} place={placeOf(item.computer, item.row.projectId)} now={now} still={computers.find((x) => x.runtimeId === item.computer)?.state.at !== 'live'} />
-            </CardPart>
+        renderSectionHeader={({ section }) => (
+          <View accessible style={{ flexDirection: 'row', gap: 6, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 10 }}>
+            <Text as="section">{t(section.key === 'jobs' ? 'search.jobs' : 'tab.sessions')}</Text>
+            <Text as="section" colour="dim" style={{ fontWeight: '400' }}>{String(section.data.length)}</Text>
           </View>
         )}
+        renderItem={({ item, index, section }) => {
+          const at = { computer: item.computer, now, still: computers.find((x) => x.runtimeId === item.computer)?.state.at !== 'live' }
+          return (
+            <View style={{ paddingHorizontal: 16 }}>
+              <CardPart first={index === 0} last={index === section.data.length - 1}>
+                {'job' in item ? <JobRow {...at} job={item.job} place={placeOf(item.computer, item.job.projectId)} /> : <SessionRow {...at} session={item.session} place={placeOf(item.computer, item.session.projectId)} />}
+              </CardPart>
+            </View>
+          )
+        }}
         ListEmptyComponent={asked ? <Text center colour="dim" style={{ paddingTop: 48 }}>{t('search.none')}</Text> : undefined}
       />
     </KeyboardAvoidingView>

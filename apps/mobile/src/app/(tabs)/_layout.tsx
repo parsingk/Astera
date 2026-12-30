@@ -6,7 +6,7 @@ import { useLook } from '../../ui/Look'
 import { Text } from '../../ui/Text'
 import type { Key } from '../../words'
 
-const TABS = [['jobs', 'jobs', 'tab.jobs']] as const satisfies readonly (readonly [string, IconName, Key])[]
+const TABS = [['jobs', 'jobs', 'tab.jobs'], ['sessions', 'chat', 'tab.sessions']] as const satisfies readonly (readonly [string, IconName, Key])[]
 
 export default function Lists(): ReactNode {
   const { c, t } = useLook()

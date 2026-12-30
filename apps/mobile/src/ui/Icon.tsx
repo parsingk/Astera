@@ -23,6 +23,10 @@ const PATHS = {
   ask: 'M8.6 9a3.5 3.5 0 1 1 5.1 3.1c-1.1.6-1.7 1.3-1.7 2.6M12 18.6v.1',
   /** A newer version to be had. */
   save: 'M12 4v11M7 10.5l5 5 5-5M5 20h14',
+  term: 'M3.5 5h17v14h-17zM7 9.5l3 2.5-3 2.5M12.5 15h4',
+  edit: 'M5 19l1-4L16 5l3 3L9 18zM14 7l3 3',
+  /** Any other tool of an agent. */
+  tool: 'M4 7h16v12.5H4zM8.5 7V4.5h7V7M4 12.5h16',
   lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
   bot: 'M5 9h14v10H5zM12 9V5.5M9 13.5v1M15 13.5v1M2.5 13v3M21.5 13v3',
   globe: 'M12 3a9 9 0 1 0 .01 0M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',

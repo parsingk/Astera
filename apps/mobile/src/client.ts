@@ -1,8 +1,8 @@
 // The one client of the app, and how a screen follows it.
 import Constants from 'expo-constants'
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Platform } from 'react-native'
-import { createMobileClient, type ComputerView, type JobDetail, type LinkState, type PairStep, type View, jobDetail } from '../../../packages/mobile-client/src'
+import { createMobileClient, type ComputerView, type JobDetail, type LinkState, type PairStep, type Talk, type View, jobDetail } from '../../../packages/mobile-client/src'
 import Link, { type NetworkKind } from '../modules/astera-link'
 import { steady } from './lib/link'
 import { createPairing } from './lib/pairing'
@@ -59,5 +59,22 @@ export function useJob(c: ComputerView, id: string): View<JobDetail> | null {
     return at?.watch('jobs-get', { id }, { read: jobDetail, hears: (e) => e.jobId === id || (e.jobId === undefined && e.sessionId !== undefined), onView: setView })
   }, [runtimeId, id])
   return view
+}
+/** What was said in one session, read while a screen shows it. Where it is not `open` none of it is asked for or held. */
+export function useTalk(c: ComputerView, id: string, open: boolean): { view: View<Talk> | null; older(): Promise<boolean> } {
+  const [view, setView] = useState<View<Talk> | null>(null)
+  const current = useRef<ReturnType<ComputerView['conversation']> | null>(null)
+  const { runtimeId } = c
+  useEffect(() => {
+    if (!open) return
+    const talk = client.computers().find((x) => x.runtimeId === runtimeId)?.conversation(id, setView)
+    current.current = talk ?? null
+    return () => {
+      current.current = null
+      talk?.close()
+      setView(null)
+    }
+  }, [runtimeId, id, open])
+  return { view: open ? view : null, older: useCallback(async () => (await current.current?.older()) ?? false, []) }
 }
 export const usePairing = (): PairStep | null => useSyncExternalStore(pairing.on, pairing.step)
