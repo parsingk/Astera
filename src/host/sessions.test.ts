@@ -7,7 +7,7 @@ import { ProcRegistry, type RegistryProc } from './procRegistry'
 import { redactedScreen, registrySessions, sourcesOf } from './sessions'
 import { attachCodexTurns } from './codexTurns'
 import { rememberSecretValues } from '../core/remote/redact'
-import { phoneSendRefusal, type HostSession } from '../core/orchestration/command'
+import { menuGuard, phoneSendRefusal, type HostSession } from '../core/orchestration/command'
 import { ENTER_MAX_WAIT_MS, ENTER_QUIET_MS } from '../core/sessions/sessionDriver'
 import type { BlockedReason } from '../core/publicContract'
 import { encodeUserTurn } from '../core/chat/claudeProtocol'
@@ -1131,6 +1131,18 @@ describe('a Codex terminal', () => {
     }
   })
 
+  it('opened again after its turn was cut, it does not read as at work', async () => {
+    const h = at()
+    try {
+      writeFileSync(h.rollout, event(START - 60_000, 'task_started'))
+      expect(await h.state()).toBe('unknown')
+      appendFileSync(h.rollout, event(START + 1_000, 'task_started'))
+      expect(await h.state()).toBe('working')
+    } finally {
+      h.done()
+    }
+  })
+
   it('its hook file says what is asked, and nothing of its state', async () => {
     const h = at()
     try {
@@ -1205,6 +1217,20 @@ describe('a Codex terminal', () => {
       h.pty.emit(osc('done:app=codex'))
       expect(await h.sessions.sendSession('ses-x', 'go on', true, { person: true }, guard)).toBeNull()
       expect(h.pty.sent).toEqual(['go on', '\r'])
+    } finally {
+      h.done()
+    }
+  }, 15_000)
+
+  it('an approval that opens while a note is drawn is not answered by its Enter', async () => {
+    const h = at()
+    try {
+      writeFileSync(h.rollout, event(START, 'task_started'))
+      h.pty.emit(osc('working:app=codex'))
+      const sent = h.sessions.sendSession('ses-x', 'progress note', true, undefined, menuGuard(h.sessions.sessionTurn, 'ses-x'))
+      setTimeout(() => h.pty.emit(osc('blocked:app=codex:kind=permission')), 30)
+      expect(await sent).toMatchObject({ status: 409, body: { code: 'SESSION_TEXT_LEFT', reason: 'prompt' } })
+      expect(h.pty.sent).toEqual(['progress note'])
     } finally {
       h.done()
     }

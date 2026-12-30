@@ -85,7 +85,7 @@ export interface HostSessions {
    *  (`hookEventPrompt`). `since` (epoch ms) is when the send began: an event stamped before it is from
    *  the turn before, however late it landed, and reads `unknown`. null for a session this Host does not
    *  hold. Optional so a Host double that never waits need not have it. */
-  sessionTurn?(id: string, since?: number): Promise<SessionTurn | null>
+  sessionTurn?(id: string, since?: number, typed?: true): Promise<SessionTurn | null>
   /** What a Codex terminal asks a permission for, where that is known (core/sessions/codexAsk.ts); null for any other. */
   askingOf?(id: string): Promise<CodexAsk | null>
 }
@@ -238,9 +238,6 @@ export function redactedScreen(s: SessionScreen): SessionScreen {
   return { ...s, scrollback: kept.slice(0, s.scrollback.length), screen: kept.slice(s.scrollback.length) }
 }
 
-/** Whether that turn shows a person something to answer now: a permission, a question, a menu the CLI opened by itself. */
-export const asksPerson = (t: SessionTurn | null): boolean => t !== null && t.alive && t.state === 'waiting' && t.prompt !== null
-
 export function registrySessions(a: {
   ptys: Pick<PtyRegistry, 'list' | 'buffer' | 'write' | 'size' | 'lastWrite' | 'lastOutput' | 'readScreen'>
   procs: Pick<ProcRegistry, 'list' | 'write'>
@@ -255,7 +252,7 @@ export function registrySessions(a: {
    *  is the manager's. */
   agentTerminals?: Pick<AgentTerminalsPort, 'list' | 'turnOf'>
   /** What a Codex terminal is doing (codexTurns.ts); without it a Codex session's state is unknown. */
-  codexTurns?: Pick<CodexTurns, 'turnOf' | 'askedSince'>
+  codexTurns?: Pick<CodexTurns, 'turnOf' | 'asking'>
 }): HostSessions & Required<Pick<HostSessions, 'sessionTurn' | 'askingOf'>> {
   const mintId = a.mintId ?? (() => `astera-host-${randomUUID()}`)
   /** The pty behind an agent session's id — only an agent session's, so a shell tab's id is nobody: an agent CLI's on an
@@ -405,11 +402,11 @@ export function registrySessions(a: {
         const held = guard ? ((await guard()) ?? null) : null
         return held ?? (await deliver(id, value, enter, by, guard))
       }),
-    sessionTurn: (id, since) => turnOf(id, since === undefined ? {} : { since }),
+    sessionTurn: (id, since, typed) => turnOf(id, { since, typed }),
     askingOf: async (id) => {
       const e = a.ptys.list().find((x) => x.alive && x.meta?.kind === 'session' && x.meta.id === id)
-      const since = e && a.codexTurns?.askedSince(e.id)
-      return typeof since === 'number' ? codexAskOf((await tailLines(hookEventsFileIn(a.hookEventsDir, id))) ?? [], since) : null
+      const asking = e && a.codexTurns?.asking(e.id)
+      return asking ? codexAskOf((await tailLines(hookEventsFileIn(a.hookEventsDir, id))) ?? [], asking) : null
     },
     readChat: async (id, turns) => {
       const e = chatOf(id)

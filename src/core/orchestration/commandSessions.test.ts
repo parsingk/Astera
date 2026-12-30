@@ -561,6 +561,55 @@ describe('sessions send — an agent does not answer another session\'s prompt',
   })
 })
 
+// Mobile M3b design §4.1: the text waits for the terminal to draw it, and a menu that opens meanwhile would take the Enter for
+// its first choice, whoever sent it.
+describe('sessions send — a prompt that opens after the text is typed gets no Enter', () => {
+  const terminal: HostSession = { id: 't1', kind: 'terminal', title: 't', accountId: 'acc_c', cwd: 'D:/p', alive: true, state: 'working' }
+  type Turn = { alive: boolean; state: 'working' | 'waiting' | 'unknown'; prompt: 'permission' | 'question' | null }
+  const send = async (before: Turn, after: Turn, caller: { sessionId: string; role?: 'mcp' }, more: Record<string, unknown> = {}) => {
+    const typed: string[] = []
+    const deps = makeDeps({
+      listSessions: async () => [terminal],
+      readSession: async () => ({ cols: 80, rows: 24, screen: [], scrollback: [] }),
+      sendSession: async (_id, text, enter, _by, guard) => {
+        const held = await guard?.()
+        if (held) return held
+        typed.push(text)
+        const left = enter ? await guard?.(after) : null
+        if (enter && !left) typed.push('\r')
+        return left
+      },
+      readChat: async () => [],
+      chatSend: vi.fn(async () => ({ sent: true as const })),
+      sessionTurn: async () => before
+    } as Partial<OrchServerDeps>)
+    const r = await handleCommand(deps, caller, 'sessions-send', { id: 't1', text: 'a note', ...more })
+    return { status: r.status, body: r.body as Record<string, unknown>, typed }
+  }
+  const working: Turn = { alive: true, state: 'working', prompt: null }
+  const asks: Turn = { alive: true, state: 'waiting', prompt: 'permission' }
+
+  it('an agent, an MCP client and a person alike are told that the text is in its input', async () => {
+    for (const caller of [{ sessionId: 'sess_agent' }, { sessionId: '', role: 'mcp' as const }, { sessionId: '' }]) {
+      const r = await send(working, asks, caller)
+      expect([r.status, r.body.code, r.body.reason, r.typed], JSON.stringify(caller)).toEqual([409, 'SESSION_TEXT_LEFT', 'prompt', ['a note']])
+    }
+  })
+
+  it('a turn that began or ended meanwhile takes the Enter, as before', async () => {
+    for (const after of [working, { alive: true, state: 'waiting', prompt: null }, { alive: true, state: 'unknown', prompt: null }] as Turn[])
+      expect((await send(working, after, { sessionId: 'sess_agent' })).typed).toEqual(['a note', '\r'])
+  })
+
+  it('a person still answers what was asked before the text', async () => {
+    expect(await send(asks, asks, { sessionId: '' })).toMatchObject({ status: 200, typed: ['a note', '\r'] })
+  })
+
+  it('--no-enter has no Enter to hold', async () => {
+    expect(await send(working, asks, { sessionId: '' }, { noEnter: true })).toMatchObject({ status: 200, body: { enter: false }, typed: ['a note'] })
+  })
+})
+
 // MCP P1 design §2 (Q4): an MCP client calls with an empty session id, which reads as a shell, so it
 // passed the agent guard above. Its text would answer the prompt as surely as an agent's, so role mcp
 // is refused the same way. The CLI from a shell (role cli, empty session id) still answers.
@@ -757,7 +806,7 @@ describe('sessions send — says whether a person sent it', () => {
       expect((await handleCommand(h.deps, caller, 'sessions-send', { id: 't1', text: 'go' })).status, JSON.stringify(caller)).toBe(200)
       expect((await handleCommand(h.deps, caller, 'sessions-send', { id: 'c1', text: 'go' })).status, JSON.stringify(caller)).toBe(200)
       const by = person ? { person: true } : undefined
-      expect(h.sendSession, JSON.stringify(caller)).toHaveBeenCalledWith('t1', 'go', true, by)
+      expect(h.sendSession, JSON.stringify(caller)).toHaveBeenCalledWith('t1', 'go', true, by, expect.any(Function))
       expect(h.chatSend, JSON.stringify(caller)).toHaveBeenCalledWith('c1', 'go', by)
     }
   })

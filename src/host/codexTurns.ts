@@ -4,11 +4,11 @@ import type { BlockedReason } from '../core/publicContract'
 import { createCodexTurns, type CodexTurns } from '../core/sessions/codexTurn'
 
 export function attachCodexTurns(d: {
-  registry: Pick<PtyRegistry, 'onData' | 'onExit' | 'metaOf'>
+  registry: Pick<PtyRegistry, 'onData' | 'onExit' | 'metaOf' | 'openedAt'>
   /** What a session's screen waits on a person with (blockedSessions.ts). */
   blockOf(sessionId: string): BlockedReason | null
   now?(): number
-}): Pick<CodexTurns, 'turnOf' | 'askedSince'> {
+}): Pick<CodexTurns, 'turnOf' | 'asking'> {
   const sessionOf = (ptyId: string): NonNullable<ReturnType<PtyRegistry['metaOf']>> | null => {
     const meta = d.registry.metaOf(ptyId)
     return meta?.kind === 'session' ? meta : null
@@ -23,6 +23,7 @@ export function attachCodexTurns(d: {
       const block = s && d.blockOf(s.id)
       return block && (block === 'approval' ? 'permission' : 'question')
     },
+    openedAt: (ptyId) => d.registry.openedAt(ptyId),
     ...(d.now ? { now: d.now } : {})
   })
   d.registry.onData((ptyId, data) => {

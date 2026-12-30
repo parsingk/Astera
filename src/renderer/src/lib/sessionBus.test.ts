@@ -221,6 +221,19 @@ describe('pasteAndSubmit', () => {
     expect(r.writes).toEqual([])
   })
 
+  it('leaves the paste without its Enter when a question opened meanwhile, which the Enter would answer', async () => {
+    const r = rig()
+    let screen = '\u203a a long batch'
+    const off = mod.registerScreen('s1', () => screen)
+    expect(mod.pasteAndSubmit('s1', 'a long batch')).toBe(true)
+    await vi.advanceTimersByTimeAsync(50)
+    screen = 'Would you like to run the following command?\n\n\u203a 1. Yes, proceed (y)\n  2. No (esc)'
+    emit({ sessionId: 's1', data: 'drawn' })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(r.writes).toEqual([])
+    off()
+  })
+
   it('answers false and writes nothing when no terminal is registered for the session', async () => {
     const r = rig()
     expect(mod.pasteAndSubmit('gone', 'x')).toBe(false)

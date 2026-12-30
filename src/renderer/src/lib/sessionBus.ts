@@ -1,3 +1,4 @@
+import { isWaitingOnDialog } from '../../../core/preview/pick/send'
 import { untilEnter } from '../../../core/sessions/sessionDriver'
 
 type Listener = (data: string) => void
@@ -243,7 +244,8 @@ export function submitInto(sessionId: string): boolean {
 /** Pastes into that session's terminal, then presses Enter once the session has drawn the paste and gone quiet
  *  (untilEnter, core/sessions/sessionDriver.ts), the way every delivery into a pty waits. The paste has to be in the
  *  agent's input box before the Enter lands, or the Enter submits an empty prompt, and Codex swallows an Enter that
- *  comes right after a paste (openai/codex#56982). false, with nothing written, when no terminal is registered (a chat
+ *  comes right after a paste (openai/codex#56982). A question that opened meanwhile keeps the Enter back, which would
+ *  answer it: the paste stays in the input. false, with nothing written, when no terminal is registered (a chat
  *  composer registers a paste that does not submit). */
 export function pasteAndSubmit(sessionId: string, text: string): boolean {
   // A terminal's paste only, and whatever it accepts: this delivery presses Enter after it anyway
@@ -256,7 +258,8 @@ export function pasteAndSubmit(sessionId: string, text: string): boolean {
   })
   void untilEnter({ wroteAt, outputAfter: () => drawnAt }).then(() => {
     stop()
-    submitInto(sessionId)
+    const screen = screenOf(sessionId)
+    if (screen === null || !isWaitingOnDialog(screen)) submitInto(sessionId)
   })
   return true
 }

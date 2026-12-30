@@ -124,10 +124,10 @@ const cases: [string, () => Promise<void>][] = [
     await driver.deliver(ID, 'ASKME one')
     await turn('waiting', 'permission')
     await held()
-    const since = turns.askedSince(ID)
-    is(since !== null, 'it did not say when it began to ask')
+    const asking = turns.asking(ID)
+    is(asking !== null, 'it did not say when it began to ask')
     let ask = null as ReturnType<typeof codexAskOf>
-    await until('what it asks', async () => (ask = codexAskOf((await tailLines(scripts.hookOutOf(ID))) ?? [], since!)))
+    await until('what it asks', async () => (ask = codexAskOf((await tailLines(scripts.hookOutOf(ID))) ?? [], asking!)))
     is(ask!.command === COMMAND, `it asks for ${ask!.command}`)
     is(!existsSync(join(work, 'made.txt')), 'the command ran before it was allowed')
   }],

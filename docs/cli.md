@@ -2766,8 +2766,10 @@ waiting at a permission prompt or a menu, the text and the Enter answer that pro
 first. Sent from inside an agent session, a send into a terminal session whose hook events say it is
 at a permission prompt or a question is refused with 6 before anything is typed, so that an agent does
 not answer one by accident; from a shell it goes through, because that is you answering. Like
-`chats answer`'s check below, this reads the caller's environment and is not a boundary. A session
-that has ended is a 6. With `--request-id`, a retried `sessions send` is replayed
+`chats answer`'s check below, this reads the caller's environment and is not a boundary. A prompt that
+opens after the text was typed and before its Enter gets no Enter, whoever sent the text: that is a 6 that
+says the message was left there without Enter. It stands in the session's input, so do not send it again. A
+session that has ended is a 6. With `--request-id`, a retried `sessions send` is replayed
 rather than typed a second time. A send from a shell is a person's prompt: it ends what a finished run's
 or an ended attempt's session still holds for `runs get`'s `tokens` and `audit list`'s records, and one
 from inside an agent session does not. That too reads `ASTERA_SESSION` from the caller's environment, so

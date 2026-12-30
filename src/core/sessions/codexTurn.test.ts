@@ -68,7 +68,7 @@ const NOW = at('08:00:00.000')
 const mark = (kind: CodexMark['kind'], ago = 60_000): CodexMark => ({ kind, at: NOW - ago })
 const says = (state: CodexSaid['state'], prompt: CodexSaid['prompt'] = null, ago = 60_000): CodexSaid => ({ state, prompt, at: NOW - ago })
 const turn = (a: Partial<Parameters<typeof codexTurnOf>[0]>): ReturnType<typeof codexTurnOf> =>
-  codexTurnOf({ mark: null, said: null, screen: null, lastInputAt: null, now: NOW, ...a })
+  codexTurnOf({ mark: null, said: null, screen: null, lastInputAt: null, openedAt: null, now: NOW, ...a })
 
 describe('codexTurnOf', () => {
   it('nothing written and nothing said: unknown', () => {
@@ -128,6 +128,12 @@ describe('codexTurnOf', () => {
     expect(turn({ mark: mark('started'), said: says('idle', null, CUT_AFTER_MS), lastInputAt: NOW - 10 })).toEqual({ state: 'unknown', prompt: null })
     expect(turn({ mark: mark('started'), said: says('done', null, CUT_AFTER_MS - 1) })).toEqual({ state: 'working', prompt: null })
   })
+
+  // Codex before 0.163, opened again: nothing it says would ever end the turn its last process was cut in
+  it('a turn that started before the terminal was opened is not one it works on', () => {
+    expect(turn({ mark: mark('started'), openedAt: NOW - 30_000 })).toEqual({ state: 'unknown', prompt: null })
+    expect(turn({ mark: mark('started'), openedAt: NOW - 90_000 })).toEqual({ state: 'working', prompt: null })
+  })
 })
 
 describe('createCodexTurns', () => {
@@ -158,20 +164,30 @@ describe('createCodexTurns', () => {
     expect((await t.turnOf('p1', null)).state).toBe('waiting')
   })
 
-  it('knows since when it asks, through one question after another', () => {
+  it('knows since when it could ask, and when it was answered since', () => {
     let now = 100
     const t = createCodexTurns({ rolloutOf: () => null, now: () => now })
     const say = (body: string, at: number): void => ((now = at), t.heard('p1', osc(body)))
+    const blocked = 'blocked:app=codex:kind=permission'
     // Heard for the first time while it asks, as after the Host started again
-    say('blocked:app=codex:kind=permission', 100)
-    expect(t.askedSince('p1')).toBeNull()
+    say(blocked, 100)
+    expect(t.asking('p1')).toBeNull()
     say('working:app=codex', 200)
-    expect(t.askedSince('p1')).toBeNull()
-    say('blocked:app=codex:kind=permission', 300)
-    say('blocked:app=codex:kind=permission', 400)
-    expect(t.askedSince('p1')).toBe(200)
+    expect(t.asking('p1')).toBeNull()
+    say(blocked, 300)
+    say(blocked, 400)
+    expect(t.asking('p1')).toEqual({ since: 200, ended: [] })
     say('working:app=codex', 500)
-    expect(t.askedSince('p1')).toBeNull()
+    expect(t.asking('p1')).toBeNull()
+    say('working:app=codex', 550)
+    say(blocked, 600)
+    expect(t.asking('p1')).toEqual({ since: 200, ended: [500] })
+    // At rest there is nothing left that it asked
+    say('idle:app=codex', 700)
+    say(blocked, 800)
+    expect(t.asking('p1')).toEqual({ since: 700, ended: [] })
+    t.forget('p1')
+    expect(t.asking('p1')).toBeNull()
   })
 
   it('a sign-in is a question to the person', async () => {

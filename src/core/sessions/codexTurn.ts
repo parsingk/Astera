@@ -25,8 +25,14 @@ export interface CodexSaid {
   state: Exclude<ProgramState, 'clear'>
   prompt: 'permission' | 'question' | null
   at: number
-  /** Of one that asks: when it last said anything else. */
-  from?: number
+}
+
+/** What tells which request a terminal that asks has on its screen (codexAsk.ts). */
+export interface CodexAsking {
+  /** When it last had nothing left to ask: at rest, or as it was first heard. */
+  since: number
+  /** When each question since then was off the screen. */
+  ended: readonly number[]
 }
 
 export interface CodexTurn {
@@ -79,6 +85,8 @@ export function codexTurnOf(a: {
   /** The question its screen shows. Read up to a second ago, so what the terminal says comes first. */
   screen: 'permission' | 'question' | null
   lastInputAt: number | null
+  /** When the terminal was opened; null when that is not known. */
+  openedAt: number | null
   now: number
 }): CodexTurn {
   if (a.said?.state === 'blocked') return { state: 'waiting', prompt: a.said.prompt }
@@ -86,7 +94,9 @@ export function codexTurnOf(a: {
   // A command is approved during a turn. After one, what the screen asks is a menu Codex opened by itself.
   if (a.screen !== null) return { state: 'waiting', prompt: a.mark === null || a.mark.kind === 'started' ? a.screen : 'question' }
   if (a.mark === null || a.mark.kind === 'failed') return { state: 'unknown', prompt: null }
-  if (a.mark.kind === 'started' && (a.said === null || a.now - a.said.at < CUT_AFTER_MS)) return { state: 'working', prompt: null }
+  // A turn from before the terminal was opened was cut with the process before, and one that says nothing of itself never tells
+  if (a.mark.kind === 'started' && a.said === null) return { state: a.openedAt !== null && a.mark.at < a.openedAt ? 'unknown' : 'working', prompt: null }
+  if (a.mark.kind === 'started' && a.now - a.said!.at < CUT_AFTER_MS) return { state: 'working', prompt: null }
   // Typed into since: a turn may be about to begin, a menu may have been answered, or a few keys sit in the box
   if (a.lastInputAt !== null && a.lastInputAt > a.mark.at) return { state: 'unknown', prompt: null }
   return { state: 'waiting', prompt: a.mark.kind === 'plan' ? 'question' : null }
@@ -97,8 +107,8 @@ export interface CodexTurns {
   heard(ptyId: string, data: string): void
   /** The pty's turn; `at` is when the turn it waits after ended, or null when that is not what it was read from. */
   turnOf(ptyId: string, lastInputAt: number | null): Promise<CodexTurn & { at: number | null }>
-  /** When the pty that asks now last said that it does something else; null when it does not ask, or never said. */
-  askedSince(ptyId: string): number | null
+  /** Null when it does not ask now, or was heard for the first time as it did. */
+  asking(ptyId: string): CodexAsking | null
   /** The pty ended. */
   forget(ptyId: string): void
 }
@@ -108,6 +118,7 @@ export function createCodexTurns(d: {
   rolloutOf(ptyId: string): string | null
   /** The question the pty's screen shows, or null. */
   onScreen?(ptyId: string): 'permission' | 'question' | null
+  openedAt?(ptyId: string): number | null
   readTail?(path: string): Promise<string[] | null>
   now?(): number
 }): CodexTurns {
@@ -115,6 +126,7 @@ export function createCodexTurns(d: {
   const readTail = d.readTail ?? tailLines
   const scanners = new Map<string, ReturnType<typeof createProgramStatusScanner>>()
   const said = new Map<string, CodexSaid>()
+  const asked = new Map<string, { since: number; ended: number[] }>()
   /** Of each pty, its rollout's mark as the file was when it was read. */
   const marks = new Map<string, { stamp: string; mark: CodexMark | null }>()
 
@@ -138,22 +150,26 @@ export function createCodexTurns(d: {
       for (const r of scanner.push(data)) {
         if (r.state === 'clear') said.delete(ptyId)
         else if (r.id === undefined) {
-          const was = said.get(ptyId)
-          const from = r.state === 'blocked' ? (was?.state === 'blocked' ? was.from : was?.at) : undefined
-          said.set(ptyId, { state: r.state, prompt: agentStateOf(r)?.prompt ?? null, at: now(), ...(from === undefined ? {} : { from }) })
+          const at = now()
+          const had = asked.get(ptyId)
+          if (r.state === 'working' && had) {
+            if (said.get(ptyId)?.state === 'blocked') had.ended.push(at)
+          } else if (r.state !== 'blocked') asked.set(ptyId, { since: at, ended: [] })
+          said.set(ptyId, { state: r.state, prompt: agentStateOf(r)?.prompt ?? null, at })
         }
       }
     },
     turnOf: async (ptyId, lastInputAt) => {
       const s = said.get(ptyId) ?? null
       const mark = s?.state === 'working' || s?.state === 'blocked' ? null : await markOf(ptyId)
-      const turn = codexTurnOf({ mark, said: said.get(ptyId) ?? null, screen: d.onScreen?.(ptyId) ?? null, lastInputAt, now: now() })
+      const turn = codexTurnOf({ mark, said: said.get(ptyId) ?? null, screen: d.onScreen?.(ptyId) ?? null, lastInputAt, openedAt: d.openedAt?.(ptyId) ?? null, now: now() })
       return { ...turn, at: turn.state === 'waiting' && mark !== null ? mark.at : null }
     },
-    askedSince: (ptyId) => said.get(ptyId)?.from ?? null,
+    asking: (ptyId) => (said.get(ptyId)?.state === 'blocked' ? (asked.get(ptyId) ?? null) : null),
     forget: (ptyId) => {
       scanners.delete(ptyId)
       said.delete(ptyId)
+      asked.delete(ptyId)
       marks.delete(ptyId)
     }
   }

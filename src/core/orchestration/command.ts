@@ -1053,9 +1053,9 @@ export interface OrchServerDeps {
   sessionSandboxed?(sessionId: string): boolean | Promise<boolean>
   /** A terminal session's turn, for `sessions send --wait` (CLI spec §15): the hook-event state
    *  `sessions list` reads, with the prompt a `waiting` is. `since` is when the send began; an event
-   *  stamped before it reads `unknown`. null for a session the Host does not hold. Host-injected, beside
-   *  `listSessions`. */
-  sessionTurn?(id: string, since?: number): Promise<SessionTurn | null>
+   *  stamped before it reads `unknown`. `typed`: by what the session said last, whatever was typed into it since. null for a
+   *  session the Host does not hold. Host-injected, beside `listSessions`. */
+  sessionTurn?(id: string, since?: number, typed?: true): Promise<SessionTurn | null>
   /** The agent sessions whose screen waits on a person now, by session id (headless runtime design §4,
    *  host/blockedSessions.ts): a map in the Host's memory, read on every probe of `runs wait` and `runs follow`, so it
    *  is synchronous. Host-injected; absent, nothing is blocked. */
@@ -2493,15 +2493,37 @@ function phoneTextFor(text: string, grant: PhoneGrant): { text: string } | { ref
   return { text: lines }
 }
 
+/** The text is in the session's input already, and only its Enter was held. It has a code of its own, for the message must
+ *  not be sent again as if it had not been typed. */
+const textLeft = (id: string, why: string, reason: string): Reply => ({
+  status: 409,
+  body: { error: `the message was typed into ${id} and left there without Enter: ${why}`, code: 'SESSION_TEXT_LEFT', reason }
+})
+
+/** Whether that turn shows a person something to answer now: a permission, a question, a menu the CLI opened by itself. */
+export const asksPerson = (t: SessionTurn | null): boolean => t !== null && t.alive && t.state === 'waiting' && t.prompt !== null
+
+/** What a `sessions send` of anyone but a phone is held by (Mobile M3b design §4.1): a prompt that opened after its text was
+ *  typed would take the Enter for its first choice. What was asked before the text is the sender's to answer, and what an
+ *  agent may not is refused by `promptRefusal`. */
+export function menuGuard(sessionTurn: NonNullable<OrchServerDeps['sessionTurn']>, id: string): SendGuard {
+  let asked = false
+  return async (after) => {
+    // By what the session says of itself, as it is asked after the text: keys typed since leave it unknown otherwise
+    if (after === undefined) asked = asksPerson(await sessionTurn(id, undefined, true))
+    else if (!asked && asksPerson(after)) return textLeft(id, 'a prompt opened in it meanwhile, which the Enter would answer', 'prompt')
+  }
+}
+
 /** A phone's message goes to a terminal session only while it waits for its next one (the person's rule of 2026-12-29): with
  *  a prompt open the text would answer it, during a turn it would be queued unseen, and a state nobody can tell (a line
  *  half written at the desk, a Codex turn that failed) may be either. `typed`: the text is in the session's input already, and it is
- *  its Enter that would do so; the answer has a code of its own, for the message must not be sent again as if it were not. */
+ *  its Enter that would do so. */
 export function phoneSendRefusal(turn: SessionTurn | null, id: string, typed = false): Reply | null {
   if (turn?.alive && turn.state === 'waiting' && turn.prompt === null) return null
   const reason = turn?.alive && turn.state === 'working' ? 'working' : turn?.alive && turn.state === 'waiting' ? 'prompt' : 'unknown'
   const why = { working: 'it is in a turn', prompt: 'it waits on a prompt', unknown: 'whether it waits for a message cannot be told' }[reason]
-  if (typed) return { status: 409, body: { error: `the message was typed into ${id} and left there without Enter: ${why}`, code: 'SESSION_TEXT_LEFT', reason } }
+  if (typed) return textLeft(id, why, reason)
   return { status: 409, body: { error: `${id} takes no message from a phone now: ${why}; nothing was sent`, code: 'SESSION_NOT_WAITING', reason } }
 }
 
@@ -8371,7 +8393,8 @@ export async function handleCommand(
       }
       const enter = args.noEnter !== true
       // 붙여 넣고 Enter 를 치는 약속(ptyDriver)과 세션마다 한 번에 하나씩은 Host 가 지킨다.
-      await deps.sendSession(id, text as string, enter, by)
+      const held = await deps.sendSession(id, text as string, enter, by, enter && deps.sessionTurn ? menuGuard(deps.sessionTurn, id) : undefined)
+      if (held) return held
       if (waitFor) return okBody({ id, sent: true, enter, turn: await pollTurn(waitFor, timeoutMs) })
       return okBody({ id, sent: true, enter })
     }
