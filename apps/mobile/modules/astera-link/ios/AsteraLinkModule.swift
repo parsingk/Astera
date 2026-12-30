@@ -96,6 +96,7 @@ public class AsteraLinkModule: Module {
     }
 
     AsyncFunction("sha256") { (text: String) -> [Int] in sha256(Data(text.utf8)).map { Int($0) } }
+    AsyncFunction("join") { (parts: [String]) -> String in try textOf(parts) }
     Function("newId") { () -> String in UUID().uuidString.lowercased() }
     Function("network") { () -> String in self.network.kind() }
     Function("denied") { () -> Bool in self.queue.sync { !self.deniedAt.isEmpty } }

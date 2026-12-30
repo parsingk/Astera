@@ -47,6 +47,25 @@ describe('a large answer in pieces', () => {
     expect(join.add({ ref: 'r16', i: 1, n: 2, data: b64([0x61]) })).toBe('aa')
   })
 
+  it('is put together by the platform where it can, once every piece is there and fits', async () => {
+    const asked: Array<readonly string[]> = []
+    const join = createJoiner(4, async (parts) => {
+      asked.push(parts)
+      if (parts.includes('*')) throw new Error('no base64')
+      return Buffer.concat(parts.map((p) => Buffer.from(p, 'base64'))).toString()
+    })
+    const error = { error: expect.any(String) }
+    // A letter cut between two
+    const [one, two] = [b64([0xea, 0xb0]), b64([0x80, 0x61])]
+    expect(join.add({ ref: 'a', i: 0, n: 2, data: one })).toBeNull()
+    expect(await join.add({ ref: 'a', i: 1, n: 2, data: two })).toBe('가a')
+    expect(await join.add({ ref: 'b', i: 0, n: 1, data: '*' })).toEqual(error)
+    expect(asked).toEqual([[one, two], ['*']])
+    expect(join.add({ ref: 'c', i: 1, n: 2, data: one })).toEqual(error)
+    expect(join.add({ ref: 'd', i: 0, n: 1, data: b64([1, 2, 3, 4, 5]) })).toEqual(error)
+    expect(asked).toHaveLength(2)
+  })
+
   it('that are no UTF-8 have a mark where the letter was, and end', () => {
     const join = createJoiner()
     expect(join.add({ ref: 'a', i: 0, n: 1, data: b64([0x61, 0xff, 0x62, 0xe3, 0x80]) })).toBe('a�b�')

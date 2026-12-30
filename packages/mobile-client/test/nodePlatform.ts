@@ -60,6 +60,10 @@ export function nodePlatform() {
         close: () => void (left || sock.destroy())
       }
     },
+    join: async (parts) => {
+      if (!parts.every((p) => /^[A-Za-z0-9+/]*={0,2}$/.test(p))) throw new Error('no base64')
+      return Buffer.concat(parts.map((p) => Buffer.from(p, 'base64'))).toString('utf8')
+    },
     keys: {
       make: async (id) => {
         const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })

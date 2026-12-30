@@ -26,6 +26,8 @@ declare class AsteraLinkModule extends NativeModule<Told> {
   /** Off screen too, where `setTimeout` stands still. */
   wait(ms: number): Promise<void>
   sha256(text: string): Promise<number[]>
+  /** The text of UTF-8 in parts of base64, which JavaScript took most of a second a megabyte for. */
+  join(parts: string[]): Promise<string>
   newId(): string
   network(): NetworkKind
   /** Whether an iPhone kept the last try of an address from the local network. */

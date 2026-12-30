@@ -36,6 +36,7 @@ export function createPlatform(): Platform {
       sign: (id, text) => Link.sign(id, text),
       drop: (id) => Link.dropKey(id)
     },
+    join: (parts) => Link.join([...parts]),
     sha256: async (text) => new Uint8Array(await Link.sha256(text)),
     store: { get: (k) => Link.read(k), set: (k, v) => Link.write(k, v), drop: (k) => Link.drop(k) },
     newId: () => Link.newId(),

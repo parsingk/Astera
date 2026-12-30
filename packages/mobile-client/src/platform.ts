@@ -24,6 +24,9 @@ export interface Platform {
     drop(id: string): Promise<void>
   }
   sha256(text: string): Promise<Uint8Array>
+  /** The text whose UTF-8 is in these parts of base64, a letter cut between two included. Rejects for what is no base64. Without
+   *  it the client does it itself, which takes a phone's engine long. */
+  join?(parts: readonly string[]): Promise<string>
   /** Records only this app reads: the paired computers, changes with no known answer, the last names and states. No key and no
    *  words of a conversation are in them, and those of a computer with many Jobs may come to some hundred KB. */
   store: {

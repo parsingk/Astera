@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { chunksOf } from '../../../src/core/remote/chunks'
 import { fakeClock, fakeWire } from '../test/fakes'
+import type { Platform } from './platform'
 import { openConn, readFrame, type End, type PhoneIn } from './wire'
 
 const grant = { actions: ['reply'], projects: ['p1'], namesOnly: false }
@@ -9,12 +10,12 @@ const ready = {
   serverTime: '2026-12-30T00:00:00.000Z', device: { id: 'ph_1', name: 'Pixel' }, grant
 }
 
-const open = () => {
+const open = (join?: Platform['join']) => {
   const clock = fakeClock()
   const wire = fakeWire()
   const got: PhoneIn[] = []
   const ends: End[] = []
-  const conn = openConn({ wire, platform: clock, onFrame: (f) => got.push(f), onEnd: (e) => ends.push(e) })
+  const conn = openConn({ wire, platform: { after: clock.after, ...(join ? { join } : {}) }, onFrame: (f) => got.push(f), onEnd: (e) => ends.push(e) })
   return { clock, wire, got, ends, conn }
 }
 const result = (id: string, body: unknown = {}) => ({ t: 'result', id, status: 200, body })
@@ -33,6 +34,42 @@ describe('one connection', () => {
     const f = result('k1', { text: '가'.repeat(400_000) })
     for (const p of chunksOf('h1', JSON.stringify(f))) c.wire.gives(p)
     expect(c.got).toEqual([f])
+  })
+
+  it('keeps what came behind an answer the platform puts together in its place, the end of the connection too', async () => {
+    const joins: Array<{ parts: readonly string[]; done(text: string): void; failed(e: Error): void }> = []
+    const c = open((parts) => new Promise((done, failed) => void joins.push({ parts, done, failed })))
+    const settle = (): Promise<void> => new Promise((r) => setTimeout(r))
+    const pieces = (id: string): string[] => {
+      const all = chunksOf(id, JSON.stringify(result(id, 'x'.repeat(700_000))))
+      for (const p of all) c.wire.gives(p)
+      return all.map((p) => p.data)
+    }
+    const first = pieces('k1')
+    c.wire.gives(result('k2'))
+    pieces('k3')
+    c.wire.gives(result('k4'))
+    c.wire.drops()
+    expect([c.got, c.ends]).toEqual([[], []])
+    expect(joins.map((j) => j.parts)).toEqual([first])
+    joins[0].done(JSON.stringify(result('k1', 'whole')))
+    await settle()
+    expect(c.got).toEqual([result('k1', 'whole'), result('k2')])
+    // One that makes no text is passed over, as a broken piece is
+    joins[1].failed(new Error('no base64'))
+    await settle()
+    expect(c.got.slice(2)).toEqual([result('k4')])
+    expect(c.ends).toEqual([{ why: 'lost' }])
+  })
+
+  it('gives nothing of an answer put together after it was closed', async () => {
+    let done = (_: string): void => {}
+    const c = open(() => new Promise((r) => (done = r)))
+    for (const p of chunksOf('h1', JSON.stringify(result('k1', 'x'.repeat(700_000))))) c.wire.gives(p)
+    c.conn.close()
+    done(JSON.stringify(result('k1')))
+    await new Promise((r) => setTimeout(r))
+    expect([c.got, c.ends]).toEqual([[], []])
   })
 
   it('ends when nothing was heard for 45 seconds, and only then', async () => {

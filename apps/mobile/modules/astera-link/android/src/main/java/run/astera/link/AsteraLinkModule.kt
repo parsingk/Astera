@@ -77,6 +77,7 @@ class AsteraLinkModule : Module() {
     AsyncFunction("wait") { ms: Double, promise: Promise -> clock.postDelayed({ promise.resolve(null) }, ms.toLong()) }
 
     AsyncFunction("sha256") { text: String -> Digest.of(text).map { it.toInt() and 0xff } }
+    AsyncFunction("join") { parts: List<String> -> Digest.join(parts) }
     Function("newId") { UUID.randomUUID().toString() }
     Function("network") { network?.kind() ?: "none" }
     // An iPhone's: Android asks nobody before an app reaches the local network

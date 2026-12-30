@@ -84,8 +84,11 @@ export interface Conn {
   close(): void
 }
 
-export function openConn(o: { wire: Wire; platform: Pick<Platform, 'after'>; onFrame(f: PhoneIn): void; onEnd(e: End): void }): Conn {
-  const join = createJoiner()
+export function openConn(o: { wire: Wire; platform: Pick<Platform, 'after' | 'join'>; onFrame(f: PhoneIn): void; onEnd(e: End): void }): Conn {
+  const joiner = createJoiner(undefined, o.platform.join)
+  /** What came, in its order: while an answer is put together, all that came behind it waits. */
+  const came: Array<() => void> = []
+  let joining = false
   let open = true
   let stopSilence = (): void => {}
   const close = (): void => {
@@ -109,7 +112,12 @@ export function openConn(o: { wire: Wire; platform: Pick<Platform, 'after'>; onF
       end({ why: 'lost' })
     }
   }
+  const inTurn = (run?: () => void): void => {
+    if (run) came.push(run)
+    while (!joining && came.length > 0) came.shift()!()
+  }
   const line = (text: string): void => {
+    if (!open) return
     let v: unknown
     try {
       v = JSON.parse(text)
@@ -120,8 +128,15 @@ export function openConn(o: { wire: Wire; platform: Pick<Platform, 'after'>; onF
     if (v.t === 'ping') return put('{"t":"pong"}')
     if (v.t === 'chunk') {
       if (!str(v.ref) || !num(v.i) || !num(v.n) || !str(v.data)) return
-      const whole = join.add({ ref: v.ref, i: v.i, n: v.n, data: v.data })
-      return str(whole) ? line(whole) : undefined
+      const whole = joiner.add({ ref: v.ref, i: v.i, n: v.n, data: v.data })
+      if (!(whole instanceof Promise)) return str(whole) ? line(whole) : undefined
+      joining = true
+      void whole.then((w) => {
+        joining = false
+        came.unshift(() => str(w) && line(w))
+        inTurn()
+      })
+      return
     }
     const f = readFrame(v)
     if (f?.t === 'closing') return end({ why: 'closed', code: f.code })
@@ -131,9 +146,9 @@ export function openConn(o: { wire: Wire; platform: Pick<Platform, 'after'>; onF
   o.wire.onLine((text) => {
     if (!open) return
     heard()
-    line(text)
+    inTurn(() => line(text))
   })
-  o.wire.onEnd(() => end({ why: 'lost' }))
+  o.wire.onEnd(() => inTurn(() => end({ why: 'lost' })))
   return {
     send: (f) => {
       if (open) put(JSON.stringify(f))

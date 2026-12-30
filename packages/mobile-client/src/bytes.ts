@@ -1,5 +1,7 @@
 // A large answer arrives in pieces of base64 (core/remote/chunks.ts makes them, and `bytes.test.ts` holds this to it). Neither
-// base64 nor UTF-8 is read by the language itself, and what does read them differs from place to place, so both are here.
+// base64 nor UTF-8 is read by the language itself, and what does read them differs from place to place, so both are here, for
+// a platform that does not do it: in the engine of the phone app a megabyte took most of a second.
+import type { Platform } from './platform'
 
 const DIGITS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 const VALUE = new Int8Array(128).fill(-1)
@@ -69,20 +71,26 @@ export interface Piece {
   data: string
 }
 
-/** Answers the whole text with an answer's last piece, null before it, or why its pieces make none. */
-export function createJoiner(cap = CAP): { add(p: Piece): string | null | { error: string } } {
-  const open = new Map<string, { n: number; parts: Uint8Array[]; bytes: number }>()
+type Whole = string | { error: string }
+
+const NO_BASE64 = { error: 'a piece that is no base64' }
+
+/** Answers the whole text with an answer's last piece, null before it, or why its pieces make none. `join` puts the text
+ *  together instead of this file, and is given only pieces that are all there and fit. */
+export function createJoiner(cap = CAP, join?: Platform['join']): { add(p: Piece): Whole | null | Promise<Whole> } {
+  const open = new Map<string, { n: number; parts: Uint8Array[]; raw: string[]; bytes: number }>()
   return {
     add(p) {
-      const held = open.get(p.ref) ?? { n: p.n, parts: [], bytes: 0 }
+      const held = open.get(p.ref) ?? { n: p.n, parts: [], raw: [], bytes: 0 }
       open.delete(p.ref)
-      if (p.n < 1 || p.n !== held.n || p.i !== held.parts.length) return { error: 'a piece out of order' }
-      const part = fromBase64(p.data)
-      if (!part) return { error: 'a piece that is no base64' }
-      held.bytes += part.length
+      if (p.n < 1 || p.n !== held.n || p.i !== held.parts.length + held.raw.length) return { error: 'a piece out of order' }
+      const part = join ? null : fromBase64(p.data)
+      if (!join && !part) return NO_BASE64
+      held.bytes += part ? part.length : (p.data.replace(/=+$/, '').length * 3) >> 2
       if (held.bytes > cap) return { error: 'an answer too large' }
-      held.parts.push(part)
-      if (held.parts.length === held.n) return textOf(held.parts)
+      if (part) held.parts.push(part)
+      else held.raw.push(p.data)
+      if (p.i + 1 === held.n) return join ? join(held.raw).catch(() => NO_BASE64) : textOf(held.parts)
       // Put back last: the first of the map is the one whose pieces stopped the longest ago
       open.set(p.ref, held)
       for (const ref of open.keys()) {
