@@ -11,6 +11,8 @@ const KINDS = {
   hero: [28, 38, '700', 'strong'],
   /** The name of a tab. */
   page: [28, 36, '700', 'strong'],
+  /** Of a Job, on its own screen. */
+  title: [26, 34, '700', 'strong'],
   sheet: [22, 29, '700', 'strong'],
   section: [15, 20, '600', 'strong'],
   /** A row's name. */
@@ -22,7 +24,7 @@ const KINDS = {
 } as const satisfies Record<string, readonly [number, number, TextStyle['fontWeight'], keyof Palette]>
 
 export type TextKind = keyof typeof KINDS
-const TITLES: ReadonlySet<TextKind> = new Set<TextKind>(['hero', 'page', 'sheet', 'section'])
+const TITLES: ReadonlySet<TextKind> = new Set<TextKind>(['hero', 'page', 'title', 'sheet', 'section'])
 
 export const MONO = 'IBM Plex Mono'
 

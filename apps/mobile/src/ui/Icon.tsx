@@ -15,6 +15,16 @@ const PATHS = {
   eye: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12M12 9.5a2.5 2.5 0 1 0 .01 0',
   flash: 'M13 3L5 13.5h6L10 21l8-10.5h-6z',
   copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
+  down: 'M6 9.5l6 6 6-6',
+  right: 'M9 5l7 7-7 7',
+  search: 'M11 4.5a6.5 6.5 0 1 0 .01 0M16 16l4.5 4.5',
+  jobs: 'M4 6h16M4 12h10M4 18h13',
+  pause: 'M8.5 6v12M15.5 6v12',
+  ask: 'M8.6 9a3.5 3.5 0 1 1 5.1 3.1c-1.1.6-1.7 1.3-1.7 2.6M12 18.6v.1',
+  /** A newer version to be had. */
+  save: 'M12 4v11M7 10.5l5 5 5-5M5 20h14',
+  lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
+  bot: 'M5 9h14v10H5zM12 9V5.5M9 13.5v1M15 13.5v1M2.5 13v3M21.5 13v3',
   globe: 'M12 3a9 9 0 1 0 .01 0M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
   off: 'M3 3l18 18M8.5 15.5a5 5 0 0 1 5.4-1M5.5 12a9.5 9.5 0 0 1 3.4-2.1M12.5 9a9.6 9.6 0 0 1 6 3M2.5 8.5a14 14 0 0 1 3.3-2.2M10 5.1a14.2 14.2 0 0 1 11.5 3.4M12 19h.1'
 } as const
@@ -30,10 +40,11 @@ export function Icon({ name, size = 20, colour = 'strong', width = 1.8 }: { name
 }
 
 /** Something is on its way. It stands still where the person asked for less motion. */
-export function Ring({ size = 20, colour = 'accent', width = 2.4 }: { size?: number; colour?: keyof Palette; width?: number }): ReactNode {
+export function Ring({ size = 20, colour = 'accent', width = 2.4, still = false }: { size?: number; colour?: keyof Palette; width?: number; still?: boolean }): ReactNode {
   const { c } = useLook()
   const turn = useAnimatedValue(0)
   useEffect(() => {
+    if (still) return
     const loop = Animated.loop(Animated.timing(turn, { toValue: 1, duration: 1100, easing: Easing.linear, useNativeDriver: true }))
     let gone = false
     void AccessibilityInfo.isReduceMotionEnabled().then((less) => gone || less || loop.start())
@@ -41,7 +52,7 @@ export function Ring({ size = 20, colour = 'accent', width = 2.4 }: { size?: num
       gone = true
       loop.stop()
     }
-  }, [turn])
+  }, [turn, still])
   return (
     <Animated.View style={{ width: size, height: size, transform: [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] }) }] }}>
       <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={c[colour]} strokeWidth={width}>

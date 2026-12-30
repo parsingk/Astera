@@ -1,9 +1,10 @@
 // The one client of the app, and how a screen follows it.
 import Constants from 'expo-constants'
-import { useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Platform } from 'react-native'
-import { createMobileClient, type ComputerView, type PairStep } from '../../../packages/mobile-client/src'
-import Link from '../modules/astera-link'
+import { createMobileClient, type ComputerView, type JobDetail, type LinkState, type PairStep, type View, jobDetail } from '../../../packages/mobile-client/src'
+import Link, { type NetworkKind } from '../modules/astera-link'
+import { steady } from './lib/link'
 import { createPairing } from './lib/pairing'
 import { createPlatform } from './platform'
 
@@ -31,4 +32,32 @@ export const useStart = (): Start =>
   }, () => start)
 
 export const useComputers = (): readonly ComputerView[] => useSyncExternalStore(client.on, client.computers)
+export const useComputer = (runtimeId: string): ComputerView | undefined => useComputers().find((c) => c.runtimeId === runtimeId)
+/** The one whose lists the tabs show. */
+export const useChosen = (): ComputerView | undefined => useComputers()[0]
+
+const states = new Map<string, LinkState>()
+// Before any screen hears of a change, for this module is there before the first of them
+client.on(() => client.computers().forEach((c) => states.set(c.runtimeId, steady(states.get(c.runtimeId), c.state))))
+/** How the connection to it is shown. */
+export const stateOf = (c: ComputerView): LinkState => states.get(c.runtimeId) ?? c.state
+
+export const useNetwork = (): NetworkKind =>
+  useSyncExternalStore((cb) => {
+    const s = Link.addListener('network', cb)
+    return () => s.remove()
+  }, () => Link.network())
+
+/** One Job with its Tasks, kept current while a screen shows it. */
+export function useJob(c: ComputerView, id: string): View<JobDetail> | null {
+  const [view, setView] = useState<View<JobDetail> | null>(null)
+  const { runtimeId } = c
+  useEffect(() => {
+    setView(null)
+    const at = client.computers().find((x) => x.runtimeId === runtimeId)
+    // What a session waits for is said of the session alone
+    return at?.watch('jobs-get', { id }, { read: jobDetail, hears: (e) => e.jobId === id || (e.jobId === undefined && e.sessionId !== undefined), onView: setView })
+  }, [runtimeId, id])
+  return view
+}
 export const usePairing = (): PairStep | null => useSyncExternalStore(pairing.on, pairing.step)

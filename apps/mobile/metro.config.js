@@ -6,7 +6,7 @@ const { getDefaultConfig } = require('expo/metro-config')
 const root = path.resolve(__dirname, '..', '..')
 const config = getDefaultConfig(__dirname)
 
-config.watchFolders = ['packages/mobile-client/src', 'src/core/remote', 'src/core/host'].map((f) => path.join(root, f))
+config.watchFolders = ['packages/mobile-client/src', 'src/core/remote', 'src/core/host', 'src/core/agents'].map((f) => path.join(root, f))
 
 const own = __dirname + path.sep
 config.resolver.resolveRequest = (context, name, platform) => {

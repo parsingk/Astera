@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { sayIn } from '../words'
-import { ago, at, elapsed } from './time'
+import { ago, at, due, elapsed, took } from './time'
 
 const ko = sayIn('ko')
 // Local times, as the person's clock says them
@@ -55,4 +55,17 @@ describe('when something ended', () => {
   })
 
   it('is a time today where the computer is ahead', () => expect(at(iso(2026, 11, 31, 1, 0), now, 'ko', ko)).toBe('방금'))
+})
+
+describe('how long something took', () => {
+  it.each([[18 * MIN, '18분'], [20_000, '1분 미만'], [0, '1분 미만'], [-MIN, ''], [90 * MIN, '1시간']])('%i ms is %s', (ms, want) => expect(took(before(ms), iso(2026, 11, 30, 14, 41, 10), ko)).toBe(want))
+  it('is nothing where one of its ends is no time', () => expect([took('', before(0), ko), took(before(0), 'x', ko)]).toEqual(['', '']))
+})
+
+describe('when something will be', () => {
+  it('is a time today, and else a day', () => {
+    expect(due(iso(2026, 11, 30, 16, 0), now, 'ko', ko)).toBe('오후 4:00')
+    expect(due(iso(2027, 0, 2, 9, 0), now, 'ko', ko)).toBe('2027년 1월 2일')
+    expect(due('soon', now, 'ko', ko)).toBe('')
+  })
 })

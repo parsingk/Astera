@@ -8,3 +8,6 @@ export const whole = (text: string): string => text.replace(/[가-힣](?=\S)|\S(
 const LARGE = 1.3
 /** Where a person has large text, a line that was broken by hand inside a sentence runs on. */
 export const flow = (text: string, scale: number): string => (scale > LARGE ? text.replace(/(?<![.?!])\n/g, ' ') : text)
+
+/** A name somebody gave, as one line: what would break it, or turn the text after it around, is left out. */
+export const plain = (text: string): string => text.replace(/[\u202a-\u202e\u2066-\u2069]/gu, '').replace(/[\p{Cc}\s]+/gu, ' ').trim()

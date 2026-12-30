@@ -51,4 +51,14 @@ const withGround = (config, ground) => {
   })
 }
 
-module.exports = (config, { ground }) => withGround(withNoReports(withShortNames(withFloor(config))), ground)
+/** What a person may change in the phone's settings and come back from. Android makes the whole screen again for what is not
+ *  named here, and the app would be back at its first one. */
+const LIVED = ['fontScale', 'fontWeightAdjustment', 'density', 'locale', 'layoutDirection']
+const withNoRestart = (config) =>
+  withAndroidManifest(config, (c) => {
+    const main = AndroidConfig.Manifest.getMainActivityOrThrow(c.modResults)
+    main.$['android:configChanges'] = [...new Set([...(main.$['android:configChanges'] ?? '').split('|').filter(Boolean), ...LIVED])].join('|')
+    return c
+  })
+
+module.exports = (config, { ground }) => withGround(withNoRestart(withNoReports(withShortNames(withFloor(config)))), ground)

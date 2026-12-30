@@ -2,12 +2,12 @@
 // its buttons, always in sight below that.
 import { useRouter } from 'expo-router'
 import type { ReactNode } from 'react'
-import { KeyboardAvoidingView, ScrollView, View } from 'react-native'
+import { KeyboardAvoidingView, ScrollView, View, type ScrollViewProps } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { IconButton } from './Button'
 import { useLook } from './Look'
 
-export function Screen({ back = true, foot, children }: { back?: boolean; foot?: ReactNode; children: ReactNode }): ReactNode {
+export function Screen({ back = true, foot, side = 24, refreshControl, children }: { back?: boolean; foot?: ReactNode; side?: number; refreshControl?: ScrollViewProps['refreshControl']; children: ReactNode }): ReactNode {
   const { c, t } = useLook()
   const router = useRouter()
   const edge = useSafeAreaInsets()
@@ -15,10 +15,10 @@ export function Screen({ back = true, foot, children }: { back?: boolean; foot?:
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: c.ground, paddingTop: edge.top }}>
       <View style={{ height: 56, paddingHorizontal: 8, justifyContent: 'center' }}>{back && <IconButton icon="left" label={t('back')} onPress={() => router.back()} />}</View>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 24, paddingTop: 8, paddingBottom: foot === undefined ? end : 16, gap: 26 }}>
+      <ScrollView keyboardShouldPersistTaps="handled" refreshControl={refreshControl} contentContainerStyle={{ flexGrow: 1, paddingHorizontal: side, paddingTop: 8, paddingBottom: foot === undefined ? end : 16, gap: 26 }}>
         {children}
       </ScrollView>
-      {foot !== undefined && <View style={{ paddingHorizontal: 24, paddingTop: 10, paddingBottom: end, gap: 10 }}>{foot}</View>}
+      {foot !== undefined && <View style={{ paddingHorizontal: side, paddingTop: 10, paddingBottom: end, gap: 10 }}>{foot}</View>}
     </KeyboardAvoidingView>
   )
 }

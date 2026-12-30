@@ -15,6 +15,7 @@ const midnight = (ms: number): Date => {
   const d = new Date(ms)
   return new Date(d.getFullYear(), d.getMonth(), d.getDate())
 }
+export const clock = (ms: number, language: Language): string => new Intl.DateTimeFormat(language, { hour: 'numeric', minute: '2-digit' }).format(new Date(ms))
 /** The day, by its name or its date. */
 const day = (then: number, now: number, language: Language, t: Say): string => {
   const today = midnight(now)
@@ -35,11 +36,24 @@ export function ago(iso: string, now: number, language: Language, t: Say): strin
   return ms === null ? '' : ms < DAY ? short(ms, t) : day(now - ms, now, language, t)
 }
 
+/** How long something took. Less than a minute is said as that, and by two clocks that do not agree nothing is. */
+export function took(from: string, to: string, t: Say): string {
+  const ms = Date.parse(to) - Date.parse(from)
+  return !(ms >= 0) ? '' : ms < MIN ? t('time.short') : elapsed(from, Date.parse(to), t)
+}
+
+/** When something will be: the time where it is today, else its day. */
+export function due(iso: string, now: number, language: Language, t: Say): string {
+  const then = Date.parse(iso)
+  if (Number.isNaN(then)) return ''
+  return midnight(then).getTime() === midnight(now).getTime() ? clock(then, language) : day(then, now, language, t)
+}
+
 /** When something was: the time where it was today, else its day. */
 export function at(iso: string, now: number, language: Language, t: Say): string {
   const ms = past(iso, now)
   if (ms === null) return ''
   if (ms === 0) return t('time.now')
   const then = now - ms
-  return then >= midnight(now).getTime() ? new Intl.DateTimeFormat(language, { hour: 'numeric', minute: '2-digit' }).format(new Date(then)) : day(then, now, language, t)
+  return then >= midnight(now).getTime() ? clock(then, language) : day(then, now, language, t)
 }
