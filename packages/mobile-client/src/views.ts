@@ -247,6 +247,16 @@ const usages = rows<UsageRow>((v) => {
 /** The answer of `accounts-usage`. */
 export const usageRows = (body: unknown): UsageRow[] | null => (isRecord(body) ? usages(body.accounts) : null)
 
+/** An agent the computer has besides its accounts; `state` is what the computer calls it, `ready` where it can be started. */
+export interface AgentRow {
+  id: string
+  name: string
+  mark?: string
+  state: string
+}
+/** The answer of `agents-list`. */
+export const agentRows = rows<AgentRow>((v) => (text(v.name) && text(v.state) ? { id: v.id as string, name: v.name, state: v.state, ...textsOf(v, ['mark']) } : null))
+
 /** No event says that a session began, ended or took a turn. */
 const SESSIONS_MS = 10_000
 /** Nor that a Job or a project was deleted. */

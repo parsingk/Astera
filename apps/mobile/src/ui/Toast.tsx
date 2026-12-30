@@ -4,8 +4,9 @@ import { usePathname } from 'expo-router'
 import { useEffect, useSyncExternalStore, type ReactNode } from 'react'
 import { Pressable, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { answers, shownAs, toast } from '../client'
+import { answers, NEW, shownAs, starting, toast } from '../client'
 import { answerSaid } from '../lib/ask'
+import { startSaid } from '../lib/start'
 import { Icon } from './Icon'
 import { useLook } from './Look'
 import { Text } from './Text'
@@ -25,6 +26,15 @@ export function Toast(): ReactNode {
         const where = shownAs(runtimeId, a.key)
         // A sheet says it itself, and so does a card that can be answered again
         if (at === 'done' || where === null || (at === 'over' && where === 'card')) toast.say({ title, sub, good: at === 'done' })
+      }),
+    [t]
+  )
+  useEffect(
+    () =>
+      starting.onEnd((runtimeId, s, end, place) => {
+        // Its sheet says what it can be tried again after, and goes to what began
+        if (shownAs(runtimeId, NEW) !== null && end.at !== 'lost' && (end.at !== 'done' || place)) return
+        toast.say(startSaid(end, s.what, t) ?? { title: t(s.what === 'job' ? 'start.did.job' : 'start.did'), good: true })
       }),
     [t]
   )

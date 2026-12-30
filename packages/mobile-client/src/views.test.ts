@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { askedCalls } from '../test/asked'
 import { fakePlatform, settled, type FakePlatform } from '../test/fakes'
-import { createViews, jobDetail, jobRows, loadOf, projectRows, questionRows, sessionRows, usageRows } from './views'
+import { agentRows, createViews, jobDetail, jobRows, loadOf, projectRows, questionRows, sessionRows, usageRows } from './views'
 
 const KEY = 'names:rt_1'
 const job = (id: string, over: Record<string, unknown> = {}) => ({ id, objective: `${id} title\nthe secret rest`, cwd: 'C:/x', projectId: 'p1', createdAt: 't', outcome: 'running', progress: { done: 1, total: 3 }, questionsOpen: 1, ...over })
@@ -342,5 +342,15 @@ describe('how a computer fares', () => {
       { id: 'a2', name: 'Home', provider: 'codex', session: null, weekly: null }
     ])
     for (const b of [null, [], {}, { accounts: 7 }]) expect(usageRows(b)).toBeNull()
+  })
+})
+
+describe('agentRows', () => {
+  it('reads who can be started besides the accounts, and leaves out what it cannot read', () => {
+    expect(agentRows([{ id: 'ext_1', agentId: 'github-copilot-cli', name: 'My Copilot', mark: 'copilot', state: 'ready' }, { id: 'ext_2', name: 'Mine', state: 'sign-in', mark: 7 }, { id: 'ext_3', name: 'x' }, { id: 'ext_4', state: 'ready' }, 7])).toEqual([
+      { id: 'ext_1', name: 'My Copilot', mark: 'copilot', state: 'ready' },
+      { id: 'ext_2', name: 'Mine', state: 'sign-in' }
+    ])
+    expect(agentRows({ error: 'no' })).toBeNull()
   })
 })

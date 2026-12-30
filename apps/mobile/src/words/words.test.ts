@@ -19,7 +19,7 @@ describe('the words of the app', () => {
     const { 'settings.title': settings, 'settings.tab.phones': phones, 'settings.phones.add': add, 'settings.phones.pair.show': show, 'settings.remote.connect.button': connect } = OF_THE_PC[l].messages as Record<string, string>
     const says = CATALOGS[l]
     expect(says['scan.where']).toContain(`${settings} › ${phones} › ${add}`)
-    for (const k of ['failed.off.sub', 'find.allowed.sub', 'connected.change', 'remove.away', 'remove.untold.sub', 'note.off.sub', 'sent.why.not-allowed', 'cannot.reply.sub', 'ask.off'] as const) expect([k, says[k].replace('\n', ' ')]).toEqual([k, expect.stringContaining(`${settings} › ${phones}`)])
+    for (const k of ['failed.off.sub', 'find.allowed.sub', 'connected.change', 'remove.away', 'remove.untold.sub', 'note.off.sub', 'sent.why.not-allowed', 'cannot.reply.sub', 'ask.off', 'start.nowhere'] as const) expect([k, says[k].replace('\n', ' ')]).toEqual([k, expect.stringContaining(`${settings} › ${phones}`)])
     for (const k of ['manual.where', 'failed.not-a-code.sub'] as const) expect([k, says[k]]).toEqual([k, expect.stringContaining(add)])
     expect(says['manual.where']).toContain(show)
     expect(says['pairing.press']).toContain(connect)

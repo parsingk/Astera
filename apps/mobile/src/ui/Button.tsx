@@ -34,7 +34,7 @@ export function Button({ label, kind = 'primary', icon, height = 52, grow, disab
 }
 
 /** An icon that is pressed: 44 points to touch, 40 of them drawn where `round`. */
-export function IconButton({ icon, label, round, on, onPress }: { icon: IconName; label: string; round?: boolean; on?: boolean; onPress(): void }): ReactNode {
+export function IconButton({ icon, label, round, main, on, onPress }: { icon: IconName; label: string; round?: boolean; /** The one that matters most in its row. */ main?: boolean; on?: boolean; onPress(): void }): ReactNode {
   const { c } = useLook()
   return (
     <Pressable
@@ -44,8 +44,8 @@ export function IconButton({ icon, label, round, on, onPress }: { icon: IconName
       onPress={onPress}
       style={({ pressed }) => ({ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}
     >
-      <View style={{ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? c.accent : round ? c.card : undefined }}>
-        <Icon name={icon} size={round ? 20 : 24} width={round ? 1.8 : 2} colour={on ? 'onAccent' : 'strong'} />
+      <View style={{ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: on || main ? c.accent : round ? c.card : undefined }}>
+        <Icon name={icon} size={round ? 20 : 24} width={round ? 1.8 : 2} colour={on || main ? 'onAccent' : 'strong'} />
       </View>
     </Pressable>
   )

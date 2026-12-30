@@ -337,7 +337,7 @@ describe('what a phone’s reads say', () => {
     expect((await waiting).body).toMatchObject({ events: [{ type: 'job.created', jobId: id }] })
   })
   it('reads the agents it may start by id and name, without where or how they run', async () => {
-    expect((await ask('agents-list')).body).toEqual([{ id: 'ext_0000a9a9', agentId: 'github-copilot-cli', name: 'My Copilot', state: 'ready' }])
+    expect((await ask('agents-list')).body).toEqual([{ id: 'ext_0000a9a9', agentId: 'github-copilot-cli', name: 'My Copilot', mark: 'copilot', state: 'ready' }])
   })
   it('keeps the check output for the one read that is for it', async () => {
     expect(JSON.stringify((await ask('tasks-check-output', { id: MINE.task })).body)).toContain(`${CONTENT} tail`)

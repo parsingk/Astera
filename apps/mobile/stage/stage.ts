@@ -9,7 +9,7 @@ import { loadOrCreateIdentity } from '../../../src/core/remote/identity'
 import type { PhoneGrant } from '../../../src/core/remote/phoneGrant'
 import { openSecretStore } from '../../../src/core/secrets/secretStore'
 import { scene, type Scene } from './scenes'
-import { CARDS, goOn, talks, type Talk } from './talks'
+import { begun, CARDS, goOn, talks, type Talk } from './talks'
 
 const cleanups: Array<() => Promise<void> | void> = []
 interface Computer { h: TestHost; sessions: TestSessions; projects: Record<string, string>; talks: Map<string, Talk>; dir: string }
@@ -21,11 +21,12 @@ const HOME = realpathSync(process.argv[2])
 const PORT = Number(process.argv[3])
 
 const windowOf = (usedPercent: number) => ({ usedPercent, resetsAt: null })
-const USAGE = [
+const USAGE: { id: string; name: string; provider: string; session: ReturnType<typeof windowOf> | null; weekly: ReturnType<typeof windowOf> | null; readAt: string | null }[] = [
   { id: 'a1', name: 'Claude 업무용', provider: 'claude', session: windowOf(36), weekly: windowOf(62), readAt: new Date().toISOString() },
   { id: 'a2', name: 'Codex 개인', provider: 'codex', session: windowOf(91), weekly: windowOf(40), readAt: new Date().toISOString() },
   { id: 'a3', name: 'Claude 예비', provider: 'claude', session: null, weekly: null, readAt: null }
 ]
+const COPILOT = { id: 'ext_0000c0de', agentId: 'github-copilot-cli', name: 'Copilot', mark: 'copilot', state: 'ready' }
 async function computer(name: string, port: number, folders: Record<string, string>): Promise<void> {
   const all = new Map<string, Talk>()
   const sessions: TestSessions = { rows: [], typed: [], transcript: (id) => all.get(id)?.file }
@@ -44,6 +45,9 @@ async function computer(name: string, port: number, folders: Record<string, stri
     const r = (await call(req, ...rest)) as { status: number; body: unknown }
     // Its chats are terminals to the Host, which refuses this as the last thing: whoever may not answer was told before
     if (req.cmd === 'sessions-answer' && r.status === 400 && String((r.body as { error?: unknown }).error).endsWith('is for chat sessions')) return answered(all.get(String(req.args.id))!, String(req.args.request), req.args.answer as never)
+    // No account and no agent of these is one the Host could start: whoever may not start one was told before
+    if (req.cmd === 'sessions-create' && r.status !== 200 && r.status !== 403) return start(String(req.args.project), req.args)
+    if (req.cmd === 'agents-list') return { status: 200, body: port === PORT + 1 ? [COPILOT] : [] }
     if (r.status !== 200 && req.cmd !== 'runtime-overview' && req.cmd !== 'accounts-usage') return r
     r.status = 200
     const of = (row: Record<string, unknown>): Record<string, unknown> => ({ ...row, ...all.get(String(row.id))?.over })
@@ -57,6 +61,19 @@ async function computer(name: string, port: number, folders: Record<string, stri
     if (req.cmd === 'accounts-usage') return { ...r, body: { accounts: port === PORT + 1 ? USAGE : [] } }
     if (req.cmd === 'sessions-facts') return { ...r, body: { ...(r.body as object), ...all.get(String(req.args.id))?.facts } }
     return r
+  }
+  let made = 0
+  const start = (project: string, args: Record<string, unknown>): { status: number; body: unknown } => {
+    const folder = h.state().projects.find((p) => p.id === project)
+    if (!folder) return { status: 404, body: { error: `unknown project: ${project}` } }
+    const t = begun(`${HOME}/${port}/talks`, `s_begun_${++made}`, folder.path, String(args.prompt), { account: args.account as string | undefined, ...(args.agent ? { agent: { id: COPILOT.id, name: COPILOT.name } } : {}) })
+    all.set(t.row.id, t)
+    sessions.rows.push(t.row)
+    setTimeout(() => {
+      goOn(t, [{ ai: ['먼저 관련 파일부터 읽어 보겠습니다.', ['Read', { file_path: 'src/cart/view.tsx' }, 'ok'], '품절된 상품이 있으면 장바구니 위에 안내 문구를 보이게 했습니다.'] }])
+      t.row.state = 'waiting'
+    }, 6_000)
+    return { status: 200, body: { id: t.row.id, kind: 'chat' } }
   }
   const projects: Record<string, string> = {}
   await h.orch.ready()
@@ -122,6 +139,8 @@ const COMMANDS: Record<string, (c: Computer, q: Record<string, string>) => unkno
     t.row.alive = true
     Object.assign(t.over, { needs: t.facts.prompt === 'permission' ? 'permission' : 'answer', askedAt: new Date().toISOString() })
   },
+  // How much of an account is used up, in percent
+  used: (_, q) => void Object.assign(USAGE[Number(q.account)], { session: windowOf(Number(q.n)), readAt: new Date().toISOString() }),
   offer: (c) => c.h.qr(),
   offered: (c, q) => c.h.phones!.offerState(q.id),
   accept: (c, q) => c.h.phones!.answer({ id: q.id, digits: q.digits, accept: true, grant: grantOf(c, q) }),

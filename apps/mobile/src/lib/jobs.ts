@@ -2,7 +2,7 @@
 // states and times; how they are said is the app's.
 import type { ChangeEnd, ComputerView, JobDetail, JobRow, TaskRow, View } from '../../../../packages/mobile-client/src'
 import type { Language, Say } from '../words'
-import { whyNot } from './changes'
+import { failSaid } from './changes'
 import { at, due, elapsed, took } from './time'
 import type { Said } from './toast'
 import { plain } from './words'
@@ -137,10 +137,4 @@ export function pauseSaid(job: JobDetail, t: Say): string {
 }
 
 /** What became of it; null where the Job itself shows it. */
-export function actSaid(end: ChangeEnd, act: JobAct, t: Say): Said | null {
-  if (end.at === 'done') return null
-  if (end.at === 'lost') return { title: t('sent.lost'), sub: t('act.lost'), good: false }
-  const say = end.at === 'refused' ? end.said.say : 'busy'
-  const sub = say === 'busy' ? t('act.again') : say === 'gone' ? t('job.gone') : end.at === 'refused' && say !== 'unknown' ? t(whyNot(end.said, null)) : t('act.pc')
-  return { title: t(`${act}.failed`), sub, good: false }
-}
+export const actSaid = (end: ChangeEnd, act: JobAct, t: Say): Said | null => failSaid(end, { title: `${act}.failed`, gone: 'job.gone' }, { title: 'sent.lost', sub: 'act.lost' }, t)

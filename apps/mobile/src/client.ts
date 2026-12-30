@@ -1,8 +1,8 @@
 // The one client of the app, and how a screen follows it.
 import Constants from 'expo-constants'
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Appearance, Platform } from 'react-native'
-import { createMobileClient, jobDetail, loadOf, usageRows, type ComputerView, type JobDetail, type LinkState, type Load, type PairStep, type Talk, type UsageRow, type View } from '../../../packages/mobile-client/src'
+import { agentRows, createMobileClient, jobDetail, loadOf, usageRows, type AgentRow, type ComputerView, type JobDetail, type LinkState, type Load, type PairStep, type Talk, type UsageRow, type View } from '../../../packages/mobile-client/src'
 import Link, { type NetworkKind } from '../modules/astera-link'
 import { createAnswers, type Answered } from './lib/ask'
 import { createSends, type Sent } from './lib/changes'
@@ -11,6 +11,7 @@ import { createDrafts } from './lib/drafts'
 import { isComing, steady, type Net } from './lib/link'
 import { createPairing } from './lib/pairing'
 import { createPrefs, type Prefs } from './lib/prefs'
+import { createStarts, starters, type Starter, type Starting } from './lib/start'
 import { createToast } from './lib/toast'
 import { createPlatform } from './platform'
 
@@ -30,8 +31,14 @@ export const pairing = createPairing(
 const run = (runtimeId: string, cmd: string, args: Record<string, unknown>) => client.computers().find((c) => c.runtimeId === runtimeId)?.run(cmd, args) ?? null
 export const sends = createSends({ run })
 export const answers = createAnswers({ run })
+export const starting = createStarts({ run })
 export const toast = createToast()
 export const drafts = createDrafts()
+/** What is written for a session that is not there yet is kept as one to it. */
+export const NEW = 'new'
+starting.onEnd((runtimeId, s, end) => {
+  if (s.what === 'session' && end.at === 'done') drafts.set(runtimeId, NEW, '')
+})
 const followed = new Map<string, () => void>()
 client.on(() => {
   const here = new Map(client.computers().filter((c) => !isGone(c)).map((c) => [c.runtimeId, c]))
@@ -43,11 +50,14 @@ client.on(() => {
     sends.forget(id)
     answers.forget(id)
     drafts.forget(id)
+    starting.forget(id)
   }
 })
 export const useSends = (runtimeId: string, id: string): readonly Sent[] => useSyncExternalStore(sends.on, () => sends.of(runtimeId, id))
 
 export const useAnswered = (runtimeId: string, key: string): Answered | null => useSyncExternalStore(answers.on, () => answers.of(runtimeId, key))
+
+export const useStarting = (runtimeId: string): Starting | null => useSyncExternalStore(starting.on, () => starting.of(runtimeId))
 
 /** Where what is asked is on the screen now. */
 const shown = new Map<string, ('sheet' | 'card')[]>()
@@ -172,6 +182,23 @@ export function useFares(c: ComputerView): { load: Load | null; usage: UsageRow[
     return () => stops.forEach((stop) => stop?.())
   }, [runtimeId])
   return { load, usage }
+}
+
+/** Who can be started on it; null until it said. */
+export function useStarters(c: ComputerView): Starter[] | null {
+  const [usage, setUsage] = useState<UsageRow[] | null>(null)
+  const [agents, setAgents] = useState<AgentRow[] | null>(null)
+  const { runtimeId } = c
+  useEffect(() => {
+    const at = client.computers().find((x) => x.runtimeId === runtimeId)
+    // One that it does not say is no reason to hold back the other
+    const stops = [
+      at?.watch('accounts-usage', {}, { read: usageRows, hears: () => false, onView: (v) => (v.value || v.problem) && setUsage(v.value ?? []) }),
+      at?.watch('agents-list', {}, { read: agentRows, hears: () => false, onView: (v) => (v.value || v.problem) && setAgents(v.value ?? []) })
+    ]
+    return () => stops.forEach((stop) => stop?.())
+  }, [runtimeId])
+  return useMemo(() => usage && agents && starters(usage, agents), [usage, agents])
 }
 
 /** One Job with its Tasks, kept current while a screen shows it. */

@@ -157,7 +157,10 @@ export function createPhoneReads(h: PhoneReadsHost): PhoneReads {
       const r = await handleCommand(deps, caller, cmd, {})
       if (r.status !== 200) return r
       // The registrations a session may name; an account's agent is named by its account
-      const rows = (r.body as AgentRow[]).flatMap((row) => row.instances.flatMap((i) => (i.kind === 'external' ? [{ id: i.id, agentId: row.agentId, name: i.name, state: i.state }] : [])))
+      const rows = (r.body as AgentRow[]).flatMap((row) => {
+        const mark = terminalPresetOf(row.agentId)
+        return row.instances.flatMap((i) => (i.kind === 'external' ? [{ id: i.id, agentId: row.agentId, name: i.name, ...(mark ? { mark } : {}), state: i.state }] : []))
+      })
       return { status: 200, body: rows }
     }
     // Which agent each registration is of

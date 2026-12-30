@@ -34,7 +34,7 @@ export function Sections<T extends { id: string }>({ computer, list, now, title,
   const pull = useRefresh(computer, list)
   return (
     <View style={{ flex: 1, paddingTop: edge.top }}>
-      <Head computer={computer} list={list} now={now} />
+      <Head computer={computer} list={list} now={now} start />
       <SectionList
         sections={sections}
         keyExtractor={(x) => x.id}

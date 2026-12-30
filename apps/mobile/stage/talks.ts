@@ -110,6 +110,13 @@ export function talks(name: string, dir: string, projects: Record<string, string
     return { row, file, over: { kind: b.kind, ...(b.provider ? { provider: b.provider } : {}), ...b.over }, facts: b.facts }
   })
 }
+/** A chat this phone started. */
+export function begun(dir: string, id: string, folder: string, prompt: string, by: { account?: string; agent?: { id: string; name: string } }): Talk {
+  const file = `${dir}/${id}.jsonl`
+  writeFileSync(file, `${lines([{ me: prompt }], 0, 0).join('\n')}\n`)
+  const row = { id, kind: 'terminal', title: folder.split(/[\\/]/).at(-1)!, accountId: 'acc_claude', cwd: folder, alive: true, state: 'working', provider: by.agent ? undefined : 'claude' } as unknown as HostSession
+  return { row, file, over: { kind: 'chat', ...(by.account === 'a2' ? { provider: 'codex' } : {}), ...(by.agent ? { agent: by.agent } : {}) } }
+}
 const LONG_COMMAND = [
   'docker compose -f deploy/compose.dev.yml run --rm -e NODE_ENV=development -e DATABASE_URL=postgres://dev@db:5432/shop api npm run migrate -- --env dev --from 20261201 --to 20261230 --allow-drop-column orders.legacy_state --backup /var/backups/shop-dev.sql \\',
   '  && docker compose -f deploy/compose.dev.yml run --rm api npm run seed -- --only products,orders'
