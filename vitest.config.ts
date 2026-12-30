@@ -36,6 +36,8 @@ export default defineConfig({
       'packages/*/src/**/*.test.ts',
       // The phone app's words, colours and what its screens decide: no React in any of it
       'apps/mobile/src/**/*.test.ts',
+      // What the proof of its native half does to a person's phone
+      'apps/mobile/proof/**/*.test.mjs',
       'examples/**/*.test.ts',
       // The official plugins (plugins/README.md): their DOM-free modules, tested in Node as the app is
       'plugins/*/test/**/*.test.ts',
