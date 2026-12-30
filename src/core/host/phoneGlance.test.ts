@@ -119,6 +119,15 @@ describe('jobGlance', () => {
     expect(jobGlance(row([]), { id: 'run_1', createdAt: 'a', endedAt: 'b' }, all)).toEqual({ runId: 'run_1', startedAt: 'a', endedAt: 'b' })
     expect(jobGlance(row([]), { id: 'run_1', createdAt: 'a' }, all)).toEqual({ runId: 'run_1', startedAt: 'a' })
   })
+  it('says since when a run is paused by the attempts that were stopped with it, where there were any', () => {
+    const paused = { id: 'run_1', createdAt: 'a', paused: true }
+    const from = (...tries: Partial<Dispatch>[]): GlanceFrom => ({ ...all, attemptsOf: () => tries.map((t) => attempt(t)) })
+    const at = (run: object, o: GlanceFrom) => jobGlance(row([task()]), run as never, o).pausedAt
+    const stops = from({ closedBy: 'stop', endedAt: '2' }, { closedBy: 'pause', endedAt: '3' }, { endedAt: '9' }, { closedBy: 'stop' })
+    expect(at(paused, stops)).toBe('3')
+    expect(at({ id: 'run_1', createdAt: 'a' }, stops)).toBeUndefined()
+    expect(at(paused, from({ endedAt: '9' }))).toBeUndefined()
+  })
 })
 
 describe('taskGlances', () => {

@@ -18,6 +18,7 @@ import { useLook } from './Look'
 import { Copy } from './Markdown'
 import { Sheet } from './Sheet'
 import { MONO, Text } from './Text'
+import { Underway } from './Underway'
 
 /** A press in the first moment of a button was meant for what was in its place. */
 const FRESH_MS = 700
@@ -211,13 +212,7 @@ function After({ computer, at }: { computer: ComputerView; at: string }): ReactN
   const { t } = useLook()
   const answered = useAnswered(computer.runtimeId, at)
   const stand = standOf(null, answered, t)
-  if (stand.at === 'sending')
-    return (
-      <View accessible accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-        <Ring size={14} />
-        <Text as="small">{t(computer.unknown.some((x) => x.id === answered!.change) ? 'sent.checking' : 'sent.sending')}</Text>
-      </View>
-    )
+  if (stand.at === 'sending') return <Underway checking={computer.unknown.some((x) => x.id === answered!.change)} />
   if (stand.at !== 'open' || !stand.said) return null
   return (
     <View accessible accessibilityLiveRegion="polite" style={{ flexDirection: 'row', gap: 8 }}>

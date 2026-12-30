@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { JobRow, TaskRow } from '../../../../packages/mobile-client/src'
+import type { ChangeEnd, JobDetail, JobRow, Said, TaskRow } from '../../../../packages/mobile-client/src'
 import { sayIn } from '../words'
-import { isMissing, jobLine, jobSections, taskLine } from './jobs'
+import { actSaid, isMissing, jobAct, jobLine, jobSections, pauseSaid, taskLine } from './jobs'
 
 const ko = sayIn('ko')
 const NOW = new Date(2026, 11, 30, 14, 9).getTime()
@@ -121,5 +121,50 @@ describe('the line of a Task', () => {
     expect(line({ status: 'dispatched', working: true, agent: 'claude', limit: { resetsAt: new Date(2026, 11, 30, 16, 0).toISOString() } })).toMatchObject({ mark: 'pause', said: '사용 한도에 도달함, 오후 4:00에 초기화' })
     expect(line({ status: 'unknown' })).toMatchObject({ mark: 'none', said: '상태를 알 수 없음' })
   })
+  it('is stopped where its Job is paused and nobody works on it any more: it begins again with the Job', () => {
+    const paused = (over: Partial<TaskRow>) => taskLine(task(over), NOW, 'ko', ko, true)
+    expect(paused({ status: 'dispatched', agent: 'codex', startedAt: ago(12) })).toMatchObject({ mark: 'pause', said: '다시 실행하면 처음부터 시작' })
+    expect(paused({ status: 'dispatched', agent: 'codex', working: true, startedAt: ago(12) })).toMatchObject({ mark: 'run' })
+    expect(paused({ status: 'pending' }).said).toBe('앞의 Task가 끝나면 시작')
+    expect(paused({ status: 'completed' }).mark).toBe('done')
+  })
   it('calls the one Astera added what it is for', () => expect(line({ added: true, title: 'x' }).title).toBe('GitHub'))
+})
+
+describe('what can be done with a Job', () => {
+  const all = () => null
+  it('is to pause its run while it goes on, and to go on with one that is paused', () => {
+    expect(jobAct(job('a', { runId: 'r' }), all)).toBe('pause')
+    expect(jobAct(job('a', { runId: 'r', needs: 'answer' }), all)).toBe('pause')
+    expect(jobAct(job('a', { runId: 'r', outcome: 'paused' }), all)).toBe('resume')
+  })
+  it('is nothing for one that is over, never began or is in a state this app does not know', () => {
+    for (const outcome of ['completed', 'failed', 'pending', 'unknown'] as const) expect(jobAct(job('a', { runId: 'r', outcome }), all), outcome).toBeNull()
+    expect(jobAct(job('a'), all)).toBeNull()
+  })
+  it('is nothing where this phone may not', () => {
+    const but = (no: string) => (cmd: string): Said | null => (cmd === no ? { say: 'not-allowed' } : null)
+    expect(jobAct(job('a', { runId: 'r' }), but('runs-stop'))).toBeNull()
+    expect(jobAct(job('a', { runId: 'r', outcome: 'paused' }), but('runs-stop'))).toBe('resume')
+    expect(jobAct(job('a', { runId: 'r', outcome: 'paused' }), but('runs-resume'))).toBeNull()
+  })
+  it('names who stops with it, each once', () => {
+    const with_ = (...agents: [string, boolean][]): JobDetail => ({ ...job('a'), about: '', tasks: agents.map(([agent, working], i) => ({ id: `t${i}`, title: 'T', status: 'dispatched', working, added: false, agent })) })
+    expect(pauseSaid(with_(), ko)).toBe('다시 실행하면 이어서 진행합니다.')
+    expect(pauseSaid(with_(['codex', true], ['claude', false]), ko)).toBe('작업 중인 Codex도 함께 멈춥니다. 다시 실행하면 멈춘 Task를 처음부터 시작합니다.')
+    expect(pauseSaid(with_(['codex', true], ['claude', true], ['codex', true]), ko)).toContain('작업 중인 Codex, Claude도 함께')
+    expect(pauseSaid({ ...with_(), tasks: null }, ko)).toBe('다시 실행하면 이어서 진행합니다.')
+  })
+  it('says what became of it where it did not come to pass', () => {
+    const said = (e: ChangeEnd, act: 'pause' | 'resume' = 'pause') => actSaid(e, act, ko)
+    const refused = (s: Said): ChangeEnd => ({ at: 'refused', said: s, body: {} })
+    expect(said({ at: 'done', body: {} })).toBeNull()
+    expect(said({ at: 'not-landed' })).toEqual({ title: '일시 중지하지 못했습니다', sub: '잠시 뒤에 다시 시도해 주세요.', good: false })
+    expect(said(refused({ say: 'busy' }), 'resume')).toEqual({ title: '다시 실행하지 못했습니다', sub: '잠시 뒤에 다시 시도해 주세요.', good: false })
+    expect(said(refused({ say: 'unknown' }))!.sub).toBe('PC에서 확인해 주세요.')
+    expect(said(refused({ say: 'not-allowed' }))!.sub).toContain('설정 › 모바일')
+    expect(said(refused({ say: 'gone' }))!.sub).toBe('이 Job을 찾을 수 없습니다')
+    // Nobody can tell, and it may have come to pass
+    expect(said({ at: 'lost' })).toEqual({ title: '전달됐는지 알 수 없습니다', sub: 'Job의 상태를 확인해 주세요.', good: false })
+  })
 })

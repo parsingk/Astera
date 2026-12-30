@@ -1,8 +1,10 @@
 // What the lists of Jobs, and the Tasks of one, say: which section a Job is in and the words of its line. The computer gives
 // states and times; how they are said is the app's.
-import type { JobRow, TaskRow, View } from '../../../../packages/mobile-client/src'
+import type { ChangeEnd, ComputerView, JobDetail, JobRow, TaskRow, View } from '../../../../packages/mobile-client/src'
 import type { Language, Say } from '../words'
+import { whyNot } from './changes'
 import { at, due, elapsed, took } from './time'
+import type { Said } from './toast'
 import { plain } from './words'
 
 export type Mark = 'ask' | 'run' | 'pause' | 'done' | 'fail' | 'none'
@@ -85,7 +87,8 @@ export const limitSaid = ({ resetsAt }: { resetsAt?: string }, now: number, lang
 
 const withTime = (what: string, time: string, t: Say): string => (time ? t('task.time', { what, time }) : what)
 
-export function taskLine(task: TaskRow, now: number, language: Language, t: Say): Line {
+/** `paused`: its Job is. */
+export function taskLine(task: TaskRow, now: number, language: Language, t: Say, paused = false): Line {
   const title = task.added ? 'GitHub' : nameOf(task.title, t)
   const line = (mark: Mark, said: string): Line => ({ title, mark, said, when: '' })
   const over = task.status === 'completed' || task.status === 'failed'
@@ -103,6 +106,7 @@ export function taskLine(task: TaskRow, now: number, language: Language, t: Say)
   const agent = task.agent === undefined ? '' : agentName(task.agent)
   switch (task.status) {
     case 'dispatched':
+      if (paused && !task.working) return line('pause', t('task.stopped'))
       return line('run', withTime(task.working && agent ? t('task.working', { agent }) : t('job.running'), since, t))
     case 'reviewing':
       return line('run', withTime(agent ? t('task.reviewing', { agent }) : t('task.review'), since, t))
@@ -115,4 +119,28 @@ export function taskLine(task: TaskRow, now: number, language: Language, t: Say)
     default:
       return line('none', t('job.unknown'))
   }
+}
+
+export type JobAct = 'pause' | 'resume'
+export const COMMANDS = { pause: 'runs-stop', resume: 'runs-resume' } as const satisfies Record<JobAct, string>
+
+/** What this phone may do with the run of a Job now. */
+export function jobAct(job: JobRow, may: ComputerView['may']): JobAct | null {
+  const act = job.runId === undefined ? null : job.outcome === 'running' ? 'pause' : job.outcome === 'paused' ? 'resume' : null
+  return act && may(COMMANDS[act]) === null ? act : null
+}
+
+/** What a pause does, before it is done: whoever works stops, and their Task begins anew with somebody else. */
+export function pauseSaid(job: JobDetail, t: Say): string {
+  const who = [...new Set((job.tasks ?? []).flatMap((x) => (x.working && x.agent !== undefined ? [agentName(x.agent)] : [])))]
+  return who.length > 0 ? t('pause.with', { who: who.join(', ') }) : t('pause.sub')
+}
+
+/** What became of it; null where the Job itself shows it. */
+export function actSaid(end: ChangeEnd, act: JobAct, t: Say): Said | null {
+  if (end.at === 'done') return null
+  if (end.at === 'lost') return { title: t('sent.lost'), sub: t('act.lost'), good: false }
+  const say = end.at === 'refused' ? end.said.say : 'busy'
+  const sub = say === 'busy' ? t('act.again') : say === 'gone' ? t('job.gone') : end.at === 'refused' && say !== 'unknown' ? t(whyNot(end.said, null)) : t('act.pc')
+  return { title: t(`${act}.failed`), sub, good: false }
 }

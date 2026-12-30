@@ -20,6 +20,8 @@ interface Work {
   ask?: { text: string; options?: string[]; at: number }
   allow?: { text: string; at: number }
   resets?: number
+  /** Its last attempt was stopped with the run. */
+  stopped?: true
   added?: true
 }
 interface Made { title: string; about?: string; project: string; from: number; to?: number; over?: Rec; run?: Rec | null; tasks: Work[] }
@@ -40,7 +42,7 @@ const SHOP: Made[] = [
   { title: '상품 상세 화면 개편', project: 'admin', from: 95 * MIN, tasks: [{ title: '시안 고르기', status: 'blocked', who: claude, from: 60 * MIN, to: 20 * MIN, ask: { text: '모바일에서 옵션을 아래쪽 시트로 보일까요, 화면 안에 펼칠까요?', options: ['아래쪽 시트', '화면 안에 펼치기', '둘 다 만들어 비교'], at: 18 * MIN } }] },
   { title: '소개 영상 자막', project: 'video', from: 3 * HOUR, tasks: [{ title: '자막 파일 만들기', status: 'dispatched', who: codex, from: 2 * HOUR, resets: -2 * HOUR }, { title: '싱크 맞추기', status: 'pending' }] },
   { title: '검색 결과 정렬', project: 'shop', from: 7 * MIN, tasks: [{ title: '정렬 기준 바꾸기', status: 'validating', who: codex, from: 7 * MIN, to: 2 * MIN }, { title: 'E2E 추가', status: 'pending' }] },
-  { title: '관리자 권한 분리', project: 'admin', from: 5 * HOUR, run: { paused: true }, tasks: [{ title: '역할 표 만들기', status: 'completed', who: claude, from: 5 * HOUR, to: 4 * HOUR }, { title: '화면에 적용', status: 'ready' }] },
+  { title: '관리자 권한 분리', project: 'admin', from: 5 * HOUR, run: { paused: true }, tasks: [{ title: '역할 표 만들기', status: 'completed', who: claude, from: 5 * HOUR, to: 4 * HOUR }, { title: '화면에 적용', status: 'dispatched', who: codex, from: 40 * MIN, to: 12 * MIN, stopped: true }, { title: '테스트 추가', status: 'pending' }] },
   { title: '매일 의존성 점검', project: 'shop', from: 3 * HOUR, over: { schedule: { kind: 'daily', time: '09:00' } }, run: null, tasks: [{ title: '낡은 패키지 찾기', status: 'ready' }] },
   { title: '번역 파일 나누기', project: 'admin', from: 8 * HOUR, over: { pendingStart: true }, run: null, tasks: [{ title: '파일 나누기', status: 'ready' }] },
   { title: '장바구니 수량 버그', project: 'shop', from: 3 * HOUR, to: 100 * MIN, tasks: [{ title: '원인 찾고 고치기', status: 'completed', who: claude, from: 3 * HOUR, to: 100 * MIN, checks: Array(9).fill('passed') }, { title: 'Create the pull request and pass CI', status: 'completed', who: claude, from: 100 * MIN, to: 100 * MIN, added: true }] },
@@ -80,7 +82,7 @@ function state(jobs: Made[], projects: Record<string, string>, folderOf: (id: st
         s.dispatches.push({
           id: `disp_${n}_${i}_${k}`, taskId: task, provider: typeof t.who === 'string' ? t.who : 'external', accountId: 'acc_claude', sessionId: `ses_${n}_${i}_${k}`, cwd, specPath: `${cwd}/s.md`, startedAt: at, workerState: 'ready', retained: false,
           ...(typeof t.who === 'object' ? { externalAgent: t.who } : {}),
-          ...(over ? { endedAt: ago(t.to ?? t.from!), outcome: k < tries || t.status === 'failed' ? 'failed' : 'succeeded' } : {}),
+          ...(over ? { endedAt: ago(t.to ?? t.from!), ...(t.stopped && k === tries ? { closedBy: 'stop', workerState: 'stopped' } : { outcome: k < tries || t.status === 'failed' ? 'failed' : 'succeeded' }) } : {}),
           ...(t.status === 'reviewing' ? { review: true } : {}),
           ...(t.resets !== undefined ? { resumes: [{ stoppedAt: at, reason: 'waiting', resetsAt: ago(t.resets), fromAccountId: 'acc_claude' }] } : {})
         })

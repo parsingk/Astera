@@ -51,6 +51,7 @@ export interface JobRow extends Glance {
   now?: string
   /** Its newest run, which is what can be paused. */
   runId?: string
+  pausedAt?: string
 }
 export interface TaskRow extends Glance {
   id: string
@@ -154,7 +155,7 @@ export const jobRows = rows<JobRow>((v) => {
     total: count(progress.total),
     questionsOpen: count(v.questionsOpen),
     scheduled: isRecord(v.schedule),
-    ...textsOf(v, ['now', 'runId']),
+    ...textsOf(v, ['now', 'runId', 'pausedAt']),
     ...glanceOf(v)
   }
 })

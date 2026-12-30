@@ -6,7 +6,8 @@ import type { ComputerView, JobDetail, TaskRow } from '../../../../../../package
 import { useComputer, useJob, useTalk } from '../../../client'
 import { canAnswer } from '../../../lib/ask'
 import { isGone } from '../../../lib/computer'
-import { isMissing, jobLine, taskLine } from '../../../lib/jobs'
+import { isMissing, jobAct, jobLine, taskLine } from '../../../lib/jobs'
+import { ago } from '../../../lib/time'
 import { activity, type ToolsSaid } from '../../../lib/talk'
 import { plain } from '../../../lib/words'
 import { AskSheet, type Asking } from '../../../ui/Ask'
@@ -19,6 +20,7 @@ import { Long } from '../../../ui/Long'
 import { useLook } from '../../../ui/Look'
 import { Note } from '../../../ui/Note'
 import { useNow } from '../../../ui/now'
+import { PauseJob } from '../../../ui/PauseJob'
 import { useRefresh } from '../../../ui/refresh'
 import { Revoked } from '../../../ui/Revoked'
 import { Badge, Group } from '../../../ui/Row'
@@ -35,7 +37,7 @@ export default function Job(): ReactNode {
 }
 
 function JobOf({ computer, id }: { computer: ComputerView; id: string }): ReactNode {
-  const { t, language } = useLook()
+  const { c, t, language } = useLook()
   const now = useNow()
   const read = useJob(computer, id)
   const pull = useRefresh(computer, read)
@@ -67,9 +69,11 @@ function JobOf({ computer, id }: { computer: ComputerView; id: string }): ReactN
   const names = computer.grant.namesOnly
   const count = job.total > 0 ? t('job.count', { done: job.done, total: job.total }) : ''
   // What it waits for is said by the Task that asks
-  const at = line.mark === 'run' && count ? '' : line.mark === 'ask' ? t('mark.ask') : line.said
+  const paused = job.outcome === 'paused'
+  const act = names ? null : jobAct(job, computer.may)
+  const at = (line.mark === 'run' && count) || paused ? '' : line.mark === 'ask' ? t('mark.ask') : line.said
   return (
-    <Screen side={20} refreshControl={pull}>
+    <Screen side={20} refreshControl={pull} foot={act ? <PauseJob computer={computer} job={job} act={act} /> : undefined}>
       <View style={{ gap: 10 }}>
         <Text as="title">{line.title}</Text>
         {job.about !== '' && (
@@ -84,23 +88,30 @@ function JobOf({ computer, id }: { computer: ComputerView; id: string }): ReactN
         </View>
       </View>
       <LinkNote computer={computer} />
+      {paused && (
+        <View accessible style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 14, paddingHorizontal: 16, borderRadius: 16, backgroundColor: c.card }}>
+          <Icon name="pause" size={20} colour="dim" width={2.2} />
+          <Text as="name" style={{ flex: 1 }}>{t('job.paused')}</Text>
+          {job.pausedAt !== undefined && <Text as="small">{ago(job.pausedAt, now, language, t)}</Text>}
+        </View>
+      )}
       {names && <Note icon="lock" ink="dim" title={t('job.names')} sub={t('job.names.sub')} />}
       {job.tasks && job.tasks.length === 0 && <Text colour="dim">{t('job.noTasks')}</Text>}
-      {job.tasks && job.tasks.length > 0 && (names ? <Names tasks={job.tasks} now={now} /> : <Tasks computer={computer} job={job.title} tasks={job.tasks} place={project} now={now} still={computer.state.at !== 'live'} />)}
+      {job.tasks && job.tasks.length > 0 && (names ? <Names tasks={job.tasks} paused={paused} now={now} /> : <Tasks computer={computer} paused={paused} job={job.title} tasks={job.tasks} place={project} now={now} still={computer.state.at !== 'live'} />)}
     </Screen>
   )
 }
 
 const agentOf = (task: TaskRow): { name: string; mark?: string } | null => (task.agent === undefined ? null : { name: task.agent, mark: task.mark })
 
-function Tasks({ computer, job, tasks, place, now, still }: { computer: ComputerView; job: string; tasks: readonly TaskRow[]; place?: string; now: number; still: boolean }): ReactNode {
+function Tasks({ computer, job, paused, tasks, place, now, still }: { computer: ComputerView; job: string; paused: boolean; tasks: readonly TaskRow[]; place?: string; now: number; still: boolean }): ReactNode {
   const { c, t, language } = useLook()
   const [asking, setAsking] = useState<Asking | null>(null)
   const close = useCallback(() => setAsking(null), [])
   return (
     <View>
       {tasks.map((task, i) => {
-        const line = taskLine(task, now, language, t)
+        const line = taskLine(task, now, language, t, paused)
         const going = line.mark === 'run' || line.mark === 'ask'
         const last = i === tasks.length - 1
         const { asks } = task
@@ -167,7 +178,7 @@ function Doing({ computer, session, job }: { computer: ComputerView; session: st
   )
 }
 
-function Names({ tasks, now }: { tasks: readonly TaskRow[]; now: number }): ReactNode {
+function Names({ tasks, paused, now }: { tasks: readonly TaskRow[]; paused: boolean; now: number }): ReactNode {
   const { t, language } = useLook()
   return (
     <View style={{ gap: 10 }}>
@@ -177,7 +188,7 @@ function Names({ tasks, now }: { tasks: readonly TaskRow[]; now: number }): Reac
       </View>
       <Group inset={70}>
         {tasks.map((task) => (
-          <LineRow key={task.id} line={taskLine(task, now, language, t)} agent={agentOf(task)} />
+          <LineRow key={task.id} line={taskLine(task, now, language, t, paused)} agent={agentOf(task)} />
         ))}
       </Group>
     </View>

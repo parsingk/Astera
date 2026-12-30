@@ -181,8 +181,8 @@ export function useJob(c: ComputerView, id: string): View<JobDetail> | null {
   useEffect(() => {
     setView(null)
     const at = client.computers().find((x) => x.runtimeId === runtimeId)
-    // What a session waits for is said of the session alone
-    return at?.watch('jobs-get', { id }, { read: jobDetail, hears: (e) => e.jobId === id || (e.jobId === undefined && e.sessionId !== undefined), onView: setView })
+    // What a session waits for is said of the session alone, and what this phone did of nothing
+    return at?.watch('jobs-get', { id }, { read: jobDetail, hears: (e) => e.jobId === undefined || e.jobId === id, onView: setView })
   }, [runtimeId, id])
   return view
 }

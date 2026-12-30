@@ -8087,6 +8087,8 @@ describe('stopping a worker that is still starting', () => {
   const refusedAsStarting = (r: { status: number; body: unknown }): void => {
     expect(r.status).toBe(409)
     expect((r.body as { error: string }).error).toContain('the worker is still starting; try again in a moment')
+    // What a caller with words of its own goes by
+    expect(r.body).toMatchObject({ code: 'BUSY' })
   }
 
   it('worker-stop refuses and writes nothing', async () => {
@@ -9832,6 +9834,7 @@ describe('runs stop and runs resume with a coordinator', () => {
     const r = await call(deps, 'runs-resume', { id: runId })
     expect(r.status).toBe(409)
     expect(JSON.stringify(r.body)).toContain('the coordinator is still stopping; try again in a moment')
+    expect(r.body).toMatchObject({ code: 'BUSY' })
     expect(deps.getState().runs.find((x) => x.id === runId)).toEqual(before)
     expect(deps.startCoordinator).toHaveBeenCalledTimes(1)
   })

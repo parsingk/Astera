@@ -34,6 +34,8 @@ export interface JobGlance extends Glance {
   now?: string
   /** The Run this is of. */
   runId?: string
+  /** When it was paused, where something was at work then: a Run does not keep it. */
+  pausedAt?: string
 }
 export interface TaskGlance extends Pick<JobTask, 'id' | 'title' | 'status'>, Glance {
   /** `agent` works on it now, and is not only who did. */
@@ -114,13 +116,14 @@ const checksOf = (tasks: readonly JobTask[]): Pick<Glance, 'checks'> => {
 const limitOf = (t: JobTask): Pick<Glance, 'limit'> => (t.waiting?.reason === 'waiting' ? { limit: t.waiting.resetsAt ? { resetsAt: t.waiting.resetsAt } : {} } : {})
 
 /** `run` is the Run the row shows: its newest. */
-export function jobGlance(row: JobRow, run: Pick<JobRun, 'id' | 'createdAt' | 'endedAt'> | undefined, o: GlanceFrom): JobGlance {
+export function jobGlance(row: JobRow, run: Pick<JobRun, 'id' | 'createdAt' | 'endedAt' | 'paused'> | undefined, o: GlanceFrom): JobGlance {
   const tasks = (row.children?.[0] ?? row).tasks
   const busy = tasks.filter((t) => agentOf(t) !== undefined)
   // One that works before one that a limit stops
   const working = busy.find((t) => !limitOf(t).limit) ?? busy[0]
   // The Task Astera adds for GitHub has a title nobody wrote
   const at = [...(working ? [working] : []), ...tasks].find((t) => t.lifecycle === undefined && (agentOf(t) !== undefined || t.status === 'validating'))
+  const stops = run?.paused ? tasks.flatMap((t) => o.attemptsOf(t.id).flatMap((d) => ((d.closedBy === 'stop' || d.closedBy === 'pause') && d.endedAt ? [d.endedAt] : []))).sort() : []
   const last = working ? [] : tasks.flatMap((t) => triesOf(t, o).slice(-1).map((d) => ({ t, d }))).sort((a, b) => b.d.startedAt.localeCompare(a.d.startedAt))
   return {
     ...agentSaid(working ? agentOf(working) : last[0] && didOf(last[0].t, last[0].d), o),
@@ -129,7 +132,8 @@ export function jobGlance(row: JobRow, run: Pick<JobRun, 'id' | 'createdAt' | 'e
     ...(working ? limitOf(working) : {}),
     ...checksOf(tasks),
     ...(run ? { runId: run.id, startedAt: run.createdAt } : {}),
-    ...(run?.endedAt ? { endedAt: run.endedAt } : {})
+    ...(run?.endedAt ? { endedAt: run.endedAt } : {}),
+    ...(stops.length > 0 ? { pausedAt: stops.at(-1) } : {})
   }
 }
 

@@ -1373,7 +1373,7 @@ const stillStarting = (open: readonly Dispatch[], now: string): Reply | null => 
     (x) => isPlaceholderSessionId(x.sessionId) && Date.parse(now) - Date.parse(x.startedAt) < PENDING_START_WINDOW_MS
   )
   // `reason` lets a caller that retries on its own tell this apart (a revoke's pause, remote governance R7-2)
-  return d ? { status: 409, body: { error: `the worker is still starting; try again in a moment (dispatch ${d.id})`, reason: 'still-starting' } } : null
+  return d ? { status: 409, body: { error: `the worker is still starting; try again in a moment (dispatch ${d.id})`, code: 'BUSY', reason: 'still-starting' } } : null
 }
 /** Whether stopping this Dispatch has a session to kill. A placeholder that got past `stillStarting`
  *  is a start that died: no pty was ever opened for it, so there is nothing to release. An external review
@@ -5055,7 +5055,7 @@ export async function handleCommand(
           deps.resumeStopWaitMs ?? RESUME_STOP_WAIT_MS
         )
         if (!('value' in waited))
-          return conflict(`run ${id}: the coordinator is still stopping; try again in a moment`)
+          return coded(409, `run ${id}: the coordinator is still stopping; try again in a moment`, 'BUSY')
         base = deps.getState()
       }
       // Answered with the view `runs get` gives (derived fields included); refusals are commit's.
