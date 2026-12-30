@@ -371,7 +371,7 @@ describe('sessions send --wait — the turn after the send', () => {
     expect(turnOf(await send(slow.deps, { id: 't1', text: 'go', wait: true, timeoutMs: 30 }))).toEqual({ state: 'timeout' })
   })
 
-  it('a Codex terminal session writes no hook events, so the wait is refused before anything is typed (6)', async () => {
+  it('--wait does not follow the turns of a Codex terminal session, so it is refused before anything is typed (6)', async () => {
     const h = hostDeps({ turns: [{ alive: true, state: 'unknown', prompt: null }] })
     const r = await send(h.deps, { id: 't2', text: 'go', wait: true })
     expect(r.status).toBe(409)

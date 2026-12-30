@@ -177,7 +177,7 @@ a waiting change off.
 
 - **What it waits for.** Work of Jobs (work agents, checks, repairs, reviewers), a session or chat in the middle of an
   answer or stopped at a permission prompt, and every run. A session whose state cannot be read, such as Codex in a
-  terminal, counts as at work until its screen has been still for a minute. A run that never ends, such as a dev server,
+  terminal after a turn that failed, counts as at work until its screen has been still for a minute. A run that never ends, such as a dev server,
   keeps it waiting: the block names it, and stopping it or **Change now** lets the change go on. A Task that waits for
   checks on GitHub does not hold the change; that wait goes on after it.
 - **Meanwhile** new Job work waits, its Tasks stay ready and start on the new version. What you start yourself is not

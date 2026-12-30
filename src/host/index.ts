@@ -129,6 +129,7 @@ import { attachPtyHost } from './ptyHost'
 import { attachProcHost } from './procHost'
 import { sessionHeldIn, sessionSandboxedIn } from './sandboxedSession'
 import { createBlockedSessions } from './blockedSessions'
+import { attachCodexTurns } from './codexTurns'
 import { ProcRegistry } from './procRegistry'
 import { createProcHolders, procHeldBy } from './procHolders'
 import { nodeProcSpawn } from './nodeProc'
@@ -1101,6 +1102,8 @@ async function main(): Promise<void> {
     broadcast: (m, to) => server.broadcast(m, to),
     log: (m) => log.write(m)
   })
+  // Before any session opens, so each is heard from its first byte
+  const codexTurns = attachCodexTurns({ registry, blockOf: (id) => blockedSessions.snapshot().get(id)?.reason ?? null })
   /** `astera sessions`' registries: answered here and read back by `sessions create` for its answer. The agent terminal
    *  sessions are rows too, from their manager. */
   const hostSessions = registrySessions({
@@ -1108,7 +1111,8 @@ async function main(): Promise<void> {
     procs,
     hookEventsDir: hookEventsDirIn(profileDir),
     accounts: () => readAccountEntries(path.join(profileDir, 'accounts.json')),
-    agentTerminals
+    agentTerminals,
+    codexTurns
   })
   // **The Host's ACP agent sessions** (S5 Task 9): conversations with the registered ACP agents, started by this
   // process's own factory (spawner or not) and held here whether or not an app is attached. Their permission cards follow

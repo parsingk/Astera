@@ -183,7 +183,6 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
       const p = d.ptys.metaOf(ptyId)?.restore?.rolloutPath
       return typeof p === 'string' && p !== '' ? p : null
     },
-    lastWrite: (ptyId) => d.ptys.lastWrite(ptyId),
     chats: d.chats,
     agentTerminals: d.agentTerminals ?? null,
     ...(d.readTail ? { readTail: d.readTail } : {})

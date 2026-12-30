@@ -44,6 +44,7 @@ import { hookEventAt } from '../core/hooks/eventTime'
 import type { PtyEntry } from '../core/host/protocol'
 import type { Account } from '../core/types'
 import { ptyDriver } from '../core/sessions/sessionDriver'
+import type { CodexTurns } from '../core/sessions/codexTurn'
 import { agentProfileIdOf, sandboxedOf } from '../core/sessions/noteInfo'
 import { readChatTurns, type ChatTurn } from '../core/sessions/chatRead'
 import { findClaudeTranscript } from '../core/history/strategies/claude'
@@ -123,7 +124,7 @@ export function sourcesOf(
   if (kind === 'chat') return { status: 'chat', prompt: 'chat', usage: provider === 'claude' ? 'chat' : 'none', conversation: 'chat' }
   return provider === 'claude'
     ? { status: 'hooks', prompt: 'hooks', usage: 'statusline', conversation: 'transcript' }
-    : { status: 'rollout', prompt: 'none', usage: 'rollout', conversation: 'rollout' }
+    : { status: 'rollout', prompt: 'osc7501', usage: 'rollout', conversation: 'rollout' }
 }
 
 const rowOf = (e: PtyEntry, kind: HostSession['kind'], state: SessionState, providers: ReadonlyMap<string, 'claude' | 'codex'>): HostSession => {
@@ -246,6 +247,8 @@ export function registrySessions(a: {
   /** The Host's agent terminal sessions (S5b): their rows are listed after the registries', and found by id; their turn
    *  is the manager's. */
   agentTerminals?: Pick<AgentTerminalsPort, 'list' | 'turnOf'>
+  /** What a Codex terminal is doing (codexTurns.ts); without it a Codex session's state is unknown. */
+  codexTurns?: Pick<CodexTurns, 'turnOf'>
 }): HostSessions & Required<Pick<HostSessions, 'sessionTurn'>> {
   const mintId = a.mintId ?? (() => `astera-host-${randomUUID()}`)
   /** The pty behind an agent session's id — only an agent session's, so a shell tab's id is nobody: an agent CLI's on an
@@ -294,17 +297,30 @@ export function registrySessions(a: {
     return held
   }
 
-  /** How a terminal session's turn stands. `typed`: a text was just typed into it, and what it said for itself is asked,
-   *  where any typing after its last event leaves it unknown. */
-  const turnOf = async (id: string, o: { since?: number; typed?: true } = {}): Promise<SessionTurn | null> => {
+  /** Of each account asked about, whether it is a Codex account: an account's vendor never changes. */
+  const codexAccounts = new Map<string, boolean>()
+  const isCodex = async (e: PtyEntry): Promise<boolean> => {
+    const accountId = text(e.meta?.restore?.accountId)
+    if (accountId === null) return false
+    const known = codexAccounts.get(accountId)
+    if (known !== undefined) return known
+    const account = (await a.accounts().catch(() => [] as Account[])).find((x) => x.id === accountId)
+    if (account) codexAccounts.set(accountId, account.provider === 'codex')
+    return account?.provider === 'codex'
+  }
+
+  /** A live terminal session's turn: a Codex one's from what it says and writes itself, every other's from its hook
+   *  events. A Codex session's hook file holds only what it asks (core/sessions/codexHooks.ts). */
+  const liveTurnOf = async (e: PtyEntry, o: { since?: number; typed?: true } = {}): Promise<Omit<SessionTurn, 'alive'>> => {
     const { since } = o
-    const all = a.ptys.list().filter((e) => e.meta?.kind === 'session' && e.meta.id === id)
-    const e = all.find((x) => x.alive) ?? all[0]
-    // Not a hook session: an agent terminal's, read from its manager by the same rule for `since`, or nobody's
-    if (!e) return a.agentTerminals?.turnOf(id, since) ?? null
-    if (!e.alive) return { alive: false, state: 'unknown', prompt: null }
-    const last = await latestEvent(hookEventsFileIn(a.hookEventsDir, id))
-    let state = sessionStateOf({ lastLine: last?.line ?? null, eventAt: last?.at ?? null, lastInputAt: o.typed ? null : a.ptys.lastWrite(e.id) })
+    const lastInputAt = o.typed ? null : a.ptys.lastWrite(e.id)
+    if (a.codexTurns && (await isCodex(e))) {
+      const { state, prompt, at } = await a.codexTurns.turnOf(e.id, lastInputAt)
+      // A turn that ended before the send is not the one it started
+      return since !== undefined && at !== null && at < since ? { state: 'unknown', prompt: null } : { state, prompt }
+    }
+    const last = await latestEvent(hookEventsFileIn(a.hookEventsDir, e.meta!.id))
+    let state = sessionStateOf({ lastLine: last?.line ?? null, eventAt: last?.at ?? null, lastInputAt })
     let payload: unknown = null
     try {
       payload = last ? JSON.parse(last.line) : null
@@ -315,17 +331,23 @@ export function registrySessions(a: {
     // before, even when it landed after the input (the async hooks land out of order).
     const at = hookEventAt(payload)
     if (since !== undefined && at !== null && at < since) state = 'unknown'
-    return { alive: true, state, prompt: state === 'waiting' ? (last?.prompt ?? null) : null }
+    return { state, prompt: state === 'waiting' ? (last?.prompt ?? null) : null }
   }
 
-  /** A live terminal session's state. Only a pty session has hooks at all — and only a Claude one:
-   *  Codex runs without the settings file that installs them, so it never has a file. A chat session
-   *  is a line process whose status is in its protocol, read by the app's adapter, not in a file. */
-  const stateOf = async (e: PtyEntry): Promise<SessionState> => {
-    if (!e.alive) return 'unknown'
-    const last = await latestEvent(hookEventsFileIn(a.hookEventsDir, e.meta!.id))
-    return sessionStateOf({ lastLine: last?.line ?? null, eventAt: last?.at ?? null, lastInputAt: a.ptys.lastWrite(e.id) })
+  /** How a terminal session's turn stands. `typed`: a text was just typed into it, and what it said for itself is asked,
+   *  where any typing after its last event leaves it unknown. */
+  const turnOf = async (id: string, o: { since?: number; typed?: true } = {}): Promise<SessionTurn | null> => {
+    const all = a.ptys.list().filter((e) => e.meta?.kind === 'session' && e.meta.id === id)
+    const e = all.find((x) => x.alive) ?? all[0]
+    // Not a hook session: an agent terminal's, read from its manager by the same rule for `since`, or nobody's
+    if (!e) return a.agentTerminals?.turnOf(id, o.since) ?? null
+    if (!e.alive) return { alive: false, state: 'unknown', prompt: null }
+    return { alive: true, ...(await liveTurnOf(e, o)) }
   }
+
+  /** A terminal session's state. A chat session is a line process whose status is in its protocol, read by the app's
+   *  adapter, not here. */
+  const stateOf = async (e: PtyEntry): Promise<SessionState> => (e.alive ? (await liveTurnOf(e)).state : 'unknown')
 
   return {
     // One session's row, building nothing for the others (performance audit H4: a remote keystroke names one).

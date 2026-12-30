@@ -2633,6 +2633,7 @@ or Codex, and each chat session. A session's id is the one `ASTERA_SESSION` hold
 - `sources`, where the Host reads each fact of the session: `status`, `prompt`, `usage` and
   `conversation`. Each is `hooks`, `statusline`, `rollout`, `transcript` or `chat`, or `none` when that
   agent and kind give the Host no way to read it. A fact with no source is reported unknown, never idle.
+  A Codex terminal session's `prompt` is `osc7501`, what Codex says of itself in the terminal.
   An agent terminal session's `status` and `prompt` are `osc7501` or `plugin`, Antigravity's `usage` is
   `agent-statusline`, and its `conversation` is `store`: the Host reads it where the agent itself keeps it.
   A plugin's agent does not say where that is, so its `conversation` is `none`.
@@ -2659,7 +2660,6 @@ older Astera, and two lines with the same time are taken in the order they were 
 
 Everything else is `unknown`:
 
-- **Codex sessions.** Codex runs without the hooks, so it has no event file.
 - **Chat sessions.** Their status is in the chat protocol, not in this field.
 - **Ended sessions.**
 - **Sessions with no event yet.** Claude Code writes no event when a session starts, and the app
@@ -2673,6 +2673,13 @@ Everything else is `unknown`:
   count as typing: focus changes and its answers to the agent's own queries. Mouse clicks and wheel
   scrolls over a session that tracks the mouse do count, because a click can answer a dialog.
 - **A last line that is not a whole event**, because it is still being written or is not JSON.
+
+**A Codex terminal session** has no such file. Its `state` comes from what Codex says of itself in the
+terminal (Codex 0.163 and later): `working` in a turn, and `waiting` at an approval or a question.
+How its last turn ended comes from the file Codex writes the session to: `waiting` after a turn that
+ended or was interrupted, and `unknown` after one that failed, which can leave a menu open. It is
+`unknown` before its first turn too, and once something is typed after a turn ended. An older Codex
+does not say, so its approval is read off the screen.
 
 `waiting` means the last event left the session at a prompt, with nothing typed since. It does not
 say what the prompt is. Read the screen before you answer it.
@@ -2826,7 +2833,7 @@ would end the wait for a turn that never ran. Wait for its turn to end, as `sess
 then send again. Without `--wait` a busy session still takes the text as before.
 
 **Two sessions cannot be waited for, and are refused with 6 before anything is typed**: a Codex
-terminal session, because Codex runs without the hooks and its turn leaves no event, and a chat
+terminal session, because `--wait` does not follow its turns, and a chat
 session nothing holds right now (Astera starting and not yet holding it, with the Host holding no
 adapter for it either). Send without `--wait` and read the session instead. `--wait` with
 `--no-enter` is a 2, since no turn starts. A Host from before `--wait` types the text and answers at once without

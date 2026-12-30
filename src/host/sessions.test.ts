@@ -5,9 +5,11 @@ import path from 'node:path'
 import { PtyRegistry, type RegistryPty } from './registry'
 import { ProcRegistry, type RegistryProc } from './procRegistry'
 import { redactedScreen, registrySessions, sourcesOf } from './sessions'
+import { attachCodexTurns } from './codexTurns'
 import { rememberSecretValues } from '../core/remote/redact'
-import type { HostSession } from '../core/orchestration/command'
+import { phoneSendRefusal, type HostSession } from '../core/orchestration/command'
 import { ENTER_MAX_WAIT_MS, ENTER_QUIET_MS } from '../core/sessions/sessionDriver'
+import type { BlockedReason } from '../core/publicContract'
 import { encodeUserTurn } from '../core/chat/claudeProtocol'
 import { encodeRequest, turnStartParams } from '../core/chat/codexProtocol'
 import type { Account } from '../core/types'
@@ -157,7 +159,7 @@ describe('registrySessions — list', () => {
     ptys.open({ id: 'pty-x', file: 'codex', args: [], opts, meta: { kind: 'session', id: 'ses-2', restore: { accountId: 'cx', cwd: 'D:/repo', rolledFrom: 'ses-1' } } })
     const accounts: Account[] = [{ id: 'cx', label: 'cx', configDir: 'D:/cx', color: '#000', createdAt: 'x', provider: 'codex' }]
     const rows = await registrySessions({ ptys, procs, hookEventsDir: NO_HOOK_DIR, accounts: async () => accounts }).listSessions()
-    expect(rows[0]).toMatchObject({ provider: 'codex', rolledFrom: 'ses-1', sources: { status: 'rollout', prompt: 'none', usage: 'rollout', conversation: 'rollout' } })
+    expect(rows[0]).toMatchObject({ provider: 'codex', rolledFrom: 'ses-1', sources: { status: 'rollout', prompt: 'osc7501', usage: 'rollout', conversation: 'rollout' } })
   })
 
   // Task 7 fix round 1: a session started from an agent profile says which, by its id (the note's restore)
@@ -1080,5 +1082,123 @@ describe('registrySessions — sessionTurn', () => {
     h.agent.exit(0)
     expect(await h.sessions.sessionTurn('ses-1')).toMatchObject({ alive: false })
     expect(await h.sessions.sessionTurn('ses-nope')).toBeNull()
+  })
+})
+
+// Mobile M3b design §4.1: what a Codex terminal does, from its own records and its rollout (core/sessions/codexTurn.ts)
+describe('a Codex terminal', () => {
+  const START = Date.parse('2026-12-30T07:41:40.000Z')
+  const osc = (body: string): string => `${ESC}]7501;state=${body}${ESC}\\`
+  const event = (at: number, type: string): string => `${JSON.stringify({ timestamp: new Date(at).toISOString(), type: 'event_msg', payload: { type, turn_id: 't1' } })}\n`
+  const at = (o: { block?: BlockedReason } = {}) => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'astera-codex-session-'))
+    const rollout = path.join(dir, 'rollout.jsonl')
+    clock.now = START
+    const { procs } = harness()
+    const pty = fakePty()
+    const registry = new PtyRegistry({ spawn: () => pty, log: () => {}, now: () => clock.now })
+    const codexTurns = attachCodexTurns({ registry, blockOf: (id) => (id === 'ses-x' ? (o.block ?? null) : null), now: () => clock.now })
+    registry.open({ id: 'pty-x', file: 'codex', args: [], opts, meta: { kind: 'session', id: 'ses-x', restore: { accountId: 'cx', cwd: 'D:/repo', rolloutPath: rollout } } })
+    const accounts: Account[] = [{ id: 'cx', label: 'cx', configDir: 'D:/cx', color: '#000', createdAt: 'x', provider: 'codex' }]
+    let reads = 0
+    const sessions = registrySessions({ ptys: registry, procs, hookEventsDir: dir, accounts: async () => (reads++, accounts), codexTurns })
+    const state = async (): Promise<string | undefined> => (await sessions.listSessions()).find((s) => s.id === 'ses-x')?.state
+    return { dir, rollout, pty, registry, sessions, state, reads: () => reads, done: () => rmSync(dir, { recursive: true, force: true }) }
+  }
+
+  it('works, asks and waits, in the list and by its id', async () => {
+    const h = at()
+    try {
+      expect(await h.state()).toBe('unknown')
+      h.pty.emit(osc('working:app=codex'))
+      expect(await h.state()).toBe('working')
+      expect(await h.sessions.sessionTurn('ses-x')).toEqual({ alive: true, state: 'working', prompt: null })
+      h.pty.emit(osc('blocked:app=codex:kind=permission'))
+      expect(await h.state()).toBe('waiting')
+      expect((await h.sessions.sessionById!('ses-x'))?.state).toBe('waiting')
+      expect(await h.sessions.sessionTurn('ses-x')).toEqual({ alive: true, state: 'waiting', prompt: 'permission' })
+      appendFileSync(h.rollout, event(START, 'task_started') + event(START + 5_000, 'task_complete'))
+      h.pty.emit(osc('done:app=codex'))
+      expect(await h.sessions.sessionTurn('ses-x')).toEqual({ alive: true, state: 'waiting', prompt: null })
+      // Typed into since
+      clock.now = START + 6_000
+      h.registry.write('pty-x', 'half', { person: true })
+      expect(await h.state()).toBe('unknown')
+      h.pty.exit(0)
+      expect(await h.sessions.sessionTurn('ses-x')).toEqual({ alive: false, state: 'unknown', prompt: null })
+    } finally {
+      h.done()
+    }
+  })
+
+  it('its hook file says what is asked, and nothing of its state', async () => {
+    const h = at()
+    try {
+      writeFileSync(path.join(h.dir, 'ses-x.jsonl'), `${JSON.stringify({ hook_event_name: 'Stop' })}\n`)
+      expect(await h.state()).toBe('unknown')
+    } finally {
+      h.done()
+    }
+  })
+
+  it('a turn that ended before a send began is not the end of what was sent', async () => {
+    const h = at()
+    try {
+      writeFileSync(h.rollout, event(START, 'task_started') + event(START + 5_000, 'task_complete'))
+      expect((await h.sessions.sessionTurn('ses-x', START + 4_000))?.state).toBe('waiting')
+      expect((await h.sessions.sessionTurn('ses-x', START + 6_000))?.state).toBe('unknown')
+    } finally {
+      h.done()
+    }
+  })
+
+  it('an older Codex asks on its screen', async () => {
+    const h = at({ block: 'approval' })
+    try {
+      writeFileSync(h.rollout, event(START, 'task_started'))
+      expect(await h.sessions.sessionTurn('ses-x')).toEqual({ alive: true, state: 'waiting', prompt: 'permission' })
+    } finally {
+      h.done()
+    }
+  })
+
+  it('opened again in a folder it asks about, it takes no message', async () => {
+    const h = at({ block: 'folder-trust' })
+    try {
+      writeFileSync(h.rollout, event(START, 'task_started') + event(START + 5_000, 'task_complete'))
+      h.pty.emit(osc('idle:app=codex'))
+      expect(await h.sessions.sessionTurn('ses-x')).toEqual({ alive: true, state: 'waiting', prompt: 'question' })
+    } finally {
+      h.done()
+    }
+  })
+
+  it("a phone's message is typed while it waits, and at a question not one key is", async () => {
+    const h = at()
+    const guard = async (after?: Parameters<typeof phoneSendRefusal>[0]) =>
+      after === undefined ? phoneSendRefusal(await h.sessions.sessionTurn('ses-x'), 'ses-x') : phoneSendRefusal(after, 'ses-x', true)
+    try {
+      writeFileSync(h.rollout, event(START, 'task_started'))
+      h.pty.emit(osc('blocked:app=codex:kind=question'))
+      expect(await h.sessions.sendSession('ses-x', 'yes', true, { person: true }, guard)).toMatchObject({ status: 409, body: { code: 'SESSION_NOT_WAITING', reason: 'prompt' } })
+      expect(h.pty.sent).toEqual([])
+      appendFileSync(h.rollout, event(START + 5_000, 'task_complete'))
+      h.pty.emit(osc('done:app=codex'))
+      expect(await h.sessions.sendSession('ses-x', 'go on', true, { person: true }, guard)).toBeNull()
+      expect(h.pty.sent).toEqual(['go on', '\r'])
+    } finally {
+      h.done()
+    }
+  }, 15_000)
+
+  it("asks for the account's vendor once", async () => {
+    const h = at()
+    try {
+      await h.sessions.sessionTurn('ses-x')
+      await h.sessions.sessionTurn('ses-x')
+      expect(h.reads()).toBe(1)
+    } finally {
+      h.done()
+    }
   })
 })

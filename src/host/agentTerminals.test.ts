@@ -1789,7 +1789,6 @@ describe('agent terminals: state', () => {
       sessionTurn: (id) => sessions.sessionTurn(id),
       statusLinePayload: async () => null,
       rolloutOf: () => null,
-      lastWrite: () => null,
       chats: null,
       agentTerminals: m
     })

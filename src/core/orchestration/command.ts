@@ -281,10 +281,10 @@ export interface HostSession {
   accountId: string | null
   cwd: string | null
   alive: boolean
-  /** Whether a turn is running (`working`) or the session is waiting on a person (`waiting`), read
-   *  off the hook event file the capture script appends for it (core/hooks/sessionState.ts);
-   *  `unknown` when there is no signal to read — a Codex or chat session, an ended one, no event yet,
-   *  or input typed after the last event. */
+  /** Whether a turn is running (`working`) or the session is waiting on a person (`waiting`): a Claude session's read
+   *  off the hook event file the capture script appends for it (core/hooks/sessionState.ts), a Codex one's from what its
+   *  terminal says and its rollout (core/sessions/codexTurn.ts); `unknown` when there is no signal to read — a chat
+   *  session, an ended one, no turn yet, or input typed after the last one. */
   state: SessionState
   /** The pty behind a terminal session (remote runtime Phase 9a): what a controller subscribes to. */
   ptyId?: string
@@ -2486,8 +2486,8 @@ function phoneTextFor(text: string, grant: PhoneGrant): { text: string } | { ref
 }
 
 /** A phone's message goes to a terminal session only while it waits for its next one (the person's rule of 2026-12-29): with
- *  a prompt open the text would answer it, during a turn it would be queued unseen, and a state nobody can tell (a Codex
- *  terminal, a line half written at the desk) may be either. `typed`: the text is in the session's input already, and it is
+ *  a prompt open the text would answer it, during a turn it would be queued unseen, and a state nobody can tell (a line
+ *  half written at the desk, a Codex turn that failed) may be either. `typed`: the text is in the session's input already, and it is
  *  its Enter that would do so; the answer has a code of its own, for the message must not be sent again as if it were not. */
 export function phoneSendRefusal(turn: SessionTurn | null, id: string, typed = false): Reply | null {
   if (turn?.alive && turn.state === 'waiting' && turn.prompt === null) return null
@@ -8229,7 +8229,8 @@ export async function handleCommand(
       /**
        * **The wait is judged before anything is typed.** A turn nobody can see the end of would only time
        * out after the text was delivered, so it is refused while refusing still costs nothing:
-       * - a terminal session's end is its hook events (`sessionTurn`), and a Codex terminal writes none;
+       * - a terminal session's end is its turn's (`sessionTurn`). A Codex terminal's is not followed: a turn that failed
+       *   may leave a menu up, and reads as unknown;
        * - a chat session's end is the adapter that decodes it (`chatTurn`): the Host's own, or the app's.
        *   Nobody holding one is `undefined`, refused the same way.
        * A permission prompt that opens during the wait is an ending of its own (8 in the CLI).
@@ -8245,7 +8246,7 @@ export async function handleCommand(
        * agent that clears ASTERA_SESSION reads as a shell, as with every role check in this CLI
        * (docs/cli.md). It keeps an agent — or text injected into one — from answering by accident.
        * The person in a shell, the app and the Host still answer. A session whose state is not known
-       * (a Codex terminal, one typed into since its last event) is not refused: nothing says it is
+       * (one typed into since its last event) is not refused: nothing says it is
        * at a prompt. An observed replay types nothing and is not checked.
        * **An MCP client is refused the same way** (MCP P1 design §2, Q4): it calls with an empty
        * session id, which reads as a shell, but its text comes from an agent all the same.
@@ -8271,7 +8272,7 @@ export async function handleCommand(
           if (!deps.sessionTurn) return conflict('the end of a turn is read by the Astera Host, and this caller is not one')
           const provider = session.accountId === null ? undefined : (await deps.listAccounts()).find((a) => a.id === session.accountId)?.provider
           if (provider === 'codex')
-            return conflict(`${id} is a Codex terminal session, which writes no hook events, so the end of its turn cannot be seen; ${timeoutWord}`)
+            return conflict(`${id} is a Codex terminal session, whose turns --wait does not follow; ${timeoutWord}`)
           // An agent terminal session (S5b) whose launch could not wire its status (a person's own OpenCode config folder)
           // reports no state at all, so a wait on it could only run to its deadline
           if (session.agent?.adapter === 'pty' && session.sources?.status === 'none')

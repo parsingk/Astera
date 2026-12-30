@@ -46,6 +46,8 @@ import { writeAgentProfiles } from '../core/agentProfiles/store'
 import { PtyRegistry } from './registry'
 import { ProcRegistry } from './procRegistry'
 import { registrySessions } from './sessions'
+import { attachCodexTurns } from './codexTurns'
+import type { Account } from '../core/types'
 import { encodeUserTurn } from '../core/chat/claudeProtocol'
 import { PTY_LOST_SIGHT_EXIT_CODE } from '../core/sessions/pty'
 import { HostRetiring } from '../core/host/hostRetiring'
@@ -2391,6 +2393,34 @@ describe('요청 영수증', () => {
     const shown = await orch.call({ cmd: 'requests-show', args: { id: 'req-r' }, sessionId: '' })
     expect(shown.body).toMatchObject({ state: 'absent' })
   })
+
+  // Mobile M3b design §4.1: a Codex terminal says what it asks, so the rule that kept an agent from answering a Claude
+  // session's prompt keeps it from a Codex one's
+  it("an agent's sessions send is refused at a Codex question, and typed once it is answered", async () => {
+    const written: string[] = []
+    let say: (d: string) => void = () => {}
+    const ptys = new PtyRegistry({
+      spawn: () => ({ pid: 1, onData: (cb) => void (say = cb), onExit: () => {}, write: (d) => void written.push(d), resize: () => {}, kill: () => {}, pause: () => {}, resume: () => {} }),
+      log: () => {}
+    })
+    const codexTurns = attachCodexTurns({ registry: ptys, blockOf: () => null })
+    ptys.open({ id: 'pty-1', file: 'codex', args: [], opts: { cwd: 'D:/p', cols: 80, rows: 24, env: {} }, meta: { kind: 'session', id: 'ses-1', restore: { accountId: 'cx', cwd: 'D:/p' } } })
+    const procs = new ProcRegistry({
+      spawn: () => {
+        throw new Error('no line processes here')
+      },
+      log: () => {}
+    })
+    const accounts = async (): Promise<Account[]> => [{ id: 'cx', label: 'cx', configDir: 'D:/cx', color: '#000', createdAt: NOW, provider: 'codex' }]
+    const orch = orchOver({ hasApp: () => false, sessions: registrySessions({ ptys, procs, hookEventsDir: path.join(os.tmpdir(), 'astera-orch-test-no-hook-events'), accounts, codexTurns }) })
+    const send = () => orch.call({ cmd: 'sessions-send', args: { id: 'ses-1', text: 'go on' }, sessionId: 'ses-other' })
+    say('\u001b]7501;state=blocked:app=codex:kind=permission\u001b\\')
+    expect(await send()).toMatchObject({ status: 409, body: { error: expect.stringContaining('waiting on a permission prompt') } })
+    expect(written).toEqual([])
+    say('\u001b]7501;state=working:app=codex\u001b\\')
+    expect((await send()).status).toBe(200)
+    expect(written).toEqual(['go on', '\r'])
+  }, 15_000)
 
   /**
    * **대화 세션에 치는 것도 한 번만이다 — 두 길 모두**(CLI phase D4). 앱이 없으면 Host 가 줄 프로세스에
