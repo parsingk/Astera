@@ -556,6 +556,16 @@ export const ja: Record<Key, string> = {
   'why.no-checks': 'チェックする項目がありません',
   'why.elsewhere': '別のコンピュータで行った作業です',
 
+  'model': 'モデル',
+  'model.change': 'モデルを変更',
+  'model.next': '次の依頼から適用されます',
+  'model.usual': '既定',
+  'model.effort': '推論の深さ',
+  'model.go': '変更する',
+  'model.failed': 'モデルを変更できませんでした',
+  'model.lost': 'モデルが変更されたか確認できません',
+  'model.lost.sub': '入力欄に表示されているモデルを確認してください。',
+
   'search.what': 'Job とセッションを検索',
   'search.clear': '消去',
   'search.projects': 'すべてのプロジェクト',

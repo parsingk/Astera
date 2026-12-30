@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { askedCalls } from '../test/asked'
 import { fakePlatform, settled, type FakePlatform } from '../test/fakes'
-import { agentRows, createViews, jobDetail, jobRows, loadOf, projectRows, questionRows, sessionRows, usageRows } from './views'
+import { agentRows, createViews, jobDetail, jobRows, loadOf, projectRows, questionRows, sessionModels, sessionRows, usageRows } from './views'
 
 const KEY = 'names:rt_1'
 const job = (id: string, over: Record<string, unknown> = {}) => ({ id, objective: `${id} title\nthe secret rest`, cwd: 'C:/x', projectId: 'p1', createdAt: 't', outcome: 'running', progress: { done: 1, total: 3 }, questionsOpen: 1, ...over })
@@ -358,6 +358,21 @@ describe('how a computer fares', () => {
       { id: 'a2', name: 'Home', provider: 'codex', session: null, weekly: null }
     ])
     for (const b of [null, [], {}, { accounts: 7 }]) expect(usageRows(b)).toBeNull()
+  })
+})
+
+describe('sessionModels', () => {
+  it('is what a session is on and what may be picked, without what it cannot use', () => {
+    const opus = { id: 'opus', name: 'Opus 5.6', default: true, efforts: ['low', 'high'] }
+    expect(sessionModels({ model: 'opus', effort: 'high', models: [opus, { id: 'haiku', name: 'Haiku 5.5', default: 'x', efforts: [] }, { id: 'x' }, { name: 'y' }, 7] })).toEqual({
+      model: 'opus',
+      effort: 'high',
+      models: [opus, { id: 'haiku', name: 'Haiku 5.5' }]
+    })
+    expect(sessionModels({ models: [{ id: 'a', name: 'A', efforts: ['low', 7] }] })).toEqual({ model: null, effort: null, models: [{ id: 'a', name: 'A', efforts: ['low'] }] })
+  })
+  it('is nothing where it is no such answer', () => {
+    for (const b of [null, [], {}, { models: 7 }]) expect(sessionModels(b)).toBeNull()
   })
 })
 

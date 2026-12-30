@@ -554,6 +554,16 @@ export const ko = {
   'why.no-checks': '검사할 항목이 없습니다',
   'why.elsewhere': '다른 컴퓨터에서 한 작업입니다',
 
+  'model': '모델',
+  'model.change': '모델 바꾸기',
+  'model.next': '다음 요청부터 적용됩니다',
+  'model.usual': '기본값',
+  'model.effort': '추론 강도',
+  'model.go': '바꾸기',
+  'model.failed': '모델을 바꾸지 못했습니다',
+  'model.lost': '모델이 바뀌었는지 알 수 없습니다',
+  'model.lost.sub': '입력창에 표시된 모델을 확인해 주세요.',
+
   'search.what': 'Job과 세션 찾기',
   'search.clear': '지우기',
   'search.projects': '모든 프로젝트',

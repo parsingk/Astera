@@ -44,6 +44,11 @@ describe('what a session is started with', () => {
     expect(startArgs({ text: ' 테스트를\r\n고쳐 줘\u0007 ', who: claude, project: 'p1' })).toEqual({ account: 'acc_1', project: 'p1', prompt: '테스트를\n고쳐 줘' })
     expect(startArgs({ text: '/review', who: copilot, project: 'p1' })).toEqual({ agent: 'ext_1', project: 'p1', prompt: '/review' })
   })
+  it('names the model that was chosen, of an account', () => {
+    expect(startArgs({ text: 'x', who: claude, project: 'p1', model: 'sonnet' })).toEqual({ account: 'acc_1', project: 'p1', prompt: 'x', model: 'sonnet' })
+    expect(startArgs({ text: 'x', who: claude, project: 'p1', model: null })).toEqual({ account: 'acc_1', project: 'p1', prompt: 'x' })
+    expect(startArgs({ text: 'x', who: copilot, project: 'p1', model: 'sonnet' })).toEqual({ agent: 'ext_1', project: 'p1', prompt: 'x' })
+  })
   it('is not enough without words, somebody, a project or a connection', () => {
     const whole = { text: 'x', who: claude, project: 'p1', live: true }
     expect(canStart(whole)).toBe(true)

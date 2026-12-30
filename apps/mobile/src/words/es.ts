@@ -556,6 +556,16 @@ export const es: Record<Key, string> = {
   'why.no-checks': 'No hay nada que comprobar',
   'why.elsewhere': 'Este trabajo se hizo en otro ordenador',
 
+  'model': 'Modelo',
+  'model.change': 'Cambiar el modelo',
+  'model.next': 'Se aplica desde la próxima petición',
+  'model.usual': 'Predeterminado',
+  'model.effort': 'Profundidad de razonamiento',
+  'model.go': 'Cambiar',
+  'model.failed': 'No se cambió el modelo',
+  'model.lost': 'No se sabe si se ha cambiado el modelo',
+  'model.lost.sub': 'Comprueba el modelo que aparece donde escribes.',
+
   'search.what': 'Buscar Jobs y sesiones',
   'search.clear': 'Borrar',
   'search.projects': 'Todos los proyectos',

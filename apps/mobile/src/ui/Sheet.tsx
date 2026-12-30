@@ -36,34 +36,42 @@ export function Sheet({ scrolls = true, onClose, children }: { /** Not where a l
   )
 }
 
+export function Radio({ label, sub, on, onPress }: { label: string; sub?: string; on: boolean; onPress(): void }): ReactNode {
+  const { c } = useLook()
+  return (
+    <Pressable
+      accessibilityRole="radio"
+      accessibilityState={{ checked: on }}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 14, borderWidth: 1.5,
+        borderColor: on ? c.accent : 'transparent', backgroundColor: on ? c.accentSoft : pressed ? c.fill : c.ground
+      })}
+    >
+      <View style={{ width: 22, height: 22, borderRadius: 11, borderWidth: on ? 7 : 2, borderColor: on ? c.accent : c.dim }} />
+      <Text as="name" style={{ flex: 1, fontWeight: '500' }}>{label}</Text>
+      {sub !== undefined && <Text as="small">{sub}</Text>}
+    </Pressable>
+  )
+}
+
 /** One of a few, chosen by pressing it. */
 export function Choices<T extends string>({ title, all, chosen, say, onChoose, onClose }: { title: string; all: readonly T[]; chosen: T; say(v: T): string; onChoose(v: T): void; onClose(): void }): ReactNode {
-  const { c } = useLook()
   return (
     <Sheet onClose={onClose}>
       <Text as="sheet">{title}</Text>
       <View accessibilityRole="radiogroup" style={{ gap: 8 }}>
-        {all.map((v) => {
-          const on = v === chosen
-          return (
-            <Pressable
-              key={v}
-              accessibilityRole="radio"
-              accessibilityState={{ checked: on }}
-              onPress={() => {
-                onChoose(v)
-                onClose()
-              }}
-              style={({ pressed }) => ({
-                flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 14, borderWidth: 1.5,
-                borderColor: on ? c.accent : 'transparent', backgroundColor: on ? c.accentSoft : pressed ? c.fill : c.ground
-              })}
-            >
-              <View style={{ width: 22, height: 22, borderRadius: 11, borderWidth: on ? 7 : 2, borderColor: on ? c.accent : c.dim }} />
-              <Text as="name" style={{ flex: 1, fontWeight: '500' }}>{say(v)}</Text>
-            </Pressable>
-          )
-        })}
+        {all.map((v) => (
+          <Radio
+            key={v}
+            label={say(v)}
+            on={v === chosen}
+            onPress={() => {
+              onChoose(v)
+              onClose()
+            }}
+          />
+        ))}
       </View>
     </Sheet>
   )

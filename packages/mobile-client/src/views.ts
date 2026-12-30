@@ -249,6 +249,24 @@ export interface AgentRow {
 /** The answer of `agents-list`. */
 export const agentRows = rows<AgentRow>((v) => (text(v.name) && text(v.state) ? { id: v.id as string, name: v.name, state: v.state, ...textsOf(v, ['mark']) } : null))
 
+/** The model a conversation is on, and what may be picked instead: `model` is an id of the list, or the agent's own word for one
+ *  that is not on it. */
+export interface SessionModels {
+  model: string | null
+  effort: string | null
+  models: { id: string; name: string; default?: true; /** How hard it can think. */ efforts?: string[] }[]
+}
+const models = rows<SessionModels['models'][number]>((v) => {
+  if (!text(v.name)) return null
+  const efforts = Array.isArray(v.efforts) ? v.efforts.filter(text) : []
+  return { id: v.id as string, name: v.name, ...(v.default === true ? { default: true as const } : {}), ...(efforts.length > 0 ? { efforts } : {}) }
+})
+/** The answer of `sessions-models`, `accounts-models` and `sessions-model`. */
+export function sessionModels(body: unknown): SessionModels | null {
+  const list = isRecord(body) ? models(body.models) : null
+  return list && { model: null, effort: null, ...textsOf(body as Record<string, unknown>, ['model', 'effort']), models: list }
+}
+
 /** No event says that a session began, ended or took a turn. */
 const SESSIONS_MS = 10_000
 /** Nor that a Job or a project was deleted. */

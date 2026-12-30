@@ -2,7 +2,7 @@
 import Constants from 'expo-constants'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Appearance, AppState, Platform } from 'react-native'
-import { agentRows, createMobileClient, filesRead, jobDetail, loadOf, taskResult, usageRows, type AgentRow, type ComputerView, type FilesRead, type JobDetail, type LinkState, type Load, type PairStep, type Said, type Talk, type TaskResult, type UsageRow, type View } from '../../../packages/mobile-client/src'
+import { agentRows, createMobileClient, filesRead, jobDetail, loadOf, sessionModels, taskResult, usageRows, type AgentRow, type ComputerView, type FilesRead, type JobDetail, type LinkState, type Load, type PairStep, type Said, type SessionModels, type Talk, type TaskResult, type UsageRow, type View } from '../../../packages/mobile-client/src'
 import Link, { type NetworkKind } from '../modules/astera-link'
 import { createAnswers, type Answered } from './lib/ask'
 import { createSends, type Sent } from './lib/changes'
@@ -260,6 +260,23 @@ export function useTalk(c: ComputerView, id: string, open: boolean): { view: Vie
     }
   }, [runtimeId, id, open])
   return { view: open ? view : null, older: useCallback(async () => (await current.current?.older()) ?? false, []) }
+}
+
+/** No event says that the model was changed on the computer: it is read as often as a conversation at rest is. */
+const MODELS_MS = 10_000
+/** The model of one session and what may be picked instead, kept current while a screen shows it. */
+export function useModels(c: ComputerView, id: string, open: boolean): View<SessionModels> | null {
+  const [view, setView] = useState<View<SessionModels> | null>(null)
+  const { runtimeId } = c
+  useEffect(() => {
+    if (!open) return
+    const stop = client.computers().find((x) => x.runtimeId === runtimeId)?.watch('sessions-models', { id }, { read: sessionModels, hears: (e) => e.sessionId === id, onView: setView, every: MODELS_MS })
+    return () => {
+      stop?.()
+      setView(null)
+    }
+  }, [runtimeId, id, open])
+  return view
 }
 
 const held = createHeld()

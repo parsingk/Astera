@@ -20,6 +20,7 @@ import { Down } from '../../../ui/Down'
 import { Icon, Ring, type IconName } from '../../../ui/Icon'
 import { LinkNote, useNotice } from '../../../ui/LinkNote'
 import { Dark, useLook } from '../../../ui/Look'
+import { ModelChip, useModel } from '../../../ui/Models'
 import { useNow } from '../../../ui/now'
 import { Revoked } from '../../../ui/Revoked'
 import { Badge } from '../../../ui/Row'
@@ -68,9 +69,12 @@ function TalkOf({ computer, id, job }: { computer: ComputerView; id: string; job
   ].filter((x) => x !== null)
   const keyboard = useKeyboard()
   const stop = <Stop computer={computer} id={id} off={still} />
+  const model = useModel(computer, id, !namesOnly && row?.kind === 'chat' && row.alive)
+  // An agent that takes one prompt at a time takes no other model either while it works on one
+  const chip = <ModelChip computer={computer} id={id} model={model} facts={talk?.facts?.model ?? null} agent={row ? named(agentOf(row)) : null} terminal={terminal} off={still || (low?.at === 'composer' && !low.now)} />
   const foot = left && !left.over ? <Left end={left.left.end!} /> : low && (
     low.at === 'composer' ? (
-      <Composer runtimeId={computer.runtimeId} id={id} low={low} live={!still} busy={sent.some((s) => s.end === null)} after={talk?.turns.at(-1)?.id ?? null} agent={row ? named(agentOf(row)) : null} terminal={terminal} stop={stop} />
+      <Composer runtimeId={computer.runtimeId} id={id} low={low} live={!still} busy={sent.some((s) => s.end === null)} after={talk?.turns.at(-1)?.id ?? null} model={chip} terminal={terminal} stop={stop} />
     ) : low.at === 'card' ? (
       <AskCard key={low.ask.key} computer={computer} ask={low.ask} />
     ) : low.at === 'asks' ? (

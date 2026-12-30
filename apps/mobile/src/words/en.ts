@@ -556,6 +556,16 @@ export const en: Record<Key, string> = {
   'why.no-checks': 'There is nothing to check',
   'why.elsewhere': 'This work was done on another computer',
 
+  'model': 'Model',
+  'model.change': 'Change the model',
+  'model.next': 'Applies from the next request',
+  'model.usual': 'Default',
+  'model.effort': 'Reasoning effort',
+  'model.go': 'Change',
+  'model.failed': 'The model was not changed',
+  'model.lost': 'The model may not have changed',
+  'model.lost.sub': 'Check the model shown where you write.',
+
   'search.what': 'Find Jobs and sessions',
   'search.clear': 'Clear',
   'search.projects': 'All projects',

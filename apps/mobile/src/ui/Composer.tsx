@@ -5,7 +5,6 @@ import { Keyboard, Platform, Pressable, TextInput, useWindowDimensions, View } f
 import { drafts, sends } from '../client'
 import { TEXT_MAX } from '../lib/changes'
 import type { Low } from '../lib/talk'
-import { AgentMark } from './Avatar'
 import { Icon, Ring } from './Icon'
 import { useLook } from './Look'
 import { hint, Text } from './Text'
@@ -44,7 +43,7 @@ export function Round({ label, kind, turns, disabled, onPress }: { label: string
   )
 }
 
-export function Composer({ runtimeId, id, low, live, busy, after, agent, terminal, stop }: {
+export function Composer({ runtimeId, id, low, live, busy, after, model, terminal, stop }: {
   runtimeId: string
   id: string
   low: Extract<Low, { at: 'composer' }>
@@ -54,7 +53,8 @@ export function Composer({ runtimeId, id, low, live, busy, after, agent, termina
   busy: boolean
   /** The last turn there is. */
   after: string | null
-  agent: { name: string; mark?: string } | null
+  /** Who it is written to, and what that runs on. */
+  model: ReactNode
   terminal: boolean
   stop: ReactNode
 }): ReactNode {
@@ -82,8 +82,7 @@ export function Composer({ runtimeId, id, low, live, busy, after, agent, termina
       />
       {long && <Text as="small" colour="bad" style={{ marginRight: 10 }}>{t('say.long', { n: TEXT_MAX.toLocaleString(language) })}</Text>}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <AgentMark kind={agent?.mark ?? agent?.name} size={16} />
-        <Text as="small" numberOfLines={1} style={{ flex: 1 }}>{agent && (terminal ? t('talk.terminal', { agent: agent.name }) : agent.name)}</Text>
+        {model}
         {low.stop && empty && !busy ? stop : <Round kind="send" label={t('say.send')} turns={busy && live} disabled={!live || !low.now || empty || long} onPress={() => void (sends.send(runtimeId, id, text, after) && write(''))} />}
       </View>
     </View>

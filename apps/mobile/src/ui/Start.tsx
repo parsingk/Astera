@@ -2,16 +2,17 @@
 import { useRouter } from 'expo-router'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Pressable, ScrollView, TextInput, useWindowDimensions, View } from 'react-native'
-import type { ComputerView } from '../../../../packages/mobile-client/src'
-import { drafts, NEW, starting, useShown, useStarters, useStarting } from '../client'
+import { sessionModels, type ComputerView } from '../../../../packages/mobile-client/src'
+import { drafts, NEW, starting, useRead, useShown, useStarters, useStarting } from '../client'
 import { TEXT_MAX } from '../lib/changes'
 import { nameOf } from '../lib/jobs'
+import { startOn, type Chosen } from '../lib/models'
 import { canStart, draftsOf, startSaid, usedSaid, type Starter } from '../lib/start'
 import type { Said } from '../lib/toast'
 import { plain } from '../lib/words'
 import { AgentMark } from './Avatar'
 import { Button } from './Button'
-import { Icon, Ring } from './Icon'
+import { Icon, Ring, type IconName } from './Icon'
 import { LinkNote } from './LinkNote'
 import { useLook } from './Look'
 import { Sheet } from './Sheet'
@@ -96,6 +97,49 @@ function Part({ label, children }: { label: string; children: ReactNode }): Reac
   )
 }
 
+/** One of a list, which is opened in its place by pressing what is chosen. */
+function Pick({ label, icon, name, sub, all, off, onPick }: { label: string; icon?: IconName; /** What is chosen, with a word on it. */ name: string; sub?: string; all: readonly { id: string; name: string; sub?: string; on: boolean }[]; off: boolean; onPick(id: string): void }): ReactNode {
+  const { c } = useLook()
+  const [open, setOpen] = useState(false)
+  if (open)
+    return (
+      <View accessibilityRole="radiogroup" style={{ borderRadius: 14, overflow: 'hidden', backgroundColor: c.ground }}>
+        {all.map((p) => (
+          <Pressable
+            key={p.id}
+            accessibilityRole="radio"
+            accessibilityState={{ checked: p.on }}
+            onPress={() => {
+              onPick(p.id)
+              setOpen(false)
+            }}
+            style={({ pressed }) => ({ minHeight: 52, paddingHorizontal: 16, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: pressed ? c.fill : undefined })}
+          >
+            <Text as="name" numberOfLines={1} style={{ flex: 1, fontWeight: '500' }}>{p.name}</Text>
+            {p.sub !== undefined && <Text as="small">{p.sub}</Text>}
+            {p.on && <Icon name="check" size={18} colour="accent" width={2.4} />}
+          </Pressable>
+        ))}
+      </View>
+    )
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={[label, name, sub].filter(Boolean).join(', ')}
+      disabled={off || all.length < 2}
+      onPress={() => setOpen(true)}
+      style={({ pressed }) => ({ minHeight: 56, paddingLeft: 16, paddingRight: 14, paddingVertical: 8, borderRadius: 14, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: pressed ? c.fill : c.ground })}
+    >
+      {icon && <Icon name={icon} size={20} colour="dim" />}
+      <View style={{ flex: 1, flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
+        <Text as="name" numberOfLines={1} style={{ flexShrink: 1, fontWeight: '500' }}>{name}</Text>
+        {sub !== undefined && <Text as="small">{sub}</Text>}
+      </View>
+      {all.length > 1 && <Icon name="down" size={18} colour="dim" />}
+    </Pressable>
+  )
+}
+
 const idOf = (s: Starter): string => `${s.kind} ${s.id}`
 
 function Session({ computer, first, off, foot, onGo }: Side_ & { first?: string }): ReactNode {
@@ -107,10 +151,14 @@ function Session({ computer, first, off, foot, onGo }: Side_ & { first?: string 
   const [text, setText] = useState(() => drafts.get(runtimeId, NEW))
   const [chosen, setChosen] = useState<string | null>(null)
   const [place, setPlace] = useState<string | null>(first ?? null)
-  const [picking, setPicking] = useState(false)
+  const [model, setModel] = useState<Chosen | null>(null)
   // What was chosen can go while this is open
   const who = all?.find((s) => idOf(s) === chosen) ?? all?.[0] ?? null
   const project = projects?.find((p) => p.id === place) ?? projects?.[0] ?? null
+  const account = who?.kind === 'account' ? who.id : null
+  const { got } = useRead(computer, 'accounts-models', account === null ? null : { account }, sessionModels)
+  const models = got && 'value' in got && got.value.models.length > 0 ? got.value : null
+  const on = models && account !== null ? startOn(models, account, model) : null
   const live = computer.state.at === 'live'
   const long = text.length > TEXT_MAX
   const wish = { text, who, project: project?.id ?? null, live }
@@ -166,39 +214,28 @@ function Session({ computer, first, off, foot, onGo }: Side_ & { first?: string 
           </ScrollView>
         )}
       </Part>
+      {account !== null && (on || !got) && (
+        <Part label={t('model')}>
+          {models && on ? (
+            <Pick
+              key={account}
+              label={t('model')}
+              name={on.name || t('model.usual')}
+              sub={on.usual && on.name !== '' ? t('model.usual') : undefined}
+              all={models.models.map((m) => ({ id: m.id, name: plain(m.name), sub: m.id === models.model ? t('model.usual') : undefined, on: m.id === (on.model ?? models.model) }))}
+              off={off}
+              onPick={(id) => setModel({ account, model: id })}
+            />
+          ) : (
+            <View accessible accessibilityLabel={t('talk.reading')} style={{ minHeight: 56, alignItems: 'center', justifyContent: 'center' }}>{live && <Ring size={22} />}</View>
+          )}
+        </Part>
+      )}
       <Part label={t('start.where')}>
         {projects?.length === 0 ? (
           <Text>{t('start.nowhere')}</Text>
-        ) : picking && projects ? (
-          <View accessibilityRole="radiogroup" style={{ borderRadius: 14, overflow: 'hidden', backgroundColor: c.ground }}>
-            {projects.map((p) => (
-              <Pressable
-                key={p.id}
-                accessibilityRole="radio"
-                accessibilityState={{ checked: p === project }}
-                onPress={() => {
-                  setPlace(p.id)
-                  setPicking(false)
-                }}
-                style={({ pressed }) => ({ minHeight: 52, paddingHorizontal: 16, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: pressed ? c.fill : undefined })}
-              >
-                <Text as="name" numberOfLines={1} style={{ flex: 1, fontWeight: '500' }}>{plain(p.name)}</Text>
-                {p === project && <Icon name="check" size={18} colour="accent" width={2.4} />}
-              </Pressable>
-            ))}
-          </View>
         ) : (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`${t('start.where')}, ${project ? plain(project.name) : ''}`}
-            disabled={off || (projects?.length ?? 0) < 2}
-            onPress={() => setPicking(true)}
-            style={({ pressed }) => ({ minHeight: 56, paddingLeft: 16, paddingRight: 14, paddingVertical: 8, borderRadius: 14, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: pressed ? c.fill : c.ground })}
-          >
-            <Icon name="files" size={20} colour="dim" />
-            <Text as="name" numberOfLines={1} style={{ flex: 1, fontWeight: '500' }}>{project ? plain(project.name) : ''}</Text>
-            {(projects?.length ?? 0) > 1 && <Icon name="down" size={18} colour="dim" />}
-          </Pressable>
+          <Pick label={t('start.where')} icon="files" name={project ? plain(project.name) : ''} all={(projects ?? []).map((p) => ({ id: p.id, name: plain(p.name), on: p === project }))} off={off} onPick={setPlace} />
         )}
       </Part>
       {foot}
@@ -207,7 +244,7 @@ function Session({ computer, first, off, foot, onGo }: Side_ & { first?: string 
         disabled={off || !canStart(wish)}
         onPress={() => {
           onGo()
-          if (who && project) starting.session(runtimeId, { text, who, project: project.id })
+          if (who && project) starting.session(runtimeId, { text, who, project: project.id, model: on?.model })
         }}
       />
     </>

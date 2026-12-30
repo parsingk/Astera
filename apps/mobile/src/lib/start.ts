@@ -36,8 +36,10 @@ export interface Wish {
   who: Starter
   /** Its id. */
   project: string
+  /** An account's: null, or none, for the one it starts on by itself. */
+  model?: string | null
 }
-export const startArgs = ({ text, who, project }: Wish): Record<string, unknown> => ({ [who.kind]: who.id, project, prompt: clean(text).trim() })
+export const startArgs = ({ text, who, project, model }: Wish): Record<string, unknown> => ({ [who.kind]: who.id, project, prompt: clean(text).trim(), ...(who.kind === 'account' && model ? { model } : {}) })
 export const canStart = ({ text, who, project, live }: { text: string; who: Starter | null; project: string | null; live: boolean }): boolean =>
   live && who !== null && project !== null && clean(text).trim() !== '' && text.length <= TEXT_MAX
 
