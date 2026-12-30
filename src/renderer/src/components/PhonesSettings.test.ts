@@ -42,7 +42,7 @@ describe('a phone in the list', () => {
   })
   it('open: its switches as they are, its projects, when it lapses and the way out', () => {
     const text = card(phone({ actions: ['reply', 'approve'], projects: ['p1', 'p2'] }), true)
-    for (const part of ['aria-expanded="true"', '할 수 있는 일', '답장 보내기', '허용한 명령은 이 컴퓨터에서 바로 실행됩니다', '볼 수 있는 프로젝트', 'admin-web', '이름과 상태만 보내기', '12월 29일에 연결함. 30일 동안 쓰지 않으면 해제됩니다.', '연결 해제'])
+    for (const part of ['aria-expanded="true"', '할 수 있는 일', '답장 보내기', '허용한 명령은 이 컴퓨터에서 바로 실행됩니다', '연결 가능 프로젝트', 'admin-web', '이름과 상태만 보내기', '12월 29일에 연결함. 30일 동안 쓰지 않으면 해제됩니다.', '연결 해제'])
       expect(text).toContain(part)
     expect(checkedCount(text)).toBe(4)
   })

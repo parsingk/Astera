@@ -24,7 +24,7 @@ describe('what a phone may do, in a line', () => {
 
   it('leaves out a project that is no longer in Astera', () => {
     expect(summaryLine(phone({ projects: ['p1', 'gone'] }), PROJECTS, words('ko'))).toBe('프로젝트 1개, 보기')
-    expect(summaryLine(phone({ projects: ['gone'] }), PROJECTS, words('ko'))).toBe('볼 수 있는 프로젝트 없음, 보기')
+    expect(summaryLine(phone({ projects: ['gone'] }), PROJECTS, words('ko'))).toBe('연결 가능 프로젝트 없음, 보기')
   })
 })
 
