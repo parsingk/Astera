@@ -131,13 +131,13 @@ http
     } catch (e) {
       out = { error: String(e) }
     }
-    res.end(JSON.stringify(out ?? null))
+    // Whoever asks may be busy with a phone for longer than an idle connection is kept, and would write into a closed one
+    res.setHeader('connection', 'close').end(JSON.stringify(out ?? null))
   })
   .listen(PORT, '127.0.0.1', () => console.log('ready'))
 const end = async (): Promise<void> => {
   for (const c of cleanups.splice(0).reverse()) await c()
   process.exit(0)
 }
-process.on('SIGINT', end)
-process.on('SIGTERM', end)
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, end)
 COMMANDS.end = () => void setTimeout(end, 50)
