@@ -221,6 +221,7 @@ import { rerunFailed } from '../core/github/checks'
 import { normalizeBaseForGh } from '../core/worktrees/push'
 import { readChanges, readFileDiff } from '../core/git/changes'
 import { isAncestorOf } from '../core/workUnit/gitProbe'
+import { folderState } from './folderCommit'
 import { auditWriteTargets } from '../core/review/auditWrites'
 import { createMcpHttpSupervisor } from './mcpHttp'
 import { createGatewaySupervisor } from './gatewaySupervisor'
@@ -2165,7 +2166,8 @@ async function main(): Promise<void> {
     changes: {
       read: (repo, base, head) => readChanges(repo, base, head),
       diff: (repo, base, head, f) => readFileDiff(repo, base, head, f),
-      isAncestor: (repo, base, head) => isAncestorOf(repo, base, head)
+      isAncestor: (repo, base, head) => isAncestorOf(repo, base, head),
+      state: folderState
     },
     // The files this profile's observe audit saw a Task write (Phase 3 Part 4): "confirmed by observe audit".
     auditWrites: (a) => auditWriteTargets(profileDir, a),

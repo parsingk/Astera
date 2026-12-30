@@ -641,6 +641,12 @@ export interface JobRun {
   autoDispatch?: boolean
 }
 
+/** The commit a folder is at, and whether it holds nothing outside it; null when git could not say. */
+export interface FolderState {
+  head: string
+  clean: boolean | null
+}
+
 export interface Task {
   id: string
   /** 이 Task 가 어느 회차의 것인가. **정의 Task 에는 없다** — 그쪽은 jobId 를 든다. 둘 중 하나만
@@ -736,6 +742,9 @@ export interface Task {
   validateConfigIds?: string[]
   /** 마지막 검증 라운드의 check 별 결과. 라운드마다 덮어쓴다 — 이력은 Journal 과 status 메시지에 */
   checks?: CheckResult[]
+  /** What the folder was at when `checks` were judged; absent when git could not say. Kept back from the public DTO
+   *  (TASK_HIDDEN): `tasks result` says the commit, and whether the code went on since (checkedCommit.ts). */
+  checked?: FolderState
   /** configId → 라운드별 판정. unstable 판정의 근거(convergence.ts 의 unstableChecks) */
   checkHistory?: Record<string, ('passed' | 'failed')[]>
   /** A round a person let go on past a check that could not be made (plugin Phase 5 C9 `skip-check`): the attempt whose

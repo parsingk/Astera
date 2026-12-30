@@ -53,7 +53,7 @@ import { isSamePath } from '../core/files/tree'
 import { changedNames } from '../core/git/changedNames'
 import { readRangeDiff, trackedTreeState } from '../core/git/changes'
 import { readRangeFiles } from '../core/git/range'
-import { folderHead } from './folderCommit'
+import { folderHead, folderState } from './folderCommit'
 import { git as runGit } from '../core/worktrees/git'
 import { readFileRetrying } from '../core/renameRetry'
 import { settingsObjectOf } from '../core/settings/settingsObject'
@@ -454,6 +454,7 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
     // its Run's, in the state (GitHub lifecycle G3c1), and git reads the diff from it.
     firstCheckpointHead: () => null,
     diffNames: (cwd, fromHead) => changedNames((args, o) => runGit(args, o), cwd, fromHead),
+    folderState,
     // The Host's plugin runtime, through its deps (plugin Phase 5 C8)
     pluginCheck: (plugin, input, opts) =>
       d.deps().completionChecks?.run(plugin, input, opts) ?? Promise.resolve({ name: plugin, ...unavailable('this Host runs no plugin checks') }),

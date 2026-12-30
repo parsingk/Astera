@@ -58,6 +58,7 @@ export interface ReviewRevision {
  *  not the round's. */
 export const ROUND_FIELDS = [
   'checks',
+  'checked',
   'checkHistory',
   'reviewIssues',
   'lastFailure',

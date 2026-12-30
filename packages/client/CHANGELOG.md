@@ -14,6 +14,8 @@ is the guide.
   later says so itself. No event tells of it yet.
 - A check says how many tests it ran (`CheckResult.tests`: `passed`, `failed`, `skipped`), when its run configuration names
   a test report, and what each failed test failed with (`CheckDiagnostic.detail`).
+- `tasks.result` names the commit the checks ran on (`observed.checkedCommit`), the one that work is at now
+  (`currentCommit`) and whether the code changed since (`changedSinceChecks`), for work in a worktree of its own.
 
 ## 0.10.0
 

@@ -98,6 +98,8 @@ const JOB_HIDDEN = ['sandboxed', 'createdBy', 'pausedBy', 'coordinatorLimitResum
  */
 const TASK_HIDDEN = [
   'checkHistory',
+  // The folder as the checks left it: `tasks result` says the commit (observed.checkedCommit)
+  'checked',
   'lastFailure',
   'policySnapshot',
   'policyChanged',

@@ -167,7 +167,7 @@ export class TaskValidator {
       runner: ValidatorRunner
       /** How a `plugin:` entry is asked (plugin Phase 5 C8). Absent: each is an `error` that says so. */
       plugins?: ValidatorPluginRunner
-      onSettled: (a: { taskId: string; results: CheckResult[] }) => Promise<void>
+      onSettled: (a: { taskId: string; cwd: string; results: CheckResult[] }) => Promise<void>
       onCannotRun: (a: { taskId: string; reason: string }) => Promise<void>
       /** A round that reaches `github:ci` (GitHub lifecycle §4): its results so far go to the Host, which settles the
        *  round with the CI result. Absent: that entry cannot be run here. A rejection is the reason it could not;
@@ -349,7 +349,7 @@ export class TaskValidator {
         head.results.push({ configId: rest, name: rest, status: 'not-run' })
     void (async () => {
       if (reading) Object.assign(result, await reading)
-      await this.deps.onSettled({ taskId: head.taskId, results: head.results })
+      await this.deps.onSettled({ taskId: head.taskId, cwd, results: head.results })
     })()
       .catch((e) => this.deps.log?.(`validation settle failed task=${head.taskId}: ${String(e)}`))
       .finally(() => this.advance(cwd, head))
@@ -665,7 +665,7 @@ export class TaskValidator {
   private settle(cwd: string, head: Pending): void {
     head.settling = true
     void this.deps
-      .onSettled({ taskId: head.taskId, results: head.results })
+      .onSettled({ taskId: head.taskId, cwd, results: head.results })
       .catch((e) => this.deps.log?.(`validation settle failed task=${head.taskId}: ${String(e)}`))
       .finally(() => this.advance(cwd, head))
   }

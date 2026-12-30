@@ -137,6 +137,7 @@ import {
   type Gate,
   type ConvergencePolicy,
   type Dispatch,
+  type FolderState,
   type FindingAnchor,
   type Job,
   type JobRun,
@@ -226,6 +227,7 @@ import { cancelSeen, cancelTask, observeStopEnd } from './cancelTask'
 import { EXTERNAL_OPEN_POLL_MS } from './exec/externalReview'
 import { CANCEL_WAIT_MS } from '../acp/client'
 import { GROUP_KILL_GRACE_MS } from '../sessions/nodeProcFactory'
+import { changedSince, sinceChecks } from './checkedCommit'
 import { collaborationResultOf, reportedAttemptOf, type ChangedPathsReading } from './collabResult'
 import { dispatchView } from './dispatchView'
 import type { Role as AgentRole } from '../agents/types'
@@ -1108,6 +1110,9 @@ export interface OrchServerDeps {
     /** Whether base is an ancestor of head (Phase 3 Part 4: a range that is not a fast-forward is attributed to no one);
      *  null when git cannot tell. Absent, `runs-changed-files` answers no attribution. */
     isAncestor?(repo: string, base: string, head: string): Promise<boolean | null>
+    /** What a folder is at (host/folderCommit.ts); null when git cannot say. Absent, `tasks-result` does not say whether
+     *  the code went on since its checks. */
+    state?(folder: string): Promise<FolderState | null>
   }
   /** The `files` commands' service (remote files design): core/files/remoteFiles.ts and core/git/projectChanges.ts over a
    *  registered project's folder, read where the project lives. The Host and the app both inject it. Absent, every
@@ -3851,6 +3856,15 @@ async function changedPathsOf(deps: OrchServerDeps, s: OrchState, task: Task, re
   } catch (e) {
     return { unavailable: `changed paths could not be read: ${e instanceof Error ? e.message : String(e)}` }
   }
+}
+
+/** Where the work Task `task`'s checks ran on is now, for `tasks result`'s `observed`; undefined when it cannot be said, or
+ *  another revision than the one that was checked is asked for. */
+async function sinceChecksOf(deps: OrchServerDeps, s: OrchState, task: Task, revision: number | undefined): Promise<{ head: string; changed: boolean } | undefined> {
+  const since = revision === undefined || revision === revisionOf(task) ? sinceChecks(s, task) : null
+  if (since === null) return undefined
+  const now = 'head' in since.at ? since.at : await deps.changes?.state?.(since.at.folder).catch(() => null)
+  return now ? { head: now.head, changed: changedSince(since.checked, now) } : undefined
 }
 
 /** The range a changed-files list or a diff is read over: a Run's, a Task's (`taskId`), or one attempt's own
@@ -8059,7 +8073,8 @@ export async function handleCommand(
             for (const i of row.instances)
               if (i.kind === 'external') registrations.push({ id: i.id, name: i.name, command: i.command, args: i.args, ...(i.preset !== undefined ? { preset: i.preset } : {}) })
       }
-      const result = collaborationResultOf(s, id, revision, registrations, await changedPathsOf(deps, s, task, revision))
+      const [changed, now] = await Promise.all([changedPathsOf(deps, s, task, revision), sinceChecksOf(deps, s, task, revision)])
+      const result = collaborationResultOf(s, id, revision, registrations, changed, now)
       if (!result) return notFound(`task ${id} has no attempt for revision ${revision ?? revisionOf(task)}`)
       // A paired machine reads which external agent did the work, not how this Runtime starts it (headless runtime design §6).
       // What is shown is chosen, so a field added later stays here; command and args read empty, as for a registration

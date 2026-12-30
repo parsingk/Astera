@@ -10,7 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createTaskValidation, type ValidationContext } from './validation'
 import { applyWorkerDone, createJob, createTask, emptyState, openDispatch, startJobRun, type OrchState } from '../state'
-import { CHECK_TIMEOUT_MS, type CheckResult } from '../types'
+import { CHECK_TIMEOUT_MS, type CheckResult, type FolderState } from '../types'
 import type { StartOpts } from '../../run/runManager'
 import type { RunConfig } from '../../run/config'
 import type { CompletionCheckInput, PluginCheckAnswer } from '../pluginChecks'
@@ -60,6 +60,9 @@ interface RigOpts {
   output?: string
   /** ValidationContext's platform; this process's when left out */
   platform?: NodeJS.Platform
+  folderState?: ValidationContext['folderState']
+  /** The commit an earlier round of the Task recorded */
+  checked?: FolderState
 }
 
 function rig(o: RigOpts = {}) {
@@ -123,6 +126,7 @@ function rig(o: RigOpts = {}) {
     const checkResume = { ...o.checkResume, dispatchId: o.checkResume.dispatchId ?? d.value.id }
     state = { ...state, tasks: state.tasks.map((x) => (x.id === taskId ? { ...x, checkResume } : x)) }
   }
+  if (o.checked) state = { ...state, tasks: state.tasks.map((x) => (x.id === taskId ? { ...x, checked: o.checked } : x)) }
   const pluginAsks: Array<{ plugin: string; input: CompletionCheckInput; opts?: { timeoutMs?: number } }> = []
 
   const logs: string[] = []
@@ -169,7 +173,8 @@ function rig(o: RigOpts = {}) {
     ...(o.checkEnv ? { checkEnv: o.checkEnv } : {}),
     ...(o.accountName ? { accountName: o.accountName } : {}),
     ...(o.sandboxedCheck ? { sandboxedCheck: o.sandboxedCheck } : {}),
-    ...(o.platform ? { platform: o.platform } : {})
+    ...(o.platform ? { platform: o.platform } : {}),
+    ...(o.folderState ? { folderState: o.folderState } : {})
   }
   const validation = createTaskValidation(ctx)
 
@@ -374,6 +379,30 @@ describe('createTaskValidation', () => {
     )
     await h.finish(1)
     expect(h.task().checks?.[0]?.diagnostics).toEqual([expect.objectContaining({ file: 'src/a.test.ts', message: expect.stringContaining('adds'), severity: 'error' })])
+  })
+
+  it('records the commit the folder was at with the verdict, whether it passed or not', async () => {
+    for (const exitCode of [0, 1]) {
+      const asked: string[] = []
+      const h = rig({ folderState: async (cwd) => (asked.push(cwd), { head: 'c'.repeat(40), clean: false }) })
+      h.validation.startValidation({ taskId: h.taskId, cwd: h.cwd })
+      await h.started()
+      expect(asked).toEqual([])
+      await h.finish(exitCode)
+      expect(h.task().checked).toEqual({ head: 'c'.repeat(40), clean: false })
+      expect(asked).toEqual([h.cwd])
+    }
+  })
+
+  it('gives the verdict without a commit when the folder’s cannot be read, the last round’s gone with its checks', async () => {
+    for (const folderState of [async () => null, async () => Promise.reject(new Error('git is gone')), undefined]) {
+      const h = rig({ folderState, checked: { head: 'a'.repeat(40), clean: true } })
+      h.validation.startValidation({ taskId: h.taskId, cwd: h.cwd })
+      await h.started()
+      await h.finish(0)
+      expect(h.task().status).toBe('completed')
+      expect(h.task()).not.toHaveProperty('checked')
+    }
   })
 
   it('a passing check commits the Task completed and asks for nothing else (no review, no repair)', async () => {

@@ -30,7 +30,7 @@ import {
   type Res
 } from '../state'
 import { cutTail } from '../taskOutput'
-import type { CheckResult, Dispatch, Task } from '../types'
+import type { CheckResult, Dispatch, FolderState, Task } from '../types'
 import { isLifecycleTask } from '../lifecycleTask'
 import { GITHUB_CI_CHECK } from '../../github/lifecycle'
 import { checkInputOf, pluginIdOfCheck, type CompletionCheckInput, type PluginCheckAnswer } from '../pluginChecks'
@@ -67,6 +67,9 @@ export interface ValidationContext {
   firstCheckpointHead(dispatchId: string): CheckpointHead | Promise<CheckpointHead>
   /** `git diff` for the suspicious-file calculation. */
   diffNames(cwd: string, fromHead: string): Promise<string[] | null>
+  /** What `cwd` is at (host/folderCommit.ts), read as a round's verdict is given and recorded with it. Absent, null or a
+   *  rejection: the verdict is given without. */
+  folderState?(cwd: string): Promise<FolderState | null>
   /** Asks a completion check plugin (plugin Phase 5 C8): the Host's plugin runtime where the Host drives, the Host
    *  command `checks-plugin-run` where the app does. Never rejects: a plugin that could not answer is an `error`
    *  answer, its reason in `summary`. `timeoutMs`: the limit the check's round has left for this call (PE-B part 2). */
@@ -298,12 +301,14 @@ export function createTaskValidation(c: ValidationContext): TaskValidation {
         return c.pluginCheck(pluginIdOfCheck(configId)!, input, { timeoutMs })
       }
     },
-    onSettled: ({ taskId, results }) =>
+    onSettled: async ({ taskId, cwd, results }) => {
+      const checked = (await c.folderState?.(cwd).catch(() => null)) ?? undefined
       // 서버가 applyWorkerDone 에 넘기는 것과 같은 값들이다 — 이 배선에는 startReview 가 있다. repair 는 convergence Run 에서
       // 필수다(없으면 순수 층이 거절한다); lang 은 Gate 문구의 언어다.
-      commitVerdict(taskId, (before, repair) =>
-        applyValidationResult(before, { taskId, results, canReview: true, ...(repair ? { repair } : {}), lang: c.lang() }, c.now())
-      ),
+      await commitVerdict(taskId, (before, repair) =>
+        applyValidationResult(before, { taskId, results, ...(checked ? { checked } : {}), canReview: true, ...(repair ? { repair } : {}), lang: c.lang() }, c.now())
+      )
+    },
     // The Host keeps the round until CI answers (GitHub lifecycle §4); its refusal is the reason a person reads.
     ...(c.lifecycleCiBegin
       ? {

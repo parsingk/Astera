@@ -48,6 +48,14 @@ export interface CollaborationResult {
   observed: {
     baseCommit?: string
     resultCommit?: string
+    /** The commit `checks` ran on. */
+    checkedCommit?: string
+    /** The commit that work is at now, or was at when the next attempt began in its folder: read only in a worktree of its
+     *  own (checkedCommit.ts), and absent when it could not be. */
+    currentCommit?: string
+    /** The code is not what the checks ran on any more: another commit, or edits in none. Never `false`: absent says
+     *  nothing, `currentCommit` beside it that nothing changed. */
+    changedSinceChecks?: true
     changedPaths: string[]
     checks: { evidenceId: string; configId: string; exitCode?: number; status: string }[]
     /** `independence` is the label the review Dispatch recorded (Dispatch.independence), when it recorded one;
@@ -180,7 +188,9 @@ export function collaborationResultOf(
   revision?: number,
   registrations: readonly ExternalReviewer[] = [],
   /** The Host's git read of the reported attempt's range. Absent: not read, so the paths are said to be not recorded. */
-  changed?: ChangedPathsReading
+  changed?: ChangedPathsReading,
+  /** Where the checked work is now, and whether it changed (checkedCommit.ts); absent when that cannot be said. */
+  now?: { head: string; changed: boolean }
 ): CollaborationResult | null {
   const task = s.tasks.find((t) => t.id === taskId)
   if (!task || task.runId === undefined) return null
@@ -238,6 +248,8 @@ export function collaborationResultOf(
   // The model the attempt ran on: its Dispatch's binding, recorded at its start, else unknown
   const bound = last.modelBinding
   const range = rangeOf(last)
+  // What came back from another computer was checked there at its own head
+  const checkedCommit = checks.length > 0 ? (there?.head ?? task.checked?.head) : undefined
 
   return {
     ...shared,
@@ -254,6 +266,8 @@ export function collaborationResultOf(
     observed: {
       ...(range?.base !== undefined ? { baseCommit: range.base } : {}),
       ...(range?.head !== undefined ? { resultCommit: range.head } : {}),
+      ...(checkedCommit !== undefined ? { checkedCommit } : {}),
+      ...(checkedCommit !== undefined && now !== undefined ? { currentCommit: now.head, ...(now.changed ? { changedSinceChecks: true as const } : {}) } : {}),
       changedPaths: changed !== undefined && 'paths' in changed ? [...changed.paths] : [],
       checks: observedChecks,
       ...(review !== undefined ? { review } : {})

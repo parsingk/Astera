@@ -12423,7 +12423,9 @@ describe('a Task that ran on another computer, afterwards', () => {
     })
     expect(asked[0]).toEqual([dir, result.base, result.head])
     const told = (await call(deps, 'tasks-result', { id: taskId }, APP_CALLER)).body as { observed: object; limitations: string[] }
-    expect(told.observed).toMatchObject({ baseCommit: result.base, resultCommit: result.head, changedPaths: ['a.ts'] })
+    // It was checked there, at the commit it came back with, and the branch here is nobody's to move
+    expect(told.observed).toMatchObject({ baseCommit: result.base, resultCommit: result.head, changedPaths: ['a.ts'], checkedCommit: result.head })
+    expect(told.observed).not.toHaveProperty('currentCommit')
     expect(told.limitations.join()).not.toContain('changed paths')
   })
 
@@ -14013,6 +14015,44 @@ describe('tasks-result (task-result)', () => {
       const body = await readOver(withRange(state(), 'dA2', { base: 'b2', head: 'h2' }), async () => many)
       expect(body.observed.changedPaths).toEqual(['a.ts'])
       expect(body.limitations).toContain('only 1 of 400 changed paths are listed; see refs.diff')
+    })
+  })
+
+  // The commit the checks ran on, and whether the code went on since (mobile results, design 3)
+  describe('observed.checkedCommit', () => {
+    const checked = (over: Partial<Dispatch> = {}): OrchState => ({
+      ...state(),
+      tasks: state().tasks.map((t) => (t.id === 'tB' ? { ...t, checks: [{ configId: 'c1', name: 'unit', status: 'passed', endedAt: NOW }], checked: { head: 'aaa', clean: true } } : t)),
+      dispatches: state().dispatches.map((d) => (d.id === 'dB1' ? { ...d, cwd: 'D:/trees/b', ...over } : d))
+    })
+    const observedOf = async (s: OrchState, folder?: (f: string) => Promise<{ head: string; clean: boolean | null } | null>, args: Record<string, unknown> = { task: 'tB' }) => {
+      const deps = makeDeps(s)
+      deps.changes = { read: async () => null, diff: async () => null, ...(folder ? { state: folder } : {}) }
+      return ((await handleCommand(deps, person, 'tasks-result', args)).body as { observed: Record<string, unknown> }).observed
+    }
+
+    it('says both commits, and that the code went on, of a worktree that did', async () => {
+      const asked: string[] = []
+      expect(await observedOf(checked(), async (f) => (asked.push(f), { head: 'bbb', clean: true }))).toMatchObject({ checkedCommit: 'aaa', currentCommit: 'bbb', changedSinceChecks: true })
+      expect(asked).toEqual(['D:/trees/b'])
+      expect(await observedOf(checked(), async () => ({ head: 'aaa', clean: false }))).toMatchObject({ currentCommit: 'aaa', changedSinceChecks: true })
+      const same = await observedOf(checked(), async () => ({ head: 'aaa', clean: true }))
+      expect(same).toMatchObject({ checkedCommit: 'aaa', currentCommit: 'aaa' })
+      expect(same).not.toHaveProperty('changedSinceChecks')
+    })
+
+    it('says only the commit that was checked when git cannot read the folder, or this caller cannot read git', async () => {
+      for (const folder of [async () => null, async () => Promise.reject(new Error('gone')), undefined]) {
+        const observed = await observedOf(checked(), folder)
+        expect(observed).toMatchObject({ checkedCommit: 'aaa' })
+        for (const k of ['currentCommit', 'changedSinceChecks']) expect(observed).not.toHaveProperty(k)
+      }
+    })
+
+    it('does not read the project’s own folder', async () => {
+      const observed = await observedOf(checked({ cwd: 'D:/p' }), async () => Promise.reject(new Error('never asked')))
+      expect(observed).toMatchObject({ checkedCommit: 'aaa' })
+      expect(observed).not.toHaveProperty('currentCommit')
     })
   })
 

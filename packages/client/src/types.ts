@@ -445,6 +445,13 @@ export interface CollaborationResult {
   readonly observed: {
     readonly baseCommit?: string
     readonly resultCommit?: string
+    /** The commit `checks` ran on. */
+    readonly checkedCommit?: string
+    /** The commit that work is at now, or was at when the next attempt began in its folder. Read only where the work had a
+     *  worktree of its own, never in the project's folder; absent when it could not be. */
+    readonly currentCommit?: string
+    /** The code is not what the checks ran on any more: another commit, or edits in none. */
+    readonly changedSinceChecks?: true
     readonly changedPaths: readonly string[]
     readonly checks: readonly { readonly evidenceId: string; readonly configId: string; readonly exitCode?: number; readonly status: string }[]
     /** `independence` is the label recorded when the Task's own reviewer took the review (`tasks.review`, a delegation's

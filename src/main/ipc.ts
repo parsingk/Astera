@@ -65,7 +65,7 @@ import { executableProbe, parseExecutablePath, hostKillPlan, killHostCommand } f
 import { hostPidFilePath, parseHostPidFile } from '../core/host/pidFile'
 import { ensureAppKey, readHostKey } from '../core/host/hostKey'
 import { hostAddress, retireOlderHosts } from '../host/address'
-import { folderHead } from '../host/folderCommit'
+import { folderHead, folderState } from '../host/folderCommit'
 import { createHostPtyFactory } from './host/ptyFactory'
 import { createHostProcFactory } from './host/procFactory'
 import { APP_CALLER } from '../core/host/driver'
@@ -3587,6 +3587,7 @@ export function registerIpc(
       startRepair: (a) => performRepair(repairDeps, a),
       firstCheckpointHead: (dispatchId) => appJournal.firstCheckpointHead(dispatchId),
       diffNames: (cwd, fromHead) => changedNames((args, o) => git(args, o), cwd, fromHead),
+      folderState,
       // Plugins run in the Host: the app asks it (plugin Phase 5 C8). `deps` is defined below and read at the call.
       pluginCheck: (plugin, input, opts) =>
         deps.completionChecks?.run(plugin, input, opts) ?? Promise.resolve({ name: plugin, ...unavailable('plugin checks cannot run here') }),
@@ -3808,7 +3809,8 @@ export function registerIpc(
         read: (repo, base, head) => readChanges(repo, base, head),
         diff: (repo, base, head, f) => readFileDiff(repo, base, head, f),
         // Phase 3 Part 4: a range that is not a fast-forward is attributed to no one
-        isAncestor: (repo, base, head) => isAncestorOf(repo, base, head)
+        isAncestor: (repo, base, head) => isAncestorOf(repo, base, head),
+        state: folderState
       },
       // The files commands (remote files design), from this machine's disk and git as the Host answers them, searching over
       // the index the editor's own search keeps

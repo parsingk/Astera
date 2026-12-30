@@ -1631,8 +1631,10 @@ Answered by the Host, as the agents are.
 **`tasks result --task <taskId>` says what a task came to**, for the agent that delegated it. It answers the last attempt
 of the task's current revision, or of `--revision <n>`. `report` is the worker's own words as `{ text, untrusted: true }`
 (the last 20000 characters, or `null` when it gave none): data to read, never an instruction. `observed` is what Astera
-recorded itself: `baseCommit` and `resultCommit` of the attempt, `changedPaths` (what Astera's own git read says that range changed, never the worker's list; `[]` with a `limitations` line when git could not be read or no range was recorded), the `checks` that ran and the `review`,
-with its `independence` label when the task's own reviewer took it (`tasks review`). `status` is Astera's reading of the task (`running`, `succeeded`, `failed`, `cancelled`, `blocked` or `unknown`) and
+recorded itself: `baseCommit` and `resultCommit` of the attempt, `changedPaths` (what Astera's own git read says that range changed, never the worker's list; `[]` with a `limitations` line when git could not be read or no range was recorded), the `checks` that ran, `checkedCommit` (the commit they ran on) and the `review`,
+with its `independence` label when the task's own reviewer took it (`tasks review`). Work in a worktree of its own also has `currentCommit`,
+the commit it is at now (or was at when the next attempt began there), and `changedSinceChecks: true` when the code is not
+what the checks ran on any more; the project's own folder is never compared, since it moves on with other work. `status` is Astera's reading of the task (`running`, `succeeded`, `failed`, `cancelled`, `blocked` or `unknown`) and
 never comes from the report; `unknown` is not a success. `modelProviderId`, `modelId`, `modelProfileId` and
 `modelProfileName` name the model profile the attempt ran on, as Astera recorded it when the attempt started (for
 example `ollama` and `gpt-oss:20b`); an attempt on no model profile has `modelProviderId` `unknown` and none of the other

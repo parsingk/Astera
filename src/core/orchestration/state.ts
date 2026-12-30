@@ -18,6 +18,7 @@ import {
   type JobSourceRef,
   type Delivery,
   type Dispatch,
+  type FolderState,
   type Gate,
   type GateKind,
   type GitHubGateKind,
@@ -1085,6 +1086,8 @@ export function applyValidationResult(
     taskId: string
     /** 순서대로. 첫 실패 뒤의 것은 not-run 이다(validator.ts) */
     results: CheckResult[]
+    /** What the folder is at now, that the results are of. Absent: git could not say, or nobody read it */
+    checked?: FolderState
     /** applyWorkerDone 의 canReview 와 같은 판정이다 — 배선이 검토기를 주입하지 않았으면 서버가 false 로 넘긴다 */
     canReview?: boolean
     /** convergence Run 에서 필수. 없으면 거절한다 — 조용히 옛 경로로 떨어지지 않는다 */
@@ -1141,10 +1144,11 @@ export function applyValidationResult(
   })
   const failedRound = failedChecksSummary(a.results)
   // The skipped round's bookkeeping ends with its verdict (plugin Phase 5 C9)
-  const { checkResume: _resume, ...settled } = task
+  const { checkResume: _resume, checked: _lastRound, ...settled } = task
   const recorded: Task = {
     ...settled,
     checks,
+    ...(a.checked !== undefined ? { checked: a.checked } : {}),
     checkHistory: history,
     ...(failedRound !== null ? { lastFailure: failedRound } : {})
   }

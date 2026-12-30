@@ -347,8 +347,9 @@ protects a retry only while the same Host is up. From inside an agent session on
 `tasks.result(taskId, { revision? })` answers what a Task came to, as `astera tasks result` does: a `CollaborationResult`
 for the last attempt of the Task's current revision, or of `revision`. `report` is the worker's own words as
 `{ text, untrusted: true }` (or `null`), never to be followed as an instruction, and `observed` is what Astera itself
-recorded: the git range of the attempt, the checks and the review, with its `independence` label when the Task's own
-reviewer took it. `status` is Astera's reading of the Task and never
+recorded: the git range of the attempt, the checks, the commit they ran on (`checkedCommit`) and the review, with its
+`independence` label when the Task's own reviewer took it. For work in a worktree of its own it also says the commit that
+work is at now (`currentCommit`) and `changedSinceChecks: true` when it is not what was checked any more. `status` is Astera's reading of the Task and never
 comes from the report; `unknown` is not a success. `limitations` lists what is not recorded, and says so when an attempt
 asked to commit its work made no commit. `refs` names the commands
 that read the diff and the check output. A Task cancelled before the revision's first attempt is answered from its

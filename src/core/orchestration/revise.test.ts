@@ -68,6 +68,7 @@ describe('planRevision', () => {
       completionOverrideBy: 'person',
       convergenceStartedAt: NOW,
       suspiciousFiles: ['src/a.test.ts'],
+      checked: { head: 'c'.repeat(40), clean: true },
       policySnapshot: { key: 'policy-1', capturedAt: NOW },
       hostPlaced: true,
       consecutiveFailures: 0
@@ -83,7 +84,7 @@ describe('planRevision', () => {
       consecutiveFailures: 0,
       updatedAt: LATER
     })
-    for (const gone of ['checks', 'checkHistory', 'reviewIssues', 'lastFailure', 'checkResume', 'reviewFileToolsOnly', 'completionOverride', 'completionOverrideBy', 'convergenceStartedAt', 'suspiciousFiles'])
+    for (const gone of ['checks', 'checkHistory', 'reviewIssues', 'lastFailure', 'checkResume', 'reviewFileToolsOnly', 'completionOverride', 'completionOverrideBy', 'convergenceStartedAt', 'suspiciousFiles', 'checked'])
       expect(t, gone).not.toHaveProperty(gone)
     expect(taskOf(next, b).status).toBe('pending')
     // The next attempt is on revision 2, and the first one stays on revision 1

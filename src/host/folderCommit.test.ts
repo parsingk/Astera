@@ -3,7 +3,7 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { folderClean, folderHead } from './folderCommit'
+import { folderClean, folderHead, folderState } from './folderCommit'
 import { gitSync, makeRepo, tempDir } from '../core/worktrees/testRepo'
 import { removeFixture } from '../core/testFixtures'
 
@@ -53,5 +53,15 @@ describe('the folder’s commit', () => {
     dirs.push(plain)
     expect(await folderHead(plain)).toBeNull()
     expect(await folderClean(plain)).toBeNull()
+    expect(await folderState(plain)).toBeNull()
+  })
+
+  it('is read together with whether the folder is clean, and not at all once the folder is gone', async () => {
+    const r = await repo()
+    const head = gitSync(r, ['rev-parse', 'HEAD']).trim().toLowerCase()
+    expect(await folderState(r)).toEqual({ head, clean: true })
+    await fs.writeFile(path.join(r, 'new.txt'), 'n', 'utf8')
+    expect(await folderState(r)).toEqual({ head, clean: false })
+    expect(await folderState(path.join(r, 'not-there'))).toBeNull()
   })
 })
