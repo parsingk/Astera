@@ -9,8 +9,8 @@ const SHIMS: Record<string, string> = {
   codex: 'C:\\Users\\me\\AppData\\Roaming\\npm\\codex.cmd'
 }
 const shim = (name: string): string | null => SHIMS[name] ?? null
-/** What every codex command opens with (the update check off; see `codex update check` below). */
-const NO_UPDATE = ['-c', 'check_for_update_on_startup=false']
+/** What every codex command opens with: the update check and the offer to switch models near a limit, both off. */
+const OPENS = ['-c', 'check_for_update_on_startup=false', '-c', 'notice.hide_rate_limit_model_nudge=true']
 
 describe('initialPrompt', () => {
   it('claude: 마지막 위치 인자로 싣는다', () => {
@@ -71,14 +71,25 @@ describe('claude --add-dir', () => {
 
 // A codex TUI with an update out opens on "Update available … 1. Update now 2. Skip", and a worker
 // nobody sits in front of stops there (measured 2026-10-07, 0.160.0 with 0.160.1 out).
+// Above 90% of a limit codex opens "Switch to <a smaller model>" by itself once a turn is over, and what is typed then is lost and
+// switches the model (measured 2026-12-30, 0.172.0; with the key, the text arrives).
+it('codex never offers to switch models near a limit, where a message to the session would take the offer', () => {
+  for (const o of [{}, { resumeSessionId: 'sid' }]) {
+    const { args } = buildCodexCommand('linux')(o)
+    const at = args.indexOf('notice.hide_rate_limit_model_nudge=true')
+    expect(args[at - 1]).toBe('-c')
+    if ('resumeSessionId' in o) expect(at).toBeLessThan(args.indexOf('resume'))
+  }
+})
+
 describe('codex update check', () => {
   it('is off for every codex session Astera starts', () => {
-    expect(buildCodexCommand('linux')({}).args).toEqual(NO_UPDATE)
+    expect(buildCodexCommand('linux')({}).args).toEqual(OPENS)
   })
   // Ahead of the subcommand, where codex's root options apply to `resume` too (measured: the update menu
   // without it, the session picker with it), and out of the way of the prompt, which stays last.
   it('comes before resume, and the prompts stay last', () => {
-    expect(buildCodexCommand('linux')({ resumeSessionId: 'sid', resumePrompt: 'go on' }).args).toEqual([...NO_UPDATE, 'resume', 'sid', 'go on'])
+    expect(buildCodexCommand('linux')({ resumeSessionId: 'sid', resumePrompt: 'go on' }).args).toEqual([...OPENS, 'resume', 'sid', 'go on'])
     expect(buildCodexCommand('linux')({ bypassPermissions: true, initialPrompt: 'do it' }).args.at(-1)).toBe('do it')
   })
 })
@@ -87,7 +98,7 @@ describe('codex update check', () => {
 describe('codex developer_instructions', () => {
   it('goes ahead of resume as one -c value, and the prompts stay last', () => {
     const { args } = buildCodexCommand('linux')({ developerInstructions: 'This session runs inside Astera.', resumeSessionId: 'sid', resumePrompt: 'go on' })
-    expect(args).toEqual([...NO_UPDATE, '-c', 'developer_instructions=This session runs inside Astera.', 'resume', 'sid', 'go on'])
+    expect(args).toEqual([...OPENS, '-c', 'developer_instructions=This session runs inside Astera.', 'resume', 'sid', 'go on'])
   })
   it('is left out when there is none', () => {
     expect(buildCodexCommand('linux')({}).args).not.toContain('-c developer_instructions')
@@ -103,22 +114,22 @@ describe('codex developer_instructions', () => {
 // not its own (codexNoDaemon.ts). The builder asks whether this codex knows `--no-daemon`.
 describe('codex --no-daemon', () => {
   it('runs its own server when the binary knows the flag', () => {
-    expect(buildCodexCommand('linux', undefined, () => true)({}).args).toEqual([...NO_UPDATE, '--no-daemon'])
+    expect(buildCodexCommand('linux', undefined, () => true)({}).args).toEqual([...OPENS, '--no-daemon'])
   })
   it('keeps the flag on a resume, after the resume arguments', () => {
     const { args } = buildCodexCommand('linux', undefined, () => true)({ resumeSessionId: 'sid', resumePrompt: 'go on' })
-    expect(args).toEqual([...NO_UPDATE, 'resume', 'sid', 'go on', '--no-daemon'])
+    expect(args).toEqual([...OPENS, 'resume', 'sid', 'go on', '--no-daemon'])
   })
   it('leaves the prompt last', () => {
     const { args } = buildCodexCommand('linux', undefined, () => true)({ bypassPermissions: true, initialPrompt: 'do it' })
-    expect(args).toEqual([...NO_UPDATE, '--no-daemon', '--dangerously-bypass-approvals-and-sandbox', 'do it'])
+    expect(args).toEqual([...OPENS, '--no-daemon', '--dangerously-bypass-approvals-and-sandbox', 'do it'])
   })
   it('goes inside the cmd.exe wrapper on win32', () => {
-    expect(buildCodexCommand('win32', shim, () => true)({}).args).toEqual(['/d', '/c', 'call', SHIMS.codex, ...NO_UPDATE, '--no-daemon'])
+    expect(buildCodexCommand('win32', shim, () => true)({}).args).toEqual(['/d', '/c', 'call', SHIMS.codex, ...OPENS, '--no-daemon'])
   })
   it('is left out for a binary that does not know it, and by default', () => {
-    expect(buildCodexCommand('linux', undefined, () => false)({}).args).toEqual(NO_UPDATE)
-    expect(buildCodexCommand('linux')({}).args).toEqual(NO_UPDATE)
+    expect(buildCodexCommand('linux', undefined, () => false)({}).args).toEqual(OPENS)
+    expect(buildCodexCommand('linux')({}).args).toEqual(OPENS)
   })
 })
 
@@ -128,23 +139,23 @@ describe('codex sandboxArgs', () => {
   const BOX = ['-a', 'never', '-c', 'permissions={astera={extends=":workspace"}}', '-c', 'default_permissions="astera"']
   const daemonless = buildCodexCommand('linux', undefined, () => true)
   it('go where the bypass flag goes, and the bypass flag is left out', () => {
-    expect(daemonless({ sandboxArgs: BOX, bypassPermissions: true, initialPrompt: 'do it' }).args).toEqual([...NO_UPDATE, '--no-daemon', ...BOX, 'do it'])
-    expect(daemonless({ sandboxArgs: BOX, bypassPermissions: false }).args).toEqual([...NO_UPDATE, '--no-daemon', ...BOX])
+    expect(daemonless({ sandboxArgs: BOX, bypassPermissions: true, initialPrompt: 'do it' }).args).toEqual([...OPENS, '--no-daemon', ...BOX, 'do it'])
+    expect(daemonless({ sandboxArgs: BOX, bypassPermissions: false }).args).toEqual([...OPENS, '--no-daemon', ...BOX])
   })
   it('follow a resume and its prompt, after --no-daemon', () => {
     const { args } = daemonless({ sandboxArgs: BOX, resumeSessionId: 'sid', resumePrompt: 'go on', bypassPermissions: true })
-    expect(args).toEqual([...NO_UPDATE, 'resume', 'sid', 'go on', '--no-daemon', ...BOX])
+    expect(args).toEqual([...OPENS, 'resume', 'sid', 'go on', '--no-daemon', ...BOX])
   })
   it('sit inside the cmd.exe wrapper on win32', () => {
-    expect(buildCodexCommand('win32', shim, () => true)({ sandboxArgs: BOX }).args).toEqual(['/d', '/c', 'call', SHIMS.codex, ...NO_UPDATE, '--no-daemon', ...BOX])
+    expect(buildCodexCommand('win32', shim, () => true)({ sandboxArgs: BOX }).args).toEqual(['/d', '/c', 'call', SHIMS.codex, ...OPENS, '--no-daemon', ...BOX])
   })
   it('refuse a codex that does not take --no-daemon', () => {
     expect(() => buildCodexCommand('linux', undefined, () => false)({ sandboxArgs: BOX })).toThrow(/^SANDBOX_UNAVAILABLE: codex-daemon codex$/)
     expect(() => buildCodexCommand('linux')({ sandboxArgs: BOX })).toThrow(/^SANDBOX_UNAVAILABLE: codex-daemon codex$/)
   })
   it('leave an unsandboxed command as it was', () => {
-    expect(daemonless({ bypassPermissions: true, initialPrompt: 'do it' }).args).toEqual([...NO_UPDATE, '--no-daemon', '--dangerously-bypass-approvals-and-sandbox', 'do it'])
-    expect(buildCodexCommand('linux', undefined, () => false)({ bypassPermissions: true }).args).toEqual([...NO_UPDATE, '--dangerously-bypass-approvals-and-sandbox'])
+    expect(daemonless({ bypassPermissions: true, initialPrompt: 'do it' }).args).toEqual([...OPENS, '--no-daemon', '--dangerously-bypass-approvals-and-sandbox', 'do it'])
+    expect(buildCodexCommand('linux', undefined, () => false)({ bypassPermissions: true }).args).toEqual([...OPENS, '--dangerously-bypass-approvals-and-sandbox'])
   })
   it('are ignored by the Claude builder, whose sandbox is its settings file', () => {
     expect(buildClaudeCommand('linux')({ sandboxArgs: BOX, bypassPermissions: true }).args).toEqual(['--dangerously-skip-permissions'])
@@ -219,7 +230,7 @@ describe('extraArgs (shared extensions)', () => {
   it('codex: with the -c overrides, ahead of resume', () => {
     const x = ['-c', "mcp_servers.a.command='npx'"]
     const c = buildCodexCommand('linux')({ resumeSessionId: 'r1', extraArgs: x })
-    expect(c.args).toEqual([...NO_UPDATE, ...x, 'resume', 'r1'])
+    expect(c.args).toEqual([...OPENS, ...x, 'resume', 'r1'])
   })
   it('codex app-server: after the subcommand', () => {
     const x = ['-c', "mcp_servers.a.command='npx'"]

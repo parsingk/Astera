@@ -353,26 +353,26 @@ describe('SessionManager', () => {
   })
 
   // 모든 codex 명령의 앞머리 — 업데이트 확인을 끈다 (commands.ts 의 buildCodexCommand).
-  const NO_UPDATE = ['-c', 'check_for_update_on_startup=false']
+  const OPENS = ['-c', 'check_for_update_on_startup=false', '-c', 'notice.hide_rate_limit_model_nudge=true']
 
   it('buildCodexCommand는 resume·bypass를 codex 인자로 매핑한다', () => {
-    expect(buildCodexCommand('win32', shim)({})).toEqual({ file: 'cmd.exe', args: ['/d', '/c', 'call', shim('codex'), ...NO_UPDATE] })
+    expect(buildCodexCommand('win32', shim)({})).toEqual({ file: 'cmd.exe', args: ['/d', '/c', 'call', shim('codex'), ...OPENS] })
     expect(buildCodexCommand('darwin')({ resumeSessionId: 'abc' })).toEqual({
-      file: 'codex', args: [...NO_UPDATE, 'resume', 'abc']
+      file: 'codex', args: [...OPENS, 'resume', 'abc']
     })
     expect(buildCodexCommand('darwin')({ bypassPermissions: true })).toEqual({
-      file: 'codex', args: [...NO_UPDATE, '--dangerously-bypass-approvals-and-sandbox']
+      file: 'codex', args: [...OPENS, '--dangerously-bypass-approvals-and-sandbox']
     })
     // settingsFile(Claude statusLine 전용)은 무시된다
-    expect(buildCodexCommand('darwin')({ settingsFile: 's.json' })).toEqual({ file: 'codex', args: NO_UPDATE })
+    expect(buildCodexCommand('darwin')({ settingsFile: 's.json' })).toEqual({ file: 'codex', args: OPENS })
   })
 
   it('buildCodexCommand는 resumePrompt를 resume 뒤 인자로 붙인다', () => {
     expect(
       buildCodexCommand('darwin')({ resumeSessionId: 'abc', resumePrompt: '이어서 작업 진행해 줘' })
-    ).toEqual({ file: 'codex', args: [...NO_UPDATE, 'resume', 'abc', '이어서 작업 진행해 줘'] })
+    ).toEqual({ file: 'codex', args: [...OPENS, 'resume', 'abc', '이어서 작업 진행해 줘'] })
     // resume 없이 프롬프트만 오면 무시한다 (새 세션에 프롬프트를 꽂지 않는다)
-    expect(buildCodexCommand('darwin')({ resumePrompt: 'x' })).toEqual({ file: 'codex', args: NO_UPDATE })
+    expect(buildCodexCommand('darwin')({ resumePrompt: 'x' })).toEqual({ file: 'codex', args: OPENS })
   })
 
   // 리뷰 지적: win32는 cmd.exe /c 래퍼라 node-pty의 MSVCRT 인용(\")이 cmd에는 통하지 않는다.
@@ -382,7 +382,7 @@ describe('SessionManager', () => {
       resumeSessionId: 'abc',
       resumePrompt: '계속"하기" & 정리 | 끝 > out < in ^esc'
     })
-    expect(meta.args).toEqual(['/d', '/c', 'call', shim('codex'), ...NO_UPDATE, 'resume', 'abc', '계속 하기 정리 끝 out in esc'])
+    expect(meta.args).toEqual(['/d', '/c', 'call', shim('codex'), ...OPENS, 'resume', 'abc', '계속 하기 정리 끝 out in esc'])
     // 공백 없이 붙은 메타문자도 분리 실행 경로가 사라진다
     expect(
       buildCodexCommand('win32', shim)({ resumeSessionId: 'abc', resumePrompt: '계속&정리' }).args.at(-1)
@@ -410,9 +410,9 @@ describe('SessionManager', () => {
   it('buildCodexCommand는 정상 프롬프트를 그대로 싣고, 메타문자만 남으면 인자를 빼버린다', () => {
     expect(
       buildCodexCommand('darwin')({ resumeSessionId: 'abc', resumePrompt: '이어서 작업 진행해 줘' }).args
-    ).toEqual([...NO_UPDATE, 'resume', 'abc', '이어서 작업 진행해 줘'])
+    ).toEqual([...OPENS, 'resume', 'abc', '이어서 작업 진행해 줘'])
     expect(buildCodexCommand('win32', shim)({ resumeSessionId: 'abc', resumePrompt: ' && ' }).args).toEqual([
-      '/d', '/c', 'call', shim('codex'), ...NO_UPDATE, 'resume', 'abc'
+      '/d', '/c', 'call', shim('codex'), ...OPENS, 'resume', 'abc'
     ])
   })
 
@@ -1931,7 +1931,7 @@ describe('the sandbox at spawn', () => {
       await manager.prepare({ account: codexAccount, cwd, sandbox: true })
       const info = manager.spawn({ account: codexAccount, cwd, sandbox: true, bypassPermissions: true, initialPrompt: 'go' })
       const want = await expected(platform, cwd)
-      expect(codexArgs(argv[0]), platform).toEqual(['-c', 'check_for_update_on_startup=false', '--no-daemon', ...want.args, 'go'])
+      expect(codexArgs(argv[0]), platform).toEqual(['-c', 'check_for_update_on_startup=false', '-c', 'notice.hide_rate_limit_model_nudge=true', '--no-daemon', ...want.args, 'go'])
       expect(argv[0]).not.toContain('--dangerously-bypass-approvals-and-sandbox')
       // The E6 list and the OS credential store come from the session's own environment and home
       const profile = want.args[3]
@@ -2432,7 +2432,7 @@ describe('the sandbox at spawn', () => {
       const { manager, argv, spawned } = rig('win32')
       await manager.prepare({ account: codexAccount, cwd, ...(sandbox === undefined ? {} : { sandbox }) })
       const info = manager.spawn({ account: codexAccount, cwd, bypassPermissions: true, initialPrompt: 'go', ...(sandbox === undefined ? {} : { sandbox }) })
-      expect(codexArgs(argv[0])).toEqual(['-c', 'check_for_update_on_startup=false', '--no-daemon', '--dangerously-bypass-approvals-and-sandbox', 'go'])
+      expect(codexArgs(argv[0])).toEqual(['-c', 'check_for_update_on_startup=false', '-c', 'notice.hide_rate_limit_model_nudge=true', '--no-daemon', '--dangerously-bypass-approvals-and-sandbox', 'go'])
       const env = spawned[0].env ?? {}
       expect(env.npm_config_cache).toBeUndefined()
       expect(env.GIT_CONFIG_COUNT).toBeUndefined()
@@ -2531,7 +2531,7 @@ describe('the sandbox at spawn', () => {
     await manager.prepare({ account: codexAccount, cwd, sandbox: true })
     manager.spawn({ account: codexAccount, cwd, sandbox: true, initialPrompt: 'go' })
     const want = await expected('linux', cwd)
-    expect(argv[0]).toEqual(['-c', 'check_for_update_on_startup=false', '-c', 'hooks.PreToolUse=[x]', '-c', 'hooks.state={y}', '--no-daemon', ...want.args, 'go'])
+    expect(argv[0]).toEqual(['-c', 'check_for_update_on_startup=false', '-c', 'notice.hide_rate_limit_model_nudge=true', '-c', 'hooks.PreToolUse=[x]', '-c', 'hooks.state={y}', '--no-daemon', ...want.args, 'go'])
     expect(spawned[0].meta?.restore).toMatchObject({ enforced: true, sandboxed: true })
   })
 
@@ -2636,7 +2636,7 @@ describe('the sandbox at spawn', () => {
     const { manager, argv, spawned } = rig('win32')
     await manager.prepare({ account: codexAccount, cwd, sandbox: true })
     manager.spawn({ account: codexAccount, cwd, sandbox: true })
-    expect(codexArgs(argv[0])).toEqual(['-c', 'check_for_update_on_startup=false', '--no-daemon', ...(await expected('win32', cwd)).args])
+    expect(codexArgs(argv[0])).toEqual(['-c', 'check_for_update_on_startup=false', '-c', 'notice.hide_rate_limit_model_nudge=true', '--no-daemon', ...(await expected('win32', cwd)).args])
     expect(codexArgs(argv[0]).join(' ')).not.toMatch(/\.git"=|\.git\/|:workspace_roots/)
     expect(spawned[0].env?.GIT_CONFIG_COUNT).toBeUndefined()
   })

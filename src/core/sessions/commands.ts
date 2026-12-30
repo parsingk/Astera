@@ -127,7 +127,12 @@ export function buildCodexCommand(
     // starts, a person's own tabs included; codex run outside Astera still says so. Ahead of `resume`,
     // where a root option reaches that subcommand too (measured: the menu without it, the session picker
     // with it). Not gated like --no-daemon: codex takes an unknown `-c` key and starts as usual.
-    const args: string[] = ['-c', 'check_for_update_on_startup=false']
+    //
+    // **No offer to switch models near a limit, either.** Above 90% of one, codex opens "Switch to <a smaller model>" by itself
+    // once a turn is over (measured 2026-12-30, 0.172.0): what is then typed for the session is lost, and its Enter takes
+    // the first choice, which changes the model. The rollout says a turn ended, so nothing here could tell. The limit itself is
+    // still said, in a line of its own.
+    const args: string[] = ['-c', 'check_for_update_on_startup=false', '-c', 'notice.hide_rate_limit_model_nudge=true']
     // Ahead of `resume` for the same reason. A value holding cmd.exe syntax is left out rather than
     // carried: it would break the launch itself, and a briefing is not worth a session that never starts.
     if (developerInstructions && !LAUNCH_FORBIDDEN.test(developerInstructions))
