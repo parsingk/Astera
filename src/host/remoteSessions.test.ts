@@ -423,6 +423,24 @@ describe('the last thing said in a session', () => {
     expect(await h.remote.glance(s)).toEqual({ last: 'thanks', lastAt: later })
   })
 
+  it('is kept while its file ends in work alone, but not for the next conversation in the same terminal', async () => {
+    const o = { transcript: path.join(dir, 'first.jsonl') }
+    const h = await rig(o)
+    const s = await row(h, 'ses-1')
+    const now = new Date(NOW)
+    const write = async (file: string, text: string): Promise<void> => {
+      await fs.writeFile(file, text, 'utf8')
+      await fs.utimes(file, now, now)
+    }
+    await write(o.transcript, line('assistant', 'the first one'))
+    expect(await h.remote.glance(s)).toEqual({ last: 'the first one', lastAt: NOW })
+    await write(o.transcript, 'work'.repeat(9))
+    expect(await h.remote.glance(s)).toEqual({ last: 'the first one', lastAt: NOW })
+    o.transcript = path.join(dir, 'second.jsonl')
+    await write(o.transcript, '')
+    expect(await h.remote.glance(s)).toEqual({ lastAt: NOW })
+  })
+
   it('is nothing for a session whose conversation the Host cannot read', async () => {
     const h = await rig()
     expect(await h.remote.glance(await row(h, 'ses-1'))).toEqual({})

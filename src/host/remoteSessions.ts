@@ -321,7 +321,7 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
   }
 
   /** A list's own reads are of files that changed: of a Claude or Codex session, what its file said when it was last read. */
-  const files = new Map<string, { stamp: string; last: LastSaid }>()
+  const files = new Map<string, { path: string; stamp: string; last: LastSaid }>()
   const lastSaidOf = async (s: HostSession): Promise<LastSaid | null> => {
     if (d.acp?.has(s.id)) {
       const turns = (await d.acp.conversation(s.id))?.turns ?? []
@@ -333,13 +333,15 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
     const source = await sourceOf(s)
     if (!source) return null
     const { size, mtimeMs, mtime } = await stat(source.path)
-    const stamp = `${source.path} ${size}:${mtimeMs}`
-    const was = files.get(s.id)
+    const stamp = `${size}:${mtimeMs}`
+    // Of the same file: what was said in the conversation before this one is not of it
+    const had = files.get(s.id)
+    const was = had?.path === source.path ? had : undefined
     if (was?.stamp === stamp) return was.last
     const window = await readConversationWindow(source.path, { reduce: REDUCE[source.format] })
     // The end of a file may be the work of one long turn, with no word in it
     const last = { text: lastTextIn(window?.turns ?? []) ?? was?.last.text, at: mtime.toISOString() }
-    files.set(s.id, { stamp, last })
+    files.set(s.id, { path: source.path, stamp, last })
     return last
   }
 
