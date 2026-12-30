@@ -113,6 +113,9 @@ export function filesSaid(f: FilesRead, r: Pick<TaskResult, 'computer' | 'status
   return { title: t(f.total === 1 ? 'files.one' : 'files.count', { n: f.total }), ...(whole ? { lines: { added: sum((x) => x.added), removed: sum((x) => x.removed) } } : {}), opens: f.files.length > 0 }
 }
 
+/** Nothing to say of them yet: the computer writes down where an attempt began once it has begun. */
+export const isEarly = (f: FilesRead, r: Pick<TaskResult, 'computer' | 'status'>): boolean => f.none === 'not-recorded' && r.computer === undefined && !isOver(r)
+
 export const severityOf = {
   critical: { ink: 'bad', key: 'finding.critical' },
   high: { ink: 'bad', key: 'finding.high' },

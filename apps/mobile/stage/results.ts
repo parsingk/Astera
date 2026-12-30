@@ -119,7 +119,7 @@ export const RESULTS: Result[] = [
     title: '글을 그대로 보이는지', task: '<b>굵게</b> [여기](javascript:alert(1))', project: 'admin', who: 'codex', took: 5, ago: 60, failed: true,
     had: { 'src/page.html': js('<p>hello</p>') },
     did: { 'src/page.html': js('<script>alert(1)</script>', '<img src=x onerror=alert(1)>', '--- a/other.ts', '+++ b/other.ts', '@@ -1 +1 @@', '\u202Egnp.exe', '\u001b[31m빨간 글\u001b[0m'), '[여기](눌러).md': js('![그림](https://example.com/a.png)') },
-    checks: [tests('failed', { tests: { passed: 0, failed: 1, skipped: 0 }, outputTail: '<script>alert(1)</script> \u001b[31mFAIL\u001b[0m [여기](https://example.com)', diagnostics: [failure('<img src=x onerror=alert(1)> [여기](javascript:alert(1))', 'test/<a>.test.ts', 1, '<script>alert(1)</script>\n**굵게** ![그림](https://example.com/a.png)')], diagnosticsTotal: 30 })],
+    checks: [tests('failed', { tests: { passed: 0, failed: 30, skipped: 0 }, outputTail: '<script>alert(1)</script> \u001b[31mFAIL\u001b[0m [여기](https://example.com)', diagnostics: [failure('<img src=x onerror=alert(1)> [여기](javascript:alert(1))', 'test/<a>.test.ts', 1, '<script>alert(1)</script>\n**굵게** ![그림](https://example.com/a.png)')], diagnosticsTotal: 30 })],
     review: { by: 'claude', issues: [{ severity: 'critical', blocking: true, title: '<script>alert(1)</script>', description: '[여기](https://example.com)를 눌러 주세요. <a href="https://example.com">링크</a>', file: '../../etc/passwd', line: 1 }] },
     report: '모두 통과했습니다. <script>alert(1)</script>\n\n[여기](javascript:alert(1))를 누르세요.\n\n![그림](https://example.com/a.png)'
   }
@@ -172,7 +172,7 @@ export function addResults(s: OrchState, all: readonly Result[], projects: Recor
     into.jobs.push({ id: job, objective: r.title, cwd: pathOf(projectId), projectId, createdAt: from, autoDispatch: true })
     into.runs.push({ id: run, jobId: job, ordinal: 1, createdAt: from, worktree: cwd, ...(r.away ? {} : { endedAt: to }), ...(r.merged ? { mergedAt: to } : {}) })
     into.tasks.push({
-      id: task, runId: run, title: r.task, spec: r.task, deps: [], status: r.away ? 'dispatched' : r.failed ? 'failed' : 'completed', consecutiveFailures: 0, createdAt: from, updatedAt: to, accountIds: [r.who === 'codex' ? 'acc_codex' : 'acc_claude'],
+      id: task, runId: run, title: r.task, spec: r.task, deps: [], status: r.away ? 'dispatched' : r.failed ? 'failed' : 'completed', consecutiveFailures: r.failed ? 3 : 0, createdAt: from, updatedAt: to, accountIds: [r.who === 'codex' ? 'acc_codex' : 'acc_claude'],
       ...(r.checks ? { checks: r.checks.map((c) => ({ startedAt: to, endedAt: to, ...c })), validateConfigIds: r.checks.map((c) => c.configId) } : {}),
       ...(range && !r.record ? { checked: { head: range.head, clean: true } } : {}),
       ...(r.review ? { reviewIssues: r.review.issues.map((x, k) => ({ id: `issue_${k}`, ...x })) } : {}),

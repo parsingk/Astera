@@ -1,12 +1,12 @@
 // The files a Task changed: how many, on its result, and one of them after another over its diff.
 import { useRouter } from 'expo-router'
-import { memo, type ReactNode } from 'react'
+import { memo, useEffect, type ReactNode } from 'react'
 import { FlatList, Pressable, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg'
 import type { ComputerView, FileRow, FilesRead, TaskResult } from '../../../../packages/mobile-client/src'
 import { useFiles } from '../client'
-import { filesSaid, type FilesSaid } from '../lib/result'
+import { filesSaid, isEarly, isOver, type FilesSaid } from '../lib/result'
 import { plain } from '../lib/words'
 import type { Key, Say } from '../words'
 import { Icon, type IconName } from './Icon'
@@ -28,11 +28,21 @@ function LineCount({ added, removed, size = 13 }: Lines & { size?: number }): Re
   )
 }
 
+const GOING_MS = 10_000
+
 /** On a result: how many files, and the way to them. */
 export function FilesCard({ computer, id, r }: { computer: ComputerView; id: string; r: TaskResult }): ReactNode {
   const { c, t } = useLook()
   const router = useRouter()
   const { got, again } = useFiles(computer, id, r)
+  // They change as it is worked on
+  const going = !isOver(r) && r.computer === undefined && computer.state.at === 'live'
+  useEffect(() => {
+    if (!going) return
+    const timer = setInterval(again, GOING_MS)
+    return () => clearInterval(timer)
+  }, [going, again])
+  if (got && 'value' in got && isEarly(got.value, r)) return null
   const failed = got !== null && 'problem' in got
   const said: FilesSaid = !got ? { title: t('files'), sub: ' ', opens: false } : 'problem' in got ? { title: t('files'), sub: t('read.failed'), opens: false } : filesSaid(got.value, r, t)
   const icon: IconName = said.opens || !got ? 'edit' : r.computer !== undefined ? 'pc' : 'file'

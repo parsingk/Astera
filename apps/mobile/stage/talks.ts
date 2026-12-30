@@ -88,7 +88,7 @@ export function talks(name: string, dir: string, projects: Record<string, string
     { id: 'ses_0_2_1', kind: 'chat', title: '취소 API에 적용', said: CANCEL, from: 9 * MIN, project: 'shop', state: 'working' },
     { id: 's_db', kind: 'chat', title: '결제 모듈 DB 이전', said: MIGRATE, from: 6 * MIN, project: 'shop', over: ask(2 * MIN, 'permission'), facts: { prompt: 'permission', requests: [{ id: 'r1', kind: 'approval', about: { tool: 'Bash', lines: ['npm run migrate -- --env dev'] }, decisions: ['accept', 'decline'] }] } },
     { id: 's_video', kind: 'chat', title: '상품 소개 영상', said: VIDEO, from: 12 * MIN, project: 'video', over: ask(9 * MIN, 'answer'), facts: { prompt: 'question', requests: [{ id: 'r2', kind: 'question', form: { questions: [{ question: '배경 음악을 무엇으로 할까요?', options: [{ label: '잔잔한 피아노' }, { label: '경쾌한 신시사이저' }, { label: '음악 없이' }] }] } }] } },
-    { id: 's_deploy', kind: 'terminal', title: '배포 스크립트 점검', said: DEPLOY, from: 41 * MIN, project: 'shop' },
+    { id: 's_deploy', kind: 'terminal', title: '배포 스크립트 점검', said: DEPLOY, from: 41 * MIN, project: 'shop', facts: { model: 'Opus 5.6' } },
     { id: 's_logs', kind: 'terminal', title: '로그 정리', said: LOGS, from: 184 * MIN, project: 'shop', provider: 'codex', alive: false },
     { id: 's_limit', kind: 'chat', title: '상품 후기 요약', said: VIDEO, from: 63 * MIN, project: 'shop', over: { limit: { resetsAt: iso(-3 * 60 * MIN) } } },
     { id: 's_shapes', kind: 'chat', title: '여러 모양', said: SHAPES, from: 80 * MIN, project: 'admin' },

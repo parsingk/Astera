@@ -40,7 +40,7 @@ function OutputOf({ computer, of: { id, check, name, title } }: { computer: Comp
   const edge = useSafeAreaInsets()
   const note = useNotice(computer)
   const { got, again } = useRead(computer, 'tasks-check-output', { id, check }, outputRead)
-  const text = got && 'value' in got ? inOrder(got.value).trimEnd() : null
+  const text = got && 'value' in got ? inOrder(got.value).trimEnd().replace(/^(?:[ \t]*\n)+/, '') : null
   return (
     <View style={{ flex: 1, paddingTop: edge.top, backgroundColor: c.ground }}>
       <Bar title={t('output', { name: plain(name) })} sub={nameOf(title, t)} end={text === null ? undefined : <CopyAll text={text} />} />
@@ -73,7 +73,7 @@ function Printed({ text }: { text: string }): ReactNode {
     list.current?.scrollToEnd({ animated: false })
   }
   return (
-    <ScrollView ref={list} onContentSizeChange={down} contentContainerStyle={{ flexGrow: 1, justifyContent: 'flex-end', padding: 16, gap: 21 }}>
+    <ScrollView ref={list} onContentSizeChange={down} contentContainerStyle={{ padding: 16, gap: 21 }}>
       <Text as="small">{t('output.end')}</Text>
       <Text as="small" mono asWritten colour="text" style={{ lineHeight: 21 }}>{text}</Text>
     </ScrollView>

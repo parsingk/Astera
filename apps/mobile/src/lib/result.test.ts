@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { CheckRow, FilesRead, Finding, TaskResult, TaskRow } from '../../../../packages/mobile-client/src'
 import { CATALOGS, sayIn } from '../words'
-import { checkSaid, commitSaid, failuresOf, filesSaid, findingsOf, headline, locationOf, opens, restOf, severityOf, underHeadline } from './result'
+import { checkSaid, commitSaid, failuresOf, filesSaid, findingsOf, headline, isEarly, locationOf, opens, restOf, severityOf, underHeadline } from './result'
 
 const ko = sayIn('ko')
 const check = (id: string, status: CheckRow['status'], over: Partial<CheckRow> = {}): CheckRow => ({ id, name: id, status, failures: [], more: 0, output: false, ...over })
@@ -166,6 +166,18 @@ describe('the changed files of a result', () => {
     [{ files: [], total: 0, none: 'not-recorded' }, { computer: 'build-box', status: 'dispatched' }, { title: '변경된 파일', sub: 'build-box에서 작업이 끝나면 볼 수 있습니다', opens: false }],
     [{ files: [], total: 0, none: 'not-recorded' }, { computer: 'build-box' }, { title: '변경된 파일', sub: '변경 기록이 없습니다', opens: false }]
   ] as const)('%#', (f, over, want) => expect(filesSaid(read(f as Partial<FilesRead>), result(over as Partial<TaskResult>), ko)).toEqual(want))
+})
+
+describe('the files of work that goes on', () => {
+  const none = { files: [], total: 0, none: 'not-recorded' } as const
+  it('are not missing yet: the computer writes down where an attempt began once it has', () => {
+    expect(isEarly(none, result({ status: 'dispatched' }))).toBe(true)
+    expect(isEarly(none, result())).toBe(false)
+    expect(isEarly({ ...none, none: 'git-failed' }, result({ status: 'dispatched' }))).toBe(false)
+    expect(isEarly({ files: [], total: 0 }, result({ status: 'dispatched' }))).toBe(false)
+    // Those of another computer come when it is over, which is said
+    expect(isEarly(none, result({ status: 'dispatched', computer: 'build-box' }))).toBe(false)
+  })
 })
 
 describe('the findings of a review', () => {

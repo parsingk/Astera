@@ -13,6 +13,7 @@ import { isComing, steady, type Net } from './lib/link'
 import { createLock } from './lib/lock'
 import { createPairing } from './lib/pairing'
 import { createPrefs, type Prefs } from './lib/prefs'
+import { isOver } from './lib/result'
 import { createStarts, starters, type Starter, type Starting } from './lib/start'
 import { createToast } from './lib/toast'
 import { createPlatform } from './platform'
@@ -326,13 +327,15 @@ export function useRead<T>(c: ComputerView, cmd: string, args: Record<string, un
   return { got, again }
 }
 
-/** The files a Task changed. While those of a later moment are read the earlier ones stay. */
+/** The files a Task changed. While those of a later moment are read the earlier ones stay, and while it is worked on they stay
+ *  where that reading failed too: another comes. */
 export function useFiles(c: ComputerView, id: string, r: TaskResult | null): { got: Got<FilesRead> | null; again(): void } {
   const { got, again } = useRead(c, 'runs-changed-files', r && { id: r.runId, taskId: id }, filesRead, r ? [r.status, r.revision, r.commit.now].join(' ') : '')
   const [last, setLast] = useState<Got<FilesRead> | null>(null)
   useEffect(() => {
     if (got && 'value' in got) setLast(got)
   }, [got])
-  return { got: got ?? last, again }
+  const missed = got !== null && 'problem' in got && r !== null && !isOver(r)
+  return { got: (missed ? null : got) ?? last ?? got, again }
 }
 export const usePairing = (): PairStep | null => useSyncExternalStore(pairing.on, pairing.step)
