@@ -1,6 +1,6 @@
 // What a Task came to (Mobile M3c design §6): what Astera checked and saw of it, what its agent says of it, the files it changed,
 // one file's diff and one check's output. Each is read when its screen asks (computers.ts `read`) and kept nowhere.
-import { count, oneOf, rows, text, textsOf } from './fields'
+import { count, numbersOf, oneOf, rows, text, textsOf } from './fields'
 import { ASK_WHYS, RECHECK_WHYS, type AskWhy, type RecheckWhy } from './says'
 import { TASK_STATUSES, type TaskRow } from './views'
 import { isRecord } from './wire'
@@ -59,9 +59,6 @@ export interface TaskResult extends Pick<TaskRow, 'title' | 'status' | 'agent' |
   recheckFailed?: string
   next: TaskNext
 }
-
-const numbersOf = <K extends string>(v: Record<string, unknown>, keys: readonly K[]): Partial<Record<K, number>> =>
-  Object.fromEntries(keys.flatMap((k) => (typeof v[k] === 'number' ? [[k, v[k]]] : []))) as Partial<Record<K, number>>
 
 const checkRow = (v: unknown): CheckRow[] => {
   if (!isRecord(v) || !text(v.configId) || !text(v.name)) return []

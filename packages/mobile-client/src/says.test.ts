@@ -21,6 +21,10 @@ describe('what a refusal means', () => {
     [404, {}, { say: 'gone' }],
     [501, { code: 'NOT_OFFERED' }, { say: 'older-astera' }],
     [501, {}, { say: 'older-astera' }],
+    [501, { code: 'NOT_OFFERED', on: 'build-box' }, { say: 'older-astera', on: 'build-box' }],
+    [503, { code: 'RUNTIME_OFFLINE', on: 'build-box' }, { say: 'not-reached', on: 'build-box' }],
+    [409, { code: 'FILE_REPLACED' }, { say: 'changed' }],
+    [409, { code: 'FILE_SHRANK' }, { say: 'changed' }],
     [409, { error: 'session s1 has ended' }, { say: 'unknown' }],
     [400, { code: 'INVALID_ARGUMENT' }, { say: 'unknown', code: 'INVALID_ARGUMENT' }],
     [500, { code: 7 }, { say: 'unknown' }]

@@ -8,6 +8,9 @@ export const oneOf = <T extends string>(v: unknown, all: readonly T[], other: T)
 /** Those of a row's values that are texts. */
 export const textsOf = <K extends string>(v: Record<string, unknown>, keys: readonly K[]): Partial<Record<K, string>> =>
   Object.fromEntries(keys.flatMap((k) => (text(v[k]) ? [[k, v[k]]] : []))) as Partial<Record<K, string>>
+/** Those that are numbers. */
+export const numbersOf = <K extends string>(v: Record<string, unknown>, keys: readonly K[]): Partial<Record<K, number>> =>
+  Object.fromEntries(keys.flatMap((k) => (typeof v[k] === 'number' ? [[k, v[k]]] : []))) as Partial<Record<K, number>>
 /** A list by its rows: one that is wrong is left out, and what is no list is null. */
 export const rows =
   <T>(row: (v: Record<string, unknown>) => T | null) =>

@@ -26,6 +26,8 @@ export interface Said {
     | 'gone'
     /** The work cannot be sent back, or checked again, as it stands: `why`. */
     | 'not-now'
+    /** The file is not the one that was being read any more. */
+    | 'changed'
     /** The computer did not answer: the connection to it went, or the time did. */
     | 'not-reached'
     /** The Astera there does not know this yet. */
@@ -33,6 +35,8 @@ export interface Said {
     | 'unknown'
   reason?: 'working' | 'prompt' | 'unknown'
   why?: AskWhy | RecheckWhy
+  /** Another computer than the one asked, which has to answer for it: it is the one that is not reached, or older. */
+  on?: string
   code?: string
 }
 
@@ -42,13 +46,15 @@ const CODES: Readonly<Record<string, Said['say']>> = {
   RUNTIME_BUSY: 'busy',
   BUSY: 'busy',
   SESSION_NOT_WAITING: 'not-waiting',
-  SESSION_TEXT_LEFT: 'left-in-input'
+  SESSION_TEXT_LEFT: 'left-in-input',
+  FILE_REPLACED: 'changed',
+  FILE_SHRANK: 'changed'
 }
 
 const WHYS: readonly unknown[] = [...ASK_WHYS, ...RECHECK_WHYS]
 
 export function said(r: { status: number; body: Record<string, unknown> }): Said {
-  const { code, reason } = r.body
+  const { code, reason, on } = r.body
   if (typeof code === 'string' && Object.hasOwn(CODES, code)) {
     const say = CODES[code]
     if (say !== 'not-waiting' && say !== 'left-in-input') return { say }
@@ -57,7 +63,9 @@ export function said(r: { status: number; body: Record<string, unknown> }): Said
   if (r.status === 409 && reason === 'not-open') return { say: 'answered-before' }
   if (r.status === 409 && WHYS.includes(reason)) return { say: 'not-now', why: reason as Said['why'] }
   if (r.status === 404) return { say: 'gone' }
-  if (r.status === 501) return { say: 'older-astera' }
+  const other = typeof on === 'string' ? { on } : {}
+  if (r.status === 501) return { say: 'older-astera', ...other }
+  if (code === 'RUNTIME_OFFLINE' && typeof on === 'string') return { say: 'not-reached', on }
   return { say: 'unknown', ...(typeof code === 'string' ? { code } : {}) }
 }
 
