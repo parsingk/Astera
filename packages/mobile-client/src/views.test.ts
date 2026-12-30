@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { askedCalls } from '../test/asked'
 import { fakePlatform, settled, type FakePlatform } from '../test/fakes'
-import { createViews, jobDetail, jobRows, projectRows, questionRows, sessionRows } from './views'
+import { createViews, jobDetail, jobRows, loadOf, projectRows, questionRows, sessionRows, usageRows } from './views'
 
 const KEY = 'names:rt_1'
 const job = (id: string, over: Record<string, unknown> = {}) => ({ id, objective: `${id} title\nthe secret rest`, cwd: 'C:/x', projectId: 'p1', createdAt: 't', outcome: 'running', progress: { done: 1, total: 3 }, questionsOpen: 1, ...over })
@@ -179,6 +179,27 @@ describe('names kept for the next start', () => {
     expect(v.p.store.kept.has(KEY)).toBe(false)
   })
 
+  it('are forgotten when the person says so, on the screen too, and what is watched goes on', async () => {
+    const v = await filled()
+    await v.p.clock.pass(5_000)
+    v.views.watch('runs-get', { id: 'r1' }, { read: (b) => b, hears: () => true, onView: () => {} })
+    v.views.heard([{ type: 'job.updated' }])
+    await v.asked.last('jobs-list').give([job('job_9')])
+    await v.views.forget()
+    expect([v.views.jobs().value, v.views.sessions().value, v.p.store.kept.has(KEY)]).toEqual([null, null, false])
+    // The write that was on its way is none any more
+    await v.p.clock.pass(10_000)
+    expect(v.p.store.kept.has(KEY)).toBe(false)
+    const before = v.count('runs-get')
+    v.views.all()
+    await v.asked.last('jobs-list').give([job('job_1')])
+    expect(v.views.jobs().value).toEqual([jobRow('job_1')])
+    await v.asked.last('runs-get').give({})
+    expect(v.count('runs-get')).toBeGreaterThan(before)
+    await v.p.clock.pass(5_000)
+    expect(v.p.store.kept.has(KEY)).toBe(true)
+  })
+
   it('that nobody can read are none', async () => {
     for (const text of ['{', '7', '{"jobs":7,"sessions":{"at":"x","rows":[]}}']) {
       const p = fakePlatform()
@@ -258,6 +279,19 @@ describe('something watched', () => {
     expect(v.count('runs-get')).toBe(1)
   })
 
+  it('is read as often as it asks to be, and else every minute', async () => {
+    const v = await make()
+    const none = { read: (b: unknown) => b, hears: () => false, onView: () => {} }
+    v.views.watch('runtime-overview', {}, { ...none, every: 10_000 })
+    v.views.watch('accounts-usage', {}, none)
+    await v.asked.last('runtime-overview').give({})
+    await v.asked.last('accounts-usage').give({})
+    await v.p.clock.pass(10_000)
+    expect([v.count('runtime-overview'), v.count('accounts-usage')]).toEqual([2, 1])
+    await v.p.clock.pass(50_000)
+    expect(v.count('accounts-usage')).toBe(2)
+  })
+
   it('that this phone may not see any more shows nothing of what it was', async () => {
     const v = await filled()
     const w = watch(v)
@@ -287,5 +321,24 @@ describe('rows', () => {
     ])
     expect(projectRows([{ id: 'p', name: 'n', path: 'C:/secret' }, { id: 'q' }])).toEqual([{ id: 'p', name: 'n' }])
     for (const read of [jobRows, questionRows, sessionRows, projectRows]) expect([read(null), read({}), read('x')]).toEqual([null, null, null])
+  })
+})
+
+describe('how a computer fares', () => {
+  it('is how much of it is in use, and nothing where it was not measured', () => {
+    const o = { at: 1, startedAt: 'a', platform: 'win32', version: '1.6.0', cpu: { percent: 41.6, cores: 8 }, memory: { total: 200, available: 64 }, disk: { free: 13, total: 100, where: 'projects' } }
+    expect(loadOf(o)).toEqual({ cpu: 42, memory: 68, disk: 87 })
+    expect(loadOf({ ...o, cpu: { percent: null, cores: 8 }, memory: { total: 0, available: 0 }, disk: null })).toEqual({ cpu: null, memory: null, disk: null })
+    expect(loadOf({ cpu: { percent: 130 }, memory: { total: 10, available: 12 } })).toEqual({ cpu: 100, memory: 0, disk: null })
+    for (const b of [null, [], 'x']) expect(loadOf(b)).toBeNull()
+  })
+  it('is how much of each account is used up, one that could not be read too', () => {
+    const w = (usedPercent: number, resetsAt: string | null = 'r') => ({ usedPercent, resetsAt })
+    const claude = { id: 'a1', name: 'Work', provider: 'claude', session: w(36), weekly: w(62, null), readAt: 't' }
+    expect(usageRows({ accounts: [claude, { id: 'a2', name: 'Home', provider: 'codex', session: null, weekly: { usedPercent: 'x' }, readAt: null }, { id: 'a3', name: 'Old', provider: 'gemini' }, 7] })).toEqual([
+      { id: 'a1', name: 'Work', provider: 'claude', session: 36, weekly: 62, readAt: 't' },
+      { id: 'a2', name: 'Home', provider: 'codex', session: null, weekly: null }
+    ])
+    for (const b of [null, [], {}, { accounts: 7 }]) expect(usageRows(b)).toBeNull()
   })
 })

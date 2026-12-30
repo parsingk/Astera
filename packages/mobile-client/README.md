@@ -21,6 +21,9 @@ await end                                             // done, refused, answered
 const talk = computer.conversation(id, showTurns)     // until talk.close()
 ```
 
+`client.remove(id)` asks the computer to forget this phone too, and says whether it did (`told`). `client.forget()` drops the names
+and states kept of every computer, and stays paired.
+
 A change is never sent again by itself. `not-sent` and `not-landed` mean that nothing was done; `lost` means that nobody can tell.
 
 `load()` rejects where the store could not be read: call it again, since no computer can be paired until it was. A computer whose

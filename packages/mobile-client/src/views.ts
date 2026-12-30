@@ -200,6 +200,41 @@ export const sessionRows = rows<SessionRow>((v) => {
   }
 })
 
+/** How much of the computer is in use, in percent; null where it was not measured. */
+export interface Load {
+  cpu: number | null
+  memory: number | null
+  disk: number | null
+}
+/** What an account has used up of its two windows, in percent; null where that is not known. */
+export interface UsageRow {
+  id: string
+  /** What the person called it. */
+  name: string
+  provider: 'claude' | 'codex'
+  session: number | null
+  weekly: number | null
+  readAt?: string
+}
+const percent = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? Math.min(100, Math.max(0, Math.round(v))) : null)
+/** Of `total`, what is not `free`. */
+const usedOf = (v: unknown, free: 'available' | 'free'): number | null => {
+  if (!isRecord(v) || typeof v.total !== 'number' || typeof v[free] !== 'number' || v.total <= 0) return null
+  return percent(100 - (v[free] / v.total) * 100)
+}
+
+/** The answer of `runtime-overview`. */
+export const loadOf = (body: unknown): Load | null =>
+  isRecord(body) ? { cpu: isRecord(body.cpu) ? percent(body.cpu.percent) : null, memory: usedOf(body.memory, 'available'), disk: usedOf(body.disk, 'free') } : null
+
+const usages = rows<UsageRow>((v) => {
+  if (!text(v.name) || (v.provider !== 'claude' && v.provider !== 'codex')) return null
+  const used = (w: unknown): number | null => (isRecord(w) ? percent(w.usedPercent) : null)
+  return { id: v.id as string, name: v.name, provider: v.provider, session: used(v.session), weekly: used(v.weekly), ...textsOf(v, ['readAt']) }
+})
+/** The answer of `accounts-usage`. */
+export const usageRows = (body: unknown): UsageRow[] | null => (isRecord(body) ? usages(body.accounts) : null)
+
 /** No event says that a session began, ended or took a turn. */
 const SESSIONS_MS = 10_000
 /** Nor that a Job or a project was deleted. */
@@ -214,6 +249,8 @@ export interface Watch<T> {
   read(body: unknown): T | null
   hears(e: Heard): boolean
   onView(v: View<T>): void
+  /** How often it is read with nothing heard; a minute where it does not say. */
+  every?: number
 }
 
 export interface Views {
@@ -229,6 +266,8 @@ export interface Views {
   all(): void
   ended(): void
   load(): Promise<void>
+  /** Forgets the lists and what is kept of them; what is read next is shown and kept again. */
+  forget(): Promise<void>
   /** Forgets them, with the computer. */
   clear(): Promise<void>
 }
@@ -274,13 +313,21 @@ export function createViews(o: { runtimeId: string; calls: Pick<Calls, 'call'>; 
     })
   }
 
+  const forget = async (): Promise<void> => {
+    stopWrite?.()
+    stopWrite = null
+    for (const l of Object.values(lists)) l.clear()
+    o.onChange()
+    await (writes = writes.catch(() => {}).then(() => platform.store.drop(key)))
+  }
+
   return {
     projects: () => lists.projects.view(),
     jobs: () => lists.jobs.view(),
     questions: () => lists.questions.view(),
     sessions: () => lists.sessions.view(),
     watch: (cmd, args, w) => {
-      const reader = createReader({ cmd, args, read: w.read, every: () => EVERY_MS, calls, platform, onView: w.onView })
+      const reader = createReader({ cmd, args, read: w.read, every: () => w.every ?? EVERY_MS, calls, platform, onView: w.onView })
       const one = { reader: reader as Reader<unknown>, hears: w.hears }
       watched.add(one)
       reader.ask()
@@ -321,14 +368,11 @@ export function createViews(o: { runtimeId: string; calls: Pick<Calls, 'call'>; 
       }
       if (!any) await platform.store.drop(key).catch(() => {})
     },
-    clear: async () => {
-      stopWrite?.()
-      stopWrite = null
-      for (const l of Object.values(lists)) l.clear()
+    forget,
+    clear: () => {
       for (const w of watched) w.reader.clear()
       watched.clear()
-      o.onChange()
-      await (writes = writes.catch(() => {}).then(() => platform.store.drop(key)))
+      return forget()
     }
   }
 }

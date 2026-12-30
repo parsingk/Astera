@@ -18,6 +18,8 @@ export interface ComputerView {
   readonly runtimeId: string
   readonly name: string
   readonly grant: PhoneGrant
+  /** Where it is looked for, the one it was last reached at first. */
+  readonly addresses: readonly string[]
   /** How the connection stands. It says nothing of the work there. */
   readonly state: LinkState
   readonly projects: View<ProjectRow[]>
@@ -48,6 +50,9 @@ export interface MobileClient {
    *  was not, it lists this phone until a person removes it there. Rejects where the store would not let it go: it is still
    *  listed then, and may be removed again. */
   remove(runtimeId: string): Promise<{ told: boolean }>
+  /** Forgets the names and states kept of every computer. One that is connected is read anew; rejects where the store would not
+   *  let go of some of it. */
+  forget(): Promise<void>
   on(cb: () => void): () => void
   close(): void
 }
@@ -97,6 +102,8 @@ interface Unit {
   tell(): Promise<boolean>
   /** The person removes it: its record says that it is gone, so that a start after this one drops what this one could not. */
   leave(on: boolean): void
+  /** Drops the names and states kept of it, and reads them anew where it is connected. */
+  forget(): Promise<void>
   /** Drops its key and all that was kept of it, but for its record. Rejects where some of it is still there. */
   clear(): Promise<void>
 }
@@ -187,7 +194,7 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
     may: (cmd: string) => mayAsk(cmd, record.grant),
     run: changes.run,
     watch: <T>(cmd: string, args: Record<string, unknown>, w: Watch<T>) =>
-      views.watch<T>(cmd, args, { read: guarded(platform, w.read, null), hears: guarded(platform, w.hears, true), onView: guarded(platform, w.onView, undefined) }),
+      views.watch<T>(cmd, args, { read: guarded(platform, w.read, null), hears: guarded(platform, w.hears, true), onView: guarded(platform, w.onView, undefined), every: w.every }),
     conversation: (id: string, onView: (v: View<Talk>) => void) => {
       const talk = openConversation({ id, calls, platform, onView: guarded(platform, onView, undefined) })
       talks.set(talk, id)
@@ -209,7 +216,7 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
     record: () => (leaving ? { ...record, gone: true } : record),
     view: () =>
       (view ??= {
-        runtimeId, name: record.name, grant: record.grant, state: record.gone ? { at: 'ended', why: 'not-paired' } : link.state(),
+        runtimeId, name: record.name, grant: record.grant, addresses: record.addresses, state: record.gone ? { at: 'ended', why: 'not-paired' } : link.state(),
         projects: views.projects(), jobs: views.jobs(), questions: views.questions(), sessions: views.sessions(), unknown: changes.unknown(), ...own
       }),
     load: async () => {
@@ -230,6 +237,11 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
       return told
     },
     leave: (on) => void (leaving = on),
+    forget: () => {
+      const gone = written(platform, views.forget())
+      if (ready) views.all()
+      return gone
+    },
     clear
   }
 }
@@ -376,6 +388,10 @@ export function createMobileClient(o: { platform: Platform; version: string; os:
         throw e
       }
       return { told }
+    },
+    forget: async () => {
+      const failed = (await Promise.allSettled(units.map((u) => u.forget()))).find((r) => r.status === 'rejected')
+      if (failed) throw failed.reason
     },
     on: (cb) => {
       const one = guarded(platform, cb, undefined)

@@ -142,6 +142,34 @@ describe('the paired computers', () => {
     const c = await make([computer('a', { addresses: ['off', 'a'] })], fakePlatform({ reach: (x) => (x === 'off' ? 'no' : 'yes') }))
     await signIn(c.wire('a'))
     expect(c.kept()[0].addresses).toEqual(['a', 'off'])
+    expect(c.at('a').addresses).toEqual(['a', 'off'])
+  })
+
+  it('show nothing of what was kept once the person has it forgotten, and one that is connected is read anew', async () => {
+    const first = await make([computer('a'), computer('b')])
+    for (const n of ['a', 'b']) {
+      await signIn(first.wire(n))
+      await fill(first.wire(n), { jobs: [job('job_1', `of ${n}`)] })
+    }
+    await first.p.clock.pass(5_000)
+    first.wire('b').drops()
+    await settled()
+    expect(first.at('b').jobs.value).toHaveLength(1)
+    await first.client.forget()
+    expect([first.at('a').jobs.value, first.at('b').jobs.value]).toEqual([null, null])
+    expect([...first.p.store.kept.keys()].filter((k) => k.startsWith('names:'))).toEqual([])
+    await give(first.wire('a'), 'jobs-list', [job('job_1', 'of a')])
+    expect(first.at('a').jobs.value).toHaveLength(1)
+    // It is still paired with both
+    expect(first.kept().map((x) => x.runtimeId)).toEqual(['rt_a', 'rt_b'])
+  })
+
+  it('are not said to be forgotten where the store would not let them go', async () => {
+    const c = await make([computer('a')])
+    c.p.store.before = (what) => {
+      if (what === 'drop names:rt_a') throw new Error('locked')
+    }
+    await expect(c.client.forget()).rejects.toThrow('locked')
   })
 
   it('are the same objects while nothing of them changed', async () => {
