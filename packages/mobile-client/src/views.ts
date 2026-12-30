@@ -29,6 +29,8 @@ interface Glance {
   checks?: { passed: number; total: number }
   startedAt?: string
   endedAt?: string
+  /** A usage limit stops its agent, until then where that is known. */
+  limit?: { resetsAt?: string }
 }
 /** `startedAt` and `endedAt` are its newest run's. */
 export interface JobRow extends Glance {
@@ -57,7 +59,6 @@ export interface TaskRow extends Glance {
   attempts?: number
   sessionId?: string
   /** A usage limit stopped its agent until then. */
-  resetsAt?: string
 }
 export interface JobDetail extends JobRow {
   /** What it is for beyond its title. */
@@ -117,6 +118,7 @@ const glanceOf = (v: Record<string, unknown>): Glance => {
     ...textsOf(v, ['agent', 'mark', 'ask', 'askedAt', 'startedAt', 'endedAt']),
     ...(typeof v.choices === 'number' ? { choices: v.choices } : {}),
     ...(needs ? { needs } : {}),
+    ...(isRecord(v.limit) ? { limit: textsOf(v.limit, ['resetsAt']) } : {}),
     ...(typeof passed === 'number' && typeof total === 'number' ? { checks: { passed, total } } : {})
   }
 }
@@ -148,7 +150,7 @@ const taskRows = rows<TaskRow>((v) => {
     working: v.working === true,
     added: v.added === true,
     ...(typeof v.attempts === 'number' ? { attempts: v.attempts } : {}),
-    ...textsOf(v, ['sessionId', 'resetsAt']),
+    ...textsOf(v, ['sessionId']),
     ...glanceOf(v)
   }
 })

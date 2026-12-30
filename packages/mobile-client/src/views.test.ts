@@ -198,7 +198,7 @@ describe('names kept for the next start', () => {
 describe('one Job', () => {
   const job = { id: 'job_1', cwd: 'C:/x', objective: 'Move the DB\n\nOnly the payments.', createdAt: 'a', outcome: 'running', projectId: 'p', progress: { done: 1, total: 2 } }
   it('is what its row is, the rest of what it is for, and its Tasks', () => {
-    const task = { id: 't1', title: 'Move', status: 'dispatched', agent: 'codex', working: true, sessionId: 's', attempts: 2, needs: 'permission', ask: 'run?', checks: { passed: 1, total: 2 }, startedAt: 'b', resetsAt: 'c' }
+    const task = { id: 't1', title: 'Move', status: 'dispatched', agent: 'codex', working: true, sessionId: 's', attempts: 2, needs: 'permission', ask: 'run?', checks: { passed: 1, total: 2 }, startedAt: 'b', limit: { resetsAt: 'c' } }
     expect(jobDetail({ ...job, tasks: [task, { id: 't2', title: 'Test', status: 'sleeping', added: true }, { id: 't3' }] })).toEqual({
       id: 'job_1', title: 'Move the DB', about: 'Only the payments.', projectId: 'p', createdAt: 'a', outcome: 'running', done: 1, total: 2, questionsOpen: 0, scheduled: false,
       tasks: [{ ...task, added: false }, { id: 't2', title: 'Test', status: 'unknown', working: false, added: true }]
@@ -212,6 +212,10 @@ describe('one Job', () => {
   it('of a computer that does not say its Tasks has none to show, and is no Job where the rest is wrong', () => {
     expect(jobDetail(job)).toMatchObject({ tasks: null })
     for (const b of [null, [], 'x', { id: 'job_1' }]) expect(jobDetail(b)).toBeNull()
+  })
+  it('is stopped by a usage limit whether or not the computer knows until when', () => {
+    expect(jobDetail({ ...job, limit: { resetsAt: 4 } })).toMatchObject({ limit: {} })
+    expect(jobDetail({ ...job, limit: true })).not.toHaveProperty('limit')
   })
 })
 

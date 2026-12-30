@@ -28,6 +28,16 @@ describe('jobGlance', () => {
   it('is at a Task whose checks run, with no agent', () => {
     expect(jobGlance(row([task({ title: 'one', status: 'validating' })]), undefined, all)).toEqual({ now: 'one' })
   })
+  it('is stopped by a usage limit where every agent of it is, and works where another goes on', () => {
+    const stopped = task({ id: 'a', title: 'one', status: 'dispatched', provider: 'claude', waiting: { accountId: 'x', reason: 'waiting', resetsAt: '9' } })
+    const unsaid = task({ title: 'two', status: 'dispatched', provider: 'claude', waiting: { accountId: 'x', reason: 'waiting' } })
+    expect(jobGlance(row([stopped]), undefined, all)).toEqual({ agent: 'claude', now: 'one', limit: { resetsAt: '9' } })
+    expect(jobGlance(row([unsaid]), undefined, all)).toEqual({ agent: 'claude', now: 'two', limit: {} })
+    expect(jobGlance(row([stopped, task({ title: 'three', status: 'dispatched', provider: 'codex' })]), undefined, all)).toEqual({ agent: 'codex', now: 'three' })
+    // It goes on with another account in a moment
+    expect(jobGlance(row([{ ...stopped, waiting: { accountId: 'x', reason: 'switching' } }]), undefined, all)).toEqual({ agent: 'claude', now: 'one' })
+    expect(taskGlances([{ ...stopped, waiting: { accountId: 'x', reason: 'switching' } }], all)[0]).not.toHaveProperty('limit')
+  })
   it('does not call the Task Astera itself added what it is at', () => {
     expect(jobGlance(row([task({ title: 'GitHub', status: 'validating', lifecycle: {} })]), undefined, all)).toEqual({})
   })
@@ -122,7 +132,7 @@ describe('taskGlances', () => {
   })
   it('counts its checks, and says when a limit that stopped it ends', () => {
     const c = (status: string) => ({ configId: status, name: status, status }) as never
-    expect(of(task({ checks: [c('passed'), c('failed')], waiting: { accountId: 'a', reason: 'waiting', resetsAt: '9' } }))).toMatchObject({ checks: { passed: 1, total: 2 }, resetsAt: '9' })
+    expect(of(task({ checks: [c('passed'), c('failed')], waiting: { accountId: 'a', reason: 'waiting', resetsAt: '9' } }))).toMatchObject({ checks: { passed: 1, total: 2 }, limit: { resetsAt: '9' } })
   })
   it('marks the Task Astera itself added', () => expect(of(task({ lifecycle: {} }))).toMatchObject({ added: true }))
 })

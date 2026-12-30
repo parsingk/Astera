@@ -250,6 +250,12 @@ describe('what a phone’s reads say', () => {
     expect(await tasks()).toEqual([expect.objectContaining({ id: MINE.task, title: 'NAME-A task', agent: 'claude', working: true, sessionId: MINE.worker, needs: 'permission', checks: { passed: 0, total: 1 }, startedAt: NOW })])
     expect(JSON.stringify(await tasks(names))).not.toContain(CONTENT)
   })
+  it('says of one Job what its row in the list says', async () => {
+    for (const grant of [all, names]) {
+      const { agent, now, needs, ask: words, askedAt, choices, checks, startedAt } = ((await ask('jobs-list', {}, grant)).body as Record<string, unknown>[])[0]
+      expect((await ask('jobs-get', { id: MINE.job }, grant)).body).toMatchObject({ agent, now, needs, askedAt, checks, startedAt, ...(words ? { ask: words, choices } : {}) })
+    }
+  })
   it('says it of the Jobs of each project it was given', async () => {
     const r = await ask('jobs-list', {}, { ...all, projects: [MINE.project, NESTED.project] })
     expect((r.body as { id: string; checks?: unknown }[]).map((j) => [j.id, j.checks])).toEqual([[MINE.job, { passed: 0, total: 1 }], [NESTED.job, { passed: 0, total: 1 }]])

@@ -34,6 +34,7 @@ const taskNames = (t: Task): Task => ({
 })
 const dispatchNames = (d: Dispatch): Dispatch => ({
   ...pick(d, ['id', 'taskId', 'provider', 'accountId', 'sessionId', 'cwd', 'retryOf', 'startedAt', 'workerState', 'outcome', 'endedAt', 'closedBy', 'exitObserved', 'limitResetsAt', 'retained', 'review', 'revision', 'externalAgent', 'externalReviewer', 'superseded']),
+  ...(d.resumes ? { resumes: d.resumes.map((r) => pick(r, ['stoppedAt', 'reason', 'resetsAt', 'fromAccountId', 'resumedAt', 'toAccountId'])) } : {}),
   specPath: ''
 })
 const messageNames = (m: Message): Message => ({ ...pick(m, ['id', 'runId', 'type', 'taskId', 'dispatchId', 'outcome', 'answered', 'createdAt']), subject: '', body: '' })

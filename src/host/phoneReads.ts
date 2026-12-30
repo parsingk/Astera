@@ -192,7 +192,9 @@ export function createPhoneReads(h: PhoneReadsHost): PhoneReads {
       const card = (await cards(state, state.projects.filter((p) => p.id === job.projectId))).get(job.id)
       // The Run it was asked for, where the card holds that one's Tasks
       const at = card?.children?.find((c) => c.id === job.run?.id) ?? (card?.children || (job.run && card?.foldedRunId && card.foldedRunId !== job.run.id) ? undefined : card)
-      return { status: 200, body: { ...job, ...(at ? { tasks: taskGlances(at.tasks, await glanceFrom(state, at.tasks)) } : {}) } }
+      if (!at) return { status: 200, body: job }
+      const from = await glanceFrom(state, at.tasks)
+      return { status: 200, body: { ...job, ...jobGlance(at, state.runs.find((run) => run.id === job.run?.id), from), tasks: taskGlances(at.tasks, from) } }
     }
     if (cmd === 'jobs-list') {
       const r = await handleCommand(deps, caller, cmd, project ? { project: project.path } : {})

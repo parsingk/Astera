@@ -18,6 +18,8 @@ interface Glance {
   /** How many answers it offers. */
   choices?: number
   checks?: { passed: number; total: number }
+  /** A usage limit stops its agent, until then where that is known. */
+  limit?: { resetsAt?: string }
   startedAt?: string
   endedAt?: string
 }
@@ -31,8 +33,6 @@ export interface TaskGlance extends Pick<JobTask, 'id' | 'title' | 'status'>, Gl
   sessionId?: string
   /** How often it was begun, where that is more than once. */
   attempts?: number
-  /** Its agent is stopped by a usage limit until then. */
-  resetsAt?: string
   /** Astera added it, for GitHub: its title is nobody's. */
   added?: true
 }
@@ -93,17 +93,23 @@ const checksOf = (tasks: readonly JobTask[]): Pick<Glance, 'checks'> => {
   return checks.length > 0 ? { checks: { passed: checks.filter((c) => c.status === 'passed').length, total: checks.length } } : {}
 }
 
+/** One that goes on with another account does so in a moment. */
+const limitOf = (t: JobTask): Pick<Glance, 'limit'> => (t.waiting?.reason === 'waiting' ? { limit: t.waiting.resetsAt ? { resetsAt: t.waiting.resetsAt } : {} } : {})
+
 /** `run` is the Run the row shows: its newest. */
 export function jobGlance(row: JobRow, run: Pick<JobRun, 'createdAt' | 'endedAt'> | undefined, o: GlanceFrom): JobGlance {
   const tasks = (row.children?.[0] ?? row).tasks
-  const working = tasks.find((t) => agentOf(t) !== undefined)
+  const busy = tasks.filter((t) => agentOf(t) !== undefined)
+  // One that works before one that a limit stops
+  const working = busy.find((t) => !limitOf(t).limit) ?? busy[0]
   // The Task Astera adds for GitHub has a title nobody wrote
-  const at = tasks.find((t) => t.lifecycle === undefined && (agentOf(t) !== undefined || t.status === 'validating'))
+  const at = [...(working ? [working] : []), ...tasks].find((t) => t.lifecycle === undefined && (agentOf(t) !== undefined || t.status === 'validating'))
   const last = working ? [] : tasks.flatMap((t) => triesOf(t, o).slice(-1).map((d) => ({ t, d }))).sort((a, b) => b.d.startedAt.localeCompare(a.d.startedAt))
   return {
     ...agentSaid(working ? agentOf(working) : last[0] && didOf(last[0].t, last[0].d), o),
     ...(at ? { now: at.title } : {}),
     ...waitsOf(tasks, o),
+    ...(working ? limitOf(working) : {}),
     ...checksOf(tasks),
     ...(run ? { startedAt: run.createdAt } : {}),
     ...(run?.endedAt ? { endedAt: run.endedAt } : {})
@@ -131,7 +137,7 @@ export function taskGlances(tasks: readonly JobTask[], o: GlanceFrom): TaskGlanc
       ...checksOf([t]),
       ...(tries[0] ? { startedAt: tries[0].startedAt } : {}),
       ...(over && last?.endedAt ? { endedAt: last.endedAt } : {}),
-      ...(t.waiting?.resetsAt ? { resetsAt: t.waiting.resetsAt } : {}),
+      ...limitOf(t),
       ...(t.lifecycle ? { added: true as const } : {})
     }
   })

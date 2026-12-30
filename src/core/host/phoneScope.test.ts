@@ -44,6 +44,11 @@ describe('phoneWorld', () => {
     expect(w.tasks[0]).toMatchObject({ title: 'NAME-A task', status: 'dispatched', checks: [{ name: 'NAME-A check', status: 'failed' }] })
     expect(w.gates[0]).toMatchObject({ id: MINE.question, status: 'open', question: '' })
     expect(w.dispatches[0]).toMatchObject({ sessionId: MINE.worker, workerState: 'running' })
+    // That a usage limit stopped it is a state
+    const stop = { stoppedAt: 'a', reason: 'waiting' as const, resetsAt: 'b', fromAccountId: 'acc_1' }
+    const s = phoneTestState()
+    const stopped = { ...s, dispatches: s.dispatches.map((d) => ({ ...d, resumes: [{ ...stop, said: `${CONTENT} limit` }] })) }
+    expect(phoneWorld(stopped, { ...grant, namesOnly: true }).dispatches[0].resumes).toEqual([stop])
   })
 })
 
