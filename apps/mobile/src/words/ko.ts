@@ -99,7 +99,7 @@ export const ko = {
   'usage.unknown': '사용량을 알 수 없습니다',
 
   'settings.access': '권한 설정',
-  'settings.projects': '볼 수 있는 프로젝트',
+  'settings.projects': '연결 가능 프로젝트',
   'settings.projects.n': '{n}개',
   'settings.diagnose': '연결 진단',
   'settings.app': '이 앱',
@@ -126,7 +126,7 @@ export const ko = {
   'access.start': '새 세션과 Job 시작',
   'access.yes': '허용',
   'access.no': '허용 안 함',
-  'access.noProjects': '볼 수 있는 프로젝트가 없습니다',
+  'access.noProjects': '연결 가능한 프로젝트가 없습니다',
   'remove.title': '{name} 지우기',
   'remove.text': 'PC와의 연결을 해제하고\n이 기기에 저장된 내용을 지웁니다.\nPC에서 하던 작업은 그대로 진행됩니다.',
   'remove.here': '이 기기에 저장된 내용만 지웁니다.\nPC에서 하던 작업은 그대로 진행됩니다.',
@@ -233,7 +233,7 @@ export const ko = {
   'job.names': '이름과 상태만 볼 수 있습니다',
   'job.names.sub': '코드, 대화, 로그는 PC에서 확인하세요',
   'job.gone': '이 Job을 찾을 수 없습니다',
-  'job.gone.sub': 'PC에서 지웠거나 볼 수 있는 프로젝트가 바뀌었습니다',
+  'job.gone.sub': 'PC에서 지웠거나 연결 가능한 프로젝트가 바뀌었습니다',
 
   'mark.ask': '응답 대기',
   'mark.run': '작업 중',
