@@ -2584,6 +2584,28 @@ export function applyReply(
   return ok(state, 'accepted')
 }
 
+/** The permission requests of agents that work on Tasks (Phase 5 A1), each as the question a person answers it as: the
+ *  message it was asked with, open while its attempt goes on and nobody answered it. */
+export function permissionQuestions(s: OrchState): { question: Gate; open: boolean }[] {
+  const asking = new Map(s.dispatches.filter((d) => d.externalAgent && !d.review).map((d) => [d.id, d]))
+  return s.messages.flatMap((m) => {
+    const d = m.type === 'question' && m.dispatchId !== undefined ? asking.get(m.dispatchId) : undefined
+    if (!d) return []
+    const question: Gate = {
+      id: m.id,
+      runId: m.runId,
+      taskId: d.taskId,
+      question: m.body,
+      ...(m.options ? { options: m.options } : {}),
+      status: m.answered ? 'resolved' : 'open',
+      // One its attempt left behind was closed with an empty answer
+      ...(m.answered && m.answerBody ? { resolution: m.answerBody } : {}),
+      createdAt: m.createdAt
+    }
+    return [{ question, open: !m.answered && !d.outcome && !d.endedAt }]
+  })
+}
+
 export function createGate(
   s: OrchState,
   a: { taskId: string; question: string; options?: string[]; kind?: GateKind },

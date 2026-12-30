@@ -60,8 +60,22 @@ describe('jobGlance', () => {
   it('gives the text of the first of a kind that has one', () => {
     expect(jobGlance(row([task({ provider: 'claude', needsPerson: { kind: 'question' } }), task(gate('first?')), task(gate('second?'))]), undefined, all)).toMatchObject({ needs: 'answer', ask: 'first?' })
   })
+  it('names what is asked, so that it can be answered: the thing whose words it gives', () => {
+    const asks = (...tasks: JobTask[]) => jobGlance(row(tasks), undefined, all).asks
+    const prompt = task({ provider: 'claude', sessionId: 's', needsPerson: { kind: 'permission' } })
+    const permission = task({ provider: 'claude', sessionId: 's2', permissionAsk: { id: 'm', question: 'run npm?' } })
+    expect(asks(task(gate('which?')))).toEqual({ question: 'g' })
+    expect(asks(permission)).toEqual({ question: 'm' })
+    expect(asks(prompt)).toEqual({ session: 's' })
+    // The one with words is the one shown, whichever comes first
+    expect(asks(prompt, permission)).toEqual({ question: 'm' })
+    expect(asks(task(gate('which?')), prompt)).toEqual({ session: 's' })
+    expect(asks(task({ provider: 'claude', needsPerson: { kind: 'input' } }))).toBeUndefined()
+    expect(asks(task())).toBeUndefined()
+    expect(taskGlances([prompt], all)[0].asks).toEqual({ session: 's' })
+  })
   it('gives no text to a phone of names only, and at most 500 characters to another', () => {
-    expect(jobGlance(row([task(gate('which?'))]), undefined, names)).toEqual({ needs: 'answer' })
+    expect(jobGlance(row([task(gate('which?'))]), undefined, names)).toEqual({ needs: 'answer', asks: { question: 'g' } })
     expect(jobGlance(row([task(gate('x'.repeat(900)))]), undefined, all).ask).toHaveLength(500)
     // Not half of a letter written in two units
     expect(jobGlance(row([task(gate(`${'x'.repeat(499)}😀`))]), undefined, all).ask).toBe('x'.repeat(499))
@@ -86,8 +100,8 @@ describe('jobGlance', () => {
     expect(jobGlance(row([input]), undefined, o)).toMatchObject({ needs: 'input', askedAt: '1' })
     expect(jobGlance(row([input, task(gate('which?', { options: ['a', 'b'] }))]), undefined, o)).toMatchObject({ ask: 'which?', askedAt: '2', choices: 2 })
     // A permission has its own two answers
-    expect(jobGlance(row([task({ provider: 'claude', permissionAsk: { id: 'p', question: 'run?', options: ['y', 'n'] } })]), undefined, o)).toEqual({ agent: 'claude', now: 'Task', needs: 'permission', ask: 'run?', askedAt: '3' })
-    expect(jobGlance(row([task(gate('which?', { options: ['a', 'b'] }))]), undefined, { ...o, namesOnly: true })).toEqual({ needs: 'answer', askedAt: '2' })
+    expect(jobGlance(row([task({ provider: 'claude', permissionAsk: { id: 'p', question: 'run?', options: ['y', 'n'] } })]), undefined, o)).toEqual({ agent: 'claude', now: 'Task', needs: 'permission', asks: { question: 'p' }, ask: 'run?', askedAt: '3' })
+    expect(jobGlance(row([task(gate('which?', { options: ['a', 'b'] }))]), undefined, { ...o, namesOnly: true })).toEqual({ needs: 'answer', asks: { question: 'g' }, askedAt: '2' })
   })
 
   it('counts the checks of the latest rounds, a skipped one in neither number', () => {
@@ -101,8 +115,8 @@ describe('jobGlance', () => {
     expect(jobGlance(row([task({ title: 'the plan' })], { children: [child('third fire'), child('second fire')] }), undefined, all).now).toBe('third fire')
   })
   it('began and ended when its Run did', () => {
-    expect(jobGlance(row([]), { createdAt: 'a', endedAt: 'b' }, all)).toEqual({ startedAt: 'a', endedAt: 'b' })
-    expect(jobGlance(row([]), { createdAt: 'a' }, all)).toEqual({ startedAt: 'a' })
+    expect(jobGlance(row([]), { id: 'run_1', createdAt: 'a', endedAt: 'b' }, all)).toEqual({ runId: 'run_1', startedAt: 'a', endedAt: 'b' })
+    expect(jobGlance(row([]), { id: 'run_1', createdAt: 'a' }, all)).toEqual({ runId: 'run_1', startedAt: 'a' })
   })
 })
 

@@ -5,6 +5,8 @@ import type { Dispatch, JobRun } from '../orchestration/types'
 import type { SessionBlock } from '../orchestration/blockedScreen'
 import type { JobRow, JobTask, RollStateEvent } from '../types'
 
+/** What an answer goes to: a question by its id (`questions-answer`), or the session whose prompt waits. */
+export type Asks = { question: string } | { session: string }
 interface Glance {
   /** What works on it now, or did last: `claude`, `codex`, or the name an agent was given. */
   agent?: string
@@ -12,6 +14,8 @@ interface Glance {
   mark?: string
   /** What it waits for a person for, the most pressing first. */
   needs?: 'permission' | 'answer' | 'input'
+  /** The thing that waits. */
+  asks?: Asks
   /** The words of that, where the computer has them. A text, not a name. */
   ask?: string
   /** Since when, where that is known. */
@@ -27,6 +31,8 @@ interface Glance {
 export interface JobGlance extends Glance {
   /** The Task being worked on. */
   now?: string
+  /** The Run this is of. */
+  runId?: string
 }
 export interface TaskGlance extends Pick<JobTask, 'id' | 'title' | 'status'>, Glance {
   /** `agent` works on it now, and is not only who did. */
@@ -80,23 +86,23 @@ const SCREEN_NEEDS: Readonly<Record<SessionBlock['reason'], 'permission' | 'inpu
 
 const NEEDS = ['permission', 'answer', 'input'] as const
 /** What a Task waits for a person for. A terminal's prompt is known by its kind alone. */
-const needsOf = (t: JobTask): { kind: (typeof NEEDS)[number]; id?: string; ask?: string; choices?: number }[] => {
+const needsOf = (t: JobTask): { kind: (typeof NEEDS)[number]; asks?: Asks; ask?: string; choices?: number }[] => {
   const kind = t.needsPerson?.kind
   return [
-    ...(t.permissionAsk ? [{ kind: 'permission' as const, id: t.permissionAsk.id, ask: t.permissionAsk.question }] : []),
-    ...(t.gate ? [{ kind: 'answer' as const, id: t.gate.id, ask: t.gate.question, choices: t.gate.options?.length }] : []),
-    ...(kind ? [{ kind: kind === 'question' ? ('answer' as const) : kind, id: t.sessionId }] : [])
+    ...(t.permissionAsk ? [{ kind: 'permission' as const, asks: { question: t.permissionAsk.id }, ask: t.permissionAsk.question }] : []),
+    ...(t.gate ? [{ kind: 'answer' as const, asks: { question: t.gate.id }, ask: t.gate.question, choices: t.gate.options?.length }] : []),
+    ...(kind ? [{ kind: kind === 'question' ? ('answer' as const) : kind, ...(t.sessionId ? { asks: { session: t.sessionId } } : {}) }] : [])
   ]
 }
 
-const waitsOf = (tasks: readonly JobTask[], o: GlanceFrom): Pick<Glance, 'needs' | 'ask' | 'askedAt' | 'choices'> => {
+const waitsOf = (tasks: readonly JobTask[], o: GlanceFrom): Pick<Glance, 'needs' | 'asks' | 'ask' | 'askedAt' | 'choices'> => {
   const waits = tasks.flatMap(needsOf)
   const needs = NEEDS.find((k) => waits.some((w) => w.kind === k))
   const its = waits.filter((w) => w.kind === needs)
   const one = its.find((w) => w.ask) ?? its[0]
   if (!one) return {}
-  const askedAt = one.id === undefined ? undefined : o.askedAt(one.id)
-  return { needs, ...(askedAt ? { askedAt } : {}), ...(one.ask && !o.namesOnly ? { ask: cut(one.ask, ASK_MAX), ...(one.choices ? { choices: one.choices } : {}) } : {}) }
+  const askedAt = one.asks && o.askedAt('question' in one.asks ? one.asks.question : one.asks.session)
+  return { needs, ...(one.asks ? { asks: one.asks } : {}), ...(askedAt ? { askedAt } : {}), ...(one.ask && !o.namesOnly ? { ask: cut(one.ask, ASK_MAX), ...(one.choices ? { choices: one.choices } : {}) } : {}) }
 }
 const checksOf = (tasks: readonly JobTask[]): Pick<Glance, 'checks'> => {
   const checks = tasks.flatMap((t) => t.checks ?? []).filter((c) => !c.skipped)
@@ -107,7 +113,7 @@ const checksOf = (tasks: readonly JobTask[]): Pick<Glance, 'checks'> => {
 const limitOf = (t: JobTask): Pick<Glance, 'limit'> => (t.waiting?.reason === 'waiting' ? { limit: t.waiting.resetsAt ? { resetsAt: t.waiting.resetsAt } : {} } : {})
 
 /** `run` is the Run the row shows: its newest. */
-export function jobGlance(row: JobRow, run: Pick<JobRun, 'createdAt' | 'endedAt'> | undefined, o: GlanceFrom): JobGlance {
+export function jobGlance(row: JobRow, run: Pick<JobRun, 'id' | 'createdAt' | 'endedAt'> | undefined, o: GlanceFrom): JobGlance {
   const tasks = (row.children?.[0] ?? row).tasks
   const busy = tasks.filter((t) => agentOf(t) !== undefined)
   // One that works before one that a limit stops
@@ -121,7 +127,7 @@ export function jobGlance(row: JobRow, run: Pick<JobRun, 'createdAt' | 'endedAt'
     ...waitsOf(tasks, o),
     ...(working ? limitOf(working) : {}),
     ...checksOf(tasks),
-    ...(run ? { startedAt: run.createdAt } : {}),
+    ...(run ? { runId: run.id, startedAt: run.createdAt } : {}),
     ...(run?.endedAt ? { endedAt: run.endedAt } : {})
   }
 }

@@ -21,6 +21,7 @@ import nodePath from 'node:path'
 import {
   ackDelivery,
   applyReply,
+  permissionQuestions,
   applyReviewResult,
   applyWorkerDone,
   blockForReview,
@@ -7813,6 +7814,19 @@ export async function handleCommand(
     case 'questions-answer': {
       const answer = str(args.answer) ?? str(args.resolution)
       if (!answer) return bad('--answer is required')
+      // The permission an agent working on a Task asks for is a message, answered through `reply` and its rule of who may
+      const asked = permissionQuestions(s).find((q) => q.question.id === args.id)
+      if (asked) {
+        const { question } = asked
+        // The first answer stands. One closed with none was its attempt's, which is over
+        if (question.resolution === undefined) {
+          if (!asked.open) return { status: 409, body: { error: `question ${question.id} is not open: the agent that asked it has stopped`, reason: 'not-open' } }
+          if (question.options && !question.options.includes(answer)) return bad(`answer one of ${question.options.join(', ')}`)
+          const r = await handleCommand(deps, caller, 'reply', { id: question.id, body: answer })
+          if (r.status !== 200) return r
+        }
+        return okBody(permissionQuestions(deps.getState()).find((q) => q.question.id === question.id)?.question ?? { ...question, status: 'resolved', resolution: answer })
+      }
       return handleCommand(deps, caller, 'gate-resolve', { id: args.id, resolution: answer })
     }
     case 'questions-get': {

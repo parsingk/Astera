@@ -215,6 +215,28 @@ describe('what a phone’s reads say', () => {
     expect(ids(await ask('tasks-list'))).toEqual([MINE.task])
     expect(ids(await ask('questions-list'))).toEqual([MINE.question])
   })
+  // An agent that works on a Task asks for a permission with a message of its own, which `questions-answer` takes too
+  it('lists the permission an agent asks for on a Task among the questions, while it waits', async () => {
+    const state = phoneTestState(roots)
+    const at = (over: Record<string, unknown>, ended = false): Promise<void> => {
+      for (const side of [MINE, THEIRS]) {
+        const d = state.dispatches.find((x) => x.id === side.dispatch)!
+        Object.assign(d, { externalAgent: { id: 'ext_1', name: 'My Copilot' }, outcome: undefined, endedAt: ended ? NOW : undefined })
+        Object.assign(state.messages.find((m) => m.dispatchId === d.id)!, { answered: false, ...over })
+      }
+      return fs.writeFile(path.join(dir, 'orchestration.json'), JSON.stringify(state))
+    }
+    await at({ options: ['Allow once', 'Reject'] })
+    const id = `msg_${MINE.run}`
+    const list = (await ask('questions-list', { status: 'open' })).body as Record<string, unknown>[]
+    expect(list.map((q) => q.id).sort()).toEqual([id, MINE.question].sort())
+    expect(list.find((q) => q.id === id)).toEqual({ id, runId: MINE.run, taskId: MINE.task, question: `${CONTENT} body`, options: ['Allow once', 'Reject'], status: 'open', createdAt: expect.any(String) })
+    expect((await ask('questions-get', { id })).body).toMatchObject({ id, question: `${CONTENT} body` })
+    expect((await ask('questions-get', { id: `msg_${THEIRS.run}` })).status).toBe(404)
+    // By names only: that it asks, not what
+    expect(((await ask('questions-get', { id }, names)).body as { question: string }).question).toBe('')
+    expect(((await ask('jobs-list')).body as Record<string, unknown>[])[0]).toMatchObject({ needs: 'permission', asks: { question: id } })
+  })
   it('lists the sessions of its projects, each with the project it is in, and none that is in no project', async () => {
     const r = await ask('sessions-list')
     expect(ids(r)).toEqual([MINE.coordinator, 'term_plain_a', 'term_tree_a', MINE.worker].sort())
@@ -230,7 +252,7 @@ describe('what a phone’s reads say', () => {
   })
   it('says in its lists what each Job and session is at', async () => {
     const [job] = (await ask('jobs-list')).body as Record<string, unknown>[]
-    expect(job).toMatchObject({ id: MINE.job, agent: 'claude', now: 'NAME-A task', needs: 'permission', askedAt: NOW, checks: { passed: 0, total: 1 }, startedAt: NOW })
+    expect(job).toMatchObject({ id: MINE.job, agent: 'claude', now: 'NAME-A task', needs: 'permission', asks: { session: MINE.worker }, runId: MINE.run, askedAt: NOW, checks: { passed: 0, total: 1 }, startedAt: NOW })
     const last = (r: { body: unknown }): unknown[] => (r.body as Record<string, unknown>[]).map((s) => [s.id, s.last, s.lastAt])
     expect(last(await ask('sessions-list'))).toEqual([
       [MINE.worker, `${CONTENT} last`, NOW],
@@ -266,8 +288,8 @@ describe('what a phone’s reads say', () => {
   })
   it('says of one Job what its row in the list says', async () => {
     for (const grant of [all, names]) {
-      const { agent, now, needs, ask: words, askedAt, choices, checks, startedAt } = ((await ask('jobs-list', {}, grant)).body as Record<string, unknown>[])[0]
-      expect((await ask('jobs-get', { id: MINE.job }, grant)).body).toMatchObject({ agent, now, needs, askedAt, checks, startedAt, ...(words ? { ask: words, choices } : {}) })
+      const { agent, now, needs, asks, runId, ask: words, askedAt, choices, checks, startedAt } = ((await ask('jobs-list', {}, grant)).body as Record<string, unknown>[])[0]
+      expect((await ask('jobs-get', { id: MINE.job }, grant)).body).toMatchObject({ agent, now, needs, asks, runId, askedAt, checks, startedAt, ...(words ? { ask: words, choices } : {}) })
     }
   })
   it('says it of the Jobs of each project it was given', async () => {

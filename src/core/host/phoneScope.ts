@@ -4,7 +4,7 @@
 // out would be written away with it, and its target is looked up in the world first (`phoneTargetIn`).
 import type { HostSession, OrchServerDeps } from '../orchestration/command'
 import { jobInProject } from '../orchestration/projects'
-import type { OrchState } from '../orchestration/state'
+import { permissionQuestions, type OrchState } from '../orchestration/state'
 import type { AsteraEvent } from '../publicContract'
 import type { CheckResult, Dispatch, Gate, Job, JobRun, Message, Task } from '../orchestration/types'
 import type { PhoneGrant } from '../remote/phoneGrant'
@@ -99,7 +99,7 @@ export async function phoneTargetIn(target: PhoneTarget, args: Record<string, un
     case 'run':
       return has(world.runs)
     case 'question':
-      return has(world.gates)
+      return has(world.gates) || permissionQuestions(world).some((q) => q.question.id === id)
     case 'session': {
       const project = await projectOf(id)
       return project !== undefined && world.projects.some((p) => p.id === project)

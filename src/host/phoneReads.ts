@@ -13,7 +13,7 @@ import { notFound, readablePath } from '../core/files/remoteFiles'
 import { handleCommand, type HostSession, type OrchServerDeps } from '../core/orchestration/command'
 import { findProjectByKey } from '../core/orchestration/projects'
 import { sessionProjectId } from '../core/orchestration/sessionProject'
-import type { OrchState } from '../core/orchestration/state'
+import { permissionQuestions, type OrchState } from '../core/orchestration/state'
 import type { Dispatch } from '../core/orchestration/types'
 import type { RuntimeOverview } from '../core/remote/overview'
 import type { PhoneGrant } from '../core/remote/phoneGrant'
@@ -58,6 +58,9 @@ const WHOLE: ReadonlySet<string> = new Set(['tasks-check-output', 'runs-report']
 const FILES: ReadonlySet<string> = new Set(['files-image', 'files-chunk', 'media-probe'])
 /** The changes that answer with a whole record, and the read of it. A question's is answered by phones that read texts only. */
 const RECORD_READS: Readonly<Record<string, string>> = { 'runs-resume': 'runs-get', 'jobs-run': 'runs-get' }
+
+/** What an agent working on a Task asks for a permission is a message there, and one more question to a phone. */
+const withPermissions = (s: OrchState): OrchState => ({ ...s, gates: [...s.gates, ...permissionQuestions(s).flatMap((q) => (q.open ? [q.question] : []))] })
 
 const coded = (status: number, code: string, error: string): Reply => ({ status, body: { error, code } })
 const chosen = (from: unknown, keys: readonly string[]): Args => {
@@ -147,7 +150,7 @@ export function createPhoneReads(h: PhoneReadsHost): PhoneReads {
         return h.accountsUsage ? { status: 200, body: await h.accountsUsage.read() } : coded(501, 'NOT_OFFERED', 'this Host does not answer accounts-usage')
     }
 
-    const deps = phoneReadDeps(h.deps(), WHOLE.has(cmd) ? world : shown)
+    const deps = phoneReadDeps(h.deps(), WHOLE.has(cmd) ? world : cmd === 'questions-list' || cmd === 'questions-get' ? () => withPermissions(shown()) : shown)
     const caller = { sessionId: '', role: 'controller' as const, principal }
     if (cmd === 'agents-list') {
       const r = await handleCommand(deps, caller, cmd, {})

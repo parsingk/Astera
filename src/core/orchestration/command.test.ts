@@ -12510,6 +12510,32 @@ describe('external-work-start', () => {
     expect((await asked).body).toMatchObject({ answered: true, answer: 'Yes' })
   })
 
+  // Mobile M3b: a phone answers what a Task asks with one command, whoever asks it
+  it('its permission question is answered as any question is: by a person, with an option it offers, once', async () => {
+    const { deps, taskId } = await setup()
+    const r = await call(deps, 'external-work-start', { task: taskId }, HOST_CALLER)
+    const dispatchId = (r.body as { dispatchId: string }).dispatchId
+    const asked = call(deps, 'ask', { taskId, dispatchId, question: 'Edit a?', options: 'Yes,No', timeoutMs: 2_000 }, HOST_CALLER)
+    await vi.waitFor(() => expect(deps.getState().messages.some((m) => m.type === 'question')).toBe(true))
+    const { id } = deps.getState().messages.find((m) => m.type === 'question')!
+    expect((await call(deps, 'questions-answer', { id, answer: 'Yes' }, 'coord-session')).status).toBe(403)
+    expect(await call(deps, 'questions-answer', { id, answer: 'Maybe' }, '')).toMatchObject({ status: 400, body: { error: 'answer one of Yes, No' } })
+    expect(await call(deps, 'questions-answer', { id, answer: 'No' }, '')).toMatchObject({ status: 200, body: { id, taskId, question: 'Edit a?', status: 'resolved', resolution: 'No' } })
+    expect((await asked).body).toMatchObject({ answered: true, answer: 'No' })
+    // The first answer stands, and a second is told it
+    expect(await call(deps, 'questions-answer', { id, answer: 'Yes' }, '')).toMatchObject({ status: 200, body: { resolution: 'No' } })
+  })
+  it('its permission question is not open once its attempt is over', async () => {
+    const { deps, taskId } = await setup()
+    const r = await call(deps, 'external-work-start', { task: taskId }, HOST_CALLER)
+    const dispatchId = (r.body as { dispatchId: string }).dispatchId
+    void call(deps, 'ask', { taskId, dispatchId, question: 'Edit a?', options: 'Yes,No', timeoutMs: 100 }, HOST_CALLER)
+    await vi.waitFor(() => expect(deps.getState().messages.some((m) => m.type === 'question')).toBe(true))
+    const { id } = deps.getState().messages.find((m) => m.type === 'question')!
+    await call(deps, 'send', { type: 'worker_done', taskId, dispatchId, outcome: 'failed', subject: 'FAILED: no', body: 'b' }, HOST_CALLER)
+    expect(await call(deps, 'questions-answer', { id, answer: 'Yes' }, '')).toMatchObject({ status: 409, body: { reason: 'not-open' } })
+  })
+
   // Final review C2: an external agent runs outside any sandbox, so sandboxed work never reaches one
   it('a sandboxed session cannot hand a Task to an external agent, nor can a sandboxed Job have one', async () => {
     const deps = Object.assign(makeDeps(), { sessionSandboxed: (id: string) => id === 'boxed', startExternalWork: () => {} })

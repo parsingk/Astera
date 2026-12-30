@@ -13,6 +13,7 @@ export interface ProjectRow {
   id: string
   name: string
 }
+export type Asks = { question: string } | { session: string }
 /** What a Job, or a Task of one, is at. */
 interface Glance {
   /** What works on it now, or did last: `claude`, `codex`, or the name an agent was given. */
@@ -21,6 +22,8 @@ interface Glance {
   mark?: string
   /** What it waits for a person for, and the words of that, where the computer has them. */
   needs?: 'permission' | 'answer' | 'input'
+  /** What an answer goes to: a question by its id, or the session whose prompt waits. */
+  asks?: Asks
   ask?: string
   /** Since when it waits. */
   askedAt?: string
@@ -46,6 +49,8 @@ export interface JobRow extends Glance {
   scheduled: boolean
   /** The Task that is worked on. */
   now?: string
+  /** Its newest run, which is what can be paused. */
+  runId?: string
 }
 export interface TaskRow extends Glance {
   id: string
@@ -120,11 +125,17 @@ const waitsOf = (v: Record<string, unknown>): Pick<Glance, 'needs' | 'askedAt' |
   const needs = (['permission', 'answer', 'input'] as const).find((n) => n === v.needs)
   return { ...textsOf(v, ['askedAt']), ...(needs ? { needs } : {}), ...(isRecord(v.limit) ? { limit: textsOf(v.limit, ['resetsAt']) } : {}) }
 }
+const asksOf = (v: unknown): Asks | undefined => {
+  const { question, session } = isRecord(v) ? v : {}
+  return text(question) && question !== '' ? { question } : text(session) && session !== '' ? { session } : undefined
+}
 const glanceOf = (v: Record<string, unknown>): Glance => {
   const { passed, total } = isRecord(v.checks) ? v.checks : {}
+  const asks = asksOf(v.asks)
   return {
     ...textsOf(v, ['agent', 'mark', 'ask', 'startedAt', 'endedAt']),
     ...waitsOf(v),
+    ...(asks ? { asks } : {}),
     ...(typeof v.choices === 'number' ? { choices: v.choices } : {}),
     ...(typeof passed === 'number' && typeof total === 'number' ? { checks: { passed, total } } : {})
   }
@@ -143,7 +154,7 @@ export const jobRows = rows<JobRow>((v) => {
     total: count(progress.total),
     questionsOpen: count(v.questionsOpen),
     scheduled: isRecord(v.schedule),
-    ...textsOf(v, ['now']),
+    ...textsOf(v, ['now', 'runId']),
     ...glanceOf(v)
   }
 })

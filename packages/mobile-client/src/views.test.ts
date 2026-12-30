@@ -33,9 +33,11 @@ describe('the lists', () => {
   })
 
   it('say what each Job and session is at, as far as the computer says it and in a shape that is known', () => {
-    const at = { agent: 'My Copilot', mark: 'copilot', now: 'write the tests', needs: 'answer', ask: 'Which one?', askedAt: 'a', choices: 3, checks: { passed: 2, total: 3 }, startedAt: 's', endedAt: 'e' }
+    const at = { agent: 'My Copilot', mark: 'copilot', now: 'write the tests', needs: 'answer', asks: { question: 'q' }, runId: 'run_1', ask: 'Which one?', askedAt: 'a', choices: 3, checks: { passed: 2, total: 3 }, startedAt: 's', endedAt: 'e' }
     expect(jobRows([job('job_1', at)])).toEqual([{ ...jobRow('job_1'), ...at }])
-    expect(jobRows([job('job_1', { agent: 1, now: null, needs: 'coffee', ask: {}, mark: 3, askedAt: 9, choices: 'many', checks: { passed: 'all' }, startedAt: 5, endedAt: [] })])).toEqual([jobRow('job_1')])
+    expect(jobRows([job('job_1', { asks: { session: 's' } })])![0].asks).toEqual({ session: 's' })
+    for (const asks of [{ coffee: 'q' }, { question: 7 }, 'q', { session: '' }]) expect(jobRows([job('job_1', { asks })])![0]).not.toHaveProperty('asks')
+    expect(jobRows([job('job_1', { agent: 1, now: null, needs: 'coffee', asks: 7, runId: 7, ask: {}, mark: 3, askedAt: 9, choices: 'many', checks: { passed: 'all' }, startedAt: 5, endedAt: [] })])).toEqual([jobRow('job_1')])
     expect(sessionRows([{ ...session('s1'), last: 'All 14 tests pass', lastAt: 't' }])![0]).toMatchObject({ last: 'All 14 tests pass', lastAt: 't' })
     expect(sessionRows([{ ...session('s1'), last: 7, lastAt: null }])).toEqual(sessionRows([session('s1')]))
     expect(sessionRows([{ ...session('s1'), needs: 'answer', askedAt: 't', limit: { resetsAt: 'u' } }])![0]).toMatchObject({ needs: 'answer', askedAt: 't', limit: { resetsAt: 'u' } })

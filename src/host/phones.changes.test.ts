@@ -173,6 +173,18 @@ describe('every change of the phone’s table', () => {
     const r = await ask(cmd, CHANGES[cmd](MINE))
     expect(r.status, JSON.stringify(r.body)).toBe(200)
   })
+  it('answers the permission an agent asks for on a Task, in its own projects', async () => {
+    const state = phoneTestState(roots)
+    for (const side of [MINE, THEIRS]) {
+      Object.assign(state.dispatches.find((d) => d.id === side.dispatch)!, { externalAgent: { id: 'ext_1', name: 'My Copilot' }, outcome: undefined, endedAt: undefined })
+      Object.assign(state.messages.find((m) => m.dispatchId === side.dispatch)!, { answered: false, options: ['Allow once', 'Reject'] })
+    }
+    await fs.writeFile(path.join(dir, 'orchestration.json'), JSON.stringify(state))
+    expect((await ask('questions-answer', { id: `msg_${THEIRS.run}`, answer: 'Reject' })).status).toBe(404)
+    expect((await ask('questions-answer', { id: `msg_${MINE.run}`, answer: 'Reject' }, without('approve'))).status).toBe(403)
+    expect(await ask('questions-answer', { id: `msg_${MINE.run}`, answer: 'Allow once' })).toMatchObject({ status: 200, body: { resolution: 'Allow once' } })
+    expect(orch.state().messages.find((m) => m.id === `msg_${MINE.run}`)).toMatchObject({ answered: true, answerBody: 'Allow once' })
+  })
   it('stops a run and goes on with it', async () => {
     expect((await ask('runs-stop', { id: MINE.run })).status).toBe(200)
     const stopped = stateNow()
