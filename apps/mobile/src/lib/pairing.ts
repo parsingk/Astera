@@ -119,3 +119,6 @@ export const failureView = (why: Exclude<PairFailure, 'cancelled'>, net: Net): F
 const SYSTEMS = new Map([['win32', 'Windows'], ['darwin', 'macOS'], ['linux', 'Linux']])
 /** Node's word for a system, as people call it. */
 export const systemName = (platform: string): string => SYSTEMS.get(platform) ?? platform
+
+/** Whether the camera was refused: where it may be asked for again too, or the screen would go on saying to hold it at a code. */
+export const cameraOff = (p: { status: string } | null): boolean => p?.status === 'denied'

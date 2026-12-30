@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { MobileClient, PairFailure, PairStep } from '../../../../packages/mobile-client/src'
 import { ko } from '../words/ko'
-import { createPairing, failureView, systemName } from './pairing'
+import { cameraOff, createPairing, failureView, systemName } from './pairing'
 
 const confirm: PairStep = { at: 'confirm', digits: '482190', until: 1, name: 'studio', platform: 'win32' }
 const paired = { at: 'paired', computer: { runtimeId: 'rt_1', name: 'studio' } } as PairStep
@@ -144,6 +144,17 @@ describe('pairing, as its screens follow it', () => {
     expect(failureView('unreachable', 'denied')).toEqual({ title: 'failed.denied', sub: 'failed.denied.sub', then: 'settings' })
     expect(failureView('used', 'denied')).toEqual(failureView('used', 'wifi'))
   })
+})
+
+describe('the camera', () => {
+  it.each([
+    ['not known yet', null, false],
+    ['never asked for', { status: 'undetermined', granted: false, canAskAgain: true }, false],
+    ['allowed', { status: 'granted', granted: true, canAskAgain: true }, false],
+    // Android lets an app ask once more after the first no
+    ['refused, and may be asked for again', { status: 'denied', granted: false, canAskAgain: true }, true],
+    ['refused for good', { status: 'denied', granted: false, canAskAgain: false }, true]
+  ])('%s', (_what, permission, off) => expect(cameraOff(permission)).toBe(off))
 })
 
 describe('the name of a system', () => {

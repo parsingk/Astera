@@ -6,6 +6,7 @@ import { AppState, Linking, StatusBar, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Svg, { Path } from 'react-native-svg'
 import { pairing } from '../client'
+import { cameraOff } from '../lib/pairing'
 import { Button, IconButton } from '../ui/Button'
 import { useLook } from '../ui/Look'
 import { Text } from '../ui/Text'
@@ -36,7 +37,7 @@ export default function Scan(): ReactNode {
     setOther(false)
     router.push('/pairing')
   }
-  const refused = permission !== null && !permission.granted && !permission.canAskAgain
+  const refused = cameraOff(permission)
 
   return (
     <View style={{ flex: 1, backgroundColor: '#0d0d10' }}>
