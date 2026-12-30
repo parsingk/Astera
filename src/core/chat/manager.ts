@@ -822,6 +822,14 @@ export class ChatSessionManager {
     return live ? live.adapter.interrupt() : Promise.resolve()
   }
 
+  /** `interrupt` for a stop somebody asked for from elsewhere (a phone), who is told whether a turn ran: one that works,
+   *  or waits on a card. Rejects when the CLI did not answer. */
+  async stopTurn(id: string): Promise<{ outcome: 'confirmed' | 'not-running' }> {
+    if ((this.state(id)?.status ?? 'idle') === 'idle') return { outcome: 'not-running' }
+    await this.interrupt(id)
+    return { outcome: 'confirmed' }
+  }
+
   answer(id: string, requestId: string, answer: ChatAnswer): Promise<void> {
     const live = this.sessions.get(id)
     return live ? live.adapter.answer(requestId, answer) : Promise.resolve()

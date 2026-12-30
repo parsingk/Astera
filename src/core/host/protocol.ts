@@ -363,6 +363,10 @@ export const HOST_ACT_PATH_IN_USE = 'worktreePathInUse'
  *  Not an OrchServerDeps name: the app answers it beside HOST_ACT_PATH_IN_USE (P10). */
 export const HOST_ACT_SLACK_ANSWER = 'slackChatAnswer'
 
+/** The orch-act a Host sends an app to stop the turn of a chat the app writes (`sessions-cancel`). Args `[sessionId]`,
+ *  answered `{ outcome: 'confirmed' | 'not-running' } | { reason }`. Not an OrchServerDeps name, like the two above. */
+export const HOST_ACT_CHAT_INTERRUPT = 'chatInterrupt'
+
 /** What the app needs to rebuild its own record for a session after a restart. The Host stores it
  *  and hands it back untouched — only the manager that wrote it knows how to read it (slice 2
  *  design §4).

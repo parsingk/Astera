@@ -2446,6 +2446,13 @@ export function answerRefusal(caller: RuleCaller): Reply | null {
   return null
 }
 
+/** `sessions-cancel` of a Claude or Codex chat (Mobile M3b design §4.2): the turn is the person's, so an agent does not
+ *  stop it, as it reaches only the agent sessions it started. Null when the caller may. */
+export function chatStopRefusal(caller: RuleCaller, id: string): Reply | null {
+  if (!agentCaller(caller)) return null
+  return denied(withUnsaidNote(caller, `chat session ${id} is a person's to stop: an agent stops only the turns of the agent sessions it started`))
+}
+
 /** **An agent does not answer another session's prompt** (security review 2026-09-28): `sessions send`'s check, and a
  *  remote controller's raw `sessions-input` (host/remoteSessions.ts; remote governance design §7.3). Text typed into a
  *  terminal session that holds a permission prompt or a question is the answer to it, so it is refused before anything

@@ -1713,10 +1713,10 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     ]
   },
   'sessions-cancel': {
-    summary: "stop the turn an agent session started with --agent in a chat is running",
+    summary: "stop the turn a chat session is running",
     detail:
-      "Asks the agent to stop its turn and closes the session's open permission cards. `outcome` is confirmed when the agent answered the turn as cancelled, unconfirmed when it did not in time (its process is then ended and the session reads unknown), and not-running when no turn was running. A terminal or chat session started on an account is 2, and so is a terminal agent session (--kind terminal). From inside another agent session it is refused with 5. With --request-id a retry is not cancelled twice.",
-    flags: [ID('<sessionId>', 'the ACP chat session (from `sessions list --acp`)')]
+      "Asks the agent to stop its turn and closes the session's open permission cards. `outcome` is confirmed when the agent answered the turn as cancelled, unconfirmed when it did not in time (its process is then ended and the session reads unknown), and not-running when no turn was running. A Claude or Codex chat's turn is stopped by whoever holds the chat: confirmed or not-running, and 6 when it could not be stopped. A terminal session started on an account is 2, and so is a terminal agent session (--kind terminal). From inside another agent session it is refused with 5. With --request-id a retry is not cancelled twice.",
+    flags: [ID('<sessionId>', 'the chat session (from `sessions list`)')]
   },
   'sessions-option': {
     summary: 'set one of the options an agent session started with --agent in a chat offers',

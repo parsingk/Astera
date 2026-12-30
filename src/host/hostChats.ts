@@ -127,6 +127,8 @@ export interface HostChats {
    *  for a card already closed). The unattended policy's timer re-reads the open list when it fires, so
    *  an answer that landed first wins. */
   answerCard(sessionId: string, requestId: string, answer: ChatAnswer): Promise<void>
+  /** Stops the turn that runs (ChatSessionManager.stopTurn). Rejects when the Host is not the writer. */
+  interrupt(sessionId: string): Promise<{ outcome: 'confirmed' | 'not-running' }>
   unattendedOf(sessionId: string): UnattendedPermission
   /** The note's `answered` ids (the app writes them, both adapters on every answer). */
   answeredOf(sessionId: string): string[]
@@ -513,6 +515,10 @@ export function createHostChats(d: HostChatsDeps): HostChats {
       if (!isWriter(id)) throw new Error('not the writer')
       if (answeredOf(id).includes(requestId)) throw new Error(`no open request: ${requestId} (answered already)`)
       await manager.answer(id, requestId, answer)
+    },
+    async interrupt(id) {
+      if (!isWriter(id)) throw new Error('not the writer')
+      return manager.stopTurn(id)
     },
     unattendedOf,
     answeredOf,

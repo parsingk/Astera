@@ -2917,7 +2917,8 @@ astera sessions resume --id acp_0123456789ab --checkpoint
   options the agent offers (a mode, a model) and answers them all as `configOptions`; an option or a value
   it does not offer is a 2 naming what it offers. **`sessions stop`** ends the session (`via` is
   `session/close` or `kill`) and keeps it listed as `closed`. A terminal or chat session on an account is a
-  2 for all three: end it in Astera.
+  2 for all three, but for the turn of a Claude or Codex chat: `sessions cancel` stops it, by whoever holds the
+  chat (`confirmed` or `not-running`), for a person and not for an agent.
 - **`sessions resume`** brings back a session that lost its agent (`disconnected`, or `unknown` after a
   cancel that did not land): the agent is started again and asked for the same conversation, by
   `session/resume` or else `session/load`, and the row it answers is the same session, `ready`, in the

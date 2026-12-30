@@ -57,7 +57,7 @@ type Turn = { alive: boolean; state: 'working' | 'waiting' | 'unknown'; prompt: 
 type Who = Pick<ControllerPrincipal, 'kind' | 'surface'>
 const PERSON: Who = { kind: 'person', surface: 'desktop' }
 
-const rig = async (o: { held?: boolean | null; transcript?: string; hostWrites?: boolean; app?: boolean; turn?: Turn; appSays?: unknown; answering?: () => Promise<void> } = {}) => {
+const rig = async (o: { held?: boolean | null; transcript?: string; hostWrites?: boolean; app?: boolean; turn?: Turn; appSays?: unknown; answering?: () => Promise<void>; stopping?: () => Promise<{ outcome: 'confirmed' | 'not-running' }> } = {}) => {
   const pty = fakePty()
   const ptys = new PtyRegistry({ spawn: () => pty as unknown as RegistryPty, log: () => {}, bootId: 'b' })
   const procs = new ProcRegistry({ spawn: fakeProc, log: () => {} })
@@ -68,6 +68,7 @@ const rig = async (o: { held?: boolean | null; transcript?: string; hostWrites?:
   const killed: string[] = []
   const acts: unknown[] = []
   const logged: string[] = []
+  const stopped: string[] = []
   /** The chat's open card, offering two of the three decisions. */
   const card = { id: 'r1', kind: 'approval' as const, about: { tool: 'Bash' }, decisions: ['accept', 'decline'] }
   const remote = createRemoteSessions({
@@ -91,7 +92,8 @@ const rig = async (o: { held?: boolean | null; transcript?: string; hostWrites?:
       answerCard: async (id: string, req: string, answer: unknown) => {
         await o.answering?.()
         answered.push([id, req, answer])
-      }
+      },
+      interrupt: async (id: string) => (stopped.push(id), (await o.stopping?.()) ?? { outcome: 'confirmed' })
     } as never
   })
   const orch = createHostOrch({
@@ -113,7 +115,7 @@ const rig = async (o: { held?: boolean | null; transcript?: string; hostWrites?:
   const ask = (cmd: string, args: Record<string, unknown>, permission: 'read-only' | 'full-control' = 'full-control', request?: string, clientId?: string, who?: Who) =>
     orch.call({ cmd, args, sessionId: '', from: as(permission, clientId, who), ...(request ? { request } : {}) })
   const row = async (id: string) => (await sessions.listSessions()).find((s) => s.id === id)
-  return { pty, ptys, ask, answered, killed, acts, remote, logged, row }
+  return { pty, ptys, ask, answered, killed, stopped, acts, remote, logged, row }
 }
 
 describe('remote sessions through the Host (Phase 9a)', () => {
@@ -365,6 +367,50 @@ describe('remote sessions through the Host (Phase 9a)', () => {
   })
 
   // Phase 9a review M1: when the Host cannot tell whether a local app holds the pty, the resize is not applied.
+  // Mobile M3b design §4.2: the turn of a chat, in the words an ACP session's cancel answers with
+  it('sessions-cancel stops the turn of a chat the Host writes', async () => {
+    const h = await rig()
+    expect(await h.ask('sessions-cancel', { id: 'chat-1' })).toMatchObject({ status: 200, body: { outcome: 'confirmed' } })
+    expect(h.stopped).toEqual(['chat-1'])
+    expect(h.acts).toEqual([])
+  })
+  it('sessions-cancel of a chat the app on that machine writes is asked of the app; with no app it is 503', async () => {
+    const withApp = await rig({ hostWrites: false, app: true, appSays: { outcome: 'confirmed' } })
+    expect(await withApp.ask('sessions-cancel', { id: 'chat-1' })).toMatchObject({ status: 200, body: { outcome: 'confirmed' } })
+    expect(withApp.acts).toEqual([['chatInterrupt', ['chat-1']]])
+    expect(withApp.stopped).toEqual([])
+    const none = await rig({ hostWrites: false, app: false })
+    expect((await none.ask('sessions-cancel', { id: 'chat-1' })).status).toBe(503)
+    // An app from before this one does not know the act, and one that could not stop it says why
+    const older = await rig({ hostWrites: false, app: true, appSays: { reason: 'the pipe is gone' } })
+    const r = await older.ask('sessions-cancel', { id: 'chat-1' })
+    expect([r.status, (r.body as { error: string }).error]).toEqual([409, expect.stringContaining('the pipe is gone')])
+  })
+  it('sessions-cancel of a chat with no turn is not-running, wherever it is held, and leaves no receipt mark', async () => {
+    let marks = 0
+    const marked = (): void => void marks++
+    const here = await rig({ stopping: async () => ({ outcome: 'not-running' }) })
+    expect(await here.remote.change('sessions-cancel', { id: 'chat-1' }, marked)).toEqual({ status: 200, body: { outcome: 'not-running' } })
+    const there = await rig({ hostWrites: false, app: true, appSays: { outcome: 'not-running' } })
+    expect(await there.remote.change('sessions-cancel', { id: 'chat-1' }, marked)).toEqual({ status: 200, body: { outcome: 'not-running' } })
+    expect(marks).toBe(0)
+    await (await rig()).remote.change('sessions-cancel', { id: 'chat-1' }, marked)
+    expect(marks).toBe(1)
+  })
+  it('a chat whose turn could not be stopped is 409 with the reason', async () => {
+    const h = await rig({ stopping: async () => Promise.reject(new Error('the CLI did not answer')) })
+    const r = await h.ask('sessions-cancel', { id: 'chat-1' })
+    expect([r.status, (r.body as { error: string }).error]).toEqual([409, 'the CLI did not answer'])
+  })
+  it('sessions-cancel of a terminal is refused as before, and an agent stops no turn of a chat', async () => {
+    const h = await rig()
+    expect((await h.ask('sessions-cancel', { id: 'ses-1' })).status).toBe(400)
+    expect((await h.ask('sessions-cancel', { id: 'chat-1' }, 'read-only')).status).toBe(403)
+    const agent = await h.ask('sessions-cancel', { id: 'chat-1' }, 'full-control', undefined, undefined, { kind: 'agent', surface: 'mcp' })
+    expect(agent.status).toBe(403)
+    expect(h.stopped).toEqual([])
+  })
+
   it('a resize when the Host cannot say who holds the pty is not applied', async () => {
     const h = await rig({ held: null })
     expect(await h.ask('sessions-resize', { id: 'ses-1', cols: 100, rows: 30 })).toMatchObject({ status: 200, body: { applied: false, reason: 'unknown' } })

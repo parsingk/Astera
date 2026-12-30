@@ -15,8 +15,9 @@
 // - `sessions-answer { id, request, answer }`: a chat's approval or question, answered as Slack answers it: by the Host
 //   when it writes the chat, else by the Runtime's own app (review I2), which is the usual case under N17.
 // - An ACP agent session (S5 Task 9, `acp_` ids): the four above answer it from the Host's ACP session manager and its
-//   permission gate, and `sessions-cancel { id }` (its turn) and `sessions-option { id, config, value }` (one of its config
-//   options) are changes of it alone, and so is `sessions-resume { id, checkpoint? }` (S5 Task 10: the session again, or
+//   permission gate. `sessions-cancel { id }` stops its turn, and that of a Claude or Codex chat by whoever writes it (Mobile
+//   M3b design §4.2). `sessions-option { id, config, value }` (one of its config options) is a change of it alone, and so is
+//   `sessions-resume { id, checkpoint? }` (S5 Task 10: the session again, or
 //   with --checkpoint a new one briefed from its record; a sandboxed caller is refused there, as at a start). The CLI's
 //   `sessions stop` ends only an ACP session; another id from a caller that is not a controller is refused. An agent
 //   caller reaches only the ACP sessions it started (ADR-UA-11, preflight finding 33), and an answer is a person's
@@ -41,6 +42,7 @@ import {
   acpStartRefusal,
   agentCaller,
   answerRefusal,
+  chatStopRefusal,
   modelChangeAcceptRefusal,
   outsideSandbox,
   promptRefusal,
@@ -54,7 +56,7 @@ import type { AcpPermissionGate } from './acpPermissions'
 import { ACP_COMMAND_DESCRIPTION_MAX, ACP_COMMAND_HINT_MAX, ACP_COMMAND_NAME_MAX, type AcpConfigOption } from '../core/acp/connection'
 import type { ControllerPrincipal } from '../core/host/orchProtocol'
 import type { ChatAnswer } from '../core/chat/types'
-import { HOST_ACT_SLACK_ANSWER } from '../core/host/protocol'
+import { HOST_ACT_CHAT_INTERRUPT, HOST_ACT_SLACK_ANSWER } from '../core/host/protocol'
 import { createSessionFacts, type SessionFactsDeps } from './sessionFacts'
 import type { Account } from '../core/types'
 import { readConversationWindow } from '../core/history/conversationRead'
@@ -135,7 +137,7 @@ export interface RemoteSessionDeps {
   statusLinePayload(sessionId: string): Promise<unknown | null>
   /** The profile's accounts: a Claude chat's transcript lives under its account's folder. */
   accounts(): Promise<Account[]>
-  chats: (Pick<HostChats, 'turnOf' | 'requests' | 'chosenModelOf' | 'subscribe' | 'kill' | 'answerCard' | 'has' | 'isWriter'>) | null
+  chats: (Pick<HostChats, 'turnOf' | 'requests' | 'chosenModelOf' | 'subscribe' | 'kill' | 'answerCard' | 'interrupt' | 'has' | 'isWriter'>) | null
   readTail?: SessionFactsDeps['readTail']
   /** The Host's ACP agent sessions (S5 Task 9). Null or absent: an `acp_` id is no session here. */
   acp?: RemoteAcpSessions | null
@@ -418,6 +420,27 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
     return { status: 200, body: { answered: true } }
   }
 
+  /** The turn of a Claude or Codex chat stopped, by whoever writes it: the same holders in the same order as an answer. The
+   *  outcome is an ACP session's word. */
+  const cancelChat = async (s: HostSession, marked: () => void): Promise<Reply> => {
+    let outcome: unknown
+    if (d.chats?.has(s.id) && d.chats.isWriter(s.id)) {
+      try {
+        outcome = (await d.chats.interrupt(s.id)).outcome
+      } catch (e) {
+        return { status: 409, body: { error: messageOf(e) } }
+      }
+    } else {
+      if (!d.hasApp()) return { status: 503, body: { error: `session ${s.id} is held by no one who can stop its turn now` } }
+      const r = (await d.askApp(HOST_ACT_CHAT_INTERRUPT, [s.id]).catch((e: unknown) => ({ reason: messageOf(e) }))) as { outcome?: unknown; reason?: unknown } | null
+      outcome = r?.outcome
+      if (outcome !== 'confirmed' && outcome !== 'not-running')
+        return { status: 409, body: { error: `Astera on that machine did not stop it (${String(r?.reason ?? 'unknown')})` } }
+    }
+    if (outcome === 'confirmed') marked()
+    return { status: 200, body: { outcome } }
+  }
+
   /** A boolean option takes true or false as the CLI types them; a select option takes its value as given. */
   const optionValueOf = (acp: RemoteAcpSessions, id: string, config: string, value: unknown): string | boolean | null => {
     if (typeof value === 'boolean') return value
@@ -616,7 +639,13 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
       return refused ?? agentTerminalChanges(at, cmd, args.id, args, marked, from)
     }
     if (cmd === 'sessions-cancel' || cmd === 'sessions-option' || cmd === 'sessions-resume') {
-      if (!(await find(args.id))) return notFound(args.id)
+      const s = await find(args.id)
+      if (!s) return notFound(args.id)
+      if (cmd === 'sessions-cancel' && s.kind === 'chat') {
+        const caller = from?.rule ?? controller
+        const refused = caller ? chatStopRefusal(caller, s.id) : null
+        return refused ?? (s.alive ? cancelChat(s, marked) : ended(s.id))
+      }
       // An agent terminal session is an agent session, whose own screen takes what is typed: no turn to cancel through
       // a protocol and no options an agent offers over one (S5b Task 7)
       if (at?.has(args.id))

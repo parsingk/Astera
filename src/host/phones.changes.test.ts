@@ -67,6 +67,7 @@ beforeEach(async () => {
     requests: () => cards,
     prompts: (id: string) => cards.map((c) => ({ id: c.id, sessionId: id, kind: c.kind, tool: 'Bash', summary: 'npm test' })),
     kill: (id: string) => void did.push(`kill ${id}`),
+    interrupt: async (id: string) => (did.push(`stop ${id}`), { outcome: 'confirmed' }),
     send: async (id: string, text: string) => void did.push(`chat ${id} ${text}`),
     answerCard: async (id: string, req: string, answer: { decision: string }) => {
       if (!cards.some((c) => c.id === req)) throw Object.assign(new Error('not open'), { reason: 'not-open' })
@@ -135,7 +136,7 @@ const CHANGES: Record<string, (s: Side) => Record<string, unknown>> = {
   'questions-answer': (s) => ({ id: s.question, answer: 'yes' }),
   'runs-stop': (s) => ({ id: s.run }),
   'runs-resume': (s) => ({ id: s.run }),
-  'sessions-cancel': (s) => ({ id: s.worker }),
+  'sessions-cancel': (s) => ({ id: s === MINE ? 'chat_a' : `chat_${SECRET}` }),
   'sessions-stop': (s) => ({ id: s.worker }),
   'sessions-create': (s) => ({ project: s.project, account: 'acc_1', prompt: 'hello' }),
   'jobs-run': (s) => ({ id: s.job })
@@ -167,7 +168,7 @@ describe('every change of the phone’s table', () => {
     expect([r.status, code(r)]).toEqual([403, 'PHONE_NOT_ALLOWED'])
     expect(did).toEqual([])
   })
-  it.each(names.filter((n) => n !== 'sessions-cancel' && n !== 'runs-resume' && n !== 'jobs-run'))('%s acts on a project it was given', async (cmd) => {
+  it.each(names.filter((n) => n !== 'runs-resume' && n !== 'jobs-run'))('%s acts on a project it was given', async (cmd) => {
     cards = [card]
     const r = await ask(cmd, CHANGES[cmd](MINE))
     expect(r.status, JSON.stringify(r.body)).toBe(200)
@@ -191,7 +192,9 @@ describe('every change of the phone’s table', () => {
     const r = await ask('jobs-run', { id: MINE.job })
     expect([r.status, r.body.error]).toEqual([409, expect.stringContaining('running')])
   })
-  it('cancels a turn only where an agent takes it, as for anybody else', async () => {
+  it('stops the turn of a chat, not of a terminal', async () => {
+    expect(await ask('sessions-cancel', { id: 'chat_a' })).toMatchObject({ status: 200, body: { outcome: 'confirmed' } })
+    expect(did).toEqual(['stop chat_a'])
     expect((await ask('sessions-cancel', { id: MINE.worker })).status).toBe(400)
   })
 })
