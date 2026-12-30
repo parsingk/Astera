@@ -42,6 +42,7 @@ import type { ControllerKind, ControllerPrincipal, OrchCall, OrchCaller } from '
 import { mcpRefusal } from '../core/host/mcpGate'
 import { controllerRefusal } from '../core/host/controllerGate'
 import { PHONE_COMMANDS } from '../core/host/phoneGate'
+import { createSinceChecks } from './sinceChecks'
 import { createPhoneReads, phoneNotFound, phoneSessionArgs, type PhonePrincipal } from './phoneReads'
 import type { ControlPlaneReport } from '../core/controlPlane/report'
 import { PLUGIN_COMMAND_PERMISSIONS, PLUGIN_SENSITIVE_COMMANDS, pluginRefusal } from '../core/host/pluginGate'
@@ -1901,6 +1902,7 @@ export function createHostOrch(a: {
       (await a.remoteSessions?.read(cmd, args, await remoteCallerOf('', { role: 'controller', principal, toOthers: () => {} }))) ?? { status: 501, body: { error: `${cmd} is not answered by this Host` } },
     glance: async (s) => (await a.remoteSessions?.glance(s)) ?? {},
     turn: async (s) => (await a.remoteSessions?.turn(s)) ?? { status: 'unknown', prompt: 'unknown' },
+    sinceChecks: createSinceChecks({ read: async (folder) => (await a.changes?.state?.(folder)) ?? null, now: Date.now, log: a.log }),
     rollOf: (s) => (isAgentTerminalId(s.id) ? a.agentLimitResume?.stateOf(s.id) : a.rolling?.stateOf(s.id)) ?? null,
     media: (args, state, principal) => serverRun('media-probe', args, principal, state),
     overview: (principal) => a.overview?.({ rows: false, checks: false, caller: { clientId: principal.clientId, permission: principal.permission } }) ?? null,

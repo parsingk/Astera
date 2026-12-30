@@ -25,6 +25,8 @@ let glanced: string[]
 const LATER = '2026-12-30T09:00:00.000Z'
 let ring: EventRing
 let sessions: HostSession[]
+/** The folders whose commit was read. */
+let looked: string[]
 /** Done while Git is read. */
 let meanwhile: (() => Promise<unknown>) | null
 
@@ -51,6 +53,7 @@ beforeEach(async () => {
   ]
   asked = []
   glanced = []
+  looked = []
   meanwhile = null
   ring = createEventRing({ boot: '0123456789ab', retainEvents: 100, retainChars: 1_000_000 })
   ring.append(
@@ -109,6 +112,7 @@ beforeEach(async () => {
     changes: {
       read: async (repo: string) => (await meanwhile?.(), [{ id: repo === roots.mine ? 'f1' : `f_${SECRET}`, path: repo === roots.mine ? `${CONTENT}.ts` : `${SECRET}.ts`, status: 'modified', added: 1, removed: 0 }]) as never,
       diff: async () => ({ diff: `+${CONTENT}`, truncated: false }),
+      state: async (folder: string) => (looked.push(folder), { head: 'bbb', clean: true }),
       isAncestor: async () => true
     },
     journal: { committed: () => {}, loaded: () => {}, append: () => {}, reload: async () => {}, timeline: (id: string) => [{ at: NOW, kind: 'note', text: `${id === MINE.run ? CONTENT : SECRET} journal` }] } as never,
@@ -272,6 +276,23 @@ describe('what a phone’s reads say', () => {
     // Only the sessions it lists are read, and a phone of names is told when, not what
     expect(glanced.join()).not.toContain(SECRET)
     expect(last(await ask('sessions-list', {}, names))[0]).toEqual([MINE.worker, undefined, NOW])
+  })
+  it('says of a finished Job, and of its Task, that the code changed after its checks, once that was read', async () => {
+    const state = phoneTestState(roots)
+    for (const side of [MINE, THEIRS]) {
+      Object.assign(state.runs.find((r) => r.id === side.run)!, { endedAt: NOW, worktree: `E:/wt/${side.run}` })
+      Object.assign(state.tasks.find((t) => t.id === side.task)!, { status: 'completed', checked: { head: 'aaa', clean: true } })
+      Object.assign(state.dispatches.find((d) => d.id === side.dispatch)!, { cwd: `E:/wt/${side.run}`, outcome: 'succeeded', endedAt: NOW })
+    }
+    await fs.writeFile(path.join(dir, 'orchestration.json'), JSON.stringify(state))
+    const [first] = (await ask('jobs-list')).body as Record<string, unknown>[]
+    expect(first).not.toHaveProperty('stale')
+    for (const grant of [all, names]) {
+      expect(((await ask('jobs-list', {}, grant)).body as Record<string, unknown>[])[0]).toMatchObject({ id: MINE.job, stale: true })
+      expect((await ask('jobs-get', { id: MINE.job }, grant)).body).toMatchObject({ stale: true, tasks: [{ id: MINE.task, stale: true }] })
+    }
+    // One look for all of them, and none at another project's
+    expect(looked).toEqual([`E:/wt/${MINE.run}`])
   })
   it('says in its list what a session waits for, that it works, and that a usage limit stops it, by names too', async () => {
     for (const grant of [all, names]) {

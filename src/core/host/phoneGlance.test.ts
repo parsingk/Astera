@@ -7,7 +7,7 @@ import { jobGlance, lastLine, sessionGlance, taskGlances, type GlanceFrom } from
 const task = (over: Partial<JobTask> = {}): JobTask => ({ id: 't', title: 'Task', status: 'ready', openGates: 0, ...over })
 const row = (tasks: JobTask[], over: Partial<JobRow> = {}): JobRow =>
   ({ id: 'job_1', objective: 'o', outcome: 'running', done: 0, total: tasks.length, eventCount: 0, sharesProjectFolder: false, tasks, ...over }) as JobRow
-const all: GlanceFrom = { namesOnly: false, markOf: () => undefined, askedAt: () => undefined, attemptsOf: () => [] }
+const all: GlanceFrom = { namesOnly: false, markOf: () => undefined, askedAt: () => undefined, attemptsOf: () => [], staleOf: () => false }
 const names: GlanceFrom = { ...all, namesOnly: true }
 const attempt = (over: Partial<Dispatch> = {}): Dispatch => ({ id: 'd', taskId: 't', provider: 'claude', startedAt: '1', workerState: 'stopped', ...over }) as Dispatch
 const gate = (question: string, over = {}): Partial<JobTask> => ({ gate: { id: 'g', question, ...over }, openGates: 1 })
@@ -38,6 +38,16 @@ describe('jobGlance', () => {
     // It goes on with another account in a moment
     expect(jobGlance(row([{ ...stopped, waiting: { accountId: 'x', reason: 'switching' } }]), undefined, all)).toEqual({ agent: 'claude', now: 'one' })
     expect(taskGlances([{ ...stopped, waiting: { accountId: 'x', reason: 'switching' } }], all)[0]).not.toHaveProperty('limit')
+  })
+  it('says of finished work that its code changed after its checks', () => {
+    const over = [task({ id: 'a', status: 'completed' }), task({ id: 'b', status: 'completed' })]
+    const run = { id: 'r', createdAt: '1', endedAt: '2' }
+    const stale = { ...all, staleOf: (id: string) => id === 'b' }
+    expect(jobGlance(row(over), run, stale)).toMatchObject({ stale: true })
+    expect(jobGlance(row(over), run, all)).not.toHaveProperty('stale')
+    expect(taskGlances(over, stale).map((t) => t.stale)).toEqual([undefined, true])
+    // One that goes on is checked again when it ends
+    expect(jobGlance(row(over), { id: 'r', createdAt: '1' }, stale)).not.toHaveProperty('stale')
   })
   it('does not call the Task Astera itself added what it is at', () => {
     expect(jobGlance(row([task({ title: 'GitHub', status: 'validating', lifecycle: {} })]), undefined, all)).toEqual({})

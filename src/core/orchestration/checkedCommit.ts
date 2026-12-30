@@ -17,8 +17,9 @@ export function sinceChecks(s: Pick<OrchState, 'jobs' | 'runs' | 'tasks' | 'disp
   const run = s.runs.find((r) => r.id === task.runId)
   const checkedAt = (task.checks ?? []).reduce((last, c) => (c.endedAt !== undefined && c.endedAt > last ? c.endedAt : last), '')
   if (checked === undefined || run === undefined || checkedAt === '') return null
-  const works = s.dispatches.filter((d) => !d.review).sort((a, b) => a.startedAt.localeCompare(b.startedAt))
-  const mine = works.filter((d) => d.taskId === task.id && d.startedAt <= checkedAt).at(-1)
+  const works = s.dispatches.filter((d) => !d.review)
+  const inOrder = (a: Dispatch, b: Dispatch): number => a.startedAt.localeCompare(b.startedAt)
+  const mine = works.filter((d) => d.taskId === task.id && d.startedAt <= checkedAt).sort(inOrder).at(-1)
   if (mine === undefined || mine.remote !== undefined) return null
   const folder = mine.cwd
   const job = s.jobs.find((j) => j.id === run.jobId)
@@ -26,7 +27,7 @@ export function sinceChecks(s: Pick<OrchState, 'jobs' | 'runs' | 'tasks' | 'disp
 
   const inRun = new Map(s.tasks.filter((t) => t.runId === run.id).map((t) => [t.id, t]))
   const here = (d: Dispatch): boolean => d.remote === undefined && isSamePath(d.cwd, folder)
-  const next = works.find((d) => d.startedAt > checkedAt && here(d))
+  const next = works.filter((d) => d.startedAt > checkedAt && here(d)).sort(inOrder)[0]
   if (next !== undefined && !inRun.has(next.taskId)) return null
   if (next !== undefined || isSamePath(folder, runRootOf(run, job))) {
     // What the Task was built on was merged before it began (integrate.ts); what it was not may be merged at any later start

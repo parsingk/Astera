@@ -24,6 +24,8 @@ interface Glance {
   /** How many answers it offers. */
   choices?: number
   checks?: { passed: number; total: number }
+  /** It is over, and the code is not what the checks ran on any more. */
+  stale?: true
   /** A usage limit stops its agent, until then where that is known. */
   limit?: { resetsAt?: string }
   startedAt?: string
@@ -56,6 +58,8 @@ export interface GlanceFrom {
   askedAt(id: string): string | undefined
   /** Every time a Task was begun, the oldest first. */
   attemptsOf(taskId: string): readonly Dispatch[]
+  /** Whether the code of a finished Run's Task changed after its checks (host/sinceChecks.ts). */
+  staleOf(taskId: string): boolean
 }
 
 const ASK_MAX = 500
@@ -132,7 +136,7 @@ export function jobGlance(row: JobRow, run: Pick<JobRun, 'id' | 'createdAt' | 'e
     ...(working ? limitOf(working) : {}),
     ...checksOf(tasks),
     ...(run ? { runId: run.id, startedAt: run.createdAt } : {}),
-    ...(run?.endedAt ? { endedAt: run.endedAt } : {}),
+    ...(run?.endedAt ? { endedAt: run.endedAt, ...(tasks.some((t) => o.staleOf(t.id)) ? { stale: true as const } : {}) } : {}),
     ...(stops.length > 0 ? { pausedAt: stops.at(-1) } : {})
   }
 }
@@ -156,6 +160,7 @@ export function taskGlances(tasks: readonly JobTask[], o: GlanceFrom): TaskGlanc
       ...(tries.length > 1 ? { attempts: tries.length } : {}),
       ...waitsOf([t], o),
       ...checksOf([t]),
+      ...(o.staleOf(t.id) ? { stale: true as const } : {}),
       ...(tries[0] ? { startedAt: tries[0].startedAt } : {}),
       ...(over && last?.endedAt ? { endedAt: last.endedAt } : {}),
       ...limitOf(t),

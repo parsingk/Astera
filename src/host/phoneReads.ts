@@ -28,6 +28,7 @@ import type { AgentRow } from '../core/agents/view'
 import type { AccountsUsage } from './accountsUsage'
 import type { HostEventLog } from './eventLog'
 import { pollEvents } from './eventsPoll'
+import type { SinceChecks } from './sinceChecks'
 
 type Reply = { status: number; body: unknown }
 type Args = Record<string, unknown>
@@ -49,6 +50,7 @@ export interface PhoneReadsHost {
   /** Whether it works and what it waits for, and where its account stands (remoteSessions.ts, rolling.ts). */
   turn(s: HostSession): Promise<TurnSaid>
   rollOf(s: HostSession): RollStateEvent | null
+  sinceChecks: SinceChecks
   /** `media-probe` over the state given (runs/serverCommands.ts). */
   media(args: Args, state: OrchState, principal: PhonePrincipal): Promise<Reply>
   overview(principal: PhonePrincipal): Promise<RuntimeOverview> | null
@@ -188,8 +190,11 @@ export function createPhoneReads(h: PhoneReadsHost): PhoneReads {
       )
       const attempts = new Map<string, Dispatch[]>()
       for (const d of state.dispatches) attempts.set(d.taskId, [...(attempts.get(d.taskId) ?? []), d])
+      // Judged on the whole record: a phone of names only has neither the commits nor the folders
+      const stale = h.sinceChecks.of(h.state(), new Set(state.runs.map((r) => r.id)))
       return {
         namesOnly: grant.namesOnly,
+        staleOf: (id) => stale.has(id),
         markOf: await marks(),
         askedAt: (id) => times.get(id) ?? [...state.gates, ...state.messages].find((x) => x.id === id)?.createdAt,
         attemptsOf: (id) => attempts.get(id) ?? []
