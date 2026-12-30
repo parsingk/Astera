@@ -4,7 +4,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { faultsIn, simulatorOf } from './mobile.mjs'
+import { faultsIn, leftOf, simulatorOf } from './mobile.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const read = (f) => readFileSync(path.join(root, f), 'utf8')
@@ -21,6 +21,12 @@ describe('the iPhone app on a person’s own Mac', () => {
   it('finds none where no iOS is one the app runs on', () => {
     expect(simulatorOf([])).toBeNull()
     expect(simulatorOf([runtime('16.3'), runtime('26.4', { supportedDeviceTypes: [] })])).toBeNull()
+  })
+
+  it('finds the simulators a run before this one left, and none of the person’s', () => {
+    const devices = { 'iOS-26.4': [{ name: 'Astera check', udid: 'A' }, { name: 'iPhone 17', udid: 'B' }], 'iOS-26.5': [{ name: 'Astera check', udid: 'C' }, { name: 'Astera check 2', udid: 'D' }] }
+    expect(leftOf(devices)).toEqual(['A', 'C'])
+    expect(leftOf({})).toEqual([])
   })
 
   it('shows what went wrong of a long log, and no home folder', () => {

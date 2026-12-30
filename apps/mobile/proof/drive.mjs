@@ -1,7 +1,8 @@
 // The computer's side of the proof (index.tsx): installs the app, answers it, and prints what it says, a line for each case.
 //   node proof/drive.mjs --app <.apk or .app> --device <serial or udid> [--adb <file>] [--shots <folder>] [--keep]
 // The app pairs with a made-up computer (stage/), whose Gateway is the real one. `--shots`: it then goes through its screens,
-// and a picture of each is left there. It is removed at the end unless `--keep`.
+// and a picture of each is left there. It is removed at the end unless `--keep`, and a person's phone that has the app already
+// is left as it is.
 import { createHash, createPublicKey, verify } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -27,12 +28,21 @@ if (o.shots) mkdirSync(o.shots, { recursive: true })
 let secured = 0
 let failed = 0
 let offer = null
+let ending = false
 const ends = async (code) => {
+  if (ending) return
+  ending = true
   if (!o.keep) phone.leave()
-  await stage.end()
+  await stage.end().catch(() => {}) // gone already, where the same signal ended it
   rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   process.exit(code)
 }
+// However this ends, nothing of it stays behind: neither on the phone nor on this computer
+process.on('uncaughtException', (e) => {
+  console.log(`FAILED on this side: ${e.message}`)
+  void ends(3)
+})
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => void ends(130))
 let silent
 const heard = () => {
   clearTimeout(silent)

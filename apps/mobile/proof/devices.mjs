@@ -27,9 +27,16 @@ export function android({ device, adb: file = 'adb' }) {
   const adb = (...a) => run(file, ['-s', device, ...a])
   const start = (told) => void go(file, ['-s', device, 'shell', 'am', 'start', ...(told ? ['-a', 'android.intent.action.VIEW', '-d', `astera://proof/${told}`] : ['-n']), `${APP}${told ? '' : '/.MainActivity'}`])
   const home = () => void adb('shell', 'input', 'keyevent', 'KEYCODE_HOME')
+  /** A cabled phone is a person's: what is on it is theirs, and so are its network and how it looks. */
+  const persons = !device.startsWith('emulator-')
+  let installed = false
+  const ports = new Set()
   return {
     os: 'android',
     install(app) {
+      // With the computers it is paired with, whose keys nothing brings back
+      if (persons && adb('shell', 'pm', 'list', 'packages', APP).split(/\s+/).includes(`package:${APP}`)) throw new Error(`${APP} is on this phone already: remove it there first`)
+      installed = true
       quietly(() => adb('uninstall', APP))
       adb('install', app)
       // As its first person reads it; before Android 13 an app has no language of its own
@@ -37,15 +44,17 @@ export function android({ device, adb: file = 'adb' }) {
       adb('logcat', '-c')
     },
     /** The cable's way to this computer. */
-    reach: (port) => void adb('reverse', `tcp:${port}`, `tcp:${port}`),
+    reach(port) {
+      ports.add(port)
+      adb('reverse', `tcp:${port}`, `tcp:${port}`)
+    },
     /** `told` is given to the app with its first start. */
     start,
     stop: () => void adb('shell', 'am', 'force-stop', APP),
     home,
     /** What a connection left open would hold on to. */
     held: () => ({ n: adb('shell', `ps -T -p $(pidof ${APP}) -o CMD`).split('\n').filter((l) => l.includes('astera-link')).length, of: 'threads' }),
-    // A cabled phone is a person's: its network is theirs, and so is how it looks
-    network: device.startsWith('emulator-')
+    network: !persons
       ? async (on) => {
           for (const what of ['wifi', 'data']) adb('shell', 'svc', what, on ? 'enable' : 'disable')
           // The system takes seconds over it, and more on the way off than on
@@ -54,7 +63,7 @@ export function android({ device, adb: file = 'adb' }) {
           return there() === on
         }
       : undefined,
-    look: device.startsWith('emulator-')
+    look: !persons
       ? async ({ dark, large }) => {
           // A person sets it in the settings, and comes back to the app: it asks for the size of the text then
           home()
@@ -68,8 +77,8 @@ export function android({ device, adb: file = 'adb' }) {
     shot: (to) => writeFileSync(to, run(file, ['-s', device, 'exec-out', 'screencap', '-p'], { encoding: 'buffer' })),
     said: () => adb('logcat', '-d', '-t', '400').split('\n').filter((l) => /ReactNativeJS|AndroidRuntime|FATAL|astera/i.test(l)).slice(-40).join('\n'),
     leave() {
-      quietly(() => adb('uninstall', APP))
-      quietly(() => adb('reverse', '--remove-all'))
+      if (installed) quietly(() => adb('uninstall', APP))
+      for (const port of ports) quietly(() => adb('reverse', '--remove', `tcp:${port}`))
     }
   }
 }

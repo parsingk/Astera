@@ -34,6 +34,11 @@ export function simulatorOf(runtimes) {
   return { runtime: fit.identifier, type: phone.identifier, says: `${phone.name}, iOS ${fit.version}` }
 }
 
+/** The one this makes, which is nobody's name for a phone of their own. */
+const SIMULATOR = 'Astera check'
+/** Those a run left that could not end by itself, of `simctl list -j devices`. */
+export const leftOf = (devices) => Object.values(devices).flat().filter((d) => d.name === SIMULATOR).map((d) => d.udid)
+
 /** What to show of a step that failed: its errors where it names any, else its end. */
 export function faultsIn(log, home) {
   const lines = log.split('\n').filter((l) => l.trim() !== '').map((l) => l.replaceAll(home, '~'))
@@ -103,13 +108,18 @@ async function main() {
   }
 
   let device = null
+  let told = null
+  const remove = (udid) => ['shutdown', 'delete'].forEach((what) => ask('xcrun', ['simctl', what, udid]))
   const leave = () => {
-    if (device) for (const what of ['shutdown', 'delete']) ask('xcrun', ['simctl', what, device])
+    // The project in ios/ is a person's to build from after this, and that is the app then
+    if (told) rmSync(told, { force: true })
+    if (device) remove(device)
   }
-  process.on('SIGINT', () => {
-    leave()
-    process.exit(130)
-  })
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'])
+    process.on(signal, () => {
+      leave()
+      process.exit(130)
+    })
   const check = async () => {
     if (!(await step('packages', async (run) => {
       // One that is there is the person's own, with its Electron: it does as it is
@@ -118,10 +128,12 @@ async function main() {
     }))) return false
     if (!(await step('project', (run) => run('npx', ['expo', 'prebuild', '--platform', 'ios', '--clean', '--no-install'], { more: { CI: '1' } })))) return false
     // What Xcode's own shell is told: it takes nothing of this one's
-    writeFileSync(join(app, 'ios', '.xcode.env.local'), `export NODE_BINARY=${JSON.stringify(process.execPath)}\nexport EXPO_PUBLIC_PROOF=1\nexport EXPO_NO_TELEMETRY=1\n`)
+    told = join(app, 'ios', '.xcode.env.local')
+    writeFileSync(told, `export NODE_BINARY=${JSON.stringify(process.execPath)}\nexport EXPO_PUBLIC_PROOF=1\nexport EXPO_NO_TELEMETRY=1\n`)
     if (!(await step('pods', (run) => run('pod', ['install'], { cwd: join(app, 'ios') })))) return false
     if (!(await step('simulator', async (run) => {
-      device = ask('xcrun', ['simctl', 'create', 'Astera check', simulator.type, simulator.runtime])
+      leftOf(JSON.parse(ask('xcrun', ['simctl', 'list', '-j', 'devices']) ?? '{"devices":{}}').devices).forEach(remove)
+      device = ask('xcrun', ['simctl', 'create', SIMULATOR, simulator.type, simulator.runtime])
       if (!device) throw new Error('simctl made none')
       const boot = () => run('xcrun', ['simctl', 'bootstatus', device, '-b'])
       await boot()

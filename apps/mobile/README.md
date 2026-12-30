@@ -61,7 +61,7 @@ node proof/drive.mjs --app <Astera.app> --device <udid>                    # iPh
 ```
 
 `--shots <folder>` then goes through the screens, dark, light and in large text, and leaves a picture of each. On a phone of a
-person's own, how it looks and its network are left as they are.
+person's own, how it looks and its network are left as they are, and one that has the app already is not touched.
 
 `node stage/index.mjs up` starts the made-up computers alone. `node stage/index.mjs offer` makes a pairing code, and the other
 commands are in `stage/stage.ts`.
