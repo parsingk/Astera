@@ -49,7 +49,9 @@ const SCREENS: Record<ScreenProvider, readonly WaitingScreen[]> = {
     // Menus Codex opens by itself after a turn: one that ended with a plan, and one its policy stopped. Text typed into
     // them is lost, and Enter picks the first choice.
     { reason: 'approval', title: /implementthisplan\?/i, choices: ['Yes, implement this plan', 'Yes, clear context and implement', 'No, stay in Plan mode'] },
-    { reason: 'approval', title: /turnondaybreakforyournextrequest\?/i, choices: ['Enable Daybreak', 'Not now'] }
+    { reason: 'approval', title: /turnondaybreakforyournextrequest\?/i, choices: ['Enable Daybreak', 'Not now'] },
+    // As it starts, for a hook it was not told to trust
+    { reason: 'approval', title: /hooksneedreview/i, choices: ['Review hooks', 'Trust all and continue', 'Continue without trusting'] }
   ]
 }
 

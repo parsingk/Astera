@@ -972,16 +972,18 @@ describe('the roll spawn (S6 R5, R6)', () => {
   })
   // Mobile M3b design §4.1: Codex tells nobody but a hook that it asks for a permission. The hook runs in a shared daemon's
   // environment where there is one, which is another session's
-  it('a Codex terminal takes the hook that says when it asks, unless its tools would run in a shared daemon', async () => {
+  it('a Codex terminal that may ask takes the hook that says when, unless its tools would run in a shared daemon', async () => {
     await fs.writeFile(path.join(profile, 'accounts.json'), JSON.stringify({ accounts: [
       { id: 'acc2', label: 'two', configDir: path.join(dir, 'cfg2'), color: '#888', createdAt: NOW, provider: 'codex' }
     ] }))
-    for (const daemonless of [true, false]) {
+    for (const [mode, daemonless] of [['manual', true], ['manual', false], ['yolo', true]] as const) {
+      await fs.writeFile(path.join(profile, 'app-settings.json'), JSON.stringify({ agentPermissionMode: mode }))
       const h = rig({ codexNoDaemon: Object.assign(() => daemonless, { warm: async () => {} }) })
       const { id } = await h.spawner!.createSession({ accountId: 'acc2', cwd: repo, rollAccountIds: [] })
+      const told = mode === 'manual' && daemonless
       const args = (h.spawned[0].args as string[]).filter((a) => a.startsWith('hooks.')).map((a) => a.split('=')[0])
-      expect(args).toEqual(daemonless ? ['hooks.PermissionRequest', 'hooks.state'] : [])
-      expect(h.spawned[0].opts.env.ASTERA_HOOK_OUT).toBe(daemonless ? hookEventsFileIn(hookEventsDirIn(profile), id) : undefined)
+      expect(args).toEqual(told ? ['hooks.PermissionRequest', 'hooks.state'] : [])
+      expect(h.spawned[0].opts.env.ASTERA_HOOK_OUT).toBe(told ? hookEventsFileIn(hookEventsDirIn(profile), id) : undefined)
     }
   })
   // Sandbox design §6: a roll's successor stays in the sandbox its chain started in. The coordinator carries the flag

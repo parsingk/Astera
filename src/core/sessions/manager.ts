@@ -657,7 +657,10 @@ export class SessionManager {
     if (claudeShell?.on === true && (shellRoute === undefined || wrapFile === null)) throw sandboxUnavailable('not-prepared')
     const codexHooksWith = (asks: boolean): { args: string[]; hookOutPath: string } | null =>
       d.usesStatusLine ? null : (this.codexHooks?.(id, { enforce, asks }) ?? null)
-    let codexHooks = codexHooksWith(true)
+    // The bypass and the sandbox's `-a never` ask nobody anything, so nothing tells of it: a hook whose trust a later Codex
+    // computes otherwise opens a menu as the session starts, and those are the sessions with nobody there to answer it
+    const asks = !sandboxedCodex && opts.bypassPermissions !== true
+    let codexHooks = codexHooksWith(asks)
     if (enforce && !d.usesStatusLine && codexHooks === null) throw enforceUnavailable('no-interpreter')
     // A sandboxed Codex approves its shared servers' tools, as the bypass the sandbox stands for does (resolve.ts)
     const extraArgs = [...claudeAskArgs(caps, providerOf(opts.account), opts.bypassPermissions === true), ...(caps?.args ?? []), ...(sandboxedCodex ? sandboxedCodexApprovals(caps?.given ?? []) : [])]
@@ -726,15 +729,13 @@ export class SessionManager {
       })
     }
     let command = commandWith(codexHooks?.args ?? [])
-    // On Windows the profile names every worktree's git files: a line too long to launch is refused, not launched broken.
-    // The hook that only tells of a question goes before that
-    if (sandboxedCodex) {
-      if (!isOnTheLine(this.checks.platform, command)) {
-        codexHooks = codexHooksWith(false)
-        command = commandWith(codexHooks?.args ?? [])
-      }
-      fitsOnTheLine(this.checks.platform, command)
+    // A line too long for Windows to launch goes without the hook that only tells of a question
+    if (codexHooks && asks && !isOnTheLine(this.checks.platform, command)) {
+      codexHooks = codexHooksWith(false)
+      command = commandWith(codexHooks?.args ?? [])
     }
+    // On Windows the profile names every worktree's git files: a line too long to launch is refused, not launched broken
+    if (sandboxedCodex) fitsOnTheLine(this.checks.platform, command)
     const { file, args } = command
     // npm's cache in TEMP, and on Windows the repository named safe for the sandbox's own account and the copy of the
     // person's git excludes it can read; after the shared extensions' values, so none of them can undo it. Claude's: the

@@ -17,7 +17,8 @@ describe('blockedReasonOf (headless runtime design §4)', () => {
     ['codex', 'codex-folder-trust', 'folder-trust'],
     ['codex', 'codex-signin', 'sign-in'],
     ['codex', 'codex-approval', 'approval'],
-    ['codex', 'codex-plan', 'approval']
+    ['codex', 'codex-plan', 'approval'],
+    ['codex', 'codex-hooks-review', 'approval']
   ]
   for (const [provider, name, reason] of cases)
     it(`${name} is ${reason}`, () => {

@@ -35,5 +35,7 @@ Captured on 2026-12-30:
 
 - `codex-plan.json`: codex-cli 0.172.0 in Plan mode (Shift+Tab), with a stand-in model that answers with a proposed plan.
   The capture kept no blank rows; they are put back where Codex draws them, and the plan's own words are changed.
+- `codex-hooks-review.json`: codex-cli 0.172.0 started with a hook given by `-c` whose trusted hash is not the one it
+  computes. It says nothing of its state there (no OSC 7501 record).
 
 Each test moves the cursor of these screens onto every numbered choice too: a person may move it and walk away.

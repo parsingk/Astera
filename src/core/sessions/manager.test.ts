@@ -1990,12 +1990,23 @@ describe('the sandbox at spawn', () => {
     expect(codexArgs(plain.argv[0])).not.toContain(approve)
   })
 
-  it('a sandboxed win32 Codex start gives up the hook that tells of a question before it is refused for its length', async () => {
-    const { manager, spawned, argv } = rig('win32')
-    manager.codexHooks = (_id, o) => ({ args: o.asks ? ['-c', 'x'.repeat(40_000)] : [], hookOutPath: '/h/x.jsonl' })
+  // A hash Codex computes otherwise one day opens "Hooks need review" as the session starts (measured), where nobody may be
+  it('a Codex session that asks nobody anything is given no hook to tell of it', async () => {
+    const asked: boolean[] = []
     const cwd = repo()
+    const { manager } = rig('linux')
+    manager.codexHooks = (_id, o) => (asked.push(o.asks), { args: [], hookOutPath: '/h/x.jsonl' })
     await manager.prepare({ account: codexAccount, cwd, sandbox: true })
     manager.spawn({ account: codexAccount, cwd, sandbox: true })
+    manager.spawn({ account: codexAccount, cwd, bypassPermissions: true })
+    manager.spawn({ account: codexAccount, cwd })
+    expect(asked).toEqual([false, false, true])
+  })
+
+  it('a win32 Codex start whose command line would not fit gives up the hook that tells of a question', async () => {
+    const { manager, spawned, argv } = rig('win32')
+    manager.codexHooks = (_id, o) => ({ args: o.asks ? ['-c', 'x'.repeat(40_000)] : [], hookOutPath: '/h/x.jsonl' })
+    manager.spawn({ account: codexAccount, cwd: repo() })
     expect(argsText(argv[0])).not.toContain('xxx')
     expect(spawned[0].env).not.toHaveProperty('ASTERA_HOOK_OUT')
   })
