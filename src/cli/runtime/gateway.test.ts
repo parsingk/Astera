@@ -376,6 +376,20 @@ describe('the Gateway before the handshake (Phase 3 review)', () => {
     })
     expect(closedAt).toBeLessThan(2000)
   })
+  it('closes, as it stops, a peer that is still at its handshake, and does not wait for it', async () => {
+    const g = await start()
+    // One that says nothing yet, and one whose handshake would be done after the Gateway let go of everyone
+    const silent = net.connect(g.gw.port, '127.0.0.1')
+    await new Promise((r) => silent.once('connect', r))
+    const late = tls.connect({ port: g.gw.port, host: '127.0.0.1', rejectUnauthorized: false })
+    const gone = Promise.all([silent, late].map((s) => new Promise((r) => (s.on('error', () => {}), s.once('close', r)))))
+    await new Promise((r) => late.once('connect', r))
+    const at = Date.now()
+    await g.gw.close()
+    await gone
+    expect(Date.now() - at).toBeLessThan(2_000)
+  })
+
   it('an address holds at most perAddress open sockets, the handshake not yet done', async () => {
     const g = await start({ perAddress: 3 }, undefined, undefined, () => false)
     const raws = Array.from({ length: 4 }, () => {

@@ -407,11 +407,11 @@ export async function startGateway(o: {
   // A peer that never finishes the handshake holds no connection slot (those are taken after it), so it is bounded
   // here instead: the same time as a first frame, and a ceiling on open sockets of any kind. `handshakeTimeout` alone
   // does not do it: measured, it never fires for a peer that sends nothing at all.
-  const handshaking = new Map<string, ReturnType<typeof setTimeout>>()
+  const handshaking = new Map<string, { raw: net.Socket; timer: ReturnType<typeof setTimeout> }>()
   const peerKey = (s: { remoteAddress?: string; remotePort?: number }): string => `${s.remoteAddress ?? '?'}|${s.remotePort ?? 0}`
   const server = tls.createServer({ key: o.identity.keyPem, cert: o.identity.certPem, minVersion: 'TLSv1.3', handshakeTimeout: lim.firstFrameMs }, (sock) => {
     const pending = handshaking.get(peerKey(sock))
-    if (pending) clearTimeout(pending)
+    if (pending) clearTimeout(pending.timer)
     handshaking.delete(peerKey(sock))
     sock.setEncoding('utf8')
     sock.on('error', () => {})
@@ -509,15 +509,15 @@ export async function startGateway(o: {
     // each try once does not grow the record for the Gateway's whole life.
     for (const [addr, times] of redeems) if (times.every((t) => now() - t >= 60_000)) redeems.delete(addr)
     const key = peerKey(raw)
-    const t = setTimeout(() => {
+    const timer = setTimeout(() => {
       handshaking.delete(key)
       raw.destroy()
     }, lim.firstFrameMs)
-    t.unref()
-    handshaking.set(key, t)
+    timer.unref()
+    handshaking.set(key, { raw, timer })
     raw.once('close', () => {
-      clearTimeout(t)
-      if (handshaking.get(key) === t) handshaking.delete(key)
+      clearTimeout(timer)
+      if (handshaking.get(key)?.raw === raw) handshaking.delete(key)
     })
   })
 
@@ -584,6 +584,8 @@ export async function startGateway(o: {
       closed = true
       clearTimeout(retry)
       for (const c of conns.values()) c.sock.destroy()
+      // One whose handshake ended after this would be nobody's, and its peer would wait for an answer that never comes
+      for (const { raw } of handshaking.values()) raw.destroy()
       await Promise.all(listening.map((s) => new Promise<void>((done) => s.close(() => done()))))
     },
     stats: () => ({ redeemAddresses: redeems.size })
