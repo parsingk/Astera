@@ -5,6 +5,7 @@ import type { ComputerView, TaskResult } from '../../../../../../packages/mobile
 import { useComputer, useFiles, useResult } from '../../../client'
 import { isGone } from '../../../lib/computer'
 import { nameOf } from '../../../lib/jobs'
+import { reviewLine } from '../../../lib/result'
 import { Down } from '../../../ui/Down'
 import { Findings } from '../../../ui/Findings'
 import { LinkNote } from '../../../ui/LinkNote'
@@ -36,10 +37,10 @@ function Said({ computer, id, r }: { computer: ComputerView; id: string; r: Task
   const router = useRouter()
   const { got } = useFiles(computer, id, r)
   const reviewer = useReviewer(r)
-  const good = r.review?.verdict === 'approved'
+  const { mark, key } = reviewLine(r.review)
   return (
     <>
-      <Hero mark={good ? 'done' : 'fail'} title={t(good ? 'result.review.passed' : 'result.review.failed')} sub={reviewer} still />
+      <Hero mark={mark} title={t(key)} sub={reviewer} still />
       <Findings findings={r.findings} files={got && 'value' in got ? got.value.files : []} onFile={(file, line) => router.push({ pathname: '/diff/[computer]/[id]', params: { computer: computer.runtimeId, id, file, ...(line === undefined ? {} : { line }) } })} />
     </>
   )

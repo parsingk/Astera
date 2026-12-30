@@ -34,6 +34,13 @@ const failedOf = (c: CheckRow): number => (c.status === 'failed' ? (c.tests?.fai
 /** What was checked is of what the work is now. */
 export const isCurrent = (r: TaskResult): boolean => isOver(r) && !r.recheck && !r.commit.changed
 
+const REVIEWS: Record<NonNullable<TaskResult['review']>['verdict'], Headline> = {
+  approved: { mark: 'done', key: 'result.review.passed' },
+  'changes-requested': { mark: 'fail', key: 'result.review.failed' },
+  unknown: { mark: 'none', key: 'result.review.unknown' }
+}
+export const reviewLine = (review: TaskResult['review']): Headline => REVIEWS[review?.verdict ?? 'unknown']
+
 export function headline(r: TaskResult): Headline {
   if (r.recheck) return { mark: 'run', key: 'result.again' }
   const now = UNDER_WAY[r.status]
@@ -44,10 +51,10 @@ export function headline(r: TaskResult): Headline {
     const n = failedOf(bad)
     return n > 0 ? { mark: 'fail', key: n === 1 ? 'result.tests.one' : 'result.tests', params: { n } } : { mark: 'fail', key: WHY[bad.status] }
   }
-  if (r.review?.verdict === 'changes-requested') return { mark: 'fail', key: 'result.review.failed' }
+  if (r.review?.verdict === 'changes-requested') return reviewLine(r.review)
   if (r.status === 'failed') return { mark: 'fail', key: 'result.failed' }
   if (r.checks.some((c) => c.skipped)) return { mark: 'none', key: 'result.skipped' }
-  if (r.review?.verdict === 'unknown') return { mark: 'none', key: 'result.review.unknown' }
+  if (r.review?.verdict === 'unknown') return reviewLine(r.review)
   const seen = r.checks.length > 0 ? r.checks.every((c) => c.status === 'passed') : r.review?.verdict === 'approved'
   return seen ? { mark: 'done', key: 'result.passed' } : { mark: 'none', key: 'result.unchecked' }
 }

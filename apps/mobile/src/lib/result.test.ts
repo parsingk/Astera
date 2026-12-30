@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { CheckRow, FilesRead, Finding, TaskResult, TaskRow } from '../../../../packages/mobile-client/src'
 import { CATALOGS, sayIn } from '../words'
-import { checkSaid, commitSaid, commitsOf, failuresOf, filesSaid, findingsOf, headline, isEarly, locationOf, opens, restOf, severityOf, underHeadline } from './result'
+import { checkSaid, commitSaid, commitsOf, failuresOf, filesSaid, findingsOf, headline, isEarly, locationOf, opens, restOf, reviewLine, severityOf, underHeadline } from './result'
 
 const ko = sayIn('ko')
 const check = (id: string, status: CheckRow['status'], over: Partial<CheckRow> = {}): CheckRow => ({ id, name: id, status, failures: [], more: 0, output: false, ...over })
@@ -155,6 +155,17 @@ describe('the commit of a result', () => {
     [{ now: '9b1c7de0', changed: false }, null],
     [{ changed: false }, null]
   ] as const)('%j', (commit, want) => expect(commitSaid(commit, ko)).toEqual(want))
+})
+
+describe('what a review said, over its findings', () => {
+  it.each([
+    ['approved', 'done: 검토를 통과했습니다'],
+    ['changes-requested', 'fail: 검토를 통과하지 못했습니다'],
+    ['unknown', 'none: 검토 결과를 알 수 없습니다']
+  ] as const)('%s', (verdict, want) => {
+    const { mark, key } = reviewLine({ verdict, blocking: 0 })
+    expect(`${mark}: ${ko(key)}`).toBe(want)
+  })
 })
 
 describe('the commits of a result whose code changed since', () => {
