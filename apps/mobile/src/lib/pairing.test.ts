@@ -109,12 +109,15 @@ describe('pairing, as its screens follow it', () => {
   it('has words for every way it can fail', () => {
     const all: Array<Exclude<PairFailure, 'cancelled'>> = ['not-a-code', 'phone-older', 'computer-older', 'unreachable', 'other-computer', 'off', 'used', 'ended', 'refused', 'failed']
     for (const why of all) {
-      const v = failureView(why)
+      const v = failureView(why, 'wifi')
       expect([why, v.title in ko, v.sub === undefined || v.sub in ko]).toEqual([why, true, true])
     }
-    expect(new Set(all.map((w) => ko[failureView(w).title])).size).toBe(all.length)
+    expect(new Set(all.map((w) => ko[failureView(w, 'wifi').title])).size).toBe(all.length)
     // The same code can only be asked again where nobody has answered to it
-    expect(all.filter((w) => failureView(w).then === 'again')).toEqual(['unreachable'])
+    expect(all.filter((w) => failureView(w, 'wifi').then === 'again')).toEqual(['unreachable'])
+    // Kept from the local network by the phone, nobody could have answered
+    expect(failureView('unreachable', 'denied')).toEqual({ title: 'failed.denied', sub: 'failed.denied.sub', then: 'settings' })
+    expect(failureView('used', 'denied')).toEqual(failureView('used', 'wifi'))
   })
 })
 

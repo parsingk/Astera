@@ -2,6 +2,7 @@
 // says to the person.
 import type { MobileClient, PairFailure, PairStep } from '../../../../packages/mobile-client/src'
 import type { Key } from '../words'
+import type { Net } from './link'
 
 export interface Pairing {
   /** Null before the first step, and once it was left. */
@@ -31,7 +32,7 @@ export function createPairing(pair: MobileClient['pair'], phoneName: () => strin
     mine.cancel = pair(text, phoneName(), (s) => {
       if (run !== mine) return
       mine.step = s
-      if (s.at === 'failed' && s.why !== 'cancelled' && failureView(s.why).then === 'scan') spent = text
+      if (s.at === 'failed' && s.why !== 'cancelled' && failureView(s.why, 'other').then === 'scan') spent = text
       tell()
     }).cancel
   }
@@ -80,7 +81,7 @@ export interface FailureView {
   title: Key
   /** None where the screen asks its three questions instead. */
   sub?: Key
-  then: 'scan' | 'again' | null
+  then: 'scan' | 'again' | 'settings' | null
 }
 
 const FAILURES: Readonly<Record<Exclude<PairFailure, 'cancelled'>, FailureView>> = {
@@ -95,7 +96,8 @@ const FAILURES: Readonly<Record<Exclude<PairFailure, 'cancelled'>, FailureView>>
   refused: { title: 'failed.refused', sub: 'failed.refused.sub', then: 'scan' },
   failed: { title: 'failed.failed', sub: 'failed.failed.sub', then: 'scan' }
 }
-export const failureView = (why: Exclude<PairFailure, 'cancelled'>): FailureView => FAILURES[why]
+const DENIED: FailureView = { title: 'failed.denied', sub: 'failed.denied.sub', then: 'settings' }
+export const failureView = (why: Exclude<PairFailure, 'cancelled'>, net: Net): FailureView => (why === 'unreachable' && net === 'denied' ? DENIED : FAILURES[why])
 
 const SYSTEMS = new Map([['win32', 'Windows'], ['darwin', 'macOS'], ['linux', 'Linux']])
 /** Node's word for a system, as people call it. */

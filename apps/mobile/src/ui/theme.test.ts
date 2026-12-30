@@ -31,4 +31,4 @@ describe.each(['dark', 'light'] as const)('%s', (mode) => {
 })
 
 it('is the ground the app starts on', () =>
-  expect(readFileSync(new URL('../../app.config.ts', import.meta.url), 'utf8')).toContain(`ground: { light: '${colours.light.ground}', dark: '${colours.dark.ground}' }`))
+  expect(readFileSync(new URL('../../app.config.ts', import.meta.url), 'utf8')).toContain(`ground = { light: '${colours.light.ground}', dark: '${colours.dark.ground}' }`))

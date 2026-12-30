@@ -3,8 +3,10 @@ import { AppState } from 'react-native'
 import type { Platform } from '../../../packages/mobile-client/src'
 import Link from '../modules/astera-link'
 
+/** The native module knows a connection by its number alone, whichever platform asked for it. */
+let connections = 0
+
 export function createPlatform(): Platform {
-  let connections = 0
   return {
     connect: async ({ address, port, pin }) => {
       const id = `c${++connections}`
@@ -53,7 +55,7 @@ export function createPlatform(): Platform {
     network: {
       on: (cb) => {
         // With no network at all there is nothing to connect over yet: the one that comes is told of
-        const s = Link.addListener('network', (e) => void (e.kind !== 'none' && cb()))
+        const s = Link.addListener('network', (e) => void (e.kind !== 'none' && !e.first && cb()))
         return () => s.remove()
       }
     },

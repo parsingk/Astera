@@ -23,7 +23,7 @@ class AsteraLinkModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("AsteraLink")
-    Events("line", "end", "network")
+    Events("line", "end", "network", "denied")
 
     OnCreate {
       network = NetworkWatch(context) { kind -> sendEvent("network", mapOf("kind" to kind)) }.also { it.start() }
@@ -75,6 +75,8 @@ class AsteraLinkModule : Module() {
     AsyncFunction("sha256") { text: String -> Digest.of(text).map { it.toInt() and 0xff } }
     Function("newId") { UUID.randomUUID().toString() }
     Function("network") { network?.kind() ?: "none" }
+    // An iPhone's: Android asks nobody before an app reaches the local network
+    Function("denied") { false }
     /** What the person calls this phone, else its model: how the computer lists it. */
     Function("phoneName") { Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL }
   }

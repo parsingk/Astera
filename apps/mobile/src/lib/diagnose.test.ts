@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { LinkState } from '../../../../packages/mobile-client/src'
-import type { NetworkKind } from '../../modules/astera-link'
 import { diagnosis, verdict } from './diagnose'
+import type { Net } from './link'
 
 const live = { at: 'live', ready: {} } as LinkState
 const waiting = (why: 'lost' | 'unreachable' | 'off' | 'busy' | 'failed'): LinkState => ({ at: 'waiting', why, until: 0 })
 const ended = (why: 'not-paired' | 'phone-older' | 'computer-older' | 'other-computer'): LinkState => ({ at: 'ended', why })
-const steps = (s: LinkState, net: NetworkKind = 'wifi') => diagnosis(s, net).map((x) => `${x.what} ${x.is}`)
+const steps = (s: LinkState, net: Net = 'wifi') => diagnosis(s, net).map((x) => `${x.what} ${x.is}`)
 const ALL: LinkState[] = [
   { at: 'off' }, { at: 'connecting' }, { at: 'signing-in' }, live,
   waiting('lost'), waiting('unreachable'), waiting('off'), waiting('busy'), waiting('failed'),
@@ -28,7 +28,7 @@ describe('the diagnosis of a connection', () => {
   })
 
   it('has nothing right after the first thing that is wrong, whatever the state and the network', () => {
-    for (const net of ['wifi', 'mobile', 'vpn', 'other', 'none'] as const)
+    for (const net of ['wifi', 'mobile', 'vpn', 'other', 'none', 'denied'] as const)
       for (const s of ALL) {
         const all = diagnosis(s, net).map((x) => x.is)
         const bad = all.indexOf('bad')
@@ -43,6 +43,14 @@ describe('the diagnosis of a connection', () => {
   it('with no network has nothing to say of the computer', () => {
     expect(steps(waiting('unreachable'), 'none')).toEqual(['network bad', 'answer unknown', 'computer unknown', 'signin unknown'])
     expect(verdict(waiting('unreachable'), 'none')).toEqual({ is: 'bad', said: 'note.offline' })
+  })
+
+  it('says that the phone keeps the app from the network, where it does', () => {
+    expect(steps(waiting('unreachable'), 'denied')).toEqual(['network bad', 'answer unknown', 'computer unknown', 'signin unknown'])
+    expect(verdict(waiting('unreachable'), 'denied')).toEqual({ is: 'bad', said: 'note.denied' })
+    // It was let in before, or came by another way
+    expect(steps(live, 'denied')).toEqual(['network ok', 'answer ok', 'computer ok', 'signin ok'])
+    expect(steps({ at: 'connecting' }, 'denied')).toEqual(['network unknown', 'answer unknown', 'computer unknown', 'signin unknown'])
   })
 
   it('is said in one line: right, what is wrong, or that it is still being looked at', () => {

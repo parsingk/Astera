@@ -35,6 +35,9 @@ describe('the note over the lists', () => {
     expect(notice(waiting('busy'), 'wifi')).toMatchObject({ title: 'note.unreachable', action: 'retry' })
     expect(notice(waiting('failed'), 'wifi')).toMatchObject({ title: 'note.unreachable', action: 'retry' })
     expect(notice(waiting('unreachable'), 'none')).toEqual({ icon: 'off', title: 'note.offline', sub: 'note.offline.sub' })
+    // An iPhone that keeps the app from the local network says the same as a computer that is off
+    expect(notice(waiting('unreachable'), 'denied')).toEqual({ icon: 'globe', title: 'note.denied', sub: 'note.denied.sub', action: 'settings' })
+    expect(notice(waiting('off'), 'denied')).toMatchObject({ title: 'note.off' })
     expect(notice(waiting('off'), 'wifi')).toEqual({ icon: 'phone', title: 'note.off', sub: 'note.off.sub' })
     expect(notice(ended('phone-older'), 'wifi')).toEqual({ icon: 'save', title: 'note.phone-older', sub: 'failed.phone-older.sub' })
     expect(notice(ended('computer-older'), 'wifi')).toEqual({ icon: 'pc', title: 'note.computer-older', sub: 'failed.computer-older.sub' })

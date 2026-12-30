@@ -62,7 +62,7 @@ export default function Scan(): ReactNode {
           {other && <Text colour="warn" accessibilityLiveRegion="polite">{t('scan.other')}</Text>}
         </View>
         <View style={{ gap: 10 }}>
-          {refused && <Button label={t('scan.settings')} onPress={() => void Linking.openSettings()} />}
+          {refused && <Button label={t('phone.settings')} onPress={() => void Linking.openSettings()} />}
           <Button kind="plain" label={t('scan.type')} onPress={() => router.push('/manual')} />
         </View>
       </View>

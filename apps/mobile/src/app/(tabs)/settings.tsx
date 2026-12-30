@@ -5,7 +5,7 @@ import { useState, type ReactNode } from 'react'
 import { ScrollView, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { ComputerView } from '../../../../../packages/mobile-client/src'
-import { client, prefs, stateOf, useChosen, useNetwork, usePrefs } from '../../client'
+import { client, prefs, stateOf, useChosen, useNet, usePrefs } from '../../client'
 import { maySaid } from '../../lib/computer'
 import { verdict } from '../../lib/diagnose'
 import { LANGUAGES, THEMES, type Prefs } from '../../lib/prefs'
@@ -32,7 +32,7 @@ function SettingsOf({ computer }: { computer: ComputerView }): ReactNode {
   const router = useRouter()
   const edge = useSafeAreaInsets()
   const now = useNow()
-  const net = useNetwork()
+  const net = useNet()
   const { theme, language } = usePrefs()
   const [open, setOpen] = useState<'theme' | 'language' | 'forget' | null>(null)
   const close = (): void => setOpen(null)

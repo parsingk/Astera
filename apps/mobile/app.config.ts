@@ -1,5 +1,13 @@
 import type { ExpoConfig } from 'expo/config'
 
+/** What an iPhone asks the person with, in their language. Android asks in words of its own. */
+const ASKS = {
+  en: { NSCameraUsageDescription: 'Astera scans the QR code on your PC.', NSLocalNetworkUsageDescription: 'Astera connects to your PC on the same network.' },
+  ko: { NSCameraUsageDescription: 'PC에 나온 QR 코드를 읽습니다.', NSLocalNetworkUsageDescription: '같은 네트워크에 있는 PC와 연결합니다.' }
+}
+/** The theme's own (src/ui/theme.ts), which cannot be read from here. */
+const ground = { light: '#f3f3f6', dark: '#17171a' }
+
 const config: ExpoConfig = {
   name: 'Astera',
   slug: 'astera',
@@ -17,10 +25,15 @@ const config: ExpoConfig = {
     // Expo's defaults ask for more than the app does
     blockedPermissions: ['android.permission.RECORD_AUDIO', 'android.permission.SYSTEM_ALERT_WINDOW', 'android.permission.READ_EXTERNAL_STORAGE', 'android.permission.WRITE_EXTERNAL_STORAGE', 'android.permission.VIBRATE']
   },
-  ios: { bundleIdentifier: 'run.astera.app', supportsTablet: false },
+  ios: {
+    bundleIdentifier: 'run.astera.app',
+    supportsTablet: false,
+    infoPlist: { CFBundleAllowMixedLocalizations: true, NSLocalNetworkUsageDescription: ASKS.en.NSLocalNetworkUsageDescription }
+  },
+  locales: { en: { ios: ASKS.en }, ko: { ios: ASKS.ko } },
   plugins: [
     'expo-router',
-    ['expo-camera', { cameraPermission: 'Astera scans the QR code your computer shows.', recordAudioAndroid: false }],
+    ['expo-camera', { cameraPermission: ASKS.en.NSCameraUsageDescription, microphonePermission: false, recordAudioAndroid: false }],
     [
       'expo-font',
       {
@@ -38,8 +51,8 @@ const config: ExpoConfig = {
         ios: { fonts: ['./assets/fonts/IBMPlexMono-Regular.ttf', './assets/fonts/IBMPlexMono-Medium.ttf'] }
       }
     ],
-    // The theme's own (src/ui/theme.ts), which cannot be read from here
-    ['./plugins/withAndroid', { ground: { light: '#f3f3f6', dark: '#17171a' } }]
+    ['./plugins/withAndroid', { ground }],
+    ['./plugins/withIos', { ground }]
   ],
   experiments: { typedRoutes: true }
 }

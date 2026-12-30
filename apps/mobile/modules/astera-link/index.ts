@@ -5,7 +5,9 @@ export type NetworkKind = 'wifi' | 'mobile' | 'vpn' | 'other' | 'none'
 type Told = {
   line(e: { id: string; text: string }): void
   end(e: { id: string }): void
-  network(e: { kind: NetworkKind }): void
+  /** `first`: only what there is, at the start, and no change of it. */
+  network(e: { kind: NetworkKind; first?: boolean }): void
+  denied(): void
 }
 
 declare class AsteraLinkModule extends NativeModule<Told> {
@@ -26,6 +28,8 @@ declare class AsteraLinkModule extends NativeModule<Told> {
   sha256(text: string): Promise<number[]>
   newId(): string
   network(): NetworkKind
+  /** Whether an iPhone kept the last try of an address from the local network. */
+  denied(): boolean
   phoneName(): string
 }
 

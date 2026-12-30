@@ -1,9 +1,9 @@
 // Where the connection to a computer stops, step by step, and what to look at then.
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import type { ReactNode } from 'react'
-import { View } from 'react-native'
+import { Linking, View } from 'react-native'
 import type { ComputerView } from '../../../../packages/mobile-client/src'
-import { useCheck, useComputer, useNetwork } from '../client'
+import { useCheck, useComputer, useNet, useNetwork } from '../client'
 import { isGone, networkSaid } from '../lib/computer'
 import { diagnosis, verdict, type Is, type Step } from '../lib/diagnose'
 import { clock } from '../lib/time'
@@ -24,6 +24,7 @@ const SHOWN = { ok: ['check', 'good', 'goodSoft'], bad: ['x', 'bad', 'badSoft'],
 /** What to do where it is one thing. */
 const HELP: Partial<Record<Key, Key>> = {
   'note.offline': 'note.offline.sub',
+  'note.denied': 'note.denied.sub',
   'note.off': 'note.off.sub',
   'note.other-computer': 'diagnose.other.sub',
   'note.phone-older': 'failed.phone-older.sub',
@@ -40,19 +41,24 @@ export default function Diagnose(): ReactNode {
 function DiagnosisOf({ computer }: { computer: ComputerView }): ReactNode {
   const { c, t, language } = useLook()
   const router = useRouter()
-  const net = useNetwork()
+  const on = useNetwork()
+  const net = useNet()
   const { state, at, again } = useCheck(computer)
   const { is, said } = verdict(state, net)
   const [icon, ink, ground] = SHOWN[is]
   const { addresses } = computer
   const more = ({ what, is: step }: Step): string | undefined => {
-    if (what === 'network' && step === 'ok' && net !== 'none') return networkSaid(net, t)
+    if (what === 'network' && step === 'ok' && on !== 'none') return networkSaid(on, t)
     if (what !== 'answer' || step === 'unknown') return undefined
     return step === 'ok' || addresses.length === 1 ? addresses[0] : t('diagnose.addresses', { n: addresses.length })
   }
   const help = HELP[said]
   const silent = said === 'diagnose.unreachable'
-  const moved = said === 'note.other-computer'
+  /** What helps more than to look again. */
+  const first =
+    said === 'note.other-computer'
+      ? { label: t('revoked.again'), onPress: () => router.push('/scan') }
+      : said === 'note.denied' && { label: t('phone.settings'), onPress: () => void Linking.openSettings() }
   return (
     <Screen
       side={16}
@@ -60,8 +66,8 @@ function DiagnosisOf({ computer }: { computer: ComputerView }): ReactNode {
       sub={plain(computer.name)}
       foot={
         <>
-          {moved && <Button label={t('revoked.again')} onPress={() => router.push('/scan')} />}
-          <Button kind={is === 'bad' && !moved ? 'primary' : 'plain'} label={t('diagnose.again')} disabled={is === 'unknown'} onPress={again} />
+          {first && <Button {...first} />}
+          <Button kind={is === 'bad' && !first ? 'primary' : 'plain'} label={t('diagnose.again')} disabled={is === 'unknown'} onPress={again} />
         </>
       }
     >

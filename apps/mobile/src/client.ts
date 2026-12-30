@@ -5,7 +5,7 @@ import { Appearance, Platform } from 'react-native'
 import { createMobileClient, jobDetail, loadOf, usageRows, type ComputerView, type JobDetail, type LinkState, type Load, type PairStep, type Talk, type UsageRow, type View } from '../../../packages/mobile-client/src'
 import Link, { type NetworkKind } from '../modules/astera-link'
 import { chosenOf } from './lib/computer'
-import { isComing, steady } from './lib/link'
+import { isComing, steady, type Net } from './lib/link'
 import { createPairing } from './lib/pairing'
 import { createPrefs, type Prefs } from './lib/prefs'
 import { createPlatform } from './platform'
@@ -79,6 +79,16 @@ export const useNetwork = (): NetworkKind =>
     const s = Link.addListener('network', cb)
     return () => s.remove()
   }, () => Link.network())
+
+/** The same, or that the phone keeps this app from it: what there is to say where no computer answers. */
+export function useNet(): Net {
+  const on = useNetwork()
+  const denied = useSyncExternalStore((cb) => {
+    const s = Link.addListener('denied', cb)
+    return () => s.remove()
+  }, () => Link.denied())
+  return denied && on !== 'none' ? 'denied' : on
+}
 
 /** How the connection stands as of when, and a look at it anew. */
 export function useCheck(c: ComputerView): { state: LinkState; at: number | null; again(): void } {

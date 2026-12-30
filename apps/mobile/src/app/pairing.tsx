@@ -1,9 +1,9 @@
 // From a code to a paired computer: on its way, the number to compare, and how it ended. To leave it is to call it off.
 import { useRouter } from 'expo-router'
 import { useEffect, type ReactNode } from 'react'
-import { View } from 'react-native'
+import { Linking, View } from 'react-native'
 import type { PairStep } from '../../../../packages/mobile-client/src'
-import { pairing, usePairing } from '../client'
+import { pairing, useNet, usePairing } from '../client'
 import { failureView, systemName } from '../lib/pairing'
 import { Button } from '../ui/Button'
 import { Icon, Ring, type IconName } from '../ui/Icon'
@@ -69,14 +69,16 @@ function Confirm({ digits, name, platform }: Extract<PairStep, { at: 'confirm' }
 function Failed({ why }: { why: Parameters<typeof failureView>[0] }): ReactNode {
   const { t } = useLook()
   const router = useRouter()
-  const { title, sub, then } = failureView(why)
+  const { title, sub, then } = failureView(why, useNet())
   return (
     <Screen
       foot={
         <>
           {then === 'again' && <Button label={t('retry')} onPress={pairing.again} />}
+          {then === 'settings' && <Button label={t('phone.settings')} onPress={() => void Linking.openSettings()} />}
+          {then === 'settings' && <Button kind="plain" label={t('retry')} onPress={pairing.again} />}
           {then === 'scan' && <Button label={t('failed.scan')} onPress={() => router.dismissTo('/scan')} />}
-          <Button kind="plain" label={t(then === null ? 'close' : 'cancel')} onPress={() => router.dismissAll()} />
+          {then !== 'settings' && <Button kind="plain" label={t(then === null ? 'close' : 'cancel')} onPress={() => router.dismissAll()} />}
         </>
       }
     >
