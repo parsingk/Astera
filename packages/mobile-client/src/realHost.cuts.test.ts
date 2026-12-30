@@ -91,7 +91,7 @@ describe('a message whose connection is cut', () => {
     await until(() => expect(cut).toBe(true))
     await c.h.stop()
     const again = await computer('studio', { at: c.h.folders, port: c.h.port, bootId: 'b2b2b2b2b2b2', sessions: c.sessions })
-    expect(await end).toEqual({ at: 'lost' })
+    expect(await end).toEqual({ at: 'lost', restarted: true })
     expect(c.sessions.typed).toEqual(['once'])
     expect(p.of(again.h).state).toMatchObject({ at: 'live', ready: { bootId: 'b2b2b2b2b2b2' } })
   })

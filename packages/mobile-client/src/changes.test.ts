@@ -247,16 +247,16 @@ describe('a change whose answer was lost', () => {
   })
 
   it.each([
-    ['the computer started again', (c: { at: { boot: string } }) => void (c.at.boot = 'b2')],
-    ['the phone was given another grant', (c: { at: { grant: string } }) => void (c.at.grant = 'g2')],
-    ['its receipt may have run out', (c: { p: FakePlatform }) => c.p.clock.sleep(55 * 60_000)],
-    ['the phone’s clock was set back', (c: { p: FakePlatform }) => c.p.clock.sleep(-3_600_000)]
-  ])('nobody can tell of when %s', async (_what, then) => {
+    ['the computer started again', (c: { at: { boot: string } }) => void (c.at.boot = 'b2'), { at: 'lost', restarted: true }],
+    ['the phone was given another grant', (c: { at: { grant: string } }) => void (c.at.grant = 'g2'), { at: 'lost' }],
+    ['its receipt may have run out', (c: { p: FakePlatform }) => c.p.clock.sleep(55 * 60_000), { at: 'lost' }],
+    ['the phone’s clock was set back', (c: { p: FakePlatform }) => c.p.clock.sleep(-3_600_000), { at: 'lost' }]
+  ])('nobody can tell of when %s', async (_what, then, end) => {
     const c = await lost()
     then(c as never)
     await c.back()
     c.asked[0].give(shown('absent'))
-    expect(await c.end).toEqual({ at: 'lost' })
+    expect(await c.end).toEqual(end)
   })
 
   it('is still told of by the receipt, where there is one, after a grant was changed', async () => {

@@ -9,6 +9,7 @@ const PATHS = {
   check: 'M5 12.5l4.5 4.5L19 7.5',
   x: 'M6 6l12 12M18 6L6 18',
   left: 'M15 5l-7 7 7 7',
+  up: 'M12 19.5V5M6 11l6-6 6 6',
   pc: 'M3 5h18v11.5H3zM9 20.5h6M12 16.5v4',
   phone: 'M7 2.5h10v19H7zM11 18.5h2',
   chat: 'M4 5.5h16v11H10l-4.5 3.5v-3.5H4z',

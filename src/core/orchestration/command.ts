@@ -2375,8 +2375,8 @@ async function sendToAcp(
     const message = e instanceof Error ? e.message : String(e)
     const code = (e as { code?: unknown } | null)?.code
     if (code === 'NOT_FOUND') return notFound(`unknown session: ${id}`)
-    if (code === 'COMMAND_WITHHELD') return { status: 409, body: { error: message, code } }
-    return conflict(code === 'BUSY' ? message : `could not send to ${id}: ${message}`)
+    if (code === 'COMMAND_WITHHELD' || code === 'BUSY') return { status: 409, body: { error: message, code } }
+    return conflict(`could not send to ${id}: ${message}`)
   }
   return okBody(wait ? { id, sent: true, turn: await pollTurn(waitFor, timeoutMs) } : { id, sent: true })
 }
@@ -8359,12 +8359,13 @@ export async function handleCommand(
       // chatSend). 카드가 열려 있으면 앱이 거절한다 — 그 답은 앱에서 사람이 한다(R4.3).
       if (session.kind === 'chat') {
         const r = await deps.chatSend(id, text as string, by)
+        // Each with a code: a phone tells its person why, and that nothing was sent
         if (!r.sent && 'reason' in r)
-          return conflict(`Astera does not hold ${id} right now (it may still be taking its sessions back); nothing was sent, try again in a moment`)
-        if (!r.sent)
-          return conflict(
-            `${id} is waiting on ${r.pending.kind === 'approval' ? 'an approval' : 'a question'}: ${r.pending.summary}. Answer it in Astera; a send does not answer it`
-          )
+          return { status: 409, body: { error: `Astera does not hold ${id} right now (it may still be taking its sessions back); nothing was sent, try again in a moment`, code: 'BUSY' } }
+        if (!r.sent) {
+          const error = `${id} is waiting on ${r.pending.kind === 'approval' ? 'an approval' : 'a question'}: ${r.pending.summary}. Answer it in Astera; a send does not answer it`
+          return { status: 409, body: { error, code: 'SESSION_NOT_WAITING', reason: 'prompt' } }
+        }
         if (waitFor) return okBody({ id, sent: true, turn: await pollTurn(waitFor, timeoutMs) })
         return okBody({ id, sent: true })
       }

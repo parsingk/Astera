@@ -4,7 +4,9 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { Appearance, Platform } from 'react-native'
 import { createMobileClient, jobDetail, loadOf, usageRows, type ComputerView, type JobDetail, type LinkState, type Load, type PairStep, type Talk, type UsageRow, type View } from '../../../packages/mobile-client/src'
 import Link, { type NetworkKind } from '../modules/astera-link'
-import { chosenOf } from './lib/computer'
+import { createSends, type Sent } from './lib/changes'
+import { chosenOf, isGone } from './lib/computer'
+import { createDrafts } from './lib/drafts'
 import { isComing, steady, type Net } from './lib/link'
 import { createPairing } from './lib/pairing'
 import { createPrefs, type Prefs } from './lib/prefs'
@@ -21,6 +23,23 @@ export const pairing = createPairing(
     }),
   () => Link.phoneName()
 )
+
+/** What the person sent and is writing. */
+export const sends = createSends({ run: (runtimeId, cmd, args) => client.computers().find((c) => c.runtimeId === runtimeId)?.run(cmd, args) ?? null })
+export const drafts = createDrafts()
+const followed = new Map<string, () => void>()
+client.on(() => {
+  const here = new Map(client.computers().filter((c) => !isGone(c)).map((c) => [c.runtimeId, c]))
+  for (const [id, c] of here) if (!followed.has(id)) followed.set(id, c.onSettled((change, end) => sends.settled(id, change, end)))
+  for (const [id, stop] of followed) {
+    if (here.has(id)) continue
+    stop()
+    followed.delete(id)
+    sends.forget(id)
+    drafts.forget(id)
+  }
+})
+export const useSends = (runtimeId: string, id: string): readonly Sent[] => useSyncExternalStore(sends.on, () => sends.of(runtimeId, id))
 
 /** What the system draws for this app (the keyboard, a question of its own) goes by the choice too. */
 const dress = (): void => {
@@ -148,7 +167,10 @@ export function useTalk(c: ComputerView, id: string, open: boolean): { view: Vie
   const { runtimeId } = c
   useEffect(() => {
     if (!open) return
-    const talk = client.computers().find((x) => x.runtimeId === runtimeId)?.conversation(id, setView)
+    const talk = client.computers().find((x) => x.runtimeId === runtimeId)?.conversation(id, (v) => {
+      if (v.value) sends.heard(runtimeId, id, v.value.turns)
+      setView(v)
+    })
     current.current = talk ?? null
     return () => {
       current.current = null

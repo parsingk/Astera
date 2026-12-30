@@ -19,8 +19,8 @@ export type ChangeEnd =
   | { at: 'not-sent' }
   /** It was sent and nothing was done with it: it never reached the computer, or was refused there. */
   | { at: 'not-landed' }
-  /** Nobody can tell any more whether it ran. */
-  | { at: 'lost' }
+  /** Nobody can tell any more whether it ran; where Astera there started again meanwhile, that is why. */
+  | { at: 'lost'; restarted?: true }
 
 /** A change with no known answer, as it is kept. Its words are not. */
 export interface OpenChange {
@@ -154,7 +154,8 @@ export function createChanges(o: {
     // The connection went right after it: the next one asks
     if (!at) return
     // A phone's clock that was set back says nothing of an hour
-    if (at.boot !== h.boot || at.grant !== h.grant || age < 0 || age >= RECEIPT_MS) return settle(h, { at: 'lost' })
+    if (at.boot !== h.boot) return settle(h, { at: 'lost', restarted: true })
+    if (at.grant !== h.grant || age < 0 || age >= RECEIPT_MS) return settle(h, { at: 'lost' })
     if (++h.absent > 1) return settle(h, { at: 'not-landed' })
     askLater(h, SURE_MS)
   }

@@ -1,8 +1,9 @@
 // A conversation as its screen draws it: its rows, what the tools of an agent did in a line, and what it waits for. The
 // computer gives turns of texts and tools; whether any of it is shown is settled here too.
-import type { Facts, LinkState, Part, SessionRow, Talk, View } from '../../../../packages/mobile-client/src'
+import type { ComputerView, Facts, LinkState, Part, SessionRow, Talk, View } from '../../../../packages/mobile-client/src'
 import { KIND_BY_TOOL, type ToolKind } from '../../../../src/core/agents/toolKinds'
 import type { Key, Say } from '../words'
+import type { Sent } from './changes'
 import { plain } from './words'
 
 export type Tool = Extract<Part, { kind: 'tool' }>
@@ -123,6 +124,41 @@ export function workingSince(talk: Talk): { since?: string } | null {
   if (!talk.facts?.alive || talk.facts.status !== 'working') return null
   const since = talk.turns.findLast((x) => x.role === 'user')?.timestamp
   return since === undefined ? {} : { since }
+}
+
+export type Low =
+  /** `stop`: what it works on can be stopped. `now`: it takes a message at this moment. */
+  | { at: 'composer'; stop: boolean; now: boolean }
+  | { at: 'asks'; asked: Asked }
+  | { at: 'cannot'; why: 'no-reply' | 'menu' | 'not-now' | 'working' | 'limit' | 'ended'; stop: boolean }
+
+/** What is below a conversation: the place to write to it, what it asks, or why there is neither. Null before that is known. */
+export function lowOf(o: { computer: Pick<ComputerView, 'may'>; row: SessionRow | undefined; facts: Facts | null }, t: Say): Low | null {
+  const { computer, row, facts } = o
+  if (!row) return null
+  const cannot = (why: Extract<Low, { at: 'cannot' }>['why'], stop = false): Low => ({ at: 'cannot', why, stop })
+  if (!(facts?.alive ?? row.alive)) return cannot('ended')
+  if (!facts) return null
+  const waits = asked(facts, t)
+  // A menu of a terminal: its choices are on the screen of the computer alone
+  if (waits) return row.kind === 'terminal' && waits.code === undefined && waits.questions.length === 0 ? cannot('menu') : { at: 'asks', asked: waits }
+  if (row.limit) return cannot('limit')
+  const works = facts.status === 'working'
+  if (row.kind === 'terminal' && facts.status !== 'waiting') return cannot(works ? 'working' : 'not-now')
+  const stop = works && row.kind === 'chat' && computer.may('sessions-cancel') === null
+  if (computer.may('sessions-send') !== null) return cannot('no-reply', stop)
+  // Claude and Codex take what is said to them while they work; another agent takes one prompt at a time
+  return { at: 'composer', stop, now: !works || row.agent === undefined }
+}
+
+/** What is known of a session may be of just before the words were left there. */
+const LOOKED_MS = 2_000
+/** The words that are in the input on the computer, and whether they are not any more. */
+export function leftOf(sent: readonly Sent[], low: Low | null, readAt: number | null): { left: Sent; over: boolean } | null {
+  const left = sent.findLast((s) => s.end?.at === 'refused' && s.end.said.say === 'left-in-input')
+  if (!left) return null
+  const goesOn = low?.at === 'composer' || (low?.at === 'cannot' && low.why !== 'menu' && low.why !== 'not-now')
+  return { left, over: goesOn && readAt !== null && readAt > (left.endedAt ?? 0) + LOOKED_MS }
 }
 
 export type Show = 'talk' | 'reading' | 'nothing' | 'closed' | 'names' | 'gone' | 'revoked'

@@ -1,17 +1,20 @@
 // What was said in one session, the newest at the bottom, and what it waits for or is at below that.
 import { useLocalSearchParams } from 'expo-router'
-import { useMemo, useRef, useState, type ReactNode } from 'react'
-import { FlatList, Pressable, View } from 'react-native'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { FlatList, KeyboardAvoidingView, Pressable, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import type { ComputerView, SessionRow, Talk as Said } from '../../../../../../packages/mobile-client/src'
-import { stateOf, useComputer, useTalk } from '../../../client'
+import type { ChangeEnd, ComputerView, SessionRow, Talk as Said } from '../../../../../../packages/mobile-client/src'
+import { sends, stateOf, useComputer, useSends, useTalk } from '../../../client'
+import { endSaid } from '../../../lib/changes'
 import { isGone } from '../../../lib/computer'
 import { agentName, limitSaid, nameOf } from '../../../lib/jobs'
 import { agentOf } from '../../../lib/sessions'
-import { asked, showOf, talkRows, workingSince, type Show } from '../../../lib/talk'
+import { leftOf, lowOf, showOf, talkRows, workingSince, type Low, type Show } from '../../../lib/talk'
 import { elapsed } from '../../../lib/time'
 import { plain } from '../../../lib/words'
 import { Bar } from '../../../ui/Bar'
+import { Cannot } from '../../../ui/Cannot'
+import { Composer, Round, useKeyboard } from '../../../ui/Composer'
 import { Down } from '../../../ui/Down'
 import { Icon, Ring, type IconName } from '../../../ui/Icon'
 import { LinkNote, useNotice } from '../../../ui/LinkNote'
@@ -21,7 +24,7 @@ import { Revoked } from '../../../ui/Revoked'
 import { Badge } from '../../../ui/Row'
 import { Text } from '../../../ui/Text'
 import { TERMINAL } from '../../../ui/theme'
-import { TalkRow, Waits, Works } from '../../../ui/Turn'
+import { SentRow, TalkRow, Waits, Works } from '../../../ui/Turn'
 import type { Key } from '../../../words'
 
 export default function Talk(): ReactNode {
@@ -44,44 +47,120 @@ function TalkOf({ computer, id, job }: { computer: ComputerView; id: string; job
   const project = computer.projects.value?.find((p) => p.id === row?.projectId)?.name
   const of = job ? plain(job) : agent && (terminal ? t('talk.terminal', { agent: agentName(agent) }) : agentName(agent))
   const still = state.at !== 'live'
-  const waits = asked(view?.value?.facts ?? null, t)
-  const is = <Is talk={view?.value ?? null} row={row} still={still} />
-  const below = waits ? <Waits asked={waits} /> : is
+  const talk = view?.value ?? null
+  const sent = useSends(computer.runtimeId, id)
+  const low = show === 'talk' || show === 'nothing' || show === 'closed' ? lowOf({ computer, row, facts: talk?.facts ?? null }, t) : null
+  const left = leftOf(sent, low, view?.readAt ?? null)
+  const gone = left?.over ? left.left.key : null
+  useEffect(() => {
+    if (gone !== null) sends.drop(gone)
+  }, [gone])
+  const unknown = new Set(computer.unknown.map((x) => x.id))
+  const said = sent.filter((s) => s !== left?.left)
+  // Those of an earlier run whose answer is still asked for
+  const before = computer.unknown.filter((x) => x.cmd === 'sessions-send' && x.target === id && !sent.some((s) => s.change === x.id))
+  const works = terminal || !talk ? null : workingSince(talk)
+  const rows = [
+    ...before.map((x) => <SentRow key={x.id} sent={{ key: x.id, text: null, end: null }} checking term={terminal} />),
+    ...said.map((s) => <SentRow key={s.key} sent={s} checking={unknown.has(s.change)} term={terminal} />),
+    works && <Work key="works" since={works.since} still={still} />
+  ].filter((x) => x !== null)
+  const keyboard = useKeyboard()
+  const stop = <Stop computer={computer} id={id} off={still} />
+  const foot = left && !left.over ? <Left end={left.left.end!} /> : low && (
+    low.at === 'composer' ? (
+      <Composer runtimeId={computer.runtimeId} id={id} low={low} live={!still} busy={sent.some((s) => s.end === null)} after={talk?.turns.at(-1)?.id ?? null} agent={row ? named(agentOf(row)) : null} terminal={terminal} stop={stop} />
+    ) : low.at === 'asks' ? (
+      <Waits asked={low.asked} />
+    ) : show === 'closed' && low.why === 'not-now' ? null : (
+      <Why low={low} row={row} since={talk ? workingSince(talk)?.since : undefined} still={still} stop={low.stop && stop} />
+    )
+  )
   return (
-    <View style={{ flex: 1, paddingTop: edge.top, backgroundColor: c.ground }}>
+    <KeyboardAvoidingView behavior="padding" style={{ flex: 1, paddingTop: edge.top, backgroundColor: c.ground }}>
       <Bar title={row ? nameOf(row.title ?? '', t) : ''} sub={[of, project && plain(project)].filter(Boolean).join(', ')} />
       {note && (
         <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
           <LinkNote computer={computer} />
         </View>
       )}
-      {show === 'talk' && view?.value ? (
+      {talk && (show === 'talk' || (show === 'nothing' && rows.length > 0)) ? (
         terminal ? (
-          <>
-            <Dark>
-              <View style={{ flex: 1, marginHorizontal: 12, marginTop: 4, borderRadius: 18, overflow: 'hidden', backgroundColor: TERMINAL }}>
-                <Rows talk={view.value} older={older} term />
-              </View>
-            </Dark>
-            <View style={{ paddingHorizontal: 20, paddingTop: 14, paddingBottom: Math.max(edge.bottom, 14) }}>{below}</View>
-          </>
+          <Dark>
+            <View style={{ flex: 1, marginHorizontal: 12, marginTop: 4, borderRadius: 18, overflow: 'hidden', backgroundColor: TERMINAL }}>
+              <Rows talk={talk} older={older} below={rows} term />
+            </View>
+          </Dark>
         ) : (
-          <Rows talk={view.value} older={older} below={below} end={Math.max(edge.bottom, 14) + 6} />
+          <Rows talk={talk} older={older} below={rows} />
         )
       ) : (
-        <View style={{ flex: 1, paddingHorizontal: 20, paddingBottom: Math.max(edge.bottom, 14) + 6 }}>
-          <Nothing show={show} alive={row?.alive === true} terminal={terminal} still={still}>{!waits && is}</Nothing>
-          {waits && below}
-        </View>
+        <Nothing show={show} alive={row?.alive === true} terminal={terminal} still={still} />
       )}
-    </View>
+      <View style={{ paddingHorizontal: 12, paddingTop: terminal ? 12 : 6, paddingBottom: keyboard ? 10 : Math.max(edge.bottom, 14) }}>{foot}</View>
+    </KeyboardAvoidingView>
   )
+}
+
+const named = (a: { name: string; mark?: string } | null): { name: string; mark?: string } | null => a && { name: agentName(a.name), mark: a.mark ?? a.name }
+
+/** Ends what the session works on, not the session. */
+function Stop({ computer, id, off }: { computer: ComputerView; id: string; off: boolean }): ReactNode {
+  const { t } = useLook()
+  const [at, setAt] = useState<'still' | 'stopping' | 'failed'>('still')
+  const press = (): void => {
+    setAt('stopping')
+    void computer.run('sessions-cancel', { id }).end.then((e) => setAt(e.at === 'done' ? 'still' : 'failed'))
+  }
+  return (
+    <>
+      {at === 'failed' && <Text as="small" colour="bad" accessibilityLiveRegion="polite" style={{ flexShrink: 1 }}>{t('stop.failed')}</Text>}
+      <Round kind="stop" label={t('say.stop')} turns={at === 'stopping'} disabled={off} onPress={press} />
+    </>
+  )
+}
+
+function Left({ end }: { end: ChangeEnd }): ReactNode {
+  const { t } = useLook()
+  const said = endSaid(end, t, null)!
+  return <Cannot icon="term" ink="warn" title={said.title} sub={said.sub!} />
+}
+
+/** Why there is no place to write. */
+function Why({ low, row, since, still, stop }: { low: Extract<Low, { at: 'cannot' }>; row?: SessionRow; since?: string; still: boolean; stop: ReactNode }): ReactNode {
+  const { t, language } = useLook()
+  const now = useNow()
+  switch (low.why) {
+    case 'no-reply':
+      return <Cannot icon="lock" title={t('cannot.reply')} sub={t('cannot.reply.sub')} end={stop} />
+    case 'menu':
+      return <Cannot icon="term" ink="warn" title={t('cannot.menu')} sub={t('cannot.menu.sub')} />
+    case 'not-now':
+      return <Cannot icon="eye" title={t('cannot.now')} sub={t('cannot.now.sub')} />
+    case 'working':
+      return <View style={{ padding: 8 }}><Work since={since} still={still} /></View>
+    case 'ended':
+      return <Text as="small" style={{ padding: 8 }}>{t('session.ended')}</Text>
+    case 'limit':
+      return (
+        <View accessible style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 8 }}>
+          <Icon name="pause" size={18} colour="dim" width={2.4} />
+          <Text as="sub" style={{ flex: 1 }}>{limitSaid(row!.limit!, now, language, t)}</Text>
+        </View>
+      )
+  }
+}
+
+function Work({ since, still }: { since?: string; still: boolean }): ReactNode {
+  const { t } = useLook()
+  const now = useNow()
+  return <Works since={since === undefined || now - Date.parse(since) < 60_000 ? '' : elapsed(since, now, t)} still={still} />
 }
 
 /** A screen of it further up than this, and there is a way back down. */
 const AWAY = 700
 
-function Rows({ talk, older, term = false, below, end = 16 }: { talk: Said; older(): Promise<boolean>; term?: boolean; below?: ReactNode; end?: number }): ReactNode {
+function Rows({ talk, older, term = false, below }: { talk: Said; older(): Promise<boolean>; term?: boolean; /** What comes after the last of them. */ below: ReactNode[] }): ReactNode {
   const { c, t } = useLook()
   const list = useRef<FlatList>(null)
   const [reading, setReading] = useState(false)
@@ -107,12 +186,13 @@ function Rows({ talk, older, term = false, below, end = 16 }: { talk: Said; olde
         )}
         // What is read stays where it is, whatever comes below it or above
         maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 80 }}
+        keyboardShouldPersistTaps="handled"
         onEndReached={more}
         onEndReachedThreshold={1.5}
         onScroll={(e) => setAway(e.nativeEvent.contentOffset.y > AWAY)}
         scrollEventThrottle={100}
-        contentContainerStyle={{ paddingHorizontal: term ? 16 : 20, paddingTop: end, paddingBottom: term ? 0 : 4 }}
-        ListHeaderComponent={below ? <View style={{ paddingTop: gap }}>{below}</View> : undefined}
+        contentContainerStyle={{ paddingHorizontal: term ? 16 : 20, paddingTop: term ? 16 : 14, paddingBottom: term ? 0 : 4 }}
+        ListHeaderComponent={below.length > 0 ? <View style={{ paddingTop: gap, gap }}>{below}</View> : undefined}
         ListFooterComponent={
           reading ? (
             <View accessible accessibilityLabel={t('talk.reading')} style={{ paddingTop: 20, alignItems: 'center' }}>
@@ -135,23 +215,6 @@ function Rows({ talk, older, term = false, below, end = 16 }: { talk: Said; olde
   )
 }
 
-/** What the session is at. */
-function Is({ talk, row, still }: { talk: Said | null; row?: SessionRow; still: boolean }): ReactNode {
-  const { t, language } = useLook()
-  const now = useNow()
-  const alive = talk?.facts ? talk.facts.alive : row?.alive
-  if (alive === false) return <Text as="small">{t('session.ended')}</Text>
-  if (row?.limit)
-    return (
-      <View accessible style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <Icon name="pause" size={18} colour="dim" width={2.4} />
-        <Text as="sub" style={{ flex: 1 }}>{limitSaid(row.limit, now, language, t)}</Text>
-      </View>
-    )
-  const works = talk && workingSince(talk)
-  return works ? <Works since={works.since === undefined || now - Date.parse(works.since) < 60_000 ? '' : elapsed(works.since, now, t)} still={still} /> : null
-}
-
 const SAID = {
   nothing: { icon: 'chat', title: 'talk.none' },
   closed: { icon: 'term', title: 'talk.closed', sub: 'talk.closed.sub' },
@@ -160,9 +223,9 @@ const SAID = {
 } as const satisfies Partial<Record<Show, { icon: IconName; title: Key; sub?: Key }>>
 
 /** In the place of what was said. */
-function Nothing({ show, alive, terminal, still, children }: { show: Show; alive: boolean; terminal: boolean; still: boolean; children: ReactNode }): ReactNode {
+function Nothing({ show, alive, terminal, still }: { show: Show; alive: boolean; terminal: boolean; still: boolean }): ReactNode {
   const { t } = useLook()
-  const middle = { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 18, paddingHorizontal: 20 } as const
+  const middle = { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 18, paddingHorizontal: 40 } as const
   if (show === 'talk' || show === 'revoked') return <View style={middle} />
   if (show === 'reading')
     return (
@@ -182,7 +245,6 @@ function Nothing({ show, alive, terminal, still, children }: { show: Show; alive
         <Text as="sheet" center style={{ fontSize: 20, lineHeight: 27 }}>{t(show === 'nothing' && !alive ? 'talk.over' : title)}</Text>
         {sub && <Text center colour="dim">{t(sub)}</Text>}
       </View>
-      {children}
     </View>
   )
 }

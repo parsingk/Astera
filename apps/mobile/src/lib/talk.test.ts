@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { Card, Facts, LinkState, Part, SessionRow, Talk, Turn, View } from '../../../../packages/mobile-client/src'
+import type { Card, ChangeEnd, Facts, LinkState, Part, SessionRow, Talk, Turn, View } from '../../../../packages/mobile-client/src'
 import { sayIn } from '../words'
-import { activity, asked, sameRow, showOf, talkRows, toolSaid, toolsSaid, workingSince } from './talk'
+import { activity, asked, leftOf, lowOf, sameRow, showOf, talkRows, toolSaid, toolsSaid, workingSince } from './talk'
 
 const t = sayIn('ko')
 type Tool = Extract<Part, { kind: 'tool' }>
@@ -132,5 +132,63 @@ describe('showOf', () => {
     // An agent of a kind this Astera does not know keeps its conversation where nobody said
     expect(of({ row: { ...row, agent: '사내 에이전트' }, view: view(talk([], { available: false })) })).toBe('closed')
     expect(of({ row: { ...row, agent: 'Goose', mark: 'goose' }, view: view(talk([], { available: false })) })).toBe('nothing')
+  })
+})
+
+describe('lowOf: what is below a conversation', () => {
+  const may = (...no: string[]) => ({ may: (cmd: string) => (no.includes(cmd) ? ({ say: 'not-allowed' } as const) : null) })
+  const chat = { id: 's', kind: 'chat', title: 't', alive: true, state: 'waiting', provider: 'claude' } as SessionRow
+  const term: SessionRow = { ...chat, kind: 'terminal' }
+  const card: Card = { id: 'q', kind: 'approval', about: { lines: ['npm test'] }, decisions: ['accept'] }
+  const low = (row: SessionRow, f: Partial<Facts> | null, computer = may()) => lowOf({ computer, row, facts: f && facts(f) }, t)
+
+  it('takes a message to a chat, also while it works, and lets that be stopped', () => {
+    expect(low(chat, {})).toEqual({ at: 'composer', stop: false, now: true })
+    expect(low(chat, { status: 'working' })).toEqual({ at: 'composer', stop: true, now: true })
+    expect(low(chat, { status: 'working' }, may('sessions-cancel'))).toEqual({ at: 'composer', stop: false, now: true })
+    // Whoever holds it takes it back in a moment
+    expect(low(chat, { status: 'unknown', prompt: 'unknown' })).toMatchObject({ at: 'composer', now: true })
+  })
+  it('takes one at a time where the agent does', () => {
+    expect(low({ ...chat, agent: 'Goose' }, { status: 'working' })).toEqual({ at: 'composer', stop: true, now: false })
+    expect(low({ ...chat, agent: 'Goose' }, {})).toMatchObject({ now: true })
+  })
+  it('takes a message to a terminal only while that waits for one', () => {
+    expect(low(term, { status: 'waiting' })).toEqual({ at: 'composer', stop: false, now: true })
+    expect(low(term, { status: 'working' })).toEqual({ at: 'cannot', why: 'working', stop: false })
+    expect(low(term, { status: 'unknown', prompt: 'unknown' })).toEqual({ at: 'cannot', why: 'not-now', stop: false })
+  })
+  it('asks what is asked before anything else, and says where only the computer can answer', () => {
+    expect(low(chat, { status: 'waiting', prompt: 'permission', requests: [card] }, may('sessions-send'))).toMatchObject({ at: 'asks', asked: { code: 'npm test' } })
+    expect(low(term, { status: 'waiting', prompt: 'permission' })).toEqual({ at: 'cannot', why: 'menu', stop: false })
+    expect(low(term, { status: 'waiting', prompt: 'question' })).toEqual({ at: 'cannot', why: 'menu', stop: false })
+  })
+  it('says that this phone may not reply, where it could be replied to, and still lets it stop', () => {
+    expect(low(chat, {}, may('sessions-send'))).toEqual({ at: 'cannot', why: 'no-reply', stop: false })
+    expect(low(chat, { status: 'working' }, may('sessions-send'))).toEqual({ at: 'cannot', why: 'no-reply', stop: true })
+    expect(low(term, { status: 'waiting' }, may('sessions-send'))).toEqual({ at: 'cannot', why: 'no-reply', stop: false })
+    expect(low(term, { status: 'working' }, may('sessions-send'))).toMatchObject({ why: 'working' })
+  })
+  it('says that it is over, or stopped by a usage limit', () => {
+    expect(low(chat, { alive: false })).toEqual({ at: 'cannot', why: 'ended', stop: false })
+    expect(low({ ...chat, alive: false }, null)).toEqual({ at: 'cannot', why: 'ended', stop: false })
+    expect(low({ ...chat, limit: {} }, {})).toEqual({ at: 'cannot', why: 'limit', stop: false })
+  })
+  it('is nothing before anything is known', () => {
+    expect(low(chat, null)).toBeNull()
+    expect(lowOf({ computer: may(), row: undefined, facts: facts() }, t)).toBeNull()
+  })
+})
+
+describe('leftOf: the words in the input on the computer', () => {
+  const end: ChangeEnd = { at: 'refused', said: { say: 'left-in-input', reason: 'prompt' }, body: {} }
+  const left = { key: 'k', change: 'c', text: 'go', at: 1, after: null, end, endedAt: 10_000 }
+  const composer = { at: 'composer', stop: false, now: true } as const
+  it('are told of until the session takes a message again, by a look later than that', () => {
+    expect(leftOf([left], { at: 'cannot', why: 'menu', stop: false }, 50_000)).toEqual({ left, over: false })
+    expect(leftOf([left], composer, 10_500)).toEqual({ left, over: false })
+    expect(leftOf([left], composer, 13_000)).toEqual({ left, over: true })
+    expect(leftOf([left], { at: 'cannot', why: 'working', stop: false }, 13_000)).toEqual({ left, over: true })
+    expect(leftOf([{ ...left, end: { at: 'lost' } }], composer, 13_000)).toBeNull()
   })
 })

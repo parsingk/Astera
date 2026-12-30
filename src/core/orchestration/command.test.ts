@@ -7697,6 +7697,8 @@ describe('sessions list / read / send', () => {
     )
     expect(r.status).toBe(409)
     expect(JSON.stringify(r.body)).toMatch(/waiting on an approval: Bash: rm -rf out.*Astera/)
+    // What a phone says of it: nothing was sent
+    expect(r.body).toMatchObject({ code: 'SESSION_NOT_WAITING', reason: 'prompt' })
     const q = await call(
       { ...deps, chatSend: async () => ({ sent: false, pending: { kind: 'question', summary: '어느 쪽?' } }) },
       'sessions-send',
@@ -7712,6 +7714,7 @@ describe('sessions list / read / send', () => {
     const r = await call({ ...deps, chatSend: async () => ({ sent: false, reason: 'not-held' }) }, 'sessions-send', { id: 'chat-1', text: 'x' }, '')
     expect(r.status).toBe(409)
     expect(JSON.stringify(r.body)).toMatch(/Astera .*chat-1.*try again in a moment/)
+    expect(r.body).toMatchObject({ code: 'BUSY' })
   })
 
   it('끝난 대화 세션에는 치지 않는다 — 409 다', async () => {

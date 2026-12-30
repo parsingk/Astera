@@ -1,6 +1,9 @@
 // One row of a conversation, and what the session waits for or is at, below the last of them.
+import * as Clipboard from 'expo-clipboard'
 import { memo, useState, type ReactNode } from 'react'
 import { Pressable, useWindowDimensions, View } from 'react-native'
+import { sends } from '../client'
+import { endSaid, type Sent } from '../lib/changes'
 import { sameRow, toolSaid, toolsSaid, type Asked, type Row, type Tool } from '../lib/talk'
 import { Icon, Ring } from './Icon'
 import { Long } from './Long'
@@ -115,6 +118,49 @@ export function Waits({ asked }: { asked: Asked }): ReactNode {
         </View>
       ))}
     </View>
+  )
+}
+
+/** What the person sent and the conversation does not have yet, and what became of it. */
+export function SentRow({ sent, checking, term }: { sent: Pick<Sent, 'key' | 'text' | 'end'>; /** Its answer was lost, and is asked for. */ checking: boolean; term: boolean }): ReactNode {
+  const { c, t } = useLook()
+  const [copied, setCopied] = useState(false)
+  const { key, text, end } = sent
+  const said = end && endSaid(end, t, text)
+  const title = said ? said.title : end ? '' : t(checking ? 'sent.checking' : 'sent.sending')
+  const ink = said ? (said.sure ? 'bad' : 'warn') : 'dim'
+  const side = term ? 'flex-start' : 'flex-end'
+  const copy = (): void => void Clipboard.setStringAsync(text!).then(() => setCopied(true))
+  return (
+    <View style={{ gap: 2 }}>
+      {text !== null && (
+        <View style={{ opacity: end ? 1 : 0.55 }}>
+          <TalkRow row={{ key, kind: 'me', text }} term={term} />
+        </View>
+      )}
+      {title !== '' && (
+        <View style={{ alignItems: side, paddingLeft: term && text !== null ? 16 : 0 }}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: side, columnGap: 14 }}>
+            <View accessible accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 28 }}>
+              {said ? <Icon name={said.sure ? 'x' : 'ask'} size={15} width={2.4} colour={ink} /> : <Ring size={14} colour={checking ? 'warn' : 'accent'} />}
+              <Text as="small" colour={ink}>{text === null ? t('sent.earlier', { what: title }) : title}</Text>
+            </View>
+            {said?.act === 'again' && text !== null && <Act label={t('sent.again')} onPress={() => sends.again(key)} />}
+            {said && text !== null && said.act !== 'again' && <Act label={t(copied ? 'talk.copied' : 'sent.copy')} onPress={copy} />}
+            {said && <Act label={t('delete')} quiet onPress={() => sends.drop(key)} />}
+          </View>
+          {said?.sub !== undefined && <Text as="small" style={{ textAlign: term ? 'left' : 'right' }}>{said.sub}</Text>}
+        </View>
+      )}
+    </View>
+  )
+}
+
+function Act({ label, quiet, onPress }: { label: string; quiet?: boolean; onPress(): void }): ReactNode {
+  return (
+    <Pressable accessibilityRole="button" onPress={onPress} hitSlop={{ left: 6, right: 6 }} style={({ pressed }) => ({ minHeight: 44, marginVertical: -8, justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}>
+      <Text as="sub" colour={quiet ? 'dim' : 'accent'} style={{ fontWeight: '600' }}>{label}</Text>
+    </Pressable>
   )
 }
 
