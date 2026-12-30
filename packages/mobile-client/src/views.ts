@@ -2,6 +2,7 @@
 // something changed, and by the clock for what no event speaks of. The names and states of the lists are kept for a day, so
 // that a computer that cannot be reached still shows what it had. What was said in it is never kept.
 import type { Calls } from './calls'
+import { count, oneOf, rows, text, textsOf } from './fields'
 import { kindsOf, type Heard, type Kind } from './follow'
 import type { Platform } from './platform'
 import { createReader, type Reader, type View } from './reader'
@@ -30,6 +31,8 @@ interface Glance {
   /** How many answers it offers. */
   choices?: number
   checks?: { passed: number; total: number }
+  /** It is over, and its code is not what the checks ran on any more. */
+  stale?: true
   startedAt?: string
   endedAt?: string
   /** A usage limit stops its agent, until then where that is known. */
@@ -53,10 +56,11 @@ export interface JobRow extends Glance {
   runId?: string
   pausedAt?: string
 }
+export const TASK_STATUSES = ['pending', 'ready', 'dispatched', 'validating', 'reviewing', 'completed', 'failed', 'blocked'] as const
 export interface TaskRow extends Glance {
   id: string
   title: string
-  status: 'pending' | 'ready' | 'dispatched' | 'validating' | 'reviewing' | 'completed' | 'failed' | 'blocked' | 'unknown'
+  status: (typeof TASK_STATUSES)[number] | 'unknown'
   /** `agent` works on it now. */
   working: boolean
   /** Astera added it, for GitHub: its title is nobody's. */
@@ -64,7 +68,6 @@ export interface TaskRow extends Glance {
   /** How often it was begun, where that is more than once. */
   attempts?: number
   sessionId?: string
-  /** A usage limit stopped its agent until then. */
 }
 export interface JobDetail extends JobRow {
   /** What it is for beyond its title. */
@@ -103,18 +106,6 @@ export interface SessionRow {
   lastAt?: string
 }
 
-const text = (v: unknown): v is string => typeof v === 'string'
-const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
-const oneOf = <T extends string>(v: unknown, all: readonly T[], other: T): T => (all.includes(v as T) ? (v as T) : other)
-/** Those of a row's values that are texts. */
-const textsOf = <K extends string>(v: Record<string, unknown>, keys: readonly K[]): Partial<Record<K, string>> =>
-  Object.fromEntries(keys.flatMap((k) => (text(v[k]) ? [[k, v[k]]] : []))) as Partial<Record<K, string>>
-/** A list by its rows: one that is wrong is left out, and what is no list is null. */
-const rows =
-  <T>(row: (v: Record<string, unknown>) => T | null) =>
-  (body: unknown): T[] | null =>
-    Array.isArray(body) ? body.flatMap((v) => (isRecord(v) && text(v.id) ? (row(v) ?? []) : [])) : null
-
 /** As the computer gives a Job's name where it gives names only: one written in a single line is no name to keep whole. */
 const TITLE_MAX = 120
 
@@ -138,7 +129,8 @@ const glanceOf = (v: Record<string, unknown>): Glance => {
     ...waitsOf(v),
     ...(asks ? { asks } : {}),
     ...(typeof v.choices === 'number' ? { choices: v.choices } : {}),
-    ...(typeof passed === 'number' && typeof total === 'number' ? { checks: { passed, total } } : {})
+    ...(typeof passed === 'number' && typeof total === 'number' ? { checks: { passed, total } } : {}),
+    ...(v.stale === true ? { stale: true as const } : {})
   }
 }
 
@@ -165,7 +157,7 @@ const taskRows = rows<TaskRow>((v) => {
   return {
     id: v.id as string,
     title: v.title,
-    status: oneOf(v.status, ['pending', 'ready', 'dispatched', 'validating', 'reviewing', 'completed', 'failed', 'blocked'], 'unknown'),
+    status: oneOf(v.status, TASK_STATUSES, 'unknown'),
     working: v.working === true,
     added: v.added === true,
     ...(typeof v.attempts === 'number' ? { attempts: v.attempts } : {}),

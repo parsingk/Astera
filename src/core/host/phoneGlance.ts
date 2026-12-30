@@ -2,7 +2,7 @@
 // from (orchestration/view.ts), a session's from the end of its conversation. A list is read at every event, so these are the
 // few values a row shows and not the records they come from. The Tasks of one Job, on its own screen, are said the same way.
 import { askedFor } from '../orchestration/exec/permissionText'
-import type { Dispatch, JobRun } from '../orchestration/types'
+import type { Dispatch, JobRun, TaskPlacement } from '../orchestration/types'
 import type { SessionBlock } from '../orchestration/blockedScreen'
 import type { JobRow, JobTask, RollStateEvent } from '../types'
 
@@ -49,6 +49,12 @@ export interface TaskGlance extends Pick<JobTask, 'id' | 'title' | 'status'>, Gl
   added?: true
 }
 
+/** Who did a Task and when, and who reviewed what it came to. */
+export interface ResultGlance extends Pick<Glance, 'agent' | 'mark' | 'startedAt' | 'endedAt'> {
+  /** Absent where the review was another computer's, whose word comes with the result itself. */
+  reviewedBy?: Pick<Glance, 'agent' | 'mark'>
+}
+
 /** What the rows do not say themselves. */
 export interface GlanceFrom {
   namesOnly: boolean
@@ -75,9 +81,11 @@ const cut = (text: string, max: number): string => {
 /** What works on a Task now: `provider` is there while something does, and stands for another where that has a name. */
 const agentOf = (t: JobTask): { name: string; id?: string } | undefined => (t.provider ? (t.externalReviewer ?? t.externalAgent ?? { name: t.computer?.provider ?? t.provider }) : undefined)
 /** The attempts at the work itself: not a review of it, nor one another took the place of. */
-const triesOf = (t: JobTask, o: GlanceFrom): Dispatch[] => o.attemptsOf(t.id).filter((d) => !d.review && !d.superseded)
-const didOf = (t: JobTask, last: Dispatch | undefined): { name: string; id?: string } | undefined => last && (last.externalAgent ?? { name: t.computer?.provider ?? last.provider })
-const agentSaid = (agent: { name: string; id?: string } | undefined, o: GlanceFrom): Pick<Glance, 'agent' | 'mark'> => {
+const workOf = (attempts: readonly Dispatch[]): Dispatch[] => attempts.filter((d) => !d.review && !d.superseded)
+const triesOf = (t: JobTask, o: GlanceFrom): Dispatch[] => workOf(o.attemptsOf(t.id))
+/** `there`: what runs on the other computer the Task is on, for which the attempt's own provider stands. */
+const didOf = (there: string | undefined, last: Dispatch | undefined): { name: string; id?: string } | undefined => last && (last.externalAgent ?? { name: there ?? last.provider })
+const agentSaid = (agent: { name: string; id?: string } | undefined, o: Pick<GlanceFrom, 'markOf'>): Pick<Glance, 'agent' | 'mark'> => {
   const mark = agent?.id === undefined ? undefined : o.markOf(agent.id)
   return { ...(agent ? { agent: agent.name } : {}), ...(mark ? { mark } : {}) }
 }
@@ -130,7 +138,7 @@ export function jobGlance(row: JobRow, run: Pick<JobRun, 'id' | 'createdAt' | 'e
   const stops = run?.paused ? tasks.flatMap((t) => o.attemptsOf(t.id).flatMap((d) => ((d.closedBy === 'stop' || d.closedBy === 'pause') && d.endedAt ? [d.endedAt] : []))).sort() : []
   const last = working ? [] : tasks.flatMap((t) => triesOf(t, o).slice(-1).map((d) => ({ t, d }))).sort((a, b) => b.d.startedAt.localeCompare(a.d.startedAt))
   return {
-    ...agentSaid(working ? agentOf(working) : last[0] && didOf(last[0].t, last[0].d), o),
+    ...agentSaid(working ? agentOf(working) : last[0] && didOf(last[0].t.computer?.provider, last[0].d), o),
     ...(at ? { now: at.title } : {}),
     ...waitsOf(tasks, o),
     ...(working ? limitOf(working) : {}),
@@ -148,7 +156,7 @@ export function taskGlances(tasks: readonly JobTask[], o: GlanceFrom): TaskGlanc
     const tries = triesOf(t, o)
     const last = tries.at(-1)
     const now = agentOf(t)
-    const agent = now ?? didOf(t, last)
+    const agent = now ?? didOf(t.computer?.provider, last)
     const over = t.status === 'completed' || t.status === 'failed'
     return {
       id: t.id,
@@ -167,6 +175,19 @@ export function taskGlances(tasks: readonly JobTask[], o: GlanceFrom): TaskGlanc
       ...(t.lifecycle ? { added: true as const } : {})
     }
   })
+}
+
+/** `attempts`: all of the Task's, the oldest first. `revision`: the one whose result is told. */
+export function resultGlance(task: { placement?: Pick<TaskPlacement, 'provider'> }, attempts: readonly Dispatch[], revision: number, o: Pick<GlanceFrom, 'markOf'>): ResultGlance {
+  const tries = workOf(attempts)
+  const last = tries.at(-1)
+  const review = attempts.filter((d) => d.review && (d.revision ?? 1) === revision).at(-1)
+  return {
+    ...agentSaid(didOf(task.placement?.provider, last), o),
+    ...(tries[0] ? { startedAt: tries[0].startedAt } : {}),
+    ...(last?.endedAt ? { endedAt: last.endedAt } : {}),
+    ...(review ? { reviewedBy: agentSaid(review.externalReviewer ?? { name: review.provider }, o) } : {})
+  }
 }
 
 /** A session's status and prompt as its facts say them (host/sessionFacts.ts). */

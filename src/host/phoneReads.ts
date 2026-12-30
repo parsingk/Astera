@@ -6,7 +6,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { ControllerPrincipal } from '../core/host/orchProtocol'
 import { PHONE_COMMANDS } from '../core/host/phoneGate'
-import { jobGlance, sessionGlance, taskGlances, type GlanceFrom, type TurnSaid } from '../core/host/phoneGlance'
+import { jobGlance, resultGlance, sessionGlance, taskGlances, type GlanceFrom, type TurnSaid } from '../core/host/phoneGlance'
 import { phoneHears, phoneReadDeps, phoneSessionRow, phoneTargetIn, phoneWorld } from '../core/host/phoneScope'
 import { isFolder } from '../core/files/isFolder'
 import { mediaKindOf } from '../core/files/media'
@@ -230,14 +230,16 @@ export function createPhoneReads(h: PhoneReadsHost): PhoneReads {
       const r = await handleCommand({ ...deps, getState: () => state }, caller, cmd, last ? { ...args, revision: last.revision ?? 1 } : args)
       if (r.status === 404) return phoneNotFound(args)
       if (r.status !== 200) return r
-      const job = mine.jobs.find((j) => j.id === (r.body as { jobId: string }).jobId)
+      const { jobId, revision } = r.body as { jobId: string; revision: number }
+      const job = mine.jobs.find((j) => j.id === jobId)
+      const attempts = mine.dispatches.filter((d) => d.taskId === task.id)
       const of = job && mine.projects.find((p) => jobInProject(whole, job, p))
       return {
         status: 200,
         body: {
           ...(r.body as object),
           ...(of ? { project: of.id } : {}),
-          task: { ...chosen(task, ['id', 'title', 'status', 'revision', 'reviewIssues', 'recheck', 'recheckFailed']), ...(task.checks ? { checks: task.checks.map(withoutOutput) } : {}) },
+          task: { ...chosen(task, ['id', 'title', 'status', 'revision', 'reviewIssues', 'recheck', 'recheckFailed']), ...resultGlance(task, attempts, revision, { markOf: await marks() }), ...(task.checks ? { checks: task.checks.map(withoutOutput) } : {}) },
           next: taskNext(whole, task.id, h.deps().now?.() ?? new Date().toISOString(), { folderExists: isFolder, sessionAlive: alive })
         }
       }

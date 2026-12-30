@@ -392,7 +392,21 @@ describe('what a phone’s reads say', () => {
         next: { ask: 'github', recheck: true },
         task: { id: MINE.task, title: 'NAME-A task', status: 'completed', reviewIssues: [{ title: `${CONTENT} issue`, file: `${CONTENT}.ts`, line: 1 }], recheckFailed: `${CONTENT} stopped` }
       })
-      expect(Object.keys((await result()).task).sort()).toEqual(['checks', 'id', 'recheckFailed', 'reviewIssues', 'status', 'title'])
+      expect(Object.keys((await result()).task).sort()).toEqual(['agent', 'checks', 'endedAt', 'id', 'recheckFailed', 'reviewIssues', 'startedAt', 'status', 'title'])
+    })
+    it('says who did it and who reviewed it, by their names', async () => {
+      await over()
+      expect((await result()).task).toMatchObject({ agent: 'claude', startedAt: expect.any(String), endedAt: NOW })
+      expect((await result()).task).not.toHaveProperty('reviewedBy')
+    })
+    it('names a reviewer by its registration’s agent', async () => {
+      const state = phoneTestState(roots)
+      Object.assign(state.tasks.find((t) => t.id === MINE.task)!, { status: 'completed' })
+      const did = state.dispatches.find((d) => d.id === MINE.dispatch)!
+      Object.assign(did, { outcome: 'succeeded', endedAt: NOW })
+      state.dispatches.push({ ...did, id: 'dsp_review', review: true, externalReviewer: { id: 'ext_0000a9a9', name: 'My Copilot' } })
+      await fs.writeFile(path.join(dir, 'orchestration.json'), JSON.stringify(state))
+      expect((await result()).task).toMatchObject({ reviewedBy: { agent: 'My Copilot', mark: 'copilot' } })
     })
     it('says why a test failed, and of an output only how long it is', async () => {
       await over()

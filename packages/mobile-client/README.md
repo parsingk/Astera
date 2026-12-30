@@ -19,6 +19,7 @@ computer.jobs.value                                   // what was read last, wit
 const { end } = computer.run('sessions-send', { id, text })
 await end                                             // done, refused, answered-before, not-sent, not-landed or lost
 const talk = computer.conversation(id, showTurns)     // until talk.close()
+await computer.read('tasks-result', { id }, taskResult) // once: { value } or { problem }, and kept nowhere
 ```
 
 `client.remove(id)` asks the computer to forget this phone too, and says whether it did (`told`). `client.forget()` drops the names

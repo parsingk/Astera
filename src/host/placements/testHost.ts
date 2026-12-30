@@ -12,6 +12,7 @@ import type { ControllerPrincipal, OrchCaller } from '../../core/host/orchProtoc
 import { HostRetiring } from '../../core/host/hostRetiring'
 import { readDispatchGate } from '../../core/host/driver'
 import { refusedBeforeActing } from '../../core/host/orchProtocol'
+import { readChanges, readFileDiff } from '../../core/git/changes'
 import { bringWork } from '../../core/orchestration/exec/startCommit'
 import { startGateway, type GatewayHandle } from '../../cli/runtime/gateway'
 import { controllerRegistry, runRuntimesCommand } from '../../cli/runtimes'
@@ -27,11 +28,13 @@ import { PLACEMENTS_CAPABILITY } from '../../core/remote/placements'
 import { openSecretStore } from '../../core/secrets/secretStore'
 import { removeFixture } from '../../core/testFixtures'
 import { gitSync, makeRepo, tempDir } from '../../core/worktrees/testRepo'
+import { isAncestorOf } from '../../core/workUnit/gitProbe'
 import { createHostAdmission } from '../admission'
 import { controllerRecordsFile, createControllerRegistry } from '../controllers'
 import { composeHostDriving } from '../drivingWiring'
 import { attachGatewayLink, type GatewayLinkHandle } from '../gatewayLink'
 import { createHostEventLog } from '../eventLog'
+import { folderState } from '../folderCommit'
 import { createHostOrch, type HostOrch } from '../orch'
 import { createPhoneAdmin } from '../phoneAdmin'
 import { createPhoneRegistry, phoneRecordsFile } from '../phones'
@@ -352,6 +355,7 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
     local: spawner,
     specsDir: path.join(profileDir, 'orch', 'specs'),
     worktrees,
+    changes: { read: readChanges, diff: readFileDiff, isAncestor: isAncestorOf, state: folderState },
     holdNow: () => admission.now(),
     blockedSessions: () => new Map([...blocked].map((id) => [id, { reason: 'consent' as const, since: NOW }])),
     placements: { runtimeId: () => runtimeId, pollMs: 10 },

@@ -3,6 +3,13 @@
 import { phoneRefusal } from '../../../src/core/host/phoneGate'
 import type { PhoneGrant } from '../../../src/core/remote/phoneGrant'
 
+/** Why finished work cannot be sent back now, and why its checks cannot run again: the computer's own words for it
+ *  (orchestration/revise.ts, recheck.ts). */
+export const ASK_WHYS = ['merged', 'github', 'built-on', 'folder-gone', 'nobody', 'not-over', 'busy', 'cancelled', 'no-more'] as const
+export const RECHECK_WHYS = ['not-over', 'busy', 'no-checks', 'folder-gone', 'elsewhere', 'github'] as const
+export type AskWhy = (typeof ASK_WHYS)[number]
+export type RecheckWhy = (typeof RECHECK_WHYS)[number]
+
 export interface Said {
   say:
     /** This phone was not given that. */
@@ -17,10 +24,15 @@ export interface Said {
     /** Somebody answered it before, or it is not asked any more. */
     | 'answered-before'
     | 'gone'
+    /** The work cannot be sent back, or checked again, as it stands: `why`. */
+    | 'not-now'
+    /** The computer did not answer: the connection to it went, or the time did. */
+    | 'not-reached'
     /** The Astera there does not know this yet. */
     | 'older-astera'
     | 'unknown'
   reason?: 'working' | 'prompt' | 'unknown'
+  why?: AskWhy | RecheckWhy
   code?: string
 }
 
@@ -33,6 +45,8 @@ const CODES: Readonly<Record<string, Said['say']>> = {
   SESSION_TEXT_LEFT: 'left-in-input'
 }
 
+const WHYS: readonly unknown[] = [...ASK_WHYS, ...RECHECK_WHYS]
+
 export function said(r: { status: number; body: Record<string, unknown> }): Said {
   const { code, reason } = r.body
   if (typeof code === 'string' && Object.hasOwn(CODES, code)) {
@@ -41,6 +55,7 @@ export function said(r: { status: number; body: Record<string, unknown> }): Said
     return { say, reason: reason === 'working' || reason === 'prompt' ? reason : 'unknown' }
   }
   if (r.status === 409 && reason === 'not-open') return { say: 'answered-before' }
+  if (r.status === 409 && WHYS.includes(reason)) return { say: 'not-now', why: reason as Said['why'] }
   if (r.status === 404) return { say: 'gone' }
   if (r.status === 501) return { say: 'older-astera' }
   return { say: 'unknown', ...(typeof code === 'string' ? { code } : {}) }

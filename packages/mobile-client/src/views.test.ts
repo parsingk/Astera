@@ -239,6 +239,8 @@ describe('one Job', () => {
     for (const b of [null, [], 'x', { id: 'job_1' }]) expect(jobDetail(b)).toBeNull()
   })
   it('is stopped by a usage limit whether or not the computer knows until when', () => {
+    expect(jobDetail({ ...job, stale: true, tasks: [{ id: 't1', title: 'T', stale: true }, { id: 't2', title: 'U', stale: 'x' }] })).toMatchObject({ stale: true, tasks: [{ stale: true }, { id: 't2' }] })
+    expect(jobDetail({ ...job, tasks: [{ id: 't2', title: 'U', stale: 'x' }] })?.tasks?.[0]).not.toHaveProperty('stale')
     expect(jobDetail({ ...job, limit: { resetsAt: 4 } })).toMatchObject({ limit: {} })
     expect(jobDetail({ ...job, limit: true })).not.toHaveProperty('limit')
   })

@@ -9,7 +9,7 @@ import { createFollow, type Heard } from './follow'
 import { createLink, type LinkState, type Ready } from './link'
 import { startPairing, type Computer, type PairStep } from './pair'
 import type { Platform } from './platform'
-import { mayAsk, type Said } from './says'
+import { mayAsk, said, type Said } from './says'
 import { createViews, type JobRow, type ProjectRow, type QuestionRow, type SessionRow, type View, type Views, type Watch } from './views'
 import { isRecord } from './wire'
 
@@ -33,6 +33,8 @@ export interface ComputerView {
   /** Sends a change, once (changes.ts). */
   run: Changes['run']
   watch: Views['watch']
+  /** Reads something once and keeps nothing of it. `read` gives null for a shape it does not know. */
+  read<T>(cmd: string, args: Record<string, unknown>, read: (body: unknown) => T | null): Promise<{ value: T } | { problem: Said }>
   conversation(id: string, onView: (v: View<Talk>) => void): Pick<Conversation, 'older' | 'close'>
   /** Reads everything again, or tries to connect at once. */
   refresh(): void
@@ -197,6 +199,13 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
     run: changes.run,
     watch: <T>(cmd: string, args: Record<string, unknown>, w: Watch<T>) =>
       views.watch<T>(cmd, args, { read: guarded(platform, w.read, null), hears: guarded(platform, w.hears, true), onView: guarded(platform, w.onView, undefined), every: w.every }),
+    read: async <T>(cmd: string, args: Record<string, unknown>, read: (body: unknown) => T | null): Promise<{ value: T } | { problem: Said }> => {
+      const r = await calls.call(cmd, args)
+      if (r.ok === null) return { problem: { say: 'not-reached' } }
+      if (!r.ok) return { problem: said(r) }
+      const value = guarded(platform, read, null)(r.body)
+      return value === null ? { problem: { say: 'unknown', code: 'SHAPE' } } : { value }
+    },
     conversation: (id: string, onView: (v: View<Talk>) => void) => {
       const talk = openConversation({ id, calls, platform, onView: guarded(platform, onView, undefined) })
       talks.set(talk, id)

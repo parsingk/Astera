@@ -3,9 +3,9 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { until } from '../../../src/host/placements/testHost'
+import { commitFile, until } from '../../../src/host/placements/testHost'
 import { furnished, pair, phone, titles } from '../test/realHost'
-import type { Talk, View } from './index'
+import { diffRead, filesRead, outputRead, taskResult, type Talk, type View } from './index'
 
 describe('a phone and a computer', () => {
   it('pair, show what the phone was given, and stay current through a cut', async () => {
@@ -97,6 +97,55 @@ describe('a phone and a computer', () => {
     expect(p.of(c.h).may('sessions-send')).not.toBeNull()
     expect((await p.of(c.h).run('sessions-send', { id: 'ses_studio', text: 'x' }).end).at).toBe('refused')
     expect(c.sessions.typed).toEqual([])
+  })
+})
+
+describe('finished work', () => {
+  it('is read as the computer has it: its checks, its review, its files and their diffs', async () => {
+    const c = await furnished('studio')
+    await fs.writeFile(path.join(c.mine, 'package.json'), JSON.stringify({ name: 'p', scripts: { test: 'node -e ""' } }))
+    await commitFile(c.mine, 'kept.txt', 'one\ntwo\n')
+    await c.h.ok('tasks-add', { job: c.job, title: 'Smaller pictures', spec: 'do it', account: 'acc_claude', validate: 'seed:npm:test' })
+    await c.h.ok('jobs-run', { id: c.job })
+    const s = await until(() => {
+      expect(c.h.starts).toHaveLength(1)
+      return c.h.starts[0]
+    })
+    await commitFile(s.cwd, 'new file.txt', 'fresh\n')
+    const head = await commitFile(s.cwd, 'kept.txt', 'one\nthree\n')
+    await c.h.reports(s, 'succeeded', 'All tests pass.')
+    await until(() => expect(c.h.checks()).toBe(1))
+    c.h.endCheck(1)
+    await until(() => expect(c.h.state().tasks.find((t) => t.id === s.taskId)?.status).toBe('failed'))
+    await c.h.settle()
+    // What a test report and a reviewer add to it
+    const [task, did] = [c.h.state().tasks.find((t) => t.id === s.taskId)!, c.h.state().dispatches.find((d) => d.id === s.dispatchId)!]
+    Object.assign(task.checks![0], { tests: { passed: 4, failed: 1, skipped: 0 }, outputTail: 'it broke\n', diagnostics: [{ file: 'a.test.ts', line: 3, message: 'keeps a picture', detail: 'expected 1 to be 2' }] })
+    Object.assign(task, { reviewIssues: [{ id: 'i1', severity: 'high', blocking: true, title: 'Used twice', description: 'Two at once.', file: 'kept.txt', line: 2 }] })
+    c.h.state().dispatches.push({ ...did, id: 'dsp_review', review: true, provider: 'codex', accountId: 'acc_codex' })
+
+    const p = phone()
+    await pair(p, c)
+    const there = p.of(c.h)
+    const got = await there.read('tasks-result', { id: s.taskId }, taskResult)
+    if (!('value' in got)) throw new Error(JSON.stringify(got))
+    expect(got.value).toEqual({
+      runId: task.runId, projectId: c.project, title: 'Smaller pictures', status: 'failed', revision: 1, agent: 'claude', startedAt: expect.any(String), endedAt: expect.any(String),
+      checks: [{ id: 'seed:npm:test', name: expect.stringContaining('test'), status: 'failed', exitCode: 1, tests: { passed: 4, failed: 1, skipped: 0 }, output: true, more: 0, failures: [{ file: 'a.test.ts', line: 3, name: 'keeps a picture', detail: 'expected 1 to be 2' }] }],
+      review: { agent: 'codex', verdict: 'changes-requested', blocking: 1 },
+      findings: [{ id: 'i1', severity: 'high', blocking: true, title: 'Used twice', text: 'Two at once.', file: 'kept.txt', line: 2 }],
+      report: 'All tests pass.', commit: expect.objectContaining({ checked: head, changed: false }), next: { ask: true, recheck: true }
+    })
+    const { runId } = got.value
+    const files = await there.read('runs-changed-files', { id: runId, taskId: s.taskId }, filesRead)
+    expect(files).toEqual({ value: { total: 2, files: [expect.objectContaining({ path: 'kept.txt', status: 'modified', added: 1, removed: 1, binary: false }), expect.objectContaining({ path: 'new file.txt', status: 'added', added: 1 })] } })
+    if (!('value' in files)) throw new Error('no files')
+    const diff = await there.read('runs-diff', { id: runId, taskId: s.taskId, file: files.value.files[0].id }, diffRead)
+    expect(diff).toMatchObject({ value: { file: { path: 'kept.txt' }, cut: false, patch: expect.stringContaining('-two\n+three') } })
+    expect(await there.read('tasks-check-output', { id: s.taskId, check: 'seed:npm:test' }, outputRead)).toEqual({ value: 'it broke\n' })
+    expect([...p.node.kept.values()].join()).not.toMatch(/All tests pass|it broke|Used twice/)
+    await c.h.unplug()
+    expect(await there.read('tasks-result', { id: s.taskId }, taskResult)).toEqual({ problem: { say: 'not-reached' } })
   })
 })
 

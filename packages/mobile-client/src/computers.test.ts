@@ -737,4 +737,43 @@ describe('what is open on the screen', () => {
     expect(seen).toEqual([{ accounts: [] }])
     stop()
   })
+
+  it('one thing is read once, and kept nowhere', async () => {
+    const c = await make([computer('a')])
+    const w = c.wire('a')
+    await signIn(w)
+    await fill(w)
+    await c.p.clock.pass(5_000)
+    const kept = [...c.p.store.kept]
+    const read = (id: string, by: (b: unknown) => string | null = (b) => (b as { text?: string }).text ?? null) => c.at('a').read('tasks-check-output', { id, check: 'c' }, by)
+
+    const first = read('t1')
+    await settled()
+    expect(callOf(w, 'tasks-check-output')?.args).toEqual({ id: 't1', check: 'c' })
+    await give(w, 'tasks-check-output', { text: 'it broke' })
+    expect(await first).toEqual({ value: 'it broke' })
+
+    const odd = read('t1')
+    await give(w, 'tasks-check-output', {})
+    expect(await odd).toEqual({ problem: { say: 'unknown', code: 'SHAPE' } })
+    const broken = read('t1', () => {
+      throw new Error('of the screen')
+    })
+    await give(w, 'tasks-check-output', {})
+    expect(await broken).toEqual({ problem: { say: 'unknown', code: 'SHAPE' } })
+    const gone = read('t2')
+    await give(w, 'tasks-check-output', { code: 'NOT_FOUND' }, 404)
+    expect(await gone).toEqual({ problem: { say: 'gone' } })
+
+    const late = read('t1')
+    await c.p.clock.pass(20_000)
+    expect(await late).toEqual({ problem: { say: 'not-reached' } })
+    const cut = read('t1')
+    await settled()
+    w.drops()
+    expect(await cut).toEqual({ problem: { say: 'not-reached' } })
+    expect(await read('t1')).toEqual({ problem: { say: 'not-reached' } })
+    expect(JSON.stringify([...c.p.store.kept])).not.toContain('it broke')
+    expect([...c.p.store.kept.keys()]).toEqual(kept.map(([k]) => k))
+  })
 })

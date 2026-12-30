@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { permissionText } from '../orchestration/exec/permissionText'
 import type { Dispatch } from '../orchestration/types'
 import type { JobRow, JobTask } from '../types'
-import { jobGlance, lastLine, sessionGlance, taskGlances, type GlanceFrom } from './phoneGlance'
+import { jobGlance, lastLine, resultGlance, sessionGlance, taskGlances, type GlanceFrom } from './phoneGlance'
 
 const task = (over: Partial<JobTask> = {}): JobTask => ({ id: 't', title: 'Task', status: 'ready', openGates: 0, ...over })
 const row = (tasks: JobTask[], over: Partial<JobRow> = {}): JobRow =>
@@ -11,6 +11,26 @@ const all: GlanceFrom = { namesOnly: false, markOf: () => undefined, askedAt: ()
 const names: GlanceFrom = { ...all, namesOnly: true }
 const attempt = (over: Partial<Dispatch> = {}): Dispatch => ({ id: 'd', taskId: 't', provider: 'claude', startedAt: '1', workerState: 'stopped', ...over }) as Dispatch
 const gate = (question: string, over = {}): Partial<JobTask> => ({ gate: { id: 'g', question, ...over }, openGates: 1 })
+
+describe('resultGlance', () => {
+  const o = { markOf: (id: string) => (id === 'x' ? 'copilot' : undefined) }
+  const review = (over: Partial<Dispatch> = {}): Dispatch => attempt({ review: true, startedAt: '6', ...over })
+  it('says who did the work, over how long, and who reviewed it', () => {
+    const tries = [attempt({ startedAt: '1', endedAt: '2', superseded: true }), attempt({ startedAt: '3', endedAt: '4' }), attempt({ startedAt: '5', endedAt: '7', provider: 'codex' }), review({ provider: 'claude' })]
+    expect(resultGlance({}, tries, 1, o)).toEqual({ agent: 'codex', startedAt: '3', endedAt: '7', reviewedBy: { agent: 'claude' } })
+  })
+  it('names the agents whose provider stands for another', () => {
+    const tries = [attempt({ externalAgent: { id: 'x', name: 'Copilot' } }), review({ externalReviewer: { id: 'y', name: 'Goose' } })]
+    expect(resultGlance({}, tries, 1, o)).toEqual({ agent: 'Copilot', mark: 'copilot', startedAt: '1', reviewedBy: { agent: 'Goose' } })
+    expect(resultGlance({ placement: { provider: 'codex' } }, [attempt()], 1, o)).toEqual({ agent: 'codex', startedAt: '1' })
+  })
+  it('names the reviewer of the asked revision alone, the last of them', () => {
+    const tries = [attempt(), review({ provider: 'claude' }), review({ provider: 'codex' }), attempt({ revision: 2 }), review({ revision: 2, externalReviewer: { id: 'x', name: 'Copilot' } })]
+    expect(resultGlance({}, tries, 1, o)).toMatchObject({ reviewedBy: { agent: 'codex' } })
+    expect(resultGlance({}, tries, 2, o)).toMatchObject({ reviewedBy: { agent: 'Copilot', mark: 'copilot' } })
+    expect(resultGlance({}, tries.slice(0, 1), 1, o)).not.toHaveProperty('reviewedBy')
+  })
+})
 
 describe('jobGlance', () => {
   it('says which agent works on it, and on what', () => {
