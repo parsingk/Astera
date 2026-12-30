@@ -54,6 +54,7 @@ describe('askOf', () => {
     expect(askOf(asks, null, row({ options: ['A', 'B'] }), 'answer')).toMatchObject({ key: 'g1', to: { question: 'g1' }, own: true, form: { questions: [{ question: '어느 쪽으로 할까요?', options: [{ label: 'A' }, { label: 'B' }], multiSelect: false }] } })
     const permission = askOf(asks, null, row({ question: 'npm test', options: ['Allow', 'Reject'] }), 'permission')!
     expect(permission).toMatchObject({ own: false, command: 'npm test' })
+    expect(askOf(asks, null, row({ question: 'rm \u202esgol', options: ['Allow'] }), 'permission')).toMatchObject({ command: 'rm \\u202esgol' })
     // What it asks for is no question by itself
     expect(titleOf(permission, t)).toBe(t('job.asks.permission'))
     expect(titleOf(askOf(asks, null, row({ options: ['A'] }), 'answer')!, t)).toBe('어느 쪽으로 할까요?')

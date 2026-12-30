@@ -2,7 +2,7 @@
 // answer names the request it was read from: the computer applies the first one alone, and never to another request.
 import type { Asks, Card, ChangeEnd, ComputerView, Facts, QuestionRow, View } from '../../../../packages/mobile-client/src'
 import { allAnswered, type Answer, type AskForm, type AskQuestion } from '../../../../src/core/prompts/askUserQuestion'
-import { approvalAskOf, approvalLinesOf, type ApprovalLine } from '../../../../src/core/prompts/toolRequest'
+import { approvalAskOf, approvalLinesOf, inOrder, type ApprovalLine } from '../../../../src/core/prompts/toolRequest'
 import type { Say } from '../words'
 import { whyNot } from './changes'
 
@@ -59,7 +59,7 @@ export function askOf(asks: Asks, facts: Facts | null, question: QuestionRow | u
   if (!question || question.question === '') return null
   const options = question.options ?? []
   return {
-    kind: 'question', key: question.id, to: { question: question.id }, own: needs !== 'permission' || options.length === 0, ...(needs === 'permission' ? { command: question.question } : {}),
+    kind: 'question', key: question.id, to: { question: question.id }, own: needs !== 'permission' || options.length === 0, ...(needs === 'permission' ? { command: inOrder(question.question) } : {}),
     form: { questions: [{ header: '', question: question.question, options: options.map((label) => ({ label, description: null })), multiSelect: false }] }
   }
 }

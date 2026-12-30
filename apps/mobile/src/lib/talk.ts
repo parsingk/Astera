@@ -2,6 +2,7 @@
 // computer gives turns of texts and tools; whether any of it is shown is settled here too.
 import type { ComputerView, Facts, LinkState, Part, SessionRow, Talk, View } from '../../../../packages/mobile-client/src'
 import { KIND_BY_TOOL, type ToolKind } from '../../../../src/core/agents/toolKinds'
+import { inOrder } from '../../../../src/core/prompts/toolRequest'
 import type { Key, Say } from '../words'
 import { cardAsk, permissionSaid, type Ask } from './ask'
 import type { Sent } from './changes'
@@ -108,11 +109,11 @@ const texts = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is s
 export function asked(facts: Facts | null, t: Say): Asked | null {
   if (!facts?.alive || (facts.prompt !== 'permission' && facts.prompt !== 'question')) return null
   const { asking } = facts
-  if (asking) return { title: permissionSaid(asking.tool, t), code: asking.command, ...(asking.about ? { about: asking.about } : {}), questions: [] }
+  if (asking) return { title: permissionSaid(asking.tool, t), code: inOrder(asking.command), ...(asking.about ? { about: inOrder(asking.about) } : {}), questions: [] }
   const [card] = facts.requests
   const title = t((card ? card.kind === 'approval' : facts.prompt === 'permission') ? 'job.asks.permission' : 'job.asks.answer')
   if (card?.kind === 'approval') {
-    const code = texts(card.about.lines).join('\n')
+    const code = inOrder(texts(card.about.lines).join('\n'))
     return { title, ...(code ? { code } : {}), questions: [] }
   }
   const form = Array.isArray(card?.form.questions) ? (card.form.questions as unknown[]) : []

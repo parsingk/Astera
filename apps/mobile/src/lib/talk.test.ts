@@ -167,6 +167,10 @@ describe('lowOf: what is below a conversation', () => {
     expect(low(term, { status: 'waiting', prompt: 'permission' })).toEqual({ at: 'cannot', why: 'menu', stop: false })
     expect(low(term, { status: 'waiting', prompt: 'question' })).toEqual({ at: 'cannot', why: 'menu', stop: false })
     expect(low(term, { status: 'waiting', prompt: 'permission', asking: { tool: 'Bash', command: 'rm -r logs', about: '오래된 로그' } })).toEqual({ at: 'asks', asked: { title: '명령을 실행해도 될까요?', code: 'rm -r logs', about: '오래된 로그', questions: [] } })
+    // What would turn the words after it around is told, on the way to a card and beside one
+    const turned = { tool: 'Bash', command: 'rm \u202esgol', about: 'x\u2066' }
+    expect(low(term, { status: 'waiting', prompt: 'permission', asking: turned })).toMatchObject({ asked: { code: 'rm \\u202esgol', about: 'x\\u2066' } })
+    expect(low(chat, { ...asks, requests: [{ ...card, about: { ...card.about, lines: ['a\u202eb'] } }] }, may('sessions-answer'))).toMatchObject({ asked: { code: 'a\\u202eb' } })
   })
   it('says that this phone may not reply, where it could be replied to, and still lets it stop', () => {
     expect(low(chat, {}, may('sessions-send'))).toEqual({ at: 'cannot', why: 'no-reply', stop: false })
