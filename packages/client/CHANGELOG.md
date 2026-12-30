@@ -10,6 +10,8 @@ is the guide.
 - A session event names its project (`projectId`), when the session is in one.
 - `SessionSources.conversation` can be `store`: a session of an agent in a terminal, whose conversation is read where the
   agent itself keeps it. A `switch` over it needs a case for that.
+- The `prompt` of a Codex session in a terminal is known: `sources.prompt` is `osc7501`, not `none`, for Codex 0.163 and
+  later says so itself. No event tells of it yet.
 
 ## 0.10.0
 

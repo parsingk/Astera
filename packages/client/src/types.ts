@@ -919,7 +919,8 @@ export interface SessionAgent {
 
 /** Where the Host reads each fact of a session from; `none` means it cannot say. An agent terminal session reads its status
  *  and prompt from the agent's own OSC 7501 records (`osc7501`) or OpenCode's status plugin (`plugin`), Antigravity's
- *  usage from its statusLine (`agent-statusline`), and its conversation from where the agent keeps it (`store`). */
+ *  usage from its statusLine (`agent-statusline`), and its conversation from where the agent keeps it (`store`).
+ *  A Codex terminal's prompt is its own OSC 7501 record too. */
 export interface SessionSources {
   readonly status: 'hooks' | 'rollout' | 'chat' | 'osc7501' | 'plugin' | 'none'
   readonly prompt: 'hooks' | 'chat' | 'osc7501' | 'plugin' | 'none'
