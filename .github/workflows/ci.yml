@@ -98,6 +98,18 @@ jobs:
             "$electron" out/main/cli.js plugins pack --path "$dir" --out "$RUNNER_TEMP/plugins/$(basename "$dir").tgz"
           done
 
+      # The app for Android and iPhone (apps/mobile), which has dependencies of its own: its types, and its JavaScript for both.
+      # What it decides is tested by `npm test` above. Its native halves are built and tried on a phone or a simulator
+      # (apps/mobile/README.md; an iPhone's by scripts/mac-check/mobile.mjs), not here.
+      - name: The mobile app
+        if: runner.os == 'Linux' && matrix.node == 24
+        timeout-minutes: 10
+        working-directory: apps/mobile
+        run: |
+          npm ci --ignore-scripts
+          npm run typecheck
+          npm run bundle
+
       # MCP over HTTP against a real Host (docs/mcp.md). The test spawns the built `astera mcp http`
       # (out/main/cli.js), so `npm test` above, which runs before the build, skips it. It runs here by name,
       # and the step reads vitest's JSON report and fails unless that one test passed: a skip is a red step.
