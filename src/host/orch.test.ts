@@ -55,6 +55,7 @@ import { pendingReportFileName, pendingReportsDirIn, serializePendingReport } fr
 import { createHostProjectRoots } from './projectRoots'
 import { createHostExits } from './exits'
 import { ensureProject } from '../core/orchestration/projects'
+import { keepOutputs, keptDirOf } from '../core/worktrees/keepOutputs'
 import { createHostRollTap } from './rollTapHost'
 import { EXIT_DEFER_MS } from '../core/orchestration/exec/exitOwner'
 import type { HostJournal } from './hostJournal'
@@ -5106,6 +5107,23 @@ describe('the driver’s hooks (R3–R6)', () => {
     expect(await orch.drainOnce()).toBe(true)
     expect(orch.state().tasks.find((t) => t.id === taskId)?.status).toBe('completed')
     expect(await orch.drainOnce()).toBe(false) // once per Host life (C6)
+  })
+  it('takes what was kept of a Run past its thirty days', async () => {
+    await seed()
+    const file = path.join(dir, 'orchestration.json')
+    const s = JSON.parse(await fs.readFile(file, 'utf8')) as OrchState
+    const wt = path.join(dir, 'wt', 'p', 'a')
+    await fs.mkdir(path.join(wt, 'out'), { recursive: true })
+    await fs.writeFile(path.join(wt, 'out', 'intro.mp4'), 'a film')
+    await keepOutputs(wt, { since: 0 })
+    const old = '2020-01-01T00:00:00.000Z'
+    const task = s.tasks[0]
+    const over = { ...s, runs: s.runs.map((r) => ({ ...r, createdAt: old })), messages: [], tasks: s.tasks.map((t) => ({ ...t, status: 'completed', updatedAt: old })) }
+    await fs.writeFile(file, JSON.stringify({ ...over, dispatches: [{ id: 'd1', taskId: task.id, sessionId: 's1', accountId: 'a', provider: 'claude', attempt: 1, startedAt: old, endedAt: old, outcome: 'succeeded', cwd: wt }] }), 'utf8')
+    const orch = orchOver()
+    await orch.handle('jobs-list', {})
+    expect(orch.state().runs).toEqual([])
+    await vi.waitFor(async () => expect(await fs.stat(keptDirOf(wt)).catch(() => null)).toBeNull())
   })
   it('calls onLoaded once, after the drain, with loaded() already true (B2)', async () => {
     await seed()

@@ -3812,6 +3812,39 @@ describe('worker_done → 검증 실행 → 결과 (배선 통합)', () => {
 
 // 자동 정리(store.ts 의 TTL)는 **끝난** Run 만, 그것도 30일 뒤에 버린다. 끝나지 않은 Run 은 영원히
 // 남으므로 사람이 물러나게 할 길이 있어야 한다 — 이 명령이 그 자리다.
+describe('runs-kept', () => {
+  const at = (runId: string, cwd: string): OrchState['dispatches'][number] =>
+    ({ id: `d_${runId}_${cwd}`, taskId: `t_${runId}`, sessionId: 's', accountId: 'acc1', provider: 'codex', attempt: 1, startedAt: NOW, endedAt: NOW, cwd }) as never
+  const two = async (): Promise<ReturnType<typeof makeDeps> & { asked: string[][]; ids: string[] }> => {
+    const deps = makeDeps()
+    const ids: string[] = []
+    for (const objective of ['a', 'b']) ids.push(((await call(deps, 'run-create', { objective, cwd: 'D:/p' })).body as { id: string }).id)
+    const s = deps.getState()
+    await deps.setState({
+      ...s,
+      tasks: ids.map((runId) => ({ id: `t_${runId}`, runId, title: 't', spec: 's', status: 'completed', deps: [], createdAt: NOW, updatedAt: NOW }) as never),
+      dispatches: [at(ids[0], 'D:/wt/a'), at(ids[0], 'D:/wt/a'), at(ids[0], 'D:/wt/shared'), at(ids[1], 'D:/wt/shared')]
+    })
+    const asked: string[][] = []
+    deps.resultFiles = { kept: async (folders) => (asked.push([...folders]), { files: 3, bytes: 70 }) }
+    return Object.assign(deps, { asked, ids })
+  }
+  it('says what goes with a Run, of the folders no other Run names, and deletes nothing', async () => {
+    const deps = await two()
+    expect(await call(deps, 'runs-kept', { id: deps.ids[0] })).toEqual({ status: 200, body: { files: 3, bytes: 70 } })
+    expect(deps.asked).toEqual([['D:/wt/a']])
+    expect(deps.getState().runs).toHaveLength(2)
+  })
+  it('is for a person, of a Run that exists, where the files are', async () => {
+    const deps = await two()
+    expect((await handleCommand(deps, { role: 'cli', sessionId: 'sess1' }, 'runs-kept', { id: deps.ids[0] })).status).toBe(403)
+    expect((await call(deps, 'runs-kept', { id: 'run_nope' })).status).toBe(404)
+    expect((await call(deps, 'runs-kept', {})).status).toBe(400)
+    delete deps.resultFiles
+    expect((await call(deps, 'runs-kept', { id: deps.ids[0] })).status).toBe(409)
+  })
+})
+
 describe('run-delete', () => {
   it('없는 Run 은 거절한다', async () => {
     const deps = makeDeps()

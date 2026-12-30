@@ -16,6 +16,8 @@ export const CONTROLLER_READ_COMMANDS = [
   'runs-get',
   // A finished Run's report: the state a controller reads carries none, so it asks for it here (run report design C12).
   'runs-report',
+  // What deleting it would take besides its record
+  'runs-kept',
   'tasks-list',
   'tasks-get',
   // Headless runtime design §6: what a Task came to, read where the Run ran; an external agent's command line, arguments

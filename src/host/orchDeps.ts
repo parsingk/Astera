@@ -475,6 +475,7 @@ const NOT_FORWARDED = [
   'files',
   'readExternalLog',
   'auditWrites',
+  'resultFiles',
   'jobSources',
   'pluginTools',
   'completionChecks',
@@ -673,6 +674,8 @@ const EFFECTFUL: Record<Classified, boolean> = {
   // NOT_FORWARDED as well (Phase 3 Part 4): a read of this Host's observe audit, never the app's. It leaves nothing
   // outside the call.
   auditWrites: false,
+  // NOT_FORWARDED as well (Mobile M3d): this machine's files, read where the Tasks ran, never the app's.
+  resultFiles: false,
   // NOT_FORWARDED as well (plugin Phase 4 J10): this Host's job-source plugins, asked for their items, never the app's.
   // A question to a plugin leaves nothing outside the call; the Job a person makes from an item is a commit.
   jobSources: false,
@@ -875,6 +878,8 @@ export function hostOrchDeps(a: {
   readExternalLog?: OrchServerDeps['readExternalLog']
   /** The files this Host's observe audit saw a Task write (Phase 3 Part 4). Absent: no attribution is confirmed by it. */
   auditWrites?: OrchServerDeps['auditWrites']
+  /** What this Host's Tasks made (Mobile M3d design). */
+  resultFiles?: OrchServerDeps['resultFiles']
   /** This Host's job-source plugins (plugin Phase 4 J10). Absent: the sources are GitHub's alone. */
   jobSources?: OrchServerDeps['jobSources']
   /** This Host's plugins that offer agent tools (plugin agent tools design §2). Absent: both commands answer 409. */
@@ -1733,6 +1738,7 @@ export function hostOrchDeps(a: {
     ...(a.files ? { files: filesMarked(a.files, () => a.onEffect?.()) } : {}),
     ...(a.readExternalLog ? { readExternalLog: a.readExternalLog } : {}),
     ...(a.auditWrites ? { auditWrites: a.auditWrites } : {}),
+    ...(a.resultFiles ? { resultFiles: a.resultFiles } : {}),
     ...(a.jobSources ? { jobSources: a.jobSources } : {}),
     ...(a.pluginTools ? { pluginTools: a.pluginTools } : {}),
     ...(a.completionChecks ? { completionChecks: a.completionChecks } : {}),

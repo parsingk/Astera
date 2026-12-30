@@ -387,6 +387,11 @@ describe('what became of work that was handed over', { timeout: 60_000 }, () => 
     expect(await laptop('placements-release', { key })).toEqual({ status: 200, body: { released: true } })
     await expect(fs.stat(s.cwd)).rejects.toThrow()
     expect(await fs.readFile(path.join(keptDirOf(s.cwd), 'out', 'intro.mp4'), 'utf8')).toBe('a film')
+    // It goes with the Run's record, which says so first
+    const { jobId } = host.orch.internalDeps().getState().runs[0]
+    expect(await host.ok('runs-kept', { id: jobId })).toEqual({ files: 1, bytes: 6 })
+    await host.ok('run-delete', { id: jobId })
+    await until(async () => expect(await fs.stat(keptDirOf(s.cwd)).catch(() => null)).toBeNull())
   })
 
   it('of a failed task comes back the same way, and one that made no commit has no bundle', async () => {

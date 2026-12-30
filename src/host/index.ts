@@ -100,6 +100,9 @@ import { createServerTests } from './runs/serverTests'
 import { endRunTree } from './runs/endRun'
 import { createRunOutputs } from './runs/serverOutputs'
 import { projectReadRules } from '../core/files/outputs'
+import { sweepKept } from '../core/worktrees/keepOutputs'
+import { isSamePath } from '../core/files/tree'
+import { RUN_TTL_MS } from '../core/orchestration/store'
 import { createMediaProbe, findFfprobe } from './media/probe'
 import { createOverview } from './overview/answer'
 import { createLiveSampler } from './overview/live'
@@ -2228,6 +2231,12 @@ async function main(): Promise<void> {
       findingAnchors?.onState(orch.state())
       githubWatch?.onState(orch.state())
       lifecycleCi?.onState(orch.state())
+      // Renders kept of a removed work folder whose Run was deleted before it, or that could not be removed with it
+      const root = worktrees.root()
+      const named = (folder: string): boolean => orch.state().dispatches.some((d) => d.cwd !== undefined && isSamePath(d.cwd, folder))
+      void sweepKept(root, named, Date.now() - RUN_TTL_MS)
+        .then((n) => n > 0 && log.write(`kept result files — swept ${n} old folder(s) under ${root}`))
+        .catch((err) => log.write(`kept result files — the sweep failed: ${String(err)}`))
     },
     // `slack-reload` (P17): absent without the Host's Slack, and the call then answers 501.
     slack: slackWiring ?? undefined,

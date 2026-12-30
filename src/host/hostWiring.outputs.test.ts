@@ -28,4 +28,7 @@ describe('the Host and a run\'s outputs', () => {
   it('hands the probe to the commands with the runs', () => {
     expect(src).toMatch(/serverRuns: \{ runs: serverRuns, tests: serverTests, loginPath, probe: mediaProbe \}/)
   })
+  it('sweeps, once the state is loaded, the old kept renders no attempt names', () => {
+    expect(src).toMatch(/onLoaded: \(\) => \{[\s\S]{0,900}sweepKept\(root, named, Date\.now\(\) - RUN_TTL_MS\)/)
+  })
 })

@@ -503,6 +503,11 @@ const SESSION = {
     detail: 'The report the Host stored when the run finished; null for a run that finished before reports. For a person: an agent session is refused.',
     flags: [req('id', '<runId>', 'the run')]
   },
+  'runs-kept': {
+    summary: 'how many result files kept from removed work folders a delete would take, and their size',
+    detail: 'Deletes nothing. For a person: an agent session is refused.',
+    flags: [req('id', '<jobId|runId>', 'the Job or the run a delete would name')]
+  },
   'runs-completion': {
     summary: "where each Task of a run stands in completion (the MCP server's get_completion)",
     flags: [req('id', '<runId>', 'the run to read')]

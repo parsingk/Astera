@@ -7,6 +7,7 @@ import path from 'node:path'
 import { findOutputs, projectReadRules, type Limits } from '../files/outputs'
 import { heldIn } from '../git/held'
 import { OUTPUTS_SHOWN } from '../remote/outputs'
+import { isSamePath } from '../files/tree'
 import { askUntilAnswered, defaultActionPresenceCheck } from './presence'
 
 /** Further than a look for a list goes: what this one misses is gone. */
@@ -68,4 +69,52 @@ export async function keepOutputs(
     }
   }
   return { kept: chosen.length, left }
+}
+
+/** The files kept of a folder, by their path in it; none where nothing is kept. */
+async function keptFiles(folder: string): Promise<{ rel: string; size: number }[]> {
+  if (!(await isKept(folder))) return []
+  const dir = keptDirOf(folder)
+  const files = (await fs.readdir(dir, { recursive: true, withFileTypes: true })).filter((e) => e.isFile() && !(e.name === KEPT_NOTE && e.parentPath === dir))
+  return Promise.all(
+    files.map(async (e) => {
+      const full = path.join(e.parentPath, e.name)
+      return { rel: path.relative(dir, full), size: (await fs.stat(full)).size }
+    })
+  )
+}
+const isKept = async (folder: string): Promise<boolean> => {
+  const note = await keptNoteOf(folder)
+  return note !== null && isSamePath(note.folder, folder)
+}
+
+export async function keptOf(folders: readonly string[]): Promise<{ files: number; bytes: number }> {
+  const all = (await Promise.all(folders.map(keptFiles))).flat()
+  return { files: all.length, bytes: all.reduce((n, f) => n + f.size, 0) }
+}
+
+/** Removes what was kept of these folders. A place without the note Astera leaves is not Astera's, and stays. */
+export async function dropKept(folders: readonly string[]): Promise<void> {
+  for (const folder of folders) {
+    if (!(await isKept(folder))) continue
+    const dir = keptDirOf(folder)
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 3 })
+    await fs.rmdir(path.dirname(dir)).catch(() => {}) // others are kept there still
+  }
+}
+
+/** Removes what is kept under a worktrees root since before `cutoff` of folders nothing names any more: a drop that failed, or
+ *  a folder removed after its Run was. Answers how many. */
+export async function sweepKept(root: string, named: (folder: string) => boolean, cutoff: number): Promise<number> {
+  const names = (dir: string): Promise<string[]> => fs.readdir(dir).catch(() => [])
+  let swept = 0
+  for (const repo of await names(root))
+    for (const name of await names(path.join(root, repo, '.outputs'))) {
+      const folder = path.join(root, repo, name)
+      const note = await keptNoteOf(folder)
+      if (!note || named(folder) || !(Date.parse(note.at) < cutoff)) continue
+      await dropKept([folder])
+      swept++
+    }
+  return swept
 }

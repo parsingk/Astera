@@ -4,10 +4,10 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { gitSync, makeRepo, tempDir } from './testRepo'
-import { KEPT_NOTE, keepOutputs, keptDirOf, keptNoteOf } from './keepOutputs'
+import { KEPT_NOTE, dropKept, keepOutputs, keptDirOf, keptNoteOf, keptOf, sweepKept } from './keepOutputs'
 
 const SLOW_IO = { timeout: 60_000 }
-let folder: string, base: string, since: number
+let root: string, folder: string, base: string, since: number
 const at = (rel: string): string => path.join(folder, ...rel.split('/'))
 const put = async (rel: string, body = rel): Promise<void> => {
   await fs.mkdir(path.dirname(at(rel)), { recursive: true })
@@ -27,7 +27,9 @@ const kept = async (): Promise<string[]> => (await under(keptDirOf(folder))).fil
 const keep = (o: Parameters<typeof keepOutputs>[1] | object = {}): ReturnType<typeof keepOutputs> => keepOutputs(folder, { since, base, ...o })
 
 beforeEach(async () => {
-  folder = path.join(await tempDir('astera-keep-'), 'intro-video')
+  root = await tempDir('astera-keep-')
+  folder = path.join(root, 'shop', 'intro-video')
+  await fs.mkdir(path.dirname(folder))
   await fs.rename(await makeRepo('astera-keep-repo-'), folder)
   await put('.gitignore', 'out/\n')
   await put('logo.png')
@@ -113,5 +115,40 @@ describe('keepOutputs', SLOW_IO, () => {
   it('has nothing to keep of a folder that is gone', async () => {
     await fs.rm(folder, { recursive: true, force: true })
     expect(await keep()).toEqual({ kept: 0, left: 0 })
+  })
+})
+
+describe('what was kept, later', SLOW_IO, () => {
+  const there = (p: string): Promise<boolean> => fs.stat(p).then(() => true, () => false)
+  it('says how many files are kept and how large, and removes them', async () => {
+    await put('out/a.mp4', '12345')
+    await put('out/ko/b.mp4', '123')
+    await keep()
+    const gone = path.join(path.dirname(folder), 'never-kept')
+    expect(await keptOf([folder, gone])).toEqual({ files: 2, bytes: 8 })
+    await dropKept([folder, gone])
+    expect(await there(path.dirname(keptDirOf(folder)))).toBe(false)
+    expect(await keptOf([folder])).toEqual({ files: 0, bytes: 0 })
+    expect(await there(folder)).toBe(true)
+  })
+  it('never removes a folder without its note, or with the note of another', async () => {
+    const dir = keptDirOf(folder)
+    await fs.mkdir(dir, { recursive: true })
+    await fs.writeFile(path.join(dir, 'mine.mp4'), 'x')
+    await dropKept([folder])
+    await fs.writeFile(path.join(dir, KEPT_NOTE), JSON.stringify({ v: 1, folder: path.join(folder, 'other'), at: '2020-01-01T00:00:00Z', left: 0 }))
+    await dropKept([folder])
+    expect(await there(path.join(dir, 'mine.mp4'))).toBe(true)
+  })
+  it('sweeps what no attempt names once it is old, and not before', async () => {
+    await put('out/a.mp4')
+    await keep()
+    const at = Date.parse((await keptNoteOf(folder))!.at)
+    expect(await sweepKept(root, () => true, at + 1)).toBe(0)
+    expect(await sweepKept(root, () => false, at)).toBe(0)
+    expect(await there(keptDirOf(folder))).toBe(true)
+    expect(await sweepKept(root, () => false, at + 1)).toBe(1)
+    expect(await there(keptDirOf(folder))).toBe(false)
+    expect(await sweepKept(path.join(root, 'nowhere'), () => false, at + 1)).toBe(0)
   })
 })

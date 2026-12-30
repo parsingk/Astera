@@ -312,6 +312,7 @@ import { extractStatusLineModel, extractStatusLineSession } from '../core/usage/
 import { listCodexMentions } from './codexMentions'
 import { createFileIndex } from '../core/files/fileIndex'
 import { createFilesPort } from '../core/files/filesPort'
+import { createResultFiles } from '../core/files/resultFiles'
 import { createQuickOpen } from './quickOpen'
 import { createTextSearch } from './textSearch'
 import { completionProducer, createProblems, createProblemsPing, lspProducer, statMtime, testProducer } from './problems'
@@ -3821,6 +3822,7 @@ export function registerIpc(
       files: createFilesPort(fileIndex, { history: core.localHistory }),
       // The files this profile's observe audit saw a Task write (Phase 3 Part 4): "confirmed by observe audit"
       auditWrites: (a) => auditWriteTargets(app.getPath('userData'), a),
+      resultFiles: createResultFiles(),
       // Passed in a form that is definitely awaited — the caller's await contract stays. save() itself
       // now serialises writes too, but what that prevents is inversion when two flows overlap; within a
       // single flow, waiting for the previous write before re-reading is still the caller's

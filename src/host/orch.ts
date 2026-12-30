@@ -105,7 +105,10 @@ import { DESKTOP_ACTOR, HOST_ACTOR, actorOf, type JournalActor } from '../core/c
 import { recordingGhRunner, recordingGitRunner, workOfSession, type UseCaller, type UseRecorder } from './credentials/recordUses'
 import { defaultPrGit } from '../core/github/prCreate'
 import { parseJournalOps } from '../core/continuity/journalOps'
+import { foldersLetGo } from '../core/orchestration/taskOutputs'
 import { createFilesPort } from '../core/files/filesPort'
+import { createResultFiles } from '../core/files/resultFiles'
+import { dropKept } from '../core/worktrees/keepOutputs'
 import { createServerGit } from './serverGit'
 import { createFileIndex } from '../core/files/fileIndex'
 import { LocalHistoryStore } from '../core/localHistory/store'
@@ -902,6 +905,7 @@ export function createHostOrch(a: {
   // Built at the first ask: only a call that marks the default needs the descriptors.
   let descriptors: ReturnType<typeof makeDescriptors> | undefined
   const loggedIn = a.isLoggedIn ?? ((x: Account) => isLoggedIn(x, (descriptors ??= makeDescriptors(process.platform))))
+  const resultFiles = createResultFiles()
   const placementFiles = createPlacementFiles(path.join(a.profileDir, 'placements'))
   const drive = a.drive
   // Only a Host that drives Jobs can carry one out
@@ -936,6 +940,13 @@ export function createHostOrch(a: {
     } catch (err) {
       a.log(`events: recording a commit failed on the Host: ${String(err)}`)
     }
+  }
+
+  /** What was kept of the folders no attempt names any more goes with the record that named them (Mobile M3d design §2.3),
+   *  whatever deleted it: a person, a reset, or the thirty days. What cannot be removed now, the sweep takes. */
+  const dropLetGo = (prev: OrchState, next: OrchState): void => {
+    const folders = foldersLetGo(prev, next)
+    if (folders.length > 0) void dropKept(folders).catch((err) => a.log(`kept result files — could not remove them all: ${String(err)}`))
   }
 
   /** E1 §3: a Run this commit finished, caught as an edge (runRecord.ts), is handed to How It Works so
@@ -1023,6 +1034,7 @@ export function createHostOrch(a: {
       journalSafely('recording the load', () => a.journal?.loaded({ before: loadResult!.before, state: store.get() }))
       // And to the public event log (SDK 1d), from the state the file held. A profile with no file has no before.
       if (loadResult.before) recordEvents(loadResult.before, store.get())
+      if (loadResult.before) dropLetGo(loadResult.before, store.get())
       // **The stale spec sweep, once, here** (§2.7), after the cleanup because only the cleanup knows
       // which Dispatches are still open. This load is the one place every writer of that folder is
       // past its restart: the Host's own spawns wait on `ready()`, and an app in front of a Host
@@ -1183,6 +1195,7 @@ export function createHostOrch(a: {
         // P5) and its version under this Host's life as the key (J6, P1).
         journalSafely('recording a commit', () => a.journal?.committed({ prev, next, version: committed, actor }))
         recordFinishedRuns(prev, next)
+        dropLetGo(prev, next)
         kickDriver()
       },
       now: a.now,
@@ -1235,6 +1248,7 @@ export function createHostOrch(a: {
         return await readExternalLogTail(transcriptFileOf(path.join(a.profileDir, 'orch', 'specs'), taskId, dispatchId))
       },
       ...(a.auditWrites ? { auditWrites: a.auditWrites } : {}),
+      resultFiles,
       ...(a.jobSources ? { jobSources: a.jobSources } : {}),
       ...(a.pluginTools ? { pluginTools: a.pluginTools } : {}),
       ...(a.completionChecks ? { completionChecks: a.completionChecks } : {}),
@@ -1461,6 +1475,7 @@ export function createHostOrch(a: {
     if (hadState) {
       journalSafely('recording a state-put', () => a.journal?.committed({ prev, next: landed, version: committed, actor: DESKTOP_ACTOR }))
       recordFinishedRuns(prev, landed)
+      dropLetGo(prev, landed)
     } else a.log('state-put: taken before this Host held a state, so it is not journaled as a diff from nothing')
     // An accepted whole state is a commit like any other (R5): the app may have just added the work
     // the driver is to place. A refused one above changed nothing, so it kicks nothing.

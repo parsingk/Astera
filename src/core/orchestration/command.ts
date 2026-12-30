@@ -73,6 +73,7 @@ import {
   type RepairTarget,
   type Res
 } from './state'
+import { foldersLetGo } from './taskOutputs'
 import { CLI_PROTOCOL } from './cliOutput'
 import { attemptRanges, collectChanges, rangeOf, rangesFor, type ChangesPart } from './changedFiles'
 import { attributeChangedFiles } from '../review/changesAttribution'
@@ -82,6 +83,7 @@ import type { SwitchedCommand } from './cliAgentContext'
 import { findProject, findProjectByKey, findProjectByPath, findProjectContaining, jobInProject } from './projects'
 import type { Refused } from '../files/remoteFiles'
 import type { FilesPort } from '../files/filesPort'
+import type { ResultFiles } from '../files/resultFiles'
 import type { ServerShellCommand, ServerShellsPort } from '../remote/serverShells'
 import type { GitWriteReply } from '../git/panelTypes'
 import { SERVER_GIT_WRITES, type NoGit as ServerNoGit, type ServerGitCommand, type ServerGitPort, type ServerGitRefusal } from '../remote/serverGit'
@@ -1137,6 +1139,8 @@ export interface OrchServerDeps {
   /** The paths the observe audit saw a Task write in a window (Phase 3 Part 4, core/review/auditWrites.ts), or null with
    *  no records. What raises an attribution to "confirmed by observe audit". */
   auditWrites?(a: { taskId: string; since: string; until: string }): Promise<ReadonlySet<string> | null>
+  /** The videos and images Tasks made on this machine (Mobile M3d design, core/files/resultFiles.ts). */
+  resultFiles?: ResultFiles
   github?: {
     run: GhRunner
     worktreeOf?(path: string): WorktreeInfo | null
@@ -5520,6 +5524,17 @@ export async function handleCommand(
         // Branches git kept with their folders gone, their commits never merged (headless runtime design §7)
         ...(removeFacts && removeFacts.branchesKept.length > 0 ? { branchesKept: removeFacts.branchesKept } : {})
       })
+    }
+    // What deleting a Job or Run takes besides its record: the renders kept when its work folders were removed (Mobile M3d
+    // design §2.3). A question of its own and not a flag on the delete: an Astera without it would delete.
+    case 'runs-kept': {
+      if (agentCaller(caller)) return denied('what a Run keeps is told to the person who may delete it')
+      const id = str(args.id)
+      if (!id) return bad('--id is required')
+      const next = s.jobs.some((j) => j.id === id) ? deleteJobs(s, new Set([id])) : s.runs.some((r) => r.id === id) ? deleteRuns(s, new Set([id])) : null
+      if (!next) return notFound(`unknown job or run: ${id}`)
+      if (!deps.resultFiles) return conflict('kept files are counted where the run lives, and this caller cannot read files there')
+      return okBody(await deps.resultFiles.kept(foldersLetGo(s, next)))
     }
     // `astera runs delete` (headless runtime design §7): a person's run-delete, from their shell or a paired machine. The
     // clean folders go unless --keep-folders; --merge merges first. An agent never deletes a Run this way.

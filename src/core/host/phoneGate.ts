@@ -172,6 +172,7 @@ export const PHONE_CLOSED: readonly string[] = [
   'run-merge',
   'run-delete',
   'runs-delete',
+  'runs-kept',
   'task-create',
   'task-update',
   'tasks-add',
