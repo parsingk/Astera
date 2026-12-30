@@ -3,6 +3,7 @@
 import type { Computer, ComputersPort } from '../core/orchestration/computers'
 import { candidateCommits } from '../core/orchestration/exec/commitBundle'
 import { RemoteError } from '../core/remote/client'
+import { TASK_MEDIA_CAPABILITY } from '../core/remote/outputs'
 import { PLACEMENTS_CAPABILITY } from '../core/remote/placements'
 import type { RemoteLinks } from './remoteLinks'
 
@@ -22,9 +23,28 @@ export function createRemoteComputers(d: {
   answerMs?: number
 }): ComputersPort {
   const { links } = d
+  /** One question of somebody who looks; null when it is not answered in time. */
+  const ask = async (runtimeId: string, cmd: string, args: Record<string, unknown>) => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<null>((r) => (timer = setTimeout(() => r(null), d.answerMs ?? COMPUTER_ANSWER_MS)))
+    try {
+      return await Promise.race([links.call(runtimeId, cmd, args), late])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
   return {
     keptByApp: () => d.keptByApp(),
     paired: async () => (await links.paired()).map(({ runtimeId, name }) => ({ runtimeId, name })),
+    async media(work, cmd, args) {
+      const r = await ask(work.runtimeId, cmd, { ...args, key: work.key })
+      if (r !== null && !(r instanceof RemoteError) && r.status === 200) return r
+      const its = (await links.paired().catch(() => [])).find((p) => p.runtimeId === work.runtimeId)
+      const on = its?.name ?? work.computer
+      if (r === null || r instanceof RemoteError) return { status: 503, body: { error: `${on} does not answer now`, code: 'RUNTIME_OFFLINE', on } }
+      if (!its?.capabilities?.includes(TASK_MEDIA_CAPABILITY)) return { status: 501, body: { error: `${on} needs a newer Astera`, code: 'NOT_OFFERED', on } }
+      return r
+    },
     async read(root, runtimeId, projectId) {
       const find = async () => (await links.paired()).find((p) => p.runtimeId === runtimeId)
       const before = await find()
@@ -41,8 +61,7 @@ export function createRemoteComputers(d: {
       })
       if (before.disconnected) return row(before, 'offline', { code: 'RUNTIME_DISCONNECTED' })
       const commits = await candidateCommits(root, 'HEAD')
-      const late = new Promise<null>((r) => setTimeout(() => r(null), d.answerMs ?? COMPUTER_ANSWER_MS).unref())
-      const r = await Promise.race([links.call(runtimeId, 'placements-match', { commits, choices: true }), late])
+      const r = await ask(runtimeId, 'placements-match', { commits, choices: true })
       if (r === null) return row(before, 'offline')
       if (r instanceof RemoteError) return row(before, 'offline', { code: r.code })
       // The hello that came with the answer says more than the pairing kept

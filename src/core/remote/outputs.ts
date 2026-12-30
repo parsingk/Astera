@@ -60,6 +60,9 @@ export const SERVER_MEDIA_CAPABILITY = 'remote.media-probe'
 export const SERVER_MEDIA_READS = ['media-probe'] as const
 export const SERVER_LINK_CAPABILITY = 'remote.files-link'
 export const SERVER_LINK_READS = ['files-link'] as const
+/** The videos and images a Task made (Mobile M3d design §3), also of one handed over by the computer that asks. */
+export const TASK_MEDIA_CAPABILITY = 'remote.task-media'
+export const TASK_MEDIA_READS = ['tasks-media', 'tasks-media-chunk'] as const
 
 const byName = new Intl.Collator('en', { numeric: true })
 

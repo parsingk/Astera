@@ -36,6 +36,9 @@ export interface TaskMedia {
   files: TaskMediaFile[]
 }
 
+/** As another computer or a phone is told of them: where they lie is for this machine's own windows. */
+export const withoutFolders = (m: TaskMedia): TaskMedia => ({ ...m, files: m.files.map(({ dir: _, ...f }) => f) })
+
 export type PieceAsked = Parameters<typeof readChunk>[2]
 
 export interface ResultFiles {

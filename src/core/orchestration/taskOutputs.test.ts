@@ -39,6 +39,21 @@ describe('outputSpan', () => {
   })
 })
 
+describe('of an attempt on another computer', () => {
+  const remote = { key: 'plc_1', runtimeId: 'rt_box', computer: 'build-box', base: 'b0', phase: 'placed' } as Dispatch['remote']
+  it('is where that computer has them, and never the project folder here', () => {
+    expect(outputSpan(task(), [tried('d1', { cwd: '/project', remote })])).toEqual({ away: remote })
+    // Tried again here, in the folder the first one named only as its Run's
+    expect(outputSpan(task(), [tried('d1', { cwd: '/project', remote }), tried('d2', { cwd: '/project', startedAt: at(6), endedAt: at(9) })])).toEqual({
+      folder: '/project', since: ms(6), until: ms(9)
+    })
+  })
+  it('there, is all of the work it was handed, whatever rounds its review took', () => {
+    const tries = [tried('d1', { git: { base: 'b0' } }), tried('d2', { revision: 2, startedAt: at(20), endedAt: at(25) })]
+    expect(outputSpan(task({ revision: 2 }), tries, 'all')).toEqual({ folder: '/wt/a', base: 'b0', since: ms(1), until: ms(25) })
+  })
+})
+
 describe('foldersLetGo', () => {
   const state = (...dispatches: Dispatch[]): OrchState => ({ ...emptyState(), dispatches })
   it('names what no attempt left names, once', () => {

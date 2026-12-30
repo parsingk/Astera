@@ -158,6 +158,8 @@ export const PHONE_CLOSED: readonly string[] = [
   // Work between computers
   'placements-match',
   'placements-wait',
+  'placements-media',
+  'placements-media-chunk',
   'placements-upload',
   'placements-start',
   'placements-answer',

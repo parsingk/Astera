@@ -387,6 +387,19 @@ describe('what became of work that was handed over', { timeout: 60_000 }, () => 
     expect(await laptop('placements-release', { key })).toEqual({ status: 200, body: { released: true } })
     await expect(fs.stat(s.cwd)).rejects.toThrow()
     expect(await fs.readFile(path.join(keptDirOf(s.cwd), 'out', 'intro.mp4'), 'utf8')).toBe('a film')
+    // The computer that handed it over reads it by the work's key, and is told no folder of this one
+    const listed = await laptop('placements-media', { key })
+    expect(listed).toEqual({ status: 200, body: { total: 1, cut: false, files: [{ rel: 'out/intro.mp4', kind: 'video', size: 6, mtimeMs: expect.any(Number), kept: true }] } })
+    const piece = { key, file: 'out/intro.mp4', offset: 2, length: 100 }
+    const r = await laptop('placements-media-chunk', piece)
+    expect(Buffer.from(r.body.base64 as string, 'base64').toString()).toBe('film')
+    expect(r.body).toMatchObject({ size: 6, sha256: expect.stringMatching(/^[0-9a-f]{64}$/) })
+    expect(code(await laptop('placements-media-chunk', { ...piece, since: { identity: 'other', size: 6 } }))).toEqual([409, 'FILE_REPLACED'])
+    expect(code(await laptop('placements-media-chunk', { ...piece, file: '.gitignore' }))).toEqual([400, 'NOT_MEDIA'])
+    for (const cmd of ['placements-media', 'placements-media-chunk']) {
+      expect(code(await laptop(cmd, { ...piece, key: newKey() })), cmd).toEqual([404, 'PLACEMENT_UNKNOWN'])
+      expect((await laptop(cmd, { ...piece, key: '../x' })).status, cmd).toBe(400)
+    }
     // It goes with the Run's record, which says so first
     const { jobId } = host.orch.internalDeps().getState().runs[0]
     expect(await host.ok('runs-kept', { id: jobId })).toEqual({ files: 1, bytes: 6 })

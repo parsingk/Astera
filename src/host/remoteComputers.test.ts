@@ -81,3 +81,28 @@ describe('what a paired computer offers a Job', { timeout: 60_000 }, () => {
     }
   })
 })
+
+describe('what a Task made on a paired computer', () => {
+  const work = { key: 'plc_1', runtimeId: 'rt_box', computer: 'its old name' }
+  const media = () => computers().media(work, 'placements-media-chunk', { file: 'a.mp4', offset: 0 })
+  it('is asked of it by the work’s key, and its answer passed on', async () => {
+    pairing.capabilities = ['remote.placements', 'remote.task-media']
+    answer = { status: 409, body: { error: 'again', code: 'FILE_REPLACED' } }
+    expect(await media()).toEqual(answer)
+    expect(asked).toEqual([{ cmd: 'placements-media-chunk', args: { key: 'plc_1', file: 'a.mp4', offset: 0 } }])
+  })
+  it.each<[string, () => void]>([
+    ['does not answer in time', () => (answer = new Promise(() => {}))],
+    ['cannot be reached', () => (answer = new RemoteError('RUNTIME_OFFLINE', 'no'))]
+  ])('names the computer that %s', async (_what, given) => {
+    given()
+    expect(await media()).toMatchObject({ status: 503, body: { code: 'RUNTIME_OFFLINE', on: 'build-box' } })
+  })
+  it('names one whose Astera is from before this, and one whose pairing is gone', async () => {
+    answer = { status: 403, body: { error: 'placements-media-chunk is not available to a remote controller', code: 'RUNTIME_PERMISSION_DENIED' } }
+    expect(await media()).toMatchObject({ status: 501, body: { code: 'NOT_OFFERED', on: 'build-box' } })
+    pairing = { ...pairing, runtimeId: 'rt_other', name: 'other' }
+    answer = new RemoteError('RUNTIME_NOT_FOUND', 'no')
+    expect(await media()).toMatchObject({ status: 503, body: { on: 'its old name' } })
+  })
+})

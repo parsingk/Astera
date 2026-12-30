@@ -24,6 +24,7 @@ import type { GatewayState } from '../../core/remote/gatewayState'
 import { GIB } from '../../core/remote/overview'
 import { formatPairing } from '../../core/remote/pairing'
 import { formatPhoneOffer, PHONE_PROTOCOL } from '../../core/remote/phoneText'
+import { TASK_MEDIA_CAPABILITY } from '../../core/remote/outputs'
 import { PLACEMENTS_CAPABILITY } from '../../core/remote/placements'
 import { openSecretStore } from '../../core/secrets/secretStore'
 import { removeFixture } from '../../core/testFixtures'
@@ -414,7 +415,7 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
       computersOn: () => lets.computers,
       hello: () => ({
         runtimeId, displayName: o.name, asteraVersion: o.version ?? '9.9.9', hostProtocol: 4, gatewayProtocol: 1, bootId: lets.boot ?? bootId, platform: process.platform,
-        pathStyle: process.platform === 'win32' ? 'windows' : 'posix', capabilities: ['remote.jobs', PLACEMENTS_CAPABILITY]
+        pathStyle: process.platform === 'win32' ? 'windows' : 'posix', capabilities: ['remote.jobs', PLACEMENTS_CAPABILITY, TASK_MEDIA_CAPABILITY]
       }),
       onReady: () => {}, onFailed: () => {}, onPhones: () => {}, onHardCap: () => {}
     })

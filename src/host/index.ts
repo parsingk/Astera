@@ -120,7 +120,7 @@ import { stopAll } from './overview/stopAll'
 import { OVERVIEW_CAPABILITY } from '../core/remote/overview'
 import { probeDepsFor, probeLocal } from '../core/runtime/statusProbe'
 import { readContinuitySettings } from '../core/settings/continuitySettings'
-import { SERVER_LINK_CAPABILITY, SERVER_MEDIA_CAPABILITY } from '../core/remote/outputs'
+import { SERVER_LINK_CAPABILITY, SERVER_MEDIA_CAPABILITY, TASK_MEDIA_CAPABILITY } from '../core/remote/outputs'
 import { SERVER_GIT_CAPABILITY } from '../core/remote/serverGit'
 import { SERVER_LSP_CAPABILITY } from '../core/remote/serverLsp'
 import { sweepSnapshotCopies } from '../core/agentHistory/snapshot'
@@ -1367,7 +1367,7 @@ async function main(): Promise<void> {
           bootId,
           platform: process.platform,
           pathStyle: process.platform === 'win32' ? 'windows' : 'posix',
-          capabilities: ['remote.jobs', 'remote.retry', 'remote.changed-files', 'remote.diff', 'pty.seq', 'pty.checkpoint', 'remote.files', 'remote.files-find', 'remote.files-image', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk', SERVER_SHELL_CAPABILITY, SERVER_GIT_CAPABILITY, SERVER_LSP_CAPABILITY, SERVER_RUN_CAPABILITY, SERVER_TESTS_CAPABILITY, SERVER_MEDIA_CAPABILITY, SERVER_LINK_CAPABILITY, DIAGNOSTICS_CAPABILITY, REPORT_CAPABILITY, OVERVIEW_CAPABILITY, LIMITS_CAPABILITY, PLACEMENTS_CAPABILITY, ...(ownPackage !== null ? [UPDATE_CAPABILITY] : [])]
+          capabilities: ['remote.jobs', 'remote.retry', 'remote.changed-files', 'remote.diff', 'pty.seq', 'pty.checkpoint', 'remote.files', 'remote.files-find', 'remote.files-image', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk', SERVER_SHELL_CAPABILITY, SERVER_GIT_CAPABILITY, SERVER_LSP_CAPABILITY, SERVER_RUN_CAPABILITY, SERVER_TESTS_CAPABILITY, SERVER_MEDIA_CAPABILITY, SERVER_LINK_CAPABILITY, TASK_MEDIA_CAPABILITY, DIAGNOSTICS_CAPABILITY, REPORT_CAPABILITY, OVERVIEW_CAPABILITY, LIMITS_CAPABILITY, PLACEMENTS_CAPABILITY, ...(ownPackage !== null ? [UPDATE_CAPABILITY] : [])]
         }),
         log: (m) => log.write(m),
         onReady: events.ready,

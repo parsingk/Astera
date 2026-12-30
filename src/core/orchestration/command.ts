@@ -83,7 +83,7 @@ import type { SwitchedCommand } from './cliAgentContext'
 import { findProject, findProjectByKey, findProjectByPath, findProjectContaining, jobInProject } from './projects'
 import type { Refused } from '../files/remoteFiles'
 import type { FilesPort } from '../files/filesPort'
-import type { PieceAsked, ResultFiles } from '../files/resultFiles'
+import { withoutFolders, type PieceAsked, type ResultFiles, type TaskMedia } from '../files/resultFiles'
 import type { ServerShellCommand, ServerShellsPort } from '../remote/serverShells'
 import type { GitWriteReply } from '../git/panelTypes'
 import { SERVER_GIT_WRITES, type NoGit as ServerNoGit, type ServerGitCommand, type ServerGitPort, type ServerGitRefusal } from '../remote/serverGit'
@@ -2667,7 +2667,7 @@ const filesRefused = (r: Refused): Reply => ({
 })
 
 /** The piece of a file a `-chunk` command asks for; what it reads checks the numbers. */
-function pieceOf(args: Record<string, unknown>): PieceAsked | Reply {
+export function pieceOf(args: Record<string, unknown>): PieceAsked | Reply {
   const since = args.since
   if (
     since !== undefined &&
@@ -8137,19 +8137,28 @@ export async function handleCommand(
       if (revision !== undefined && !(typeof revision === 'number' && Number.isInteger(revision) && revision > 0)) return bad('--revision must be a whole number from 1')
       const file = str(args.file)
       if (routed === 'tasks-media-chunk' && !file) return bad('--file is required: a name from tasks-media')
-      if (!deps.resultFiles) return conflict('a Task’s files are read where it ran, and this caller cannot read files there')
       const span = outputSpan(task, s.dispatches, revision)
+      const none: TaskMedia = { total: 0, cut: false, files: [] }
+      const noFile = (): Reply => coded(404, `task ${id} has no attempt that made ${JSON.stringify(file)}`, 'FILE_NOT_FOUND')
+      if (span && 'away' in span) {
+        if (!deps.computers) return conflict(NO_COMPUTERS)
+        const { id: _, revision: __, ...piece } = args
+        const r = await (routed === 'tasks-media' ? deps.computers.media(span.away, 'placements-media', {}) : deps.computers.media(span.away, 'placements-media-chunk', piece))
+        // Its record there was deleted, or it was never handed over whole
+        if ((r.body as { code?: unknown } | null)?.code === 'PLACEMENT_UNKNOWN') return routed === 'tasks-media' ? okBody(none) : noFile()
+        return r
+      }
+      if (!deps.resultFiles) return conflict('a Task’s files are read where it ran, and this caller cannot read files there')
       if (routed === 'tasks-media-chunk') {
         const piece = pieceOf(args)
         if ('status' in piece) return piece
-        if (!span) return notFound(`task ${id} has no attempt that made ${JSON.stringify(file)}`)
+        if (!span) return noFile()
         const r = await deps.resultFiles.chunk(span, file!, piece)
         return 'refused' in r ? filesRefused(r) : okBody(r)
       }
-      const r = span ? await deps.resultFiles.list(span) : { total: 0, cut: false, files: [] }
+      const r = span ? await deps.resultFiles.list(span) : none
       if ('refused' in r) return filesRefused(r)
-      // Where it lies on this computer is for its own window
-      return okBody(caller.role === 'controller' ? { ...r, files: r.files.map(({ dir: _, ...f }) => f) } : r)
+      return okBody(caller.role === 'controller' ? withoutFolders(r) : r)
     }
     case 'agents-eligible': {
       // Who may take which role in a Run (universal agents Task 9). A read like agents-list: nothing is started.

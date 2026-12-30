@@ -3848,6 +3848,26 @@ describe('tasks-media and tasks-media-chunk', () => {
     expect((await call(deps, 'tasks-media-chunk', { id: 't1', file: 'a.mp4', offset: 0, length: 1, since: 3 })).status).toBe(400)
     expect((await call(deps, 'tasks-media-chunk', { id: 't2', file: 'a.mp4', offset: 0, length: 1 })).status).toBe(404)
   })
+  it('asks the computer the Task ran on, and says which one could not answer', async () => {
+    const deps = seeded()
+    const remote = { key: 'plc_1', runtimeId: 'rt_box', computer: 'build-box', base: 'b0', phase: 'placed' }
+    const s = deps.getState()
+    await deps.setState({ ...s, dispatches: s.dispatches.map((d) => ({ ...d, remote })) as never })
+    expect((await call(deps, 'tasks-media', { id: 't1' })).status).toBe(409)
+    const sent: unknown[] = []
+    let answer: { status: number; body: unknown } = { status: 200, body: { total: 0, cut: false, files: [] } }
+    deps.computers = { media: async (...a: unknown[]) => (sent.push(a), answer) } as never
+    expect(await call(deps, 'tasks-media', { id: 't1' })).toEqual(answer)
+    const piece = { file: 'a.mp4', offset: 2, length: 4 }
+    answer = { status: 503, body: { error: 'off', code: 'RUNTIME_OFFLINE', on: 'build-box' } }
+    expect(await call(deps, 'tasks-media-chunk', { id: 't1', ...piece })).toEqual(answer)
+    expect(sent).toEqual([[remote, 'placements-media', {}], [remote, 'placements-media-chunk', piece]])
+    expect(deps.asked).toEqual([])
+    // Its record there was deleted, or it was never handed over whole
+    answer = { status: 404, body: { error: 'no', code: 'PLACEMENT_UNKNOWN' } }
+    expect((await call(deps, 'tasks-media', { id: 't1' })).body).toEqual({ total: 0, cut: false, files: [] })
+    expect(await call(deps, 'tasks-media-chunk', { id: 't1', ...piece })).toMatchObject({ status: 404, body: { code: 'FILE_NOT_FOUND' } })
+  })
   it('is for a person, of a Task that exists and a revision it had, where its files are', async () => {
     const deps = seeded()
     for (const cmd of ['tasks-media', 'tasks-media-chunk']) {

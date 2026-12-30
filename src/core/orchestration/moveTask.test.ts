@@ -116,6 +116,7 @@ describe('the command that moves a task', () => {
           over.asked?.()
           return over.mac === undefined ? MAC : over.mac
         },
+        media: async () => ({ status: 501, body: null }),
         keptByApp: () => false
       },
       here: {
