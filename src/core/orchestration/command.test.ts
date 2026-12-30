@@ -14631,7 +14631,12 @@ describe('tasks-review (task-review)', () => {
     const gone = path.join(dir, 'gone')
     const moved = setup({ ...seeded(), dispatches: seeded().dispatches.map((d) => ({ ...d, cwd: gone })) })
     expect(await moved.as(person, { task: 'tA', reviewer: 'x1' })).toEqual({ status: 409, body: { error: `the folder its work was done in is gone: ${gone}` } })
-    for (const x of [started, merged, paused, moved]) {
+    const checking = setup({ ...seeded(), tasks: seeded().tasks.map((t) => (t.id === 'tA' ? { ...t, recheck: { at: NOW } } : t)) })
+    expect(await checking.as(person, { task: 'tA', reviewer: 'x1' })).toEqual({
+      status: 409,
+      body: { error: 'the checks of task tA are running again: it can be reviewed again once they end' }
+    })
+    for (const x of [started, merged, paused, moved, checking]) {
       expect(x.task().status).toBe('completed')
       expect(x.started).toEqual([])
     }

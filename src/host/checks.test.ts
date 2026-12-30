@@ -51,6 +51,7 @@ interface RigOpts {
   implSessionAlive?: boolean
   /** Makes the validator's onRunExit throw (a vi.spyOn on checks._validator). */
   onRunExitThrows?: boolean
+  retiring?: () => boolean
   /** The fake pty delivers its exit in a microtask right after it is spawned, before the validator has
    *  recorded the run (Task 6's early-exit buffer). */
   exitEarly?: number
@@ -214,7 +215,8 @@ async function rig(o: RigOpts = {}) {
     ...(o.checkLaunch ? { checkLaunch: o.checkLaunch } : {}),
     ...(o.accountName ? { accountName: o.accountName } : {}),
     ...(o.loginPath !== undefined ? { loginPath: { current: () => o.loginPath ?? null } } : {}),
-    ...(o.admission ? { admission: o.admission } : {})
+    ...(o.admission ? { admission: o.admission } : {}),
+    ...(o.retiring ? { retiring: o.retiring } : {})
   })
   if (o.onRunExitThrows)
     vi.spyOn(checks._validator, 'onRunExit').mockImplementation(() => {
@@ -681,6 +683,42 @@ describe('createHostChecks — the Runtime’s gate', () => {
 
 // The final review of S4+S5, I1: the driver gates a Task left validating or reviewing only when none of
 // this Host's checks holds it. `checking` is that answer.
+describe('createHostChecks — recheck', () => {
+  const completed = async (o: RigOpts = {}) => {
+    const h = await rig(o)
+    h.change((s) => ({ ...s, tasks: s.tasks.map((x) => (x.id === h.taskId ? { ...x, status: 'completed' as const, checks: [] } : x)) }))
+    return h
+  }
+
+  it('marks the Task and starts its checks in one turn, and the results leave it completed', async () => {
+    const h = await completed()
+    const asked = h.checks.recheck({ taskId: h.taskId })
+    expect(h.task().recheck).toEqual({ at: NOW })
+    expect(await asked).toEqual({ ok: true })
+    await vi.waitFor(() => expect(h.opened()).toHaveLength(1))
+    expect(h.opened()[0].meta).toMatchObject({ kind: 'run', restore: { validation: true, projectPath: h.cwd } })
+    h.exitLast(1)
+    await vi.waitFor(() => expect(h.task()).not.toHaveProperty('recheck'))
+    expect(h.task()).toMatchObject({ status: 'completed', checks: [{ status: 'failed' }] })
+  })
+
+  it('refuses a second one while the first runs, and starts nothing', async () => {
+    const h = await completed()
+    await h.checks.recheck({ taskId: h.taskId })
+    await vi.waitFor(() => expect(h.opened()).toHaveLength(1))
+    expect(await h.checks.recheck({ taskId: h.taskId })).toMatchObject({ ok: false, error: expect.any(String) })
+    h.exitLast(0)
+    await vi.waitFor(() => expect(h.task()).not.toHaveProperty('recheck'))
+    expect(h.opened()).toHaveLength(1)
+  })
+
+  it('begins none while the Host leaves: the next one would only drop it', async () => {
+    const h = await completed({ retiring: () => true })
+    expect(await h.checks.recheck({ taskId: h.taskId })).toMatchObject({ ok: false })
+    expect(h.task()).not.toHaveProperty('recheck')
+  })
+})
+
 describe('createHostChecks — checking (final review I1)', () => {
   it('holds a Task from its validation start until the check settles', async () => {
     const h = await rig()

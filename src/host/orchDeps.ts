@@ -221,14 +221,14 @@ const HOST_ROLLS = ['unregisterRolling'] as const
  *
  * **Receipts** keep the rule the other local groups keep: a name that acts marks its effect before
  * it runs (`startValidation`, `startReview`, `startRepair`), and the two reads mark nothing.
- * **Except `repairOnce`, marked only once it opened the repair**: its `{ ok: false }` answers all
+ * **Except `repairOnce` and `recheck`, marked only once they opened the repair or began the checks**: their `{ ok: false }` answers all
  * come before its commit (`repair.ts`: an unknown Task, no implementation Dispatch, a Dispatch that
  * could not open), so marking one would keep a receipt over a refusal that did nothing, the case
  * `MARKS_AFTER_ACTING` exists for below. A throw is marked, since it may have come after the commit.
  * The three void calls are bare statements in `handleCommand`, so each runs inside a try/catch that
  * logs: it must never throw into the command.
  */
-const HOST_DRIVES = ['startValidation', 'startReview', 'startRepair', 'startExternalWork', 'repairTargetFor', 'repairOnce', 'lang'] as const satisfies readonly (keyof HostChecks)[]
+const HOST_DRIVES = ['startValidation', 'startReview', 'startRepair', 'startExternalWork', 'repairTargetFor', 'repairOnce', 'recheck', 'lang'] as const satisfies readonly (keyof HostChecks)[]
 type HostDrivesName = (typeof HOST_DRIVES)[number]
 
 /** The route each HOST_DRIVES name takes while the Host does not drive: the one it had before S5. */
@@ -240,6 +240,7 @@ const HOST_DRIVES_FALLBACK: Record<HostDrivesName, 'forgetful' | ((why: string) 
   startExternalWork: 'forgetful',
   repairTargetFor: () => null,
   repairOnce: (why: string) => ({ ok: false as const, error: why }),
+  recheck: (why: string) => ({ ok: false as const, error: why }),
   lang: () => 'en'
 }
 
@@ -572,6 +573,7 @@ const EFFECTFUL: Record<Classified, boolean> = {
   startExternalWork: true,
   repairTargetFor: false,
   repairOnce: true,
+  recheck: true,
   lang: false,
   // NESTED, **by group and not by method**: `handoffs.save` writes the memo, and the three
   // `sessionTasks.*` each record a work unit. A method added to either object inherits its group's
@@ -1050,8 +1052,8 @@ export function hostOrchDeps(a: {
       const checks = driving()
       if (!checks) return fallback(...args)
       const call = checks[name] as (...xs: unknown[]) => unknown
-      if (name !== 'repairOnce') return await call(...args)
-      // Marked once it opened the repair, or once it threw (it may have been past its commit), and
+      if (name !== 'repairOnce' && name !== 'recheck') return await call(...args)
+      // Marked once it opened the repair or began the recheck, or once it threw (it may have been past its commit), and
       // never over a `{ ok: false }`, which it answers only before acting (see HOST_DRIVES).
       let result: unknown
       try {

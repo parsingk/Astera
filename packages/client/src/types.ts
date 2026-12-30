@@ -392,6 +392,11 @@ export interface Task {
   readonly validateConfigId?: string
   readonly validateConfigIds?: readonly string[]
   readonly checks?: readonly CheckResult[]
+  /** Its checks are running again, at a person's word (`astera tasks recheck`), since `at`. `status` and `checks` stay as
+   *  they are until they end. */
+  readonly recheck?: { readonly at: string }
+  /** Why the last such run could not be made, one line: `checks` are still the ones before it. Until the next one. */
+  readonly recheckFailed?: string
   readonly reviewIssues?: readonly ReviewIssue[]
   /** Its last review ran with Claude Code's file-tool protection only: the work was sandboxed, and Claude Code has no
    *  sandbox on Windows, so the reviewer's shell ran outside one. */

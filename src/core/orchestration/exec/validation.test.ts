@@ -1013,3 +1013,93 @@ describe('createTaskValidation — the sandbox of a sandboxed Task (Task K)', ()
     expect(h.task().checks?.[0]).toMatchObject({ hiddenEnv: ['NPM_TOKEN', 'KUBECONFIG'] })
   })
 })
+
+// A finished Task's checks run again (recheck.ts): through the same queue and runner, and nothing but the results moves
+describe('createTaskValidation — a recheck', () => {
+  const AT = '2026-12-30T05:41:00.000Z'
+  const OLD: CheckResult[] = [{ configId: 'seed:npm:test', name: 'Test', status: 'passed', endedAt: NOW }]
+  /** The rig with its Task completed on OLD, and a second look at its checks begun at AT. */
+  const begun = (o: RigOpts = {}) => {
+    const h = rig(o)
+    const s = h.state()
+    Object.assign(s, { tasks: s.tasks.map((x) => (x.id === h.taskId ? { ...x, status: 'completed' as const, checks: OLD, recheck: { at: AT } } : x)) })
+    h.validation.startRecheck({ taskId: h.taskId, cwd: h.cwd, at: AT })
+    return h
+  }
+  const over = (h: ReturnType<typeof rig>) => vi.waitFor(() => expect(h.task()).not.toHaveProperty('recheck'))
+
+  it('records its results and moves nothing else', async () => {
+    const h = begun({ convergence: true, review: true, folderState: async () => ({ head: 'c'.repeat(40), clean: true }) })
+    await h.started()
+    h.validation.validator.onRunExit({ runId: h.lastRunId(), exitCode: 1 })
+    await over(h)
+    expect(h.task()).toMatchObject({ status: 'completed', checks: [{ configId: 'seed:npm:test', status: 'failed', exitCode: 1 }], checked: { head: 'c'.repeat(40), clean: true } })
+    expect(h.task()).not.toHaveProperty('recheckFailed')
+    expect(h.state().gates).toEqual([])
+    expect(h.state().dispatches).toHaveLength(1)
+    expect(h.startReview).not.toHaveBeenCalled()
+    expect(h.startRepair).not.toHaveBeenCalled()
+  })
+
+  it('a folder that went is no failed check', async () => {
+    const h = begun()
+    await h.started()
+    fs.rmSync(h.cwd, { recursive: true, force: true })
+    h.validation.validator.onRunExit({ runId: h.lastRunId(), exitCode: 1 })
+    await over(h)
+    expect(h.task()).toMatchObject({ status: 'completed', checks: OLD, recheckFailed: t('en', 'jobs.recheck.folderGone') })
+  })
+
+  it('nor is a result made while other work began in the folder', async () => {
+    const h = begun()
+    await h.started()
+    const s = h.state()
+    Object.assign(s, { dispatches: [...s.dispatches, { ...s.dispatches[0], id: 'd_other', taskId: 'tsk_other', outcome: undefined, endedAt: undefined }] })
+    h.validation.validator.onRunExit({ runId: h.lastRunId(), exitCode: 1 })
+    await over(h)
+    expect(h.task()).toMatchObject({ status: 'completed', checks: OLD, recheckFailed: t('en', 'jobs.recheck.folderBusy') })
+  })
+
+  it('a check that could not be made leaves the results', async () => {
+    const refused = begun({ guard: async () => Promise.reject(new Error('not an allowed path')) })
+    await over(refused)
+    expect(refused.task()).toMatchObject({ status: 'completed', checks: OLD, recheckFailed: expect.stringContaining('not an allowed path') })
+    // A plugin that could not tell settles its round: that is no result of the code either
+    const unsaid = begun({ checks: ['plugin:d'], pluginCheck: async () => ({ name: 'D', status: 'error', summary: 'no token\nset one' }) })
+    await over(unsaid)
+    expect(unsaid.task()).toMatchObject({ status: 'completed', checks: OLD, recheckFailed: 'D: no token set one' })
+    for (const h of [refused, unsaid]) expect(h.state().gates).toEqual([])
+  })
+
+  it('says it was stopped, or that a check ran out of time, in the words of the app', async () => {
+    const h = begun()
+    await h.started()
+    h.validation.validator.markStopped(h.lastRunId())
+    h.validation.validator.onRunExit({ runId: h.lastRunId(), exitCode: 1 })
+    await over(h)
+    expect(h.task().recheckFailed).toBe(t('en', 'jobs.recheck.stopped'))
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const slow = begun()
+      for (const n of [1, 2]) {
+        await vi.waitFor(() => expect(slow.runsStarted()).toBe(n))
+        await vi.advanceTimersByTimeAsync(CHECK_TIMEOUT_MS)
+        slow.validation.validator.onRunExit({ runId: slow.lastRunId(), exitCode: 1 })
+      }
+      await over(slow)
+      expect(slow.task().recheckFailed).toBe(t('en', 'jobs.recheck.timedOut', { check: 'test' }))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('runs nothing for a Task that was set going again while it waited', async () => {
+    const h = rig()
+    h.validation.startRecheck({ taskId: h.taskId, cwd: h.cwd, at: AT })
+    await h.settle()
+    await h.settle()
+    expect(h.runsStarted()).toBe(0)
+    expect(h.validation.validator.holds(h.taskId)).toBe(false)
+    expect(h.task().status).toBe('validating')
+  })
+})

@@ -8,7 +8,7 @@
 import { maskForAgent } from '../context/contextRef'
 import { latestImplDispatch } from './convergence'
 import { dispatchesWorkingIn } from './integrate'
-import { leavingFailed, type OrchState } from './state'
+import { leavingEnd, type OrchState } from './state'
 import type { AskedFinding, CheckResult, RepairRefusal } from './types'
 
 /** At most this many findings ride on one repair, each at most this long: a repair spec is a prompt, not a report. */
@@ -65,7 +65,7 @@ export function builtOn(s: OrchState, taskId: string): OrchState['tasks'] {
  * The state a person's repair opens on (final review I1): the Task ready, and every Task built on it that was ready back
  * to pending, so the loop places none of them on the result being repaired; recomputeReady promotes them again once the
  * Task completes. The Task's own move is past the transition table, as mark-failed's is. A cancelled Task repaired is no
- * longer cancelled (universal agents Task 14, state.ts leavingFailed).
+ * longer cancelled (universal agents Task 14, state.ts leavingEnd).
  */
 export function readyForRepair(s: OrchState, taskId: string, now: string): OrchState {
   const demote = new Set(builtOn(s, taskId).filter((t) => t.status === 'ready').map((t) => t.id))
@@ -73,7 +73,7 @@ export function readyForRepair(s: OrchState, taskId: string, now: string): OrchS
     ...s,
     tasks: s.tasks.map((t) =>
       t.id === taskId
-        ? { ...leavingFailed(t, 'ready'), status: 'ready' as const, updatedAt: now }
+        ? { ...leavingEnd(t, 'ready'), status: 'ready' as const, updatedAt: now }
         : demote.has(t.id)
           ? { ...t, status: 'pending' as const, updatedAt: now }
           : t
@@ -90,6 +90,7 @@ export function repairEligibility(s: OrchState, taskId: string, folderExists: (p
   if (!task) return refuse('unknown-task', `no task ${taskId}`)
   const open = s.dispatches.find((d) => d.taskId === taskId && !d.outcome && !d.endedAt)
   if (open) return refuse('busy', `attempt ${open.id} is still open`)
+  if (task.recheck !== undefined) return refuse('busy', 'its checks are running again')
   const run = task.runId !== undefined ? s.runs.find((r) => r.id === task.runId) : undefined
   if (!run) return refuse('not-repairable', 'the task belongs to no run')
   let via: 'failed' | 'reopen' | 'exhausted-gate'

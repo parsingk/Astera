@@ -937,6 +937,8 @@ export function humanFor(
       const would = typeof data.asked === 'number' ? ` (${data.asked} finding${data.asked === 1 ? '' : 's'} would go)` : ''
       return `task ${str(data.taskId)} can take a repair: ${how}${would}`
     }
+    case 'tasks-recheck':
+      return `running the ${data.checks === 1 ? 'check' : `${String(data.checks)} checks`} of task ${str(data.taskId)} again`
     // Phase 3 Part 1b: a task's findings, one line each, and how many a person set aside or took back
     case 'tasks-findings': {
       const findings = Array.isArray(data.findings) ? (data.findings as Record<string, unknown>[]) : []

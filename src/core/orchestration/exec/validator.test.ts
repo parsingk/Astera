@@ -152,6 +152,54 @@ describe('TaskValidator', () => {
     expect(runner.started[1].taskId).toBe('tsk_2')
   })
 
+  // A finished Task's checks run again (recheck.ts): the same queue, and its round named at every step
+  it("a recheck waits in the folder's queue, and every step says which round it is", async () => {
+    const runner = fakeRunner()
+    const asked: unknown[] = []
+    const settled: unknown[] = []
+    const plugins = { run: async (a: unknown) => (asked.push(a), { name: 'D', status: 'passed' as const, summary: 'ok' }) }
+    const v = new TaskValidator({ runner, plugins, onSettled: async (a) => void settled.push(a), onCannotRun: async () => {} })
+    v.enqueue({ taskId: 'tsk_1', cwd: 'D:/w1', configIds: ['cfg1'] })
+    v.enqueue({ taskId: 'tsk_2', cwd: 'D:/w1', configIds: ['cfg1', 'plugin:d'], recheck: 'at-1' })
+    await vi.waitFor(() => expect(runner.started).toHaveLength(1))
+    expect(runner.started[0]).not.toHaveProperty('recheck')
+    v.onRunExit({ runId: runner.started[0].runId, exitCode: 0 })
+    await vi.waitFor(() => expect(runner.started).toHaveLength(2))
+    expect(runner.started[1]).toMatchObject({ taskId: 'tsk_2', recheck: 'at-1' })
+    v.onRunExit({ runId: runner.started[1].runId, exitCode: 0 })
+    await vi.waitFor(() => expect(settled).toHaveLength(2))
+    expect(asked).toEqual([expect.objectContaining({ taskId: 'tsk_2', recheck: 'at-1' })])
+    expect(settled[0]).not.toHaveProperty('recheck')
+    expect(settled[1]).toMatchObject({ taskId: 'tsk_2', recheck: 'at-1' })
+  })
+
+  it('a recheck that cannot be run says which round, and whether it was stopped or ran out of time', async () => {
+    vi.useFakeTimers()
+    try {
+      const runner = fakeRunner()
+      const cannot: unknown[] = []
+      const v = new TaskValidator({ runner, onSettled: async () => {}, onCannotRun: async (a) => void cannot.push(a), timeoutMs: 1000 })
+      v.enqueue({ taskId: 'tsk_1', cwd: 'D:/w1', configIds: ['cfg1'], recheck: 'at-1' })
+      await vi.waitFor(() => expect(runner.started).toHaveLength(1))
+      v.markStopped('run_1')
+      v.onRunExit({ runId: 'run_1', exitCode: 1 })
+      await vi.waitFor(() => expect(cannot).toHaveLength(1))
+      v.enqueue({ taskId: 'tsk_1', cwd: 'D:/w1', configIds: ['cfg1'], recheck: 'at-2' })
+      for (const id of ['run_2', 'run_3']) {
+        await vi.waitFor(() => expect(runner.started.at(-1)?.runId).toBe(id))
+        await vi.advanceTimersByTimeAsync(1000)
+        v.onRunExit({ runId: id, exitCode: 1 })
+      }
+      await vi.waitFor(() => expect(cannot).toHaveLength(2))
+      expect(cannot).toEqual([
+        { taskId: 'tsk_1', reason: expect.any(String), recheck: 'at-1', cause: 'stopped' },
+        { taskId: 'tsk_1', reason: expect.any(String), recheck: 'at-2', cause: { timedOut: 'CFG1' } }
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   // 다른 cwd 는 서로 막지 않는다 — 워크트리 워커들이 동시에 검증될 수 있어야 한다
   it('다른 cwd 의 검증은 동시에 시작한다', async () => {
     const runner = fakeRunner()

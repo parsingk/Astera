@@ -40,7 +40,7 @@ describe('ownerMismatchOf', () => {
 
   // Final review M4: a person's repair request and dismissals name a Task too
   it('refuses a repair request or a dismissal on another project’s Task', () => {
-    for (const cmd of ['tasks-repair', 'tasks-dismiss', 'tasks-undismiss', 'tasks-move']) {
+    for (const cmd of ['tasks-repair', 'tasks-recheck', 'tasks-dismiss', 'tasks-undismiss', 'tasks-move']) {
       expect(check(cmd, { task: 'tsk_theirs' }), cmd).toBe('task tsk_theirs does not belong to D:/mine')
       expect(check(cmd, { task: 'tsk_mine' }), cmd).toBe(null)
     }

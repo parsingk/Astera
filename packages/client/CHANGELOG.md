@@ -16,6 +16,8 @@ is the guide.
   a test report, and what each failed test failed with (`CheckDiagnostic.detail`).
 - `tasks.result` names the commit the checks ran on (`observed.checkedCommit`), the one that work is at now
   (`currentCommit`) and whether the code changed since (`changedSinceChecks`), for work in a worktree of its own.
+- A Task whose checks a person runs again (`astera tasks recheck`) says so while they run (`Task.recheck`), and why when
+  they could not be run (`Task.recheckFailed`). Its `status` does not change, so no event tells of it.
 
 ## 0.10.0
 

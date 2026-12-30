@@ -406,6 +406,11 @@ describe('humanFor', () => {
     expect(humanFor('tasks-repair', { taskId: 't1', via: 'failed', asked: 20 })).toBe('task t1 can take a repair: it failed (20 findings would go)')
   })
 
+  it('tasks recheck says how many checks run again', () => {
+    expect(humanFor('tasks-recheck', { taskId: 't1', checks: 2 })).toBe('running the 2 checks of task t1 again')
+    expect(humanFor('tasks-recheck', { taskId: 't1', checks: 1 })).toBe('running the check of task t1 again')
+  })
+
   // Phase 3 Part 1b
   it('tasks findings lists each finding on its line, and dismiss and undismiss say how many', () => {
     expect(humanFor('tasks-dismiss', { taskId: 't1', dismissed: 2 })).toBe('dismissed 2 findings of task t1')

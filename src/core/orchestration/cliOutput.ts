@@ -311,6 +311,7 @@ const LISTING: Record<string, readonly string[]> = {
   'run-configs-list': ['astera jobs list'],
   'task-update': ['astera tasks list'],
   'tasks-repair': ['astera tasks list'],
+  'tasks-recheck': ['astera tasks list'],
   // **못 찾는 것은 `--account` 의 계정뿐이다.** 명사 규칙은 `skills list` 를 줄 텐데, 같은
   // `--account` 를 준 그 줄은 같은 404 다.
   'skills-list': ['astera accounts list'],
@@ -525,6 +526,11 @@ const STEPS: Record<
                   : details.reason === 'run-ended' || details.reason === 'dependents-started' || details.reason === 'folder-gone'
                     ? ['astera jobs create --objective <text>']
                     : ['astera tasks list']
+              : // A refused recheck: a folder that is gone is not coming back, so what is left to do is a new Job
+                cmd === 'tasks-recheck'
+                ? details.reason === 'folder-gone'
+                  ? ['astera jobs create --objective <text>']
+                  : ['astera tasks list']
                 : [cmd?.startsWith('host-') === true ? 'astera host status' : 'astera status'],
   // 시한을 넘긴 것과 Host 가 살아서 답하지 않는 것이 같은 코드다(run.ts 의 SILENT_HOST_CODE).
   // 둘을 가르는 명령이 이것이다 — 앞의 경우에는 답하고 뒤의 경우에는 답하지 않는다(docs/cli.md).

@@ -155,7 +155,7 @@ export const NOUNS = {
   // `computers` (several-remotes design §16): which computers its tasks may run on, read, or changed by a person with --set
   jobs: ['list', 'get', 'wait', 'run', 'create', 'create-from-source', 'computers'],
   runs: ['list', 'get', 'wait', 'follow', 'stop', 'resume', 'checks', 'reconverge', 'delete'],
-  tasks: ['list', 'add', 'delegate', 'result', 'revise', 'move', 'review', 'cancel', 'dispatch', 'repair', 'findings', 'dismiss', 'undismiss'],
+  tasks: ['list', 'add', 'delegate', 'result', 'revise', 'move', 'review', 'cancel', 'dispatch', 'repair', 'recheck', 'findings', 'dismiss', 'undismiss'],
   // The paired computers with what each offers a Job of this project (several-remotes design §16)
   computers: ['list'],
   questions: ['list', 'get', 'answer'],

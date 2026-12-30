@@ -30,7 +30,7 @@ import { workRanSandboxed } from './exec/checkSandbox'
 import { isLifecycleTask } from './lifecycleTask'
 import { independenceOf, modelRefusal, type Independence } from './reviewer'
 import { nothingMovedOn, placementOf } from './revise'
-import { runGatedForTask, workSandboxed, type OrchState } from './state'
+import { leavingEnd, runGatedForTask, workSandboxed, type OrchState } from './state'
 import { builtOn } from './taskRepair'
 import { revisionOf, type Gate, type Task } from './types'
 
@@ -236,7 +236,7 @@ export async function requestReview(io: ReviewRequestPorts, args: Record<string,
   // Back to `reviewing`, past the transition table as a person's repair reopens a completed Task (taskRepair.ts); every
   // Task built on it that was ready goes back to pending, so none is placed on a result under review. A Task blocked on
   // its chosen reviewer has its open questions answered by this choice, as a revision answers them (revise.ts)
-  const reviewing: Task = { ...kept, status: 'reviewing' }
+  const reviewing: Task = { ...leavingEnd(kept, 'reviewing'), status: 'reviewing' }
   const demote = new Set(builtOn(fresh, taskId).filter((t) => t.status === 'ready').map((t) => t.id))
   const superseded = `superseded: tasks review chose ${named.ref} to review it instead`
   await io.commit({

@@ -235,14 +235,22 @@ const gone = <T>(error: string): Res<T> => ({ ok: false, error, missing: true })
 const replace = <T extends { id: string }>(xs: T[], next: T): T[] =>
   xs.map((x) => (x.id === next.id ? next : x))
 
-/** Task `t` as it leaves `failed` for `to` (universal agents Task 14, rulings round C5): a cancel's record is its
- *  failure's, so a Task set going again in any way is no longer cancelled, and `tasks result` reads what it comes to
- *  next. `t` itself when it is not leaving `failed` or carries no record. moveTask asks it for every move in the table,
- *  and task-update for its moves past the table. */
-export function leavingFailed(t: Task, to: Task['status']): Task {
-  if (t.status !== 'failed' || to === 'failed' || t.cancelled === undefined) return t
-  const { cancelled: _over, ...rest } = t
-  return rest
+/** Task `t` as it leaves where it ended for `to`: a second look at its checks (recheck.ts), under way or failed to be
+ *  made, was of work that now goes on, so its round finds no mark and records nothing. Leaving `failed`, a cancel's record
+ *  goes too (universal agents Task 14, rulings round C5): it is its failure's, so a Task set going again in any way is no
+ *  longer cancelled, and `tasks result` reads what it comes to next. `t` itself when it carries none of these. moveTask
+ *  asks it for every move in the table, and task-update for its moves past the table. */
+export function leavingEnd(t: Task, to: Task['status']): Task {
+  const looked = t.status !== to && (t.recheck !== undefined || t.recheckFailed !== undefined)
+  const cancelled = t.status === 'failed' && to !== 'failed' && t.cancelled !== undefined
+  if (!looked && !cancelled) return t
+  const left = { ...t }
+  if (looked) {
+    delete left.recheck
+    delete left.recheckFailed
+  }
+  if (cancelled) delete left.cancelled
+  return left
 }
 
 /** A Task's reviewer for a Run's copy of it: its own arrays, and the model profile an agent reviews on (universal agents
@@ -254,7 +262,7 @@ const reviewerCopy = (r: NonNullable<Task['reviewer']>): NonNullable<Task['revie
 function moveTask(t: Task, to: Task['status'], now: string): Task | null {
   if (t.status === to) return t
   if (!canTransition(t.status, to)) return null
-  const left = leavingFailed(t, to)
+  const left = leavingEnd(t, to)
   // A skipped round goes with its round (plugin Phase 5 C9; 5a final review C1): out of `validating`, it is over. So
   // does a lifecycle round handed to the Host (GitHub lifecycle G3a final review I1): the next round is handed fresh.
   if (to !== 'validating' && (left.checkResume !== undefined || left.ciWait !== undefined)) {
@@ -1065,6 +1073,29 @@ export function applyWorkerDone(
   return ok(state, 'accepted')
 }
 
+/** A round's results as the Task keeps them, with its history of them. A passed check keeps neither its output (UI 설계 U2:
+ *  툴팁에 쓸모없고 용량의 대부분이다) nor its findings (5d): its summary and link say what it found. The keys are left out,
+ *  not set undefined, which a comparison of Tasks in memory would see. The first `carried` results are in the history
+ *  already. */
+export function roundOf(task: Task, results: CheckResult[], carried = 0): { checks: CheckResult[]; checkHistory: NonNullable<Task['checkHistory']> } {
+  const checkHistory = appendHistory(task.checkHistory, results.slice(carried))
+  const unstable = new Set(unstableChecks(checkHistory))
+  const checks = results.map((r): CheckResult => {
+    const { outputTail, diagnostics, diagnosticsTotal, ...rest } = r
+    const kept: CheckResult =
+      r.status === 'passed'
+        ? rest
+        : {
+            ...rest,
+            ...(outputTail !== undefined ? { outputTail } : {}),
+            ...(diagnostics !== undefined ? { diagnostics } : {}),
+            ...(diagnosticsTotal !== undefined ? { diagnosticsTotal } : {})
+          }
+    return unstable.has(r.configId) ? { ...kept, unstable: true } : kept
+  })
+  return { checks, checkHistory }
+}
+
 /** 검증 결과를 Task 에 반영한다. check 별 결과가 판정이다.
  *
  *  **convergence 가 없는 Run 도 문구는 지금까지와 같다**(설계 §5.3): 실패는 failed 가 되고 consecutiveFailures
@@ -1120,36 +1151,17 @@ export function applyValidationResult(
   const reviewing = passed && !!task.reviewRequested && a.canReview !== false
 
   // ---- 기록 — 정책이 있든 없든 ---- 화면이 어느 검사가 깨졌는지 그리려면 상태에 있어야 한다(UI 설계 U2; Plan 1
-  // 설계 §18-11 이 "수렴 Run 에만 기록" 을 뒤집은 자리다). 통과한 검사의 outputTail 은 싣지 않는다: 툴팁에 쓸모없고
-  // 용량의 대부분이다. **여기서 벗긴다, validator 가 아니라** — 아래 status 메시지의 body 는 a.results 에서 앞서
-  // 계산한 output 을 그대로 실어 코디네이터가 읽던 문구가 바뀌지 않는다. checkHistory 는 판정('passed'|'failed')만
-  // 들고 있어 손댈 것이 없다. 키를 아예 빼는 이유: undefined 값은 JSON 에 안 남지만 메모리의 Task 비교에 남는다.
+  // 설계 §18-11 이 "수렴 Run 에만 기록" 을 뒤집은 자리다). 아래 status 메시지의 body 는 a.results 에서 앞서 계산한
+  // output 을 그대로 실어 코디네이터가 읽던 문구가 바뀌지 않는다.
   // A resumed round carries results its first verdict recorded already (plugin Phase 5 C9; 5a final review M4)
-  const carried = liveCheckResume(s, task)?.done.length ?? 0
-  const history = appendHistory(task.checkHistory, a.results.slice(carried))
-  const unstable = new Set(unstableChecks(history))
-  const checks: CheckResult[] = a.results.map((r) => {
-    // A passed check keeps neither its output (U2) nor its findings (5d): its summary and link say what it found
-    const { outputTail, diagnostics, diagnosticsTotal, ...rest } = r
-    const kept: CheckResult =
-      r.status === 'passed'
-        ? rest
-        : {
-            ...rest,
-            ...(outputTail !== undefined ? { outputTail } : {}),
-            ...(diagnostics !== undefined ? { diagnostics } : {}),
-            ...(diagnosticsTotal !== undefined ? { diagnosticsTotal } : {})
-          }
-    return unstable.has(r.configId) ? { ...kept, unstable: true } : kept
-  })
+  const round = roundOf(task, a.results, liveCheckResume(s, task)?.done.length ?? 0)
   const failedRound = failedChecksSummary(a.results)
   // The skipped round's bookkeeping ends with its verdict (plugin Phase 5 C9)
   const { checkResume: _resume, checked: _lastRound, ...settled } = task
   const recorded: Task = {
     ...settled,
-    checks,
+    ...round,
     ...(a.checked !== undefined ? { checked: a.checked } : {}),
-    checkHistory: history,
     ...(failedRound !== null ? { lastFailure: failedRound } : {})
   }
 

@@ -1337,6 +1337,13 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     ]
   },
 
+  'tasks-recheck': {
+    summary: "run a finished task's checks again, and change nothing else of it",
+    detail:
+      'The checks of a completed or failed task run once more in the folder its last attempt worked in, after any checks already waiting for that folder, and their results replace the last ones. The task keeps its status whatever comes out: no repair, review or later task starts because of it. The answer comes when they start; until they end the task (`tasks list`) carries recheck, with the time it began. When they cannot be run the last results stay and recheckFailed says why. Refused with 6, details.reason saying why: not-over (the task is not completed or failed), busy (something works in that folder, or its checks are running again already), no-checks, folder-gone, elsewhere (it was worked on another computer) or github (it carries its run to GitHub). It is for a person, so an agent session is refused with 5.',
+    flags: [{ name: 'task', value: '<taskId>', required: true, about: 'the task whose checks run again (from `tasks list`)' }]
+  },
+
   'tasks-findings': {
     summary: "a task's findings and where each stands",
     detail:

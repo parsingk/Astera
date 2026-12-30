@@ -59,6 +59,8 @@ export interface ReviewRevision {
 export const ROUND_FIELDS = [
   'checks',
   'checked',
+  'recheck',
+  'recheckFailed',
   'checkHistory',
   'reviewIssues',
   'lastFailure',
@@ -102,7 +104,8 @@ export function placementOf(s: OrchState, task: Task, run: JobRun, now: string, 
 }
 
 /** **Only while nothing has moved on from it** (C3): the guards `tasks revise` and `tasks review` (universal agents Task
- *  13) share before they set Task `task` of Run `run` going again, in this order. No change while a lifecycle Task carries
+ *  13) share before they set Task `task` of Run `run` going again, in this order. None while its checks are run again; no
+ *  change while a lifecycle Task carries
  *  the Run through GitHub; for a completed Task, none once its Run was merged into the project folder or carried through
  *  GitHub, which running it again does not undo; none once a Task built on it, down the whole chain, has started
  *  (tasks-repair's rule and its words); none when `folder`, where the next work happens, is gone; and none that nobody
@@ -120,6 +123,8 @@ export function nothingMovedOn(
     sessionAlive?: (sessionId: string) => boolean
   }
 ): { ok: true; placement: 'astera' | 'driver' | 'hand' } | Refusal {
+  // Its checks read the folder the next work would change (recheck.ts)
+  if (task.recheck !== undefined) return refuse(409, `the checks of task ${task.id} are running again: it can be ${o.act.done} once they end`)
   // Whatever the Task's status: a Run carried through GitHub now takes no change under it until that ends
   const carrying = openLifecycleTaskOf(s, run.id)
   if (carrying)

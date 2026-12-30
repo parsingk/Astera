@@ -231,6 +231,22 @@ describe('OrchestrationStore', () => {
     expect(store.get().gates).toHaveLength(1)
   })
 
+  // Its run died with the Host that began it; the results before it still stand (recheck.ts)
+  it('drops a second look at the checks the last Host left under way', async () => {
+    const file = path.join(dir, 'orchestration.json')
+    const s = withOpenDispatch()
+    s.dispatches[0].endedAt = NOW
+    s.dispatches[0].outcome = 'succeeded'
+    s.tasks[0].status = 'completed'
+    s.tasks[0].checks = [{ configId: 'c', name: 'Test', status: 'passed' }]
+    s.tasks[0].recheck = { at: NOW }
+    await fs.writeFile(file, JSON.stringify(s), 'utf8')
+    const store = new OrchestrationStore(file)
+    await store.load()
+    expect(store.get().tasks[0]).not.toHaveProperty('recheck')
+    expect(store.get().tasks[0]).toMatchObject({ status: 'completed', checks: s.tasks[0].checks })
+  })
+
   it('counts nothing stuck when the Dispatch closed and the gate could open', async () => {
     const file = path.join(dir, 'orchestration.json')
     const s = withOpenDispatch()

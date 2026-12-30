@@ -710,7 +710,7 @@ export interface Task {
   /** The Task was cancelled (`tasks cancel`, universal agents Task 14): by whom (a session id or `'person'`), when, why,
    *  and whether its stop was confirmed: true only once the end of every process the cancel stopped was seen
    *  (Dispatch.exitObserved), or at once when nothing of it was running. Dropped when the Task leaves `failed` in any way
-   *  (state.ts leavingFailed): a Task set going again is no longer cancelled. */
+   *  (state.ts leavingEnd): a Task set going again is no longer cancelled. */
   cancelled?: { by: string; at: string; reason?: string; confirmed: boolean }
   /** Review Dispatches of this Task removed while the process behind each may still be running (universal agents Task 14,
    *  fix round 3): a failed external review's, removed as its Gate opens before its end was seen (reviewGate.gateDispatch),
@@ -745,6 +745,11 @@ export interface Task {
   /** What the folder was at when `checks` were judged; absent when git could not say. Kept back from the public DTO
    *  (TASK_HIDDEN): `tasks result` says the commit, and whether the code went on since (checkedCommit.ts). */
   checked?: FolderState
+  /** Its checks run once more, at a person's word (`tasks recheck`, recheck.ts), since `at`, which names the round. The
+   *  status and the results stay as they are until it ends; whatever sets the Task going takes this off (leavingEnd). */
+  recheck?: { at: string }
+  /** Why the last recheck could not be made, one line; the results are still the ones before it. Until the next one. */
+  recheckFailed?: string
   /** configId → 라운드별 판정. unstable 판정의 근거(convergence.ts 의 unstableChecks) */
   checkHistory?: Record<string, ('passed' | 'failed')[]>
   /** A round a person let go on past a check that could not be made (plugin Phase 5 C9 `skip-check`): the attempt whose

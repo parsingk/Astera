@@ -16,7 +16,7 @@ import { briefTask, externalUsageOf, jobView, latestRunOf, runTokensOf, runView,
 import { lastByState } from './stateMemo'
 import { randomBytes } from 'node:crypto'
 import { ACP_IMAGES_TOTAL_MAX_BYTES, ACP_IMAGE_MAX_BYTES } from '../acp/attachmentLimits'
-import { promises as fsp, statSync } from 'node:fs'
+import { promises as fsp } from 'node:fs'
 import nodePath from 'node:path'
 import {
   ackDelivery,
@@ -68,7 +68,7 @@ import {
   rootFromAstera,
   coordinatorStarting,
   workSandboxed,
-  leavingFailed,
+  leavingEnd,
   type OrchState,
   type RepairTarget,
   type Res
@@ -153,6 +153,8 @@ import {
 } from './types'
 import { endName, mergedEnds, resultBranches, runRootOf, runWorktrees, startEnds, workingInRunRoot, type End } from './integrate'
 import { capAsked, readyForRepair, repairEligibility, repairInstruction } from './taskRepair'
+import { planRecheck, recheckIdsOf } from './recheck'
+import { isFolder } from '../files/isFolder'
 import { taskFindings, taskFoldersOf, taskRowRefs } from '../problems/completionProblems'
 import { cleanNote, findingRevision, findingSourceOf, moveFinding } from '../problems/findingStates'
 import { isPathWithin } from '../files/tree'
@@ -970,6 +972,9 @@ export interface OrchServerDeps {
    *  담을 수 있게 한다 — repairOnce 자신은 실패를 이미 로그하므로(그 함수의 주석) 이 반환값은 응답에
    *  싣는 용도이지, 여기서 또 로그할 것이 있어서가 아니다. */
   repairOnce?(a: { taskId: string; from?: OrchState; asked?: readonly AskedFinding[] }): Promise<{ ok: true } | { ok: false; error: string }>
+  /** Runs a finished Task's checks again (recheck.ts): marks it and starts them in one turn, or refuses with nothing
+   *  committed. Only the Host that drives has it: absent, the command refuses. */
+  recheck?(a: { taskId: string }): Promise<{ ok: true } | { ok: false; error: string }>
   /** Gate 문구의 언어. 배선이 앱 언어를 넘긴다(applyValidationResult/applyReviewResult 의 `lang`
    *  으로 그대로 간다); 주입되지 않으면 영어다.
    *
@@ -1256,15 +1261,6 @@ export interface SessionTurn {
  *  leaves the text there without one. */
 export type SendGuard = (typed?: SessionTurn | null) => Promise<Reply | null | void>
 const okBody = (body: unknown): Reply => ({ status: 200, body })
-/** Whether a folder is there, for a person's repair request (taskRepair.ts): read where the command runs, which is the
- *  Host holding the Task's folders. */
-const isFolder = (p: string): boolean => {
-  try {
-    return statSync(p).isDirectory()
-  } catch {
-    return false
-  }
-}
 /** An optional integer flag within [min, max]; the error text when it is not. */
 const boundedInt = (v: unknown, name: string, min: number, max: number, fallback: number): number | string => {
   if (v === undefined) return fallback
@@ -6564,8 +6560,8 @@ export async function handleCommand(
       // A lifecycle round handed to the Host is its validating stretch's alone, past the table too (G3a final review I1)
       const { ciWait: _handedOver, ...kept } = task
       const nextTask: Task = {
-        // A cancelled Task set going again is no longer cancelled (universal agents Task 14, rulings round C5)
-        ...leavingFailed(status === 'validating' ? task : kept, status),
+        // A Task set going again is no longer cancelled (universal agents Task 14, rulings round C5), nor rechecked
+        ...leavingEnd(status === 'validating' ? task : kept, status),
         status,
         updatedAt: now,
         ...(override && reason ? { completionOverride: { reason, at: now } } : {}),
@@ -7778,6 +7774,24 @@ export async function handleCommand(
         .at(-1)
       // How many findings rode, one per reference and at most ASKED_FINDINGS_MAX (final review M11)
       return okBody({ taskId, via: verdict.via, ...(d ? { repairDispatchId: d.id } : {}), asked: capAsked(asked).length })
+    }
+    /**
+     * A finished Task's own checks once more (mobile results, design 4): their results replace the last ones, and nothing
+     * else of the Task moves. Which Tasks take it is recheck.ts's rule, refused with its reason (409) otherwise.
+     */
+    case 'tasks-recheck': {
+      if (agentCaller(caller))
+        return denied(withUnsaidNote(caller, 'tasks recheck is for a person: ask from the app or your own shell, not from inside an agent session'))
+      const taskId = str(args.task)
+      if (!taskId) return bad('--task is required')
+      const task = s.tasks.find((t) => t.id === taskId)
+      if (!task) return notFound(`unknown task: ${taskId}`)
+      const plan = planRecheck(s, taskId, now, { folderExists: isFolder })
+      if (!plan.ok) return { status: 409, body: { error: plan.error, reason: plan.why } }
+      if (!deps.recheck) return conflict('the checks cannot be run here')
+      const begun = await deps.recheck({ taskId })
+      if (!begun.ok) return conflict(`the checks could not be run again: ${begun.error}`)
+      return okBody({ taskId, checks: recheckIdsOf(task).length })
     }
     /**
      * A Task's findings and where each stands (Phase 3 Part 1b): its findings now, as taskFindings lists them (open when

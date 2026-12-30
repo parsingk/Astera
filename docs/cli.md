@@ -1168,6 +1168,7 @@ astera tasks   review --task <taskId> --reviewer <accountId|ext_id> [--revision 
 astera tasks   cancel --task <taskId> [--reason <text>]
 astera tasks   dispatch --id <taskId>
 astera tasks   repair --task <taskId> [--finding <ref>] [--dry-run]
+astera tasks   recheck --task <taskId>
 astera tasks   findings --task <taskId>
 astera tasks   dismiss --task <taskId> --finding <ref> --note <text>
 astera tasks   undismiss --task <taskId> --finding <ref>
@@ -1881,6 +1882,30 @@ with 6 and nothing changes, `error.details.reason` saying why:
 An unknown task is a 4, and a `--finding` the task does not have is a 2. It is for a person, so an agent
 session, an MCP client and a plugin are refused with 5. `--dry-run` answers whether the task would take it,
 and how many findings would go, and changes nothing.
+
+**`tasks recheck --task <taskId>` runs a finished task's checks again.** They run in the folder the task's last
+attempt worked in, after any checks already waiting for that folder, and their results replace the last ones. Nothing
+else of the task moves: a completed task stays completed even if a check now fails, and no repair, review or later task
+starts because of it. The answer comes when they start; while they run, the task (`tasks list`) carries `recheck` with
+the time they began.
+
+```json
+{"ok":true,"data":{"taskId":"tsk_2","checks":2}}
+```
+
+When they cannot be run (a run configuration is gone, one ran out of time twice, a person stopped it, the folder went),
+the last results stay and `recheckFailed` says why until the next time. Anything the task cannot take is refused with 6
+and nothing changes, `error.details.reason` saying why:
+
+- `not-over`: it is neither completed nor failed;
+- `busy`: something works in that folder now, or its checks are running again already;
+- `no-checks`: it has none;
+- `folder-gone`: the folder of its last attempt is not there any more, or it has no attempt;
+- `elsewhere`: it was worked on another computer;
+- `github`: it is the task that carries its run to GitHub.
+
+An unknown task is a 4. It is for a person, so an agent session, an MCP client and a plugin are refused with 5. While the
+checks run, `tasks repair`, `tasks revise` and `tasks review` refuse the task.
 
 **`tasks findings --task <taskId>` says where each of a task's findings stands**, one line each: its
 reference, its state and its words. The task's findings now come first, open unless a person acted on them,

@@ -37,7 +37,7 @@ import type { ReadReport } from '../../tests/read'
  *  which is a check that could not start (onCannotRun). `'skip'` as ValidatorRunner.start's. `timeoutMs` is the call's
  *  limit; `previous`, on an ask after a `pending` answer, what the check said (PE-B part 2). */
 export interface ValidatorPluginRunner {
-  run(a: { cwd: string; taskId: string; configId: string; timeoutMs: number; previous?: CompletionCheckPrevious }): Promise<PluginCheckAnswer | 'skip'>
+  run(a: { cwd: string; taskId: string; configId: string; timeoutMs: number; previous?: CompletionCheckPrevious; recheck?: string }): Promise<PluginCheckAnswer | 'skip'>
 }
 
 /** How long to wait before asking a pending check again (PE-B part 2): what it said, else 10 s doubling to 60 s. */
@@ -71,6 +71,8 @@ export interface ValidatorRunner {
     cwd: string
     taskId: string
     configId: string
+    /** The round's name, when it is a second look at a finished Task's checks (enqueue) */
+    recheck?: string
   }): Promise<
     | {
         runId: string
@@ -90,10 +92,15 @@ export interface ValidatorRunner {
   stop(runId: string): void
 }
 
+/** Why a recheck could not be run, where the app has words of its own for it; any other reason is given as it came. */
+export type CannotRunCause = 'stopped' | { timedOut: string }
+
 interface Pending {
   taskId: string
   cwd: string
   configIds: string[]
+  /** What every call about this entry carries: the round's name, when it is a recheck */
+  round: { recheck?: string }
   /** 지금 도는(또는 다음에 띄울) check 의 자리 */
   index: number
   results: CheckResult[]
@@ -167,8 +174,9 @@ export class TaskValidator {
       runner: ValidatorRunner
       /** How a `plugin:` entry is asked (plugin Phase 5 C8). Absent: each is an `error` that says so. */
       plugins?: ValidatorPluginRunner
-      onSettled: (a: { taskId: string; cwd: string; results: CheckResult[] }) => Promise<void>
-      onCannotRun: (a: { taskId: string; reason: string }) => Promise<void>
+      onSettled: (a: { taskId: string; cwd: string; results: CheckResult[]; recheck?: string }) => Promise<void>
+      /** `cause` is said of a recheck alone: a verdict's own round asks a person, in the reason's words */
+      onCannotRun: (a: { taskId: string; reason: string; recheck?: string; cause?: CannotRunCause }) => Promise<void>
       /** A round that reaches `github:ci` (GitHub lifecycle §4): its results so far go to the Host, which settles the
        *  round with the CI result. Absent: that entry cannot be run here. A rejection is the reason it could not;
        *  'skip', a round nobody needs any more (the Task left validating, or its round is already the Host's). */
@@ -187,13 +195,14 @@ export class TaskValidator {
   }
 
   /** `done`: the results a round already has, carried in front of the ones this runs: a round a person let go on past
-   *  a check that could not be made (plugin Phase 5 C9 `skip-check`). */
-  enqueue(a: { taskId: string; cwd: string; configIds: string[]; done?: CheckResult[] }): void {
+   *  a check that could not be made (plugin Phase 5 C9 `skip-check`). `recheck`: a finished Task's checks run again
+   *  (recheck.ts), under that name; the runner, the plugins and both callbacks are told it, and nothing here differs. */
+  enqueue(a: { taskId: string; cwd: string; configIds: string[]; done?: CheckResult[]; recheck?: string }): void {
     // 중복 configId 를 지운다(첫 자리만 남긴다) — timedOutOnce 는 configId 로 키를 잡으므로, 같은
     // id 가 두 번 있으면 둘째 자리의 *첫* timeout 이 이미 "두 번째"로 읽혀 곧장 onCannotRun 으로 간다.
     const configIds = [...new Set(a.configIds)]
     const entry: Pending = {
-      taskId: a.taskId, cwd: a.cwd, configIds, index: 0, results: [...(a.done ?? [])],
+      taskId: a.taskId, cwd: a.cwd, configIds, round: a.recheck === undefined ? {} : { recheck: a.recheck }, index: 0, results: [...(a.done ?? [])],
       runId: null, name: null, outsideSandbox: false, hiddenEnv: [], sandboxFailed: null, testReport: null, startedAt: null, settling: false, stopped: false,
       timedOut: false, timedOutOnce: new Set(), erroredOnce: new Set(), pending: null, timer: null
     }
@@ -249,10 +258,7 @@ export class TaskValidator {
     // check 를 다시 띄우는 것은 그 결정을 무시하는 것이다.
     if (head.stopped) {
       head.stopped = false // the mark is consumed
-      void this.deps
-        .onCannotRun({ taskId: head.taskId, reason: STOPPED_REASON })
-        .catch((e) => this.deps.log?.(`onCannotRun failed task=${head.taskId}: ${String(e)}`))
-        .finally(() => this.advance(cwd, head))
+      void this.cannotRun(cwd, head, STOPPED_REASON, 'stopped')
       return
     }
     if (head.timedOut) {
@@ -284,10 +290,7 @@ export class TaskValidator {
       // that hung, perhaps for a login or a token the Credentials list kept from it: the words name those, by name, as a
       // failed result's line does (Task K fix round 4, R3)
       const without = head.hiddenEnv.length > 0 ? `; it started without ${head.hiddenEnv.join(', ')}, which the Credentials list hides there` : ''
-      void this.deps
-        .onCannotRun({ taskId: head.taskId, reason: `check "${name}" timed out twice (${this.timeoutMs}ms each)${without}` })
-        .catch((e) => this.deps.log?.(`onCannotRun failed task=${head.taskId}: ${String(e)}`))
-        .finally(() => this.advance(cwd, head))
+      void this.cannotRun(cwd, head, `check "${name}" timed out twice (${this.timeoutMs}ms each)${without}`, { timedOut: name })
       return
     }
     // **Stripped here, not at display time.** This value's readers are not only the screen — it goes
@@ -349,7 +352,7 @@ export class TaskValidator {
         head.results.push({ configId: rest, name: rest, status: 'not-run' })
     void (async () => {
       if (reading) Object.assign(result, await reading)
-      await this.deps.onSettled({ taskId: head.taskId, cwd, results: head.results })
+      await this.deps.onSettled({ taskId: head.taskId, cwd, results: head.results, ...head.round })
     })()
       .catch((e) => this.deps.log?.(`validation settle failed task=${head.taskId}: ${String(e)}`))
       .finally(() => this.advance(cwd, head))
@@ -446,10 +449,7 @@ export class TaskValidator {
       // 읽혀 "검증할 것이 없다"가 "검증 통과"가 된다. 이것은 그 자체로 배선 결함이다: 배선은
       // checkConfigIdsOf 가 비면 아예 enqueue 하지 않아야 하므로, 여기 닿았다는 것은 그 규칙이
       // 깨졌다는 뜻이고 onCannotRun 이 그 신호를 사람에게(Gate) 넘기는 자리다.
-      void this.deps
-        .onCannotRun({ taskId: head.taskId, reason: '검증할 check 목록이 비어 있습니다' })
-        .catch((e) => this.deps.log?.(`onCannotRun failed task=${head.taskId}: ${String(e)}`))
-        .finally(() => this.advance(cwd, head))
+      void this.cannotRun(cwd, head, '검증할 check 목록이 비어 있습니다')
       return
     }
     // Carried out of the try so advance is called after it, not inside
@@ -461,7 +461,7 @@ export class TaskValidator {
     let early: { runId: string; exitCode: number } | null = null
     this.startsInFlight++
     try {
-      const outcome = await this.deps.runner.start({ cwd, taskId: head.taskId, configId })
+      const outcome = await this.deps.runner.start({ cwd, taskId: head.taskId, configId, ...head.round })
       if (outcome === 'skip') skipped = true
       else if ('unavailable' in outcome) unavailable = { reason: outcome.unavailable, name: outcome.name }
       // **The exit can beat this assignment.** node-pty delivers its exit from the event loop, after this
@@ -527,12 +527,15 @@ export class TaskValidator {
       this.settle(cwd, head)
       return
     }
-    if (brokenReason !== null) {
-      await this.deps
-        .onCannotRun({ taskId: head.taskId, reason: brokenReason })
-        .catch((err) => this.deps.log?.(`onCannotRun failed task=${head.taskId}: ${String(err)}`))
-      this.advance(cwd, head)
-    }
+    if (brokenReason !== null) await this.cannotRun(cwd, head, brokenReason)
+  }
+
+  /** The round ends with no results: why goes to onCannotRun, and the queue moves on whatever that comes to. */
+  private async cannotRun(cwd: string, head: Pending, reason: string, cause?: CannotRunCause): Promise<void> {
+    await this.deps
+      .onCannotRun({ taskId: head.taskId, reason, ...head.round, ...(head.round.recheck !== undefined && cause !== undefined ? { cause } : {}) })
+      .catch((e) => this.deps.log?.(`onCannotRun failed task=${head.taskId}: ${String(e)}`))
+    this.advance(cwd, head)
   }
 
   /** Asks the plugin for the head's `plugin:` check (plugin Phase 5 C8, C9). The same moves as a run's exit: a pass goes
@@ -561,15 +564,12 @@ export class TaskValidator {
     let answer: PluginCheckAnswer | 'skip'
     try {
       answer = this.deps.plugins
-        ? await this.deps.plugins.run({ cwd, taskId: head.taskId, configId, timeoutMs, ...(previous ? { previous } : {}) })
+        ? await this.deps.plugins.run({ cwd, taskId: head.taskId, configId, timeoutMs, ...(previous ? { previous } : {}), ...head.round })
         : { name: configId, ...unavailable('plugin checks cannot run here') }
     } catch (e) {
       // It could not be asked at all: as a run that could not start
       this.deps.log?.(`plugin check could not be asked task=${head.taskId} check=${configId}: ${String(e)}`)
-      await this.deps
-        .onCannotRun({ taskId: head.taskId, reason: String(e) })
-        .catch((err) => this.deps.log?.(`onCannotRun failed task=${head.taskId}: ${String(err)}`))
-      this.advance(cwd, head)
+      await this.cannotRun(cwd, head, String(e))
       return
     }
     if (this.queues.get(cwd)?.[0] !== head) return
@@ -665,7 +665,7 @@ export class TaskValidator {
   private settle(cwd: string, head: Pending): void {
     head.settling = true
     void this.deps
-      .onSettled({ taskId: head.taskId, cwd, results: head.results })
+      .onSettled({ taskId: head.taskId, cwd, results: head.results, ...head.round })
       .catch((e) => this.deps.log?.(`validation settle failed task=${head.taskId}: ${String(e)}`))
       .finally(() => this.advance(cwd, head))
   }

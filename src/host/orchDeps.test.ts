@@ -904,7 +904,7 @@ describe('HOST_DRIVES (R8)', () => {
   const checks = (): HostChecks => ({
     startValidation: vi.fn(), startReview: vi.fn(), startRepair: vi.fn(), startExternalWork: vi.fn(),
     repairTargetFor: vi.fn(() => ({ kind: 'fresh' } as never)),
-    repairOnce: vi.fn(async () => ({ ok: true as const })), lang: vi.fn(async () => 'ko' as const),
+    repairOnce: vi.fn(async () => ({ ok: true as const })), recheck: vi.fn(async () => ({ ok: true as const })), lang: vi.fn(async () => 'ko' as const),
     settleHandedOff: vi.fn(async () => {}),
     stopValidation: vi.fn(() => false), stopForeignValidations: vi.fn(async () => 0), closeOrphanedExternalReviews: vi.fn(async () => {}), externalInFlight: vi.fn(() => new Set<string>()), dispose: vi.fn(), checking: vi.fn(() => false), retryHeld: vi.fn(async () => {}), resumeSweep: vi.fn(), langNow: vi.fn(() => 'ko' as const),
     accounts: vi.fn(async () => []), loginStatus: vi.fn(async () => true)
@@ -991,6 +991,18 @@ describe('HOST_DRIVES (R8)', () => {
     ;(c.repairOnce as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('half-way'))
     await expect(d.repairOnce!({ taskId: 't' })).rejects.toThrow(/half-way/)
     expect(n).toBe(2)
+  })
+  it('marks a recheck only once it began, and has none where this Host does not drive', async () => {
+    let n = 0
+    const c = checks()
+    const d = build({ onEffect: () => n++, drive: { owns: () => true, checks: c } })
+    ;(c.recheck as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: false, error: 'busy' })
+    expect(await d.recheck!({ taskId: 't' })).toEqual({ ok: false, error: 'busy' })
+    expect(n).toBe(0)
+    expect(await d.recheck!({ taskId: 't' })).toEqual({ ok: true })
+    expect(n).toBe(1)
+    const away = build({ hasApp: () => false, drive: { owns: () => false, checks: checks() } })
+    expect(await away.recheck!({ taskId: 't' })).toEqual({ ok: false, error: expect.stringContaining('APP_REQUIRED') })
   })
   it('takes the old routes with no drive at all', async () => {
     const act = vi.fn(async () => undefined)

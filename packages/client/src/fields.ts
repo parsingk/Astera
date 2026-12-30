@@ -75,6 +75,9 @@ export const TASK_FIELDS = Object.freeze([
   'validateConfigId',
   'validateConfigIds',
   'checks',
+  // Its checks running again at a person's word, and why the last such run could not be made
+  'recheck',
+  'recheckFailed',
   'reviewIssues',
   // Not bookkeeping but a decision a person made: where a watcher asks "why did this pass".
   'completionOverride',
