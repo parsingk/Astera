@@ -345,8 +345,8 @@ export const en: Record<Key, string> = {
 
   'time.now': 'now',
   'time.short': 'under a minute',
-  'time.minutes': '{n} min',
-  'time.hours': '{n} h',
-  'time.days': '{n} d',
+  'time.minutes': '{n}\u00a0min',
+  'time.hours': '{n}\u00a0h',
+  'time.days': '{n}\u00a0d',
   'time.yesterday': 'Yesterday'
 }

@@ -53,4 +53,9 @@ describe('the language of the phone', () => {
     [['constructor'], 'en'],
     [[], 'en']
   ] as const)('%j is %s', (codes, want) => expect(languageOf(codes)).toBe(want))
+  it('keep a number of minutes, hours or days on the line of its unit', () => {
+    for (const [language, words] of Object.entries(CATALOGS))
+      for (const key of ['time.minutes', 'time.hours', 'time.days'] as const) expect(`${language} ${key}: ${words[key].includes(' ')}`).toBe(`${language} ${key}: false`)
+    expect(CATALOGS.es['time.minutes']).toBe('{n}\u00a0min')
+  })
 })

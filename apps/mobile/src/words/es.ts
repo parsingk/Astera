@@ -344,9 +344,9 @@ export const es: Record<Key, string> = {
   'search.none': 'Sin resultados',
 
   'time.now': 'ahora',
-  'time.short': 'menos de 1 min',
-  'time.minutes': '{n} min',
-  'time.hours': '{n} h',
-  'time.days': '{n} d',
+  'time.short': 'menos de 1\u00a0min',
+  'time.minutes': '{n}\u00a0min',
+  'time.hours': '{n}\u00a0h',
+  'time.days': '{n}\u00a0d',
   'time.yesterday': 'ayer'
 }
