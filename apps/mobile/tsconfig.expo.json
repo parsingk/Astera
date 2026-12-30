@@ -1,0 +1,17 @@
+{
+  // Expo's own (expo/tsconfig.base of SDK 58), copied: the repository's tests read it where the app's packages are not
+  // installed. Expo's command line writes an `extends` of its own into tsconfig.json where there is none.
+  "compilerOptions": {
+    "allowJs": true,
+    "esModuleInterop": true,
+    "jsx": "react-jsx",
+    "lib": ["DOM", "ESNext"],
+    "module": "preserve",
+    "moduleDetection": "force",
+    "moduleResolution": "bundler",
+    "customConditions": ["react-native"],
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "target": "ESNext"
+  }
+}
