@@ -149,7 +149,7 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
   // named for what it changes: `sessions-send`, `runs-stop`.
   changes.onSettled((c) => {
     const of = c.cmd.slice(0, c.cmd.indexOf('s-'))
-    heard([{ type: `${of}.changed`, ...(of === 'session' ? { sessionId: c.target } : {}) }])
+    heard([{ type: `${of}.changed`, ...(of === 'session' ? { sessionId: c.target } : of === 'task' ? { taskId: c.target } : {}) }])
   })
 
   const clear = async (): Promise<void> => {

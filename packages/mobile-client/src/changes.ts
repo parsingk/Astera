@@ -191,7 +191,7 @@ export function createChanges(o: {
       const id = platform.newId()
       const at = o.standing()
       if (!at) return { id, end: Promise.resolve({ at: 'not-sent' }) }
-      const h = hold({ id, cmd, target: String(args.id ?? args.project ?? ''), at: platform.now(), ...at }, { press, answer: args.answer })
+      const h = hold({ id, cmd, target: String(args.id ?? args.task ?? args.project ?? ''), at: platform.now(), ...at }, { press, answer: args.answer })
       void send(h, args)
       return { id, end: h.end }
     },

@@ -27,7 +27,7 @@ const UNDER_WAY: Partial<Record<TaskResult['status'], Headline>> = {
   unknown: { mark: 'none', key: 'job.unknown' }
 }
 const WHY = { failed: 'result.check.failed', 'timed-out': 'result.check.late', error: 'result.check.error' } as const satisfies Partial<Record<CheckRow['status'], Key>>
-const isBad = (c: CheckRow): c is CheckRow & { status: keyof typeof WHY } => !c.skipped && Object.hasOwn(WHY, c.status)
+export const isBad = (c: CheckRow): c is CheckRow & { status: keyof typeof WHY } => !c.skipped && Object.hasOwn(WHY, c.status)
 /** How many of its tests failed; 0 where it does not say. */
 const failedOf = (c: CheckRow): number => (c.status === 'failed' ? (c.tests?.failed ?? 0) : 0)
 

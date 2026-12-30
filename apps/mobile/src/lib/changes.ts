@@ -163,7 +163,7 @@ export function failSaid(end: ChangeEnd, not: { title: Key; gone: Key }, did: { 
   if (end.at === 'done') return null
   if (end.at === 'lost') return { title: t(did.title), sub: t(did.sub), good: false }
   const { say } = end.at === 'refused' ? end.said : { say: 'busy' as const }
-  const sub: Key = say === 'busy' ? 'act.again' : say === 'gone' ? not.gone : say === 'not-allowed' || say === 'names-only' || say === 'older-astera' ? whyNot({ say }, null) : 'act.pc'
+  const sub: Key = say === 'busy' ? 'act.again' : say === 'gone' ? not.gone : say === 'not-allowed' || say === 'names-only' || say === 'older-astera' ? whyNot({ say }, null) : end.at === 'refused' && say === 'not-now' ? whyNot(end.said, null) : 'act.pc'
   return { title: t(not.title), sub: t(sub), good: false }
 }
 
@@ -176,6 +176,8 @@ export function whyNot(s: Said, text: string | null): Key {
       return 'sent.why.busy'
     case 'gone':
       return 'talk.gone'
+    case 'not-now':
+      return s.why === undefined ? 'act.pc' : `why.${s.why}`
     case 'older-astera':
       return 'note.computer-older'
     default:

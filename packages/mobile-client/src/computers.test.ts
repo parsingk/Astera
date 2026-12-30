@@ -727,6 +727,25 @@ describe('what is open on the screen', () => {
     }
   })
 
+  // Its state says by then why it was refused
+  it('reads the Task again after it was sent back, though that was refused', async () => {
+    const c = await make([computer('a')])
+    const w = c.wire('a')
+    await signIn(w)
+    await fill(w)
+    const stop = c.at('a').watch('tasks-result', { id: 't1' }, { read: (b) => b, hears: (e) => e.taskId === 't1', onView: () => {} })
+    await settled()
+    await give(w, 'tasks-result', {})
+    expect(callOf(w, 'tasks-result')).toBeUndefined()
+    const { end } = c.at('a').run('tasks-revise', { task: 't1', instruction: 'x' })
+    await settled()
+    await give(w, 'tasks-revise', { error: 'e', reason: 'merged' }, 409)
+    expect(await end).toMatchObject({ at: 'refused', said: { say: 'not-now', why: 'merged' } })
+    await settled()
+    expect(callOf(w, 'tasks-result')).toBeDefined()
+    stop()
+  })
+
   it('a watch is the computer’s own', async () => {
     const c = await make([computer('a')])
     await signIn(c.wire('a'))

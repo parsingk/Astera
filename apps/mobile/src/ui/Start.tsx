@@ -20,7 +20,7 @@ import { Underway } from './Underway'
 
 type Side = 'session' | 'job'
 
-export function Start({ computer, onClose }: { computer: ComputerView; onClose(): void }): ReactNode {
+export function Start({ computer, project, onClose }: { computer: ComputerView; /** Its id: the one that is chosen at first. */ project?: string; onClose(): void }): ReactNode {
   const { c, mode, t } = useLook()
   const router = useRouter()
   const { runtimeId } = computer
@@ -74,7 +74,7 @@ export function Start({ computer, onClose }: { computer: ComputerView; onClose()
         {part('session', t('start.session'))}
         {part('job', `${t('start.drafts')}${jobs && jobs.length > 0 ? ` ${jobs.length}` : ''}`)}
       </View>
-      {side === 'session' ? <Session {...at} /> : <Drafts {...at} jobs={jobs} />}
+      {side === 'session' ? <Session {...at} first={project} /> : <Drafts {...at} jobs={jobs} />}
     </Sheet>
   )
 }
@@ -98,7 +98,7 @@ function Part({ label, children }: { label: string; children: ReactNode }): Reac
 
 const idOf = (s: Starter): string => `${s.kind} ${s.id}`
 
-function Session({ computer, off, foot, onGo }: Side_): ReactNode {
+function Session({ computer, first, off, foot, onGo }: Side_ & { first?: string }): ReactNode {
   const { c, t, language } = useLook()
   const { fontScale } = useWindowDimensions()
   const { runtimeId } = computer
@@ -106,7 +106,7 @@ function Session({ computer, off, foot, onGo }: Side_): ReactNode {
   const projects = computer.projects.value
   const [text, setText] = useState(() => drafts.get(runtimeId, NEW))
   const [chosen, setChosen] = useState<string | null>(null)
-  const [place, setPlace] = useState<string | null>(null)
+  const [place, setPlace] = useState<string | null>(first ?? null)
   const [picking, setPicking] = useState(false)
   // What was chosen can go while this is open
   const who = all?.find((s) => idOf(s) === chosen) ?? all?.[0] ?? null

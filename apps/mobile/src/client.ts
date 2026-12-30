@@ -276,8 +276,7 @@ export function useResult(c: ComputerView, id: string): View<TaskResult> | null 
     let now: TaskResult | null = null
     const stop = client.computers().find((x) => x.runtimeId === runtimeId)?.watch('tasks-result', { id }, {
       read: taskResult,
-      // What this phone changed is said of no Task
-      hears: (e) => e.taskId === id || e.type === 'tasks.changed',
+      hears: (e) => e.taskId === id,
       onView: (v) => {
         now = v.value
         put(v)

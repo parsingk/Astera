@@ -111,6 +111,8 @@ describe('finished work', () => {
       expect(c.h.starts).toHaveLength(1)
       return c.h.starts[0]
     })
+    // The commit it began at is read once it has begun, and no agent is as quick as this one
+    await until(() => expect(c.h.state().dispatches.find((d) => d.id === s.dispatchId)?.git?.base).toBeDefined())
     await commitFile(s.cwd, 'new file.txt', 'fresh\n')
     const head = await commitFile(s.cwd, 'kept.txt', 'one\nthree\n')
     await c.h.reports(s, 'succeeded', 'All tests pass.')
