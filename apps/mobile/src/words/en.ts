@@ -8,9 +8,7 @@ export const en: Record<Key, string> = {
   'retry': 'Try again',
   'start.unread': 'What was saved could not be read',
 
-  'welcome.lead': 'See what your PC is working on,\nand answer it from here',
   'welcome.connect': 'Connect to a PC',
-  'welcome.note': 'No account needed.\nYour phone and your PC connect directly.',
 
   'scan.title': 'Scan the QR code on your PC',
   'scan.where': 'It is under Settings › Phones › Add a phone.\nUse the same Wi-Fi or VPN as the PC.',

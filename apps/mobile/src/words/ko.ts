@@ -6,9 +6,7 @@ export const ko = {
   'retry': '다시 시도',
   'start.unread': '저장된 내용을 읽지 못했습니다',
 
-  'welcome.lead': 'PC에서 하던 작업을\n모바일에서 확인하고 답하세요',
   'welcome.connect': 'PC와 연결하기',
-  'welcome.note': '가입하지 않아도 됩니다.\n모바일과 PC를 직접 연결합니다.',
 
   'scan.title': 'PC의 QR 코드를 비춰 주세요',
   'scan.where': 'PC의 설정 › 모바일 › 모바일 기기 추가에서 볼 수 있습니다.\nPC와 같은 Wi-Fi나 VPN에 연결해 주세요.',

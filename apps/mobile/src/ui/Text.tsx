@@ -17,7 +17,6 @@ const KINDS = {
   section: [15, 20, '600', 'strong'],
   /** A row's name. */
   name: [16, 22, '600', 'strong'],
-  lead: [18, 28, '400', 'text'],
   body: [15, 23, '400', 'text'],
   sub: [14, 20, '400', 'dim'],
   small: [13, 19, '400', 'dim']

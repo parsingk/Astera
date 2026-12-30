@@ -23,15 +23,9 @@ function Welcome(): ReactNode {
       <View style={{ flex: 1, paddingTop: edge.top + 20, paddingHorizontal: 24, paddingBottom: Math.max(edge.bottom, 16) + 8 }}>
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 26 }}>
           <Image source={require('../../assets/logo.png')} accessibilityIgnoresInvertColors style={{ width: 112, height: 112, borderRadius: 27 }} />
-          <View style={{ gap: 12 }}>
-            <Text as="hero" center style={{ fontSize: 34, lineHeight: 42 }}>Astera</Text>
-            <Text as="lead" center>{t('welcome.lead')}</Text>
-          </View>
+          <Text as="hero" center style={{ fontSize: 34, lineHeight: 42 }}>Astera</Text>
         </View>
-        <View style={{ gap: 16 }}>
-          <Button label={t('welcome.connect')} onPress={() => router.push('/scan')} />
-          <Text as="small" center>{t('welcome.note')}</Text>
-        </View>
+        <Button label={t('welcome.connect')} onPress={() => router.push('/scan')} />
       </View>
     </View>
   )
