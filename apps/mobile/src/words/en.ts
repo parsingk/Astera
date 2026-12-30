@@ -252,8 +252,8 @@ export const en: Record<Key, string> = {
   'task.passed': 'Checks passed',
   'task.try': '{what} on attempt {n}',
   'task.before': 'Starts when the Task before it is done',
-  'task.limited': 'Usage limit reached',
-  'task.limit': 'Usage limit reached, resets {when}',
+  'task.limited': 'Limit reached',
+  'task.limit': 'Limit reached, resets {when}',
 
   'search': 'Search',
   'sessions.waiting': 'Waiting for you',
