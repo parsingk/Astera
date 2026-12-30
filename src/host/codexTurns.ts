@@ -8,7 +8,7 @@ export function attachCodexTurns(d: {
   /** What a session's screen waits on a person with (blockedSessions.ts). */
   blockOf(sessionId: string): BlockedReason | null
   now?(): number
-}): Pick<CodexTurns, 'turnOf'> {
+}): Pick<CodexTurns, 'turnOf' | 'askedSince'> {
   const sessionOf = (ptyId: string): NonNullable<ReturnType<PtyRegistry['metaOf']>> | null => {
     const meta = d.registry.metaOf(ptyId)
     return meta?.kind === 'session' ? meta : null

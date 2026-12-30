@@ -231,7 +231,18 @@ describe('remote sessions through the Host (Phase 9a)', () => {
     expect(withApp.acts).toEqual([['slackChatAnswer', ['chat-1', 'r1', answer]]])
     expect(withApp.answered).toEqual([])
     const none = await rig({ hostWrites: false, app: false })
-    expect((await none.ask('sessions-answer', { id: 'chat-1', request: 'r1', answer })).status).toBe(503)
+    // Said as busy, for it can be asked again
+    expect(await none.ask('sessions-answer', { id: 'chat-1', request: 'r1', answer })).toMatchObject({ status: 503, body: { code: 'BUSY' } })
+  })
+
+  // Codex counts its requests from 0 in each process: after the session went on in another, `0` is another request
+  it('an answer to a request of an earlier process of the session is to none that is open', async () => {
+    const h = await rig()
+    const answer = { kind: 'approval', decision: 'accept' }
+    expect(await h.ask('sessions-answer', { id: 'chat-1', request: 'r1', answer, proc: 'an earlier one' })).toMatchObject({ status: 409, body: { reason: 'not-open' } })
+    expect(h.answered).toEqual([])
+    const facts = await h.ask('sessions-facts', { id: 'chat-1' })
+    expect(await h.ask('sessions-answer', { id: 'chat-1', request: 'r1', answer, proc: (facts.body as { proc: string }).proc })).toMatchObject({ status: 200 })
   })
 
   // Remote verification design F4: a card is found closed in three places, and each says so by the word the app knows
@@ -380,7 +391,7 @@ describe('remote sessions through the Host (Phase 9a)', () => {
     expect(withApp.acts).toEqual([['chatInterrupt', ['chat-1']]])
     expect(withApp.stopped).toEqual([])
     const none = await rig({ hostWrites: false, app: false })
-    expect((await none.ask('sessions-cancel', { id: 'chat-1' })).status).toBe(503)
+    expect(await none.ask('sessions-cancel', { id: 'chat-1' })).toMatchObject({ status: 503, body: { code: 'BUSY' } })
     // An app from before this one does not know the act, and one that could not stop it says why
     const older = await rig({ hostWrites: false, app: true, appSays: { reason: 'the pipe is gone' } })
     const r = await older.ask('sessions-cancel', { id: 'chat-1' })

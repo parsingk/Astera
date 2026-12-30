@@ -56,6 +56,20 @@ describe('createSessionFacts', () => {
     expect(await f.factsOf('x1')).toMatchObject({ status: 'working', prompt: null })
   })
 
+  it('a Codex terminal says what it asks a permission for, and only while it does', async () => {
+    const s = row({ id: 'x1', kind: 'terminal', provider: 'codex', ptyId: 'p2' })
+    const asking = { tool: 'Bash', command: 'npm run migrate' }
+    let prompt: 'permission' | 'question' | null = 'permission'
+    let known: typeof asking | null = asking
+    const f = createSessionFacts(deps({ sessionById: async () => s, sessionTurn: async () => ({ alive: true, state: 'waiting', prompt }), askingOf: async () => known }))
+    expect(await f.factsOf('x1')).toMatchObject({ prompt: 'permission', asking })
+    known = null
+    expect(await f.factsOf('x1')).not.toHaveProperty('asking')
+    known = asking
+    prompt = 'question'
+    expect(await f.factsOf('x1')).not.toHaveProperty('asking')
+  })
+
   it('a Codex terminal with no rollout yet still says its turn', async () => {
     const s = row({ id: 'x1', kind: 'terminal', provider: 'codex', ptyId: 'p2' })
     const f = createSessionFacts(deps({ sessionById: async () => s, sessionTurn: async () => ({ alive: true, state: 'working', prompt: null }) }))
@@ -86,6 +100,7 @@ describe('createSessionFacts', () => {
     expect(await f.factsOf('h1')).toMatchObject({ status: 'waiting', prompt: 'permission', model: 'sonnet' })
     // The open request itself rides along, so a controller can show the card and answer it (sessions-answer).
     expect((await f.factsOf('h1'))?.requests).toEqual([{ id: 'r1', kind: 'approval', about: { tool: 'Bash' }, decisions: ['allow', 'deny'] }])
+    expect((await f.factsOf('h1'))?.proc).toBe('q1')
   })
 
   it('a chat with no turn record says unknown; an idle one says idle', async () => {
@@ -228,7 +243,7 @@ describe('usage by model in the facts', () => {
     const f = createSessionFacts(deps({ sessionById: async (id) => byId.get(id) ?? null, agentTerminals: t.port, chats: chats as never }))
     for (const id of byId.keys()) {
       const got = await f.factsOf(id)
-      expect(Object.keys(got ?? {}).sort(), id).toEqual(['alive', 'id', 'model', 'prompt', 'sources', 'status', 'usage', ...(id === 'h1' ? ['requests'] : [])].sort())
+      expect(Object.keys(got ?? {}).sort(), id).toEqual(['alive', 'id', 'model', 'prompt', 'sources', 'status', 'usage', ...(id === 'h1' ? ['requests', 'proc'] : [])].sort())
     }
     expect(t.asked).toEqual([])
   })

@@ -9,7 +9,7 @@ import { loadOrCreateIdentity } from '../../../src/core/remote/identity'
 import type { PhoneGrant } from '../../../src/core/remote/phoneGrant'
 import { openSecretStore } from '../../../src/core/secrets/secretStore'
 import { scene, type Scene } from './scenes'
-import { goOn, talks, type Talk } from './talks'
+import { CARDS, goOn, talks, type Talk } from './talks'
 
 const cleanups: Array<() => Promise<void> | void> = []
 interface Computer { h: TestHost; sessions: TestSessions; projects: Record<string, string>; talks: Map<string, Talk>; dir: string }
@@ -42,6 +42,8 @@ async function computer(name: string, port: number, folders: Record<string, stri
   const call = h.orch.call
   h.orch.call = async (req, ...rest) => {
     const r = (await call(req, ...rest)) as { status: number; body: unknown }
+    // Its chats are terminals to the Host, which refuses this as the last thing: whoever may not answer was told before
+    if (req.cmd === 'sessions-answer' && r.status === 400 && String((r.body as { error?: unknown }).error).endsWith('is for chat sessions')) return answered(all.get(String(req.args.id))!, String(req.args.request), req.args.answer as never)
     if (r.status !== 200 && req.cmd !== 'runtime-overview' && req.cmd !== 'accounts-usage') return r
     r.status = 200
     const of = (row: Record<string, unknown>): Record<string, unknown> => ({ ...row, ...all.get(String(row.id))?.over })
@@ -71,6 +73,24 @@ async function computer(name: string, port: number, folders: Record<string, stri
   computers.push({ h, sessions, projects, talks: all, dir: `${HOME}/${port}/talks` })
 }
 
+/** Its card is answered once, and the session goes on for a moment. */
+function answered(t: Talk, request: string, answer: { kind: string; decision?: string }): { status: number; body: unknown } {
+  const asked = (t.facts?.requests as { id: string }[] | undefined)?.some((r) => r.id === request)
+  if (!asked) return { status: 409, body: { error: `no open request: ${request}`, reason: 'not-open' } }
+  quiet(t)
+  t.row.state = 'working'
+  setTimeout(() => {
+    goOn(t, [{ ai: [answer.decision === 'decline' ? '알겠습니다. 실행하지 않고 다른 방법을 찾겠습니다.' : answer.kind === 'question' ? '답해 주신 대로 이어서 만들겠습니다.' : '명령이 끝났습니다. 이어서 테스트를 돌리겠습니다.'] }])
+    t.row.state = 'waiting'
+  }, 4_000)
+  return { status: 200, body: { answered: true } }
+}
+/** It asks nothing any more. */
+function quiet(t: Talk): void {
+  delete t.facts
+  for (const k of ['needs', 'askedAt', 'limit']) delete t.over[k]
+}
+
 const COMMANDS: Record<string, (c: Computer, q: Record<string, string>) => unknown> = {
   scene: async (c, q) => {
     const made: Scene = scene(q.name, c.projects, (id) => c.h.state().projects.find((p) => p.id === id)!.path)
@@ -92,7 +112,15 @@ const COMMANDS: Record<string, (c: Computer, q: Record<string, string>) => unkno
     const t = c.talks.get(q.id)!
     if (q.state) t.row.state = q.state as typeof t.row.state
     if (q.alive) t.row.alive = q.alive === 'yes'
-    if (q.clear) { delete t.facts; for (const k of ['needs', 'askedAt', 'limit']) delete t.over[k] }
+    if (q.clear) quiet(t)
+  },
+  // One of `CARDS`, asked by a session
+  ask: (c, q) => {
+    const t = c.talks.get(q.id)!
+    t.facts = CARDS[q.card]
+    t.row.state = 'waiting'
+    t.row.alive = true
+    Object.assign(t.over, { needs: t.facts.prompt === 'permission' ? 'permission' : 'answer', askedAt: new Date().toISOString() })
   },
   offer: (c) => c.h.qr(),
   offered: (c, q) => c.h.phones!.offerState(q.id),

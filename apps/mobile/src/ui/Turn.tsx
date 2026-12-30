@@ -1,7 +1,7 @@
 // One row of a conversation, and what the session waits for or is at, below the last of them.
 import * as Clipboard from 'expo-clipboard'
 import { memo, useState, type ReactNode } from 'react'
-import { Pressable, useWindowDimensions, View } from 'react-native'
+import { Pressable, ScrollView, useWindowDimensions, View } from 'react-native'
 import { sends } from '../client'
 import { endSaid, type Sent } from '../lib/changes'
 import { sameRow, toolSaid, toolsSaid, type Asked, type Row, type Tool } from '../lib/talk'
@@ -96,27 +96,36 @@ function All({ tools }: { tools: readonly Tool[] }): ReactNode {
   )
 }
 
-/** What the session waits for the person with. */
+/** What the session waits for the person with, where that is answered on the computer. */
 export function Waits({ asked }: { asked: Asked }): ReactNode {
   const { c, t } = useLook()
   return (
-    <View accessibilityLiveRegion="polite" style={{ padding: 16, gap: 12, borderRadius: 18, borderWidth: 1, borderColor: c.warnLine, backgroundColor: c.warnSoft }}>
-      <View style={{ gap: 2 }}>
-        <Text as="name" colour="warn">{asked.title}</Text>
-        <Text as="sub">{t('talk.onComputer')}</Text>
+    <View accessibilityLiveRegion="polite" style={{ flexShrink: 1, padding: 16, gap: 12, borderRadius: 20, backgroundColor: c.card }}>
+      <View accessible style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <Icon name="ask" size={22} colour="warn" />
+        <View style={{ flex: 1 }}>
+          <Text as="name">{asked.title}</Text>
+          <Text as="sub">{t('talk.onComputer')}</Text>
+        </View>
       </View>
-      {asked.code !== undefined && <Code text={asked.code} ground="ground" />}
-      {asked.questions.map((q, i) => (
-        <View key={i} style={{ gap: 8 }}>
-          <Text asWritten style={{ fontSize: 16, lineHeight: 24, color: c.strong }}>{q.text}</Text>
-          {q.choices.map((x, k) => (
-            <View key={k} style={{ flexDirection: 'row', gap: 10 }}>
-              <View style={{ width: 6, height: 6, borderRadius: 3, marginTop: 9, backgroundColor: c.warn }} />
-              <Text asWritten style={{ flex: 1, lineHeight: 24 }}>{x}</Text>
+      {(asked.code !== undefined || asked.questions.length > 0) && (
+        <ScrollView nestedScrollEnabled style={{ maxHeight: 260 }} contentContainerStyle={{ gap: 12 }}>
+          {asked.code !== undefined && <Code text={asked.code} ground="ground" />}
+          {asked.about !== undefined && <Text asWritten>{asked.about}</Text>}
+          {asked.questions.map((q, i) => (
+            <View key={i} style={{ gap: 8 }}>
+              <Text asWritten style={{ fontSize: 16, lineHeight: 24, color: c.strong }}>{q.text}</Text>
+              {q.choices.map((x, k) => (
+                <View key={k} style={{ flexDirection: 'row', gap: 10 }}>
+                  <View style={{ width: 6, height: 6, borderRadius: 3, marginTop: 9, backgroundColor: c.warn }} />
+                  <Text asWritten style={{ flex: 1, lineHeight: 24 }}>{x}</Text>
+                </View>
+              ))}
             </View>
           ))}
-        </View>
-      ))}
+        </ScrollView>
+      )}
+      {asked.off && <Text as="small">{t('ask.off')}</Text>}
     </View>
   )
 }

@@ -12,6 +12,7 @@ import { agentOf } from '../../../lib/sessions'
 import { leftOf, lowOf, showOf, talkRows, workingSince, type Low, type Show } from '../../../lib/talk'
 import { elapsed } from '../../../lib/time'
 import { plain } from '../../../lib/words'
+import { AskCard } from '../../../ui/Ask'
 import { Bar } from '../../../ui/Bar'
 import { Cannot } from '../../../ui/Cannot'
 import { Composer, Round, useKeyboard } from '../../../ui/Composer'
@@ -70,6 +71,8 @@ function TalkOf({ computer, id, job }: { computer: ComputerView; id: string; job
   const foot = left && !left.over ? <Left end={left.left.end!} /> : low && (
     low.at === 'composer' ? (
       <Composer runtimeId={computer.runtimeId} id={id} low={low} live={!still} busy={sent.some((s) => s.end === null)} after={talk?.turns.at(-1)?.id ?? null} agent={row ? named(agentOf(row)) : null} terminal={terminal} stop={stop} />
+    ) : low.at === 'card' ? (
+      <AskCard key={low.ask.key} computer={computer} ask={low.ask} />
     ) : low.at === 'asks' ? (
       <Waits asked={low.asked} />
     ) : show === 'closed' && low.why === 'not-now' ? null : (
@@ -97,7 +100,7 @@ function TalkOf({ computer, id, job }: { computer: ComputerView; id: string; job
       ) : (
         <Nothing show={show} alive={row?.alive === true} terminal={terminal} still={still} />
       )}
-      <View style={{ paddingHorizontal: 12, paddingTop: terminal ? 12 : 6, paddingBottom: keyboard ? 10 : Math.max(edge.bottom, 14) }}>{foot}</View>
+      <View style={{ flexShrink: 1, paddingHorizontal: 12, paddingTop: terminal ? 12 : 6, paddingBottom: keyboard ? 10 : Math.max(edge.bottom, 14) }}>{foot}</View>
     </KeyboardAvoidingView>
   )
 }

@@ -1141,6 +1141,25 @@ describe('a Codex terminal', () => {
     }
   })
 
+  it('says what it asks a permission for, by the line its hook wrote since it went on', async () => {
+    const h = at()
+    const hook = (stamp: number, command: string): void =>
+      appendFileSync(path.join(h.dir, 'ses-x.jsonl'), `${JSON.stringify({ astera_at: stamp, hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command } })}\n`)
+    try {
+      hook(START - 1_000, 'an earlier one')
+      h.pty.emit(osc('working:app=codex'))
+      expect(await h.sessions.askingOf('ses-x')).toBeNull()
+      hook(START + 1_000.5, 'npm run migrate')
+      h.pty.emit(osc('blocked:app=codex:kind=permission'))
+      expect(await h.sessions.askingOf('ses-x')).toEqual({ tool: 'Bash', command: 'npm run migrate' })
+      expect(await h.sessions.askingOf('another')).toBeNull()
+      h.pty.exit(0)
+      expect(await h.sessions.askingOf('ses-x')).toBeNull()
+    } finally {
+      h.done()
+    }
+  })
+
   it('a turn that ended before a send began is not the end of what was sent', async () => {
     const h = at()
     try {

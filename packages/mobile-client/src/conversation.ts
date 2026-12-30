@@ -27,6 +27,10 @@ export interface Facts {
   prompt: 'permission' | 'question' | 'unknown' | null
   model: string | null
   requests: Card[]
+  /** Which run of the session they are of: their ids may come again in the next. */
+  proc?: string
+  /** What a terminal asks a permission for, which is answered on the computer. */
+  asking?: { tool: string; command: string; about?: string }
 }
 export interface Talk {
   turns: Turn[]
@@ -66,15 +70,22 @@ function cardOf(v: unknown): Card | null {
   if (v.kind === 'approval') return isRecord(v.about) && Array.isArray(v.decisions) && v.decisions.every(text) ? { id: v.id, kind: 'approval', about: v.about, decisions: v.decisions } : null
   return v.kind === 'question' && isRecord(v.form) ? { id: v.id, kind: 'question', form: v.form } : null
 }
+function askingOf(v: unknown): Facts['asking'] {
+  if (!isRecord(v) || !text(v.command) || v.command === '') return undefined
+  return { tool: text(v.tool) ? v.tool : '', command: v.command, ...(text(v.about) ? { about: v.about } : {}) }
+}
 function factsOf(v: unknown): Facts | null {
   if (!isRecord(v) || typeof v.alive !== 'boolean') return null
   const { status, prompt } = v
+  const asking = askingOf(v.asking)
   return {
     alive: v.alive,
     status: status === 'working' || status === 'waiting' || status === 'idle' ? status : 'unknown',
     prompt: prompt === 'permission' || prompt === 'question' || prompt === null ? prompt : 'unknown',
     model: text(v.model) ? v.model : null,
-    requests: Array.isArray(v.requests) ? v.requests.map(cardOf).filter((c) => c !== null) : []
+    requests: Array.isArray(v.requests) ? v.requests.map(cardOf).filter((c) => c !== null) : [],
+    ...(text(v.proc) ? { proc: v.proc } : {}),
+    ...(asking ? { asking } : {})
   }
 }
 

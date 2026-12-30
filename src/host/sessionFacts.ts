@@ -19,6 +19,7 @@ import type { SessionUsage } from '../core/types'
 import type { ChatContextUsage, ChatRequest } from '../core/chat/types'
 import type { HostChats } from './hostChats'
 import type { SessionTurn } from './sessions'
+import type { CodexAsk } from '../core/sessions/codexAsk'
 import { parseStatusLinePayload, extractStatusLineModel } from '../core/usage/statusline'
 import { contextFromLines, sessionUsageOf } from '../core/usage/codex'
 import { limitStateFromLines } from '../core/rolling/codexSignal'
@@ -37,6 +38,10 @@ export interface SessionFacts {
   sources: SessionSources
   /** A chat's open approval or question cards, for a controller to show and answer (sessions-answer). */
   requests?: ChatRequest[]
+  /** Which process of the session those are of: Codex counts its requests from 0 in each, so an answer names it too. */
+  proc?: string
+  /** What a Codex terminal asks a permission for, to be answered at the terminal. Absent when it asks none, or nobody can tell. */
+  asking?: CodexAsk
   /** An OpenCode session's usage by model (model profiles design 3.9). Absent for every other session, and when none is known. */
   modelUsage?: ModelUsageTotal[]
   /** The model OpenCode reports the session runs on (design 3.6). Absent for every other session, and when none is known. */
@@ -47,6 +52,8 @@ export interface SessionFactsDeps {
   /** The one session asked about (performance audit H4: never the whole list for one id). */
   sessionById(id: string): Promise<HostSession | null>
   sessionTurn(id: string): Promise<SessionTurn | null>
+  /** What a Codex terminal asks a permission for (host/sessions.ts `askingOf`). */
+  askingOf?(id: string): Promise<CodexAsk | null>
   statusLinePayload(sessionId: string): Promise<unknown | null>
   /** The rollout a Codex terminal writes, from its pty's note; null before it is known. */
   rolloutOf(ptyId: string): string | null
@@ -93,7 +100,9 @@ export function createSessionFacts(d: SessionFactsDeps): SessionFactsReader {
   const codexTerminal = async (s: HostSession, base: SessionFacts): Promise<SessionFacts> => {
     const path = s.ptyId ? d.rolloutOf(s.ptyId) : null
     const [turn, tail] = await Promise.all([d.sessionTurn(s.id), path ? readTail(path) : null])
-    const facts = { ...base, ...turnFacts(turn) }
+    const said = turnFacts(turn)
+    const asking = said.prompt === 'permission' ? await d.askingOf?.(s.id) : null
+    const facts = { ...base, ...said, ...(asking ? { asking } : {}) }
     if (!tail) return facts
     return { ...facts, usage: sessionUsageOf(contextFromLines(tail.lines), limitStateFromLines(tail.lines, Date.now())), model: extractCodexModel(tail.lines).model }
   }
@@ -153,7 +162,8 @@ export function createSessionFacts(d: SessionFactsDeps): SessionFactsReader {
       ...chatTurn(d.chats, s.id),
       usage: context ? chatSessionUsage({ context, model, limits: null, account: null }) : null,
       model,
-      requests
+      requests,
+      ...(s.procId ? { proc: s.procId } : {})
     }
   }
 

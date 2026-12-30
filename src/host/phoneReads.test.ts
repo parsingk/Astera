@@ -4,6 +4,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { HostSession } from '../core/orchestration/command'
+import { permissionText } from '../core/orchestration/exec/permissionText'
 import type { PhoneGrant } from '../core/remote/phoneGrant'
 import { PHONE_COMMANDS } from '../core/host/phoneGate'
 import { CONTENT, MINE, NESTED, phoneTestState, SECRET, THEIRS, type Side } from '../core/host/phoneTestState'
@@ -90,7 +91,7 @@ beforeEach(async () => {
       read: async (cmd: string, args: Record<string, unknown>) => {
         asked.push(`${cmd} ${args.id}`)
         return cmd === 'sessions-facts'
-          ? { status: 200, body: { id: args.id, alive: true, status: 'waiting', prompt: 'permission', usage: null, model: 'opus', sources: { status: 'hooks' }, requests: [{ id: 'q1', kind: 'approval', title: `${CONTENT} command`, decisions: ['allow', 'deny'] }], acp: { cwd: SECRET } } }
+          ? { status: 200, body: { id: args.id, alive: true, status: 'waiting', prompt: 'permission', usage: null, model: 'opus', proc: 'q1', sources: { status: 'hooks' }, requests: [{ id: 'q1', kind: 'approval', title: `${CONTENT} command`, decisions: ['allow', 'deny'] }], asking: { tool: 'Bash', command: `${CONTENT} rm` }, acp: { cwd: SECRET } } }
           : { status: 200, body: { turns: [{ role: 'user', text: `${CONTENT} said` }], from: 0, more: false, available: true } }
       },
       change: async () => null,
@@ -216,16 +217,21 @@ describe('what a phone’s reads say', () => {
     expect(ids(await ask('questions-list'))).toEqual([MINE.question])
   })
   // An agent that works on a Task asks for a permission with a message of its own, which `questions-answer` takes too
-  it('lists the permission an agent asks for on a Task among the questions, while it waits', async () => {
+  const at = (over: Record<string, unknown>): Promise<void> => {
     const state = phoneTestState(roots)
-    const at = (over: Record<string, unknown>, ended = false): Promise<void> => {
-      for (const side of [MINE, THEIRS]) {
-        const d = state.dispatches.find((x) => x.id === side.dispatch)!
-        Object.assign(d, { externalAgent: { id: 'ext_1', name: 'My Copilot' }, outcome: undefined, endedAt: ended ? NOW : undefined })
-        Object.assign(state.messages.find((m) => m.dispatchId === d.id)!, { answered: false, ...over })
-      }
-      return fs.writeFile(path.join(dir, 'orchestration.json'), JSON.stringify(state))
+    for (const side of [MINE, THEIRS]) {
+      const d = state.dispatches.find((x) => x.id === side.dispatch)!
+      Object.assign(d, { externalAgent: { id: 'ext_1', name: 'My Copilot' }, outcome: undefined, endedAt: undefined })
+      Object.assign(state.messages.find((m) => m.dispatchId === d.id)!, { answered: false, ...over })
     }
+    return fs.writeFile(path.join(dir, 'orchestration.json'), JSON.stringify(state))
+  }
+  it('says of such a permission what is asked for, without the sentence it is asked with', async () => {
+    await at({ body: permissionText('My Copilot', { title: 'npm test', kind: 'execute' }), options: ['Allow once', 'Reject'] })
+    expect((await ask('questions-get', { id: `msg_${MINE.run}` })).body).toMatchObject({ question: 'npm test' })
+    expect(((await ask('jobs-list')).body as Record<string, unknown>[])[0]).toMatchObject({ ask: 'npm test' })
+  })
+  it('lists the permission an agent asks for on a Task among the questions, while it waits', async () => {
     await at({ options: ['Allow once', 'Reject'] })
     const id = `msg_${MINE.run}`
     const list = (await ask('questions-list', { status: 'open' })).body as Record<string, unknown>[]
@@ -303,7 +309,7 @@ describe('what a phone’s reads say', () => {
   })
   it('gives a session’s facts without how the Host reads them, and with names only without its card', async () => {
     const r = await ask('sessions-facts', { id: MINE.worker })
-    expect(r.body).toMatchObject({ id: MINE.worker, status: 'waiting', prompt: 'permission', requests: [{ id: 'q1' }] })
+    expect(r.body).toMatchObject({ id: MINE.worker, status: 'waiting', prompt: 'permission', requests: [{ id: 'q1' }], proc: 'q1', asking: { tool: 'Bash' } })
     expect(r.body).not.toHaveProperty('sources')
     expect((await ask('sessions-facts', { id: MINE.worker }, names)).body).toEqual({ id: MINE.worker, alive: true, status: 'waiting', prompt: 'permission', usage: null, model: 'opus' })
   })

@@ -201,6 +201,20 @@ describe('a conversation', () => {
     expect(c.seen.at(-1)!.value!.facts).toMatchObject({ prompt: 'permission', requests: [card] })
   })
 
+  it('has of which run of the session its cards are', async () => {
+    const c = await make({ turns: [turn('a')], from: 0, more: false, available: true }, facts({ proc: 'p1' }))
+    expect(c.seen.at(-1)!.value!.facts).toMatchObject({ proc: 'p1' })
+    expect((await make({ turns: [turn('a')], from: 0, more: false, available: true }, facts({ proc: 7 }))).seen.at(-1)!.value!.facts).not.toHaveProperty('proc')
+  })
+
+  it('has what a terminal asks a permission for', async () => {
+    const asking = { tool: 'Bash', command: 'npm run migrate', about: 'Moves the tables' }
+    const read = async (over: object) => (await make({ turns: [turn('a')], from: 0, more: false, available: true }, facts({ prompt: 'permission', ...over }))).seen.at(-1)!.value!.facts
+    expect(await read({ asking })).toMatchObject({ asking })
+    expect(await read({ asking: { command: 'x', about: 7 } })).toMatchObject({ asking: { tool: '', command: 'x' } })
+    for (const bad of [7, {}, { command: '' }]) expect(await read({ asking: bad })).not.toHaveProperty('asking')
+  })
+
   it('that is not there to read yet is empty and says so', async () => {
     const c = await make({ turns: [], from: 0, more: false, available: false })
     expect(c.seen.at(-1)!.value).toMatchObject({ turns: [], more: false, available: false })

@@ -110,4 +110,28 @@ export function talks(name: string, dir: string, projects: Record<string, string
     return { row, file, over: { kind: b.kind, ...(b.provider ? { provider: b.provider } : {}), ...b.over }, facts: b.facts }
   })
 }
+const LONG_COMMAND = [
+  'docker compose -f deploy/compose.dev.yml run --rm -e NODE_ENV=development -e DATABASE_URL=postgres://dev@db:5432/shop api npm run migrate -- --env dev --from 20261201 --to 20261230 --allow-drop-column orders.legacy_state --backup /var/backups/shop-dev.sql \\',
+  '  && docker compose -f deploy/compose.dev.yml run --rm api npm run seed -- --only products,orders'
+].join('\n')
+const permission = (id: string, lines: string[], tool = 'Bash', decisions = ['accept', 'acceptForSession', 'decline']): Rec => ({ prompt: 'permission', requests: [{ id, kind: 'approval', about: { tool, lines }, decisions }] })
+/** What a session can be made to ask. */
+export const CARDS: Record<string, Rec> = {
+  short: permission('r10', ['npm run migrate -- --env dev', '개발용 DB에 새 결제 표를 만듭니다. 운영 DB는 건드리지 않습니다.']),
+  long: permission('r11', [LONG_COMMAND, '개발용 DB에 새 결제 표를 만듭니다.']),
+  edit: permission('r12', ['src/payment/refund.ts', '- return refund(order)', '+ return once(order.key, () => refund(order))'], 'Edit'),
+  many: {
+    prompt: 'question',
+    requests: [{
+      id: 'r13', kind: 'question',
+      form: {
+        questions: [
+          { header: '음악', question: '배경 음악을 무엇으로 할까요?', options: [{ label: '잔잔한 피아노 (추천)', description: '상품 설명이 잘 들립니다' }, { label: '경쾌한 신시사이저', description: '짧은 광고에 어울립니다' }, { label: '음악 없이' }], multiSelect: false },
+          { header: '자막', question: '자막은 어느 언어로 넣을까요?', options: [{ label: '한국어' }, { label: '영어' }, { label: '일본어' }], multiSelect: true }
+        ]
+      }
+    }]
+  },
+  codex: { prompt: 'permission', asking: { tool: 'Bash', command: 'find logs -mtime +30 -delete', about: '30일이 지난 로그를 지웁니다' } }
+}
 export const goOn = (t: Talk, said: Said[]): void => appendFileSync(t.file!, `${lines(said, 0, 0).join('\n')}\n`)

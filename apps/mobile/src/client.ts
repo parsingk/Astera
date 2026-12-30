@@ -4,12 +4,14 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { Appearance, Platform } from 'react-native'
 import { createMobileClient, jobDetail, loadOf, usageRows, type ComputerView, type JobDetail, type LinkState, type Load, type PairStep, type Talk, type UsageRow, type View } from '../../../packages/mobile-client/src'
 import Link, { type NetworkKind } from '../modules/astera-link'
+import { createAnswers, type Answered } from './lib/ask'
 import { createSends, type Sent } from './lib/changes'
 import { chosenOf, isGone } from './lib/computer'
 import { createDrafts } from './lib/drafts'
 import { isComing, steady, type Net } from './lib/link'
 import { createPairing } from './lib/pairing'
 import { createPrefs, type Prefs } from './lib/prefs'
+import { createToast } from './lib/toast'
 import { createPlatform } from './platform'
 
 export const client = createMobileClient({ platform: createPlatform(), version: Constants.expoConfig?.version ?? '', os: Platform.OS === 'ios' ? 'ios' : 'android' })
@@ -25,7 +27,10 @@ export const pairing = createPairing(
 )
 
 /** What the person sent and is writing. */
-export const sends = createSends({ run: (runtimeId, cmd, args) => client.computers().find((c) => c.runtimeId === runtimeId)?.run(cmd, args) ?? null })
+const run = (runtimeId: string, cmd: string, args: Record<string, unknown>) => client.computers().find((c) => c.runtimeId === runtimeId)?.run(cmd, args) ?? null
+export const sends = createSends({ run })
+export const answers = createAnswers({ run })
+export const toast = createToast()
 export const drafts = createDrafts()
 const followed = new Map<string, () => void>()
 client.on(() => {
@@ -36,10 +41,31 @@ client.on(() => {
     stop()
     followed.delete(id)
     sends.forget(id)
+    answers.forget(id)
     drafts.forget(id)
   }
 })
 export const useSends = (runtimeId: string, id: string): readonly Sent[] => useSyncExternalStore(sends.on, () => sends.of(runtimeId, id))
+
+export const useAnswered = (runtimeId: string, key: string): Answered | null => useSyncExternalStore(answers.on, () => answers.of(runtimeId, key))
+
+/** Where what is asked is on the screen now. */
+const shown = new Map<string, ('sheet' | 'card')[]>()
+export const shownAs = (runtimeId: string, key: string): 'sheet' | 'card' | null => {
+  const at = shown.get(`${runtimeId} ${key}`) ?? []
+  return at.includes('sheet') ? 'sheet' : (at[0] ?? null)
+}
+export function useShown(runtimeId: string, key: string, as: 'sheet' | 'card'): void {
+  useEffect(() => {
+    const at = `${runtimeId} ${key}`
+    shown.set(at, [...(shown.get(at) ?? []), as])
+    return () => {
+      const left = shown.get(at)!
+      left.splice(left.indexOf(as), 1)
+      if (left.length === 0) shown.delete(at)
+    }
+  }, [runtimeId, key, as])
+}
 
 /** What the system draws for this app (the keyboard, a question of its own) goes by the choice too. */
 const dress = (): void => {

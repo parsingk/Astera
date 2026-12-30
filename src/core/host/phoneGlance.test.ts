@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { permissionText } from '../orchestration/exec/permissionText'
 import type { Dispatch } from '../orchestration/types'
 import type { JobRow, JobTask } from '../types'
 import { jobGlance, lastLine, sessionGlance, taskGlances, type GlanceFrom } from './phoneGlance'
@@ -45,10 +46,10 @@ describe('jobGlance', () => {
   it('needs a permission before an answer, and an answer before a reply', () => {
     const input = task({ provider: 'claude', needsPerson: { kind: 'input' } })
     const question = task(gate('which?'))
-    const permission = task({ provider: 'claude', permissionAsk: { id: 'p', question: 'run npm?' } })
+    const permission = task({ provider: 'claude', permissionAsk: { id: 'p', question: permissionText('Goose', { title: 'npm test', kind: 'execute' }) } })
     expect(jobGlance(row([input]), undefined, all).needs).toBe('input')
     expect(jobGlance(row([input, question]), undefined, all)).toMatchObject({ needs: 'answer', ask: 'which?' })
-    expect(jobGlance(row([input, question, permission]), undefined, all)).toMatchObject({ needs: 'permission', ask: 'run npm?' })
+    expect(jobGlance(row([input, question, permission]), undefined, all)).toMatchObject({ needs: 'permission', ask: 'npm test' })
   })
   it('takes the prompts of a terminal too, which say nothing of what they ask', () => {
     for (const [kind, needs] of [['permission', 'permission'], ['question', 'answer']] as const) {

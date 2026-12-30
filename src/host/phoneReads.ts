@@ -13,6 +13,7 @@ import { notFound, readablePath } from '../core/files/remoteFiles'
 import { handleCommand, type HostSession, type OrchServerDeps } from '../core/orchestration/command'
 import { findProjectByKey } from '../core/orchestration/projects'
 import { sessionProjectId } from '../core/orchestration/sessionProject'
+import { askedFor } from '../core/orchestration/exec/permissionText'
 import { permissionQuestions, type OrchState } from '../core/orchestration/state'
 import type { Dispatch } from '../core/orchestration/types'
 import type { RuntimeOverview } from '../core/remote/overview'
@@ -60,7 +61,7 @@ const FILES: ReadonlySet<string> = new Set(['files-image', 'files-chunk', 'media
 const RECORD_READS: Readonly<Record<string, string>> = { 'runs-resume': 'runs-get', 'jobs-run': 'runs-get' }
 
 /** What an agent working on a Task asks for a permission is a message there, and one more question to a phone. */
-const withPermissions = (s: OrchState): OrchState => ({ ...s, gates: [...s.gates, ...permissionQuestions(s).flatMap((q) => (q.open ? [q.question] : []))] })
+const withPermissions = (s: OrchState): OrchState => ({ ...s, gates: [...s.gates, ...permissionQuestions(s).flatMap((q) => (q.open ? [{ ...q.question, question: askedFor(q.question.question) }] : []))] })
 
 const coded = (status: number, code: string, error: string): Reply => ({ status, body: { error, code } })
 const chosen = (from: unknown, keys: readonly string[]): Args => {
@@ -133,7 +134,7 @@ export function createPhoneReads(h: PhoneReadsHost): PhoneReads {
       case 'sessions-facts': {
         const r = await h.sessions(cmd, args, principal)
         // What it waits for is a state; the command it asks about is a text
-        return r.status === 200 ? { status: 200, body: chosen(r.body, ['id', 'alive', 'status', 'prompt', 'usage', 'model', ...(grant.namesOnly ? [] : ['requests'])]) } : r
+        return r.status === 200 ? { status: 200, body: chosen(r.body, ['id', 'alive', 'status', 'prompt', 'usage', 'model', ...(grant.namesOnly ? [] : ['requests', 'proc', 'asking'])]) } : r
       }
       case 'sessions-conversation':
         return h.sessions(cmd, args, principal)

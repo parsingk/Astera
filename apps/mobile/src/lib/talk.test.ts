@@ -159,9 +159,14 @@ describe('lowOf: what is below a conversation', () => {
     expect(low(term, { status: 'unknown', prompt: 'unknown' })).toEqual({ at: 'cannot', why: 'not-now', stop: false })
   })
   it('asks what is asked before anything else, and says where only the computer can answer', () => {
-    expect(low(chat, { status: 'waiting', prompt: 'permission', requests: [card] }, may('sessions-send'))).toMatchObject({ at: 'asks', asked: { code: 'npm test' } })
+    const asks = { status: 'waiting', prompt: 'permission', requests: [card] } as const
+    expect(low(chat, { ...asks, requests: [card] }, may('sessions-send'))).toMatchObject({ at: 'card', ask: { kind: 'approval', session: 's', request: 'q', lines: [{ text: 'npm test' }] } })
+    // This phone may look alone, or this app cannot read what is asked
+    expect(low(chat, { ...asks, requests: [card] }, may('sessions-answer'))).toMatchObject({ at: 'asks', asked: { code: 'npm test', off: true } })
+    expect(low(chat, { ...asks, requests: [{ ...card, decisions: ['sign'] }] })).toEqual({ at: 'asks', asked: { title: '권한을 요청했습니다', code: 'npm test', questions: [] } })
     expect(low(term, { status: 'waiting', prompt: 'permission' })).toEqual({ at: 'cannot', why: 'menu', stop: false })
     expect(low(term, { status: 'waiting', prompt: 'question' })).toEqual({ at: 'cannot', why: 'menu', stop: false })
+    expect(low(term, { status: 'waiting', prompt: 'permission', asking: { tool: 'Bash', command: 'rm -r logs', about: '오래된 로그' } })).toEqual({ at: 'asks', asked: { title: '명령을 실행해도 될까요?', code: 'rm -r logs', about: '오래된 로그', questions: [] } })
   })
   it('says that this phone may not reply, where it could be replied to, and still lets it stop', () => {
     expect(low(chat, {}, may('sessions-send'))).toEqual({ at: 'cannot', why: 'no-reply', stop: false })

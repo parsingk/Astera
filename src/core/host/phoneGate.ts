@@ -57,7 +57,7 @@ export const PHONE_COMMANDS: Readonly<Record<string, PhoneCommand>> = {
   'media-probe': { action: 'see', content: true, args: ['root', 'path'] },
 
   'sessions-send': { action: 'reply', args: ['id', 'text'], target: 'session' },
-  'sessions-answer': { action: 'approve', args: ['id', 'request', 'answer'], target: 'session' },
+  'sessions-answer': { action: 'approve', args: ['id', 'request', 'answer', 'proc'], target: 'session' },
   'questions-answer': { action: 'approve', args: ['id', 'answer'], target: 'question' },
   'runs-stop': { action: 'control', args: ['id'], target: 'run' },
   'runs-resume': { action: 'control', args: ['id'], target: 'run' },

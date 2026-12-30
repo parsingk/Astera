@@ -1,6 +1,7 @@
 // What a phone's lists say each Job and session is at (Mobile M3a design §4): a Job's from the fold its desktop card is drawn
 // from (orchestration/view.ts), a session's from the end of its conversation. A list is read at every event, so these are the
 // few values a row shows and not the records they come from. The Tasks of one Job, on its own screen, are said the same way.
+import { askedFor } from '../orchestration/exec/permissionText'
 import type { Dispatch, JobRun } from '../orchestration/types'
 import type { SessionBlock } from '../orchestration/blockedScreen'
 import type { JobRow, JobTask, RollStateEvent } from '../types'
@@ -89,7 +90,7 @@ const NEEDS = ['permission', 'answer', 'input'] as const
 const needsOf = (t: JobTask): { kind: (typeof NEEDS)[number]; asks?: Asks; ask?: string; choices?: number }[] => {
   const kind = t.needsPerson?.kind
   return [
-    ...(t.permissionAsk ? [{ kind: 'permission' as const, asks: { question: t.permissionAsk.id }, ask: t.permissionAsk.question }] : []),
+    ...(t.permissionAsk ? [{ kind: 'permission' as const, asks: { question: t.permissionAsk.id }, ask: askedFor(t.permissionAsk.question) }] : []),
     ...(t.gate ? [{ kind: 'answer' as const, asks: { question: t.gate.id }, ask: t.gate.question, choices: t.gate.options?.length }] : []),
     ...(kind ? [{ kind: kind === 'question' ? ('answer' as const) : kind, ...(t.sessionId ? { asks: { session: t.sessionId } } : {}) }] : [])
   ]

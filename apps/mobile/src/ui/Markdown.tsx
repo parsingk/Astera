@@ -172,7 +172,7 @@ export function Code({ text, left = 0, ground = 'card' }: { text: string; left?:
 
 const COPIED_MS = 2_000
 
-function Copy({ text }: { text: string }): ReactNode {
+export function Copy({ text }: { text: string }): ReactNode {
   const { t } = useLook()
   const [copied, setCopied] = useState(false)
   useEffect(() => {

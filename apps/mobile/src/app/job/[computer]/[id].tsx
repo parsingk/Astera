@@ -1,13 +1,15 @@
 // One Job: what it is for, how far it is, and each of its Tasks.
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Pressable, View } from 'react-native'
 import type { ComputerView, JobDetail, TaskRow } from '../../../../../../packages/mobile-client/src'
 import { useComputer, useJob, useTalk } from '../../../client'
+import { canAnswer } from '../../../lib/ask'
 import { isGone } from '../../../lib/computer'
 import { isMissing, jobLine, taskLine } from '../../../lib/jobs'
 import { activity, type ToolsSaid } from '../../../lib/talk'
 import { plain } from '../../../lib/words'
+import { AskSheet, type Asking } from '../../../ui/Ask'
 import { Avatar } from '../../../ui/Avatar'
 import { Down } from '../../../ui/Down'
 import { Icon } from '../../../ui/Icon'
@@ -84,21 +86,24 @@ function JobOf({ computer, id }: { computer: ComputerView; id: string }): ReactN
       <LinkNote computer={computer} />
       {names && <Note icon="lock" ink="dim" title={t('job.names')} sub={t('job.names.sub')} />}
       {job.tasks && job.tasks.length === 0 && <Text colour="dim">{t('job.noTasks')}</Text>}
-      {job.tasks && job.tasks.length > 0 && (names ? <Names tasks={job.tasks} now={now} /> : <Tasks computer={computer} job={job.title} tasks={job.tasks} now={now} still={computer.state.at !== 'live'} />)}
+      {job.tasks && job.tasks.length > 0 && (names ? <Names tasks={job.tasks} now={now} /> : <Tasks computer={computer} job={job.title} tasks={job.tasks} place={project} now={now} still={computer.state.at !== 'live'} />)}
     </Screen>
   )
 }
 
 const agentOf = (task: TaskRow): { name: string; mark?: string } | null => (task.agent === undefined ? null : { name: task.agent, mark: task.mark })
 
-function Tasks({ computer, job, tasks, now, still }: { computer: ComputerView; job: string; tasks: readonly TaskRow[]; now: number; still: boolean }): ReactNode {
+function Tasks({ computer, job, tasks, place, now, still }: { computer: ComputerView; job: string; tasks: readonly TaskRow[]; place?: string; now: number; still: boolean }): ReactNode {
   const { c, t, language } = useLook()
+  const [asking, setAsking] = useState<Asking | null>(null)
+  const close = useCallback(() => setAsking(null), [])
   return (
     <View>
       {tasks.map((task, i) => {
         const line = taskLine(task, now, language, t)
         const going = line.mark === 'run' || line.mark === 'ask'
         const last = i === tasks.length - 1
+        const { asks } = task
         return (
           <View key={task.id} style={{ flexDirection: 'row', gap: 14 }}>
             <View style={{ width: 44, alignItems: 'center' }}>
@@ -114,18 +119,31 @@ function Tasks({ computer, job, tasks, now, still }: { computer: ComputerView; j
                 {line.code !== undefined && <Text as="small" mono colour="text">{line.code}</Text>}
                 {(line.more !== undefined || (going && line.when !== '')) && <Text as="small">{[line.more, line.when].filter(Boolean).join(', ')}</Text>}
               </View>
+              {going && asks && canAnswer(computer, asks) && <Go label={t('ask.answer')} onPress={() => setAsking({ asks, needs: task.needs, name: line.title, agent: agentOf(task), place, session: task.sessionId })} />}
               {going && task.sessionId !== undefined && <Doing key={task.sessionId} computer={computer} session={task.sessionId} job={job} />}
             </View>
           </View>
         )
       })}
+      {asking && <AskSheet computer={computer} asking={asking} onClose={close} />}
     </View>
+  )
+}
+
+/** A way from a Task, at the bottom of its card. */
+function Go({ label, onPress }: { label: string; onPress(): void }): ReactNode {
+  const { c } = useLook()
+  return (
+    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => ({ minHeight: 48, marginHorizontal: 16, flexDirection: 'row', alignItems: 'center', borderTopWidth: 1, borderColor: c.line, opacity: pressed ? 0.6 : 1 })}>
+      <Text as="name" colour="accent" style={{ flex: 1, fontSize: 15 }}>{label}</Text>
+      <Icon name="right" size={18} colour="accent" width={2} />
+    </Pressable>
   )
 }
 
 /** What its agent did last, and the way to all of it. */
 function Doing({ computer, session, job }: { computer: ComputerView; session: string; job: string }): ReactNode {
-  const { c, t } = useLook()
+  const { t } = useLook()
   const router = useRouter()
   const { view } = useTalk(computer, session, useIsFocused())
   const [did, setDid] = useState<ToolsSaid[]>([])
@@ -133,9 +151,9 @@ function Doing({ computer, session, job }: { computer: ComputerView; session: st
     if (view?.value) setDid(activity(view.value.turns, t))
   }, [view, t])
   return (
-    <View style={{ paddingHorizontal: 16 }}>
+    <View>
       {did.length > 0 && (
-        <View style={{ gap: 9, paddingBottom: 14 }}>
+        <View style={{ gap: 9, paddingHorizontal: 16, paddingBottom: 14 }}>
           {did.map((x, i) => (
             <View key={i} accessible style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
               <Icon name={x.icon} size={16} colour="dim" />
@@ -144,14 +162,7 @@ function Doing({ computer, session, job }: { computer: ComputerView; session: st
           ))}
         </View>
       )}
-      <Pressable
-        accessibilityRole="button"
-        onPress={() => router.push({ pathname: '/talk/[computer]/[id]', params: { computer: computer.runtimeId, id: session, job } })}
-        style={({ pressed }) => ({ minHeight: 48, flexDirection: 'row', alignItems: 'center', borderTopWidth: 1, borderColor: c.line, opacity: pressed ? 0.6 : 1 })}
-      >
-        <Text as="name" colour="accent" style={{ flex: 1, fontSize: 15 }}>{t('talk.open')}</Text>
-        <Icon name="right" size={18} colour="accent" width={2} />
-      </Pressable>
+      <Go label={t('talk.open')} onPress={() => router.push({ pathname: '/talk/[computer]/[id]', params: { computer: computer.runtimeId, id: session, job } })} />
     </View>
   )
 }

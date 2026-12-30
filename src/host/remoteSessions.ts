@@ -127,7 +127,7 @@ const ended = (id: string): Reply => ({ status: 409, body: { error: `session ${i
 export interface RemoteSessionDeps {
   ptys: Pick<PtyRegistry, 'write' | 'resizeFor' | 'ownerOf' | 'kill' | 'metaOf' | 'lastWrite'>
   procs: Pick<ProcRegistry, 'list'>
-  sessions: Pick<HostSessions, 'listSessions' | 'sessionTurn' | 'sessionById'>
+  sessions: Pick<HostSessions, 'listSessions' | 'sessionTurn' | 'sessionById' | 'askingOf'>
   /** The local sockets that hold this pty (exits.ts `holdersOf`): a resize yields to them (N17). null when this Host
    *  cannot tell (it keeps no holders), and then a resize is not applied (review M1). */
   holdersOf(ptyId: string): number[] | null
@@ -180,6 +180,7 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
   const facts = createSessionFacts({
     sessionById: byId,
     sessionTurn: async (id) => (d.sessions.sessionTurn ? d.sessions.sessionTurn(id) : null),
+    askingOf: async (id) => d.sessions.askingOf?.(id) ?? null,
     statusLinePayload: d.statusLinePayload,
     rolloutOf: (ptyId) => {
       const p = d.ptys.metaOf(ptyId)?.restore?.rolloutPath
@@ -409,7 +410,7 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
       return { status: 200, body: { answered: true } }
     }
     // The Runtime's own app writes the chat: answered there, as Slack's answer goes (slackRoutes.ts answerChat).
-    if (!d.hasApp()) return { status: 503, body: { error: `session ${s.id} is held by no one who can answer it now` } }
+    if (!d.hasApp()) return { status: 503, body: { error: `session ${s.id} is held by no one who can answer it now`, code: 'BUSY' } }
     const r = (await d.askApp(HOST_ACT_SLACK_ANSWER, [s.id, request, answer]).catch((e: unknown) => ({ reason: e instanceof Error ? e.message : String(e) }))) as {
       answered?: unknown
       reason?: unknown
@@ -431,7 +432,7 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
         return { status: 409, body: { error: messageOf(e) } }
       }
     } else {
-      if (!d.hasApp()) return { status: 503, body: { error: `session ${s.id} is held by no one who can stop its turn now` } }
+      if (!d.hasApp()) return { status: 503, body: { error: `session ${s.id} is held by no one who can stop its turn now`, code: 'BUSY' } }
       const r = (await d.askApp(HOST_ACT_CHAT_INTERRUPT, [s.id]).catch((e: unknown) => ({ reason: messageOf(e) }))) as { outcome?: unknown; reason?: unknown } | null
       outcome = r?.outcome
       if (outcome !== 'confirmed' && outcome !== 'not-running')
@@ -660,6 +661,7 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
     if (!s) return notFound(args.id)
     if (cmd === 'sessions-answer') {
       if (s.kind !== 'chat') return bad('sessions-answer is for chat sessions')
+      if (args.proc !== undefined && args.proc !== s.procId) return notOpen(args.request as string, s.id)
       return answerChat(s, args.request as string, args.answer as ChatAnswer, marked)
     }
     if (cmd === 'sessions-stop') {

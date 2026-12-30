@@ -158,6 +158,22 @@ describe('createCodexTurns', () => {
     expect((await t.turnOf('p1', null)).state).toBe('waiting')
   })
 
+  it('knows since when it asks, through one question after another', () => {
+    let now = 100
+    const t = createCodexTurns({ rolloutOf: () => null, now: () => now })
+    const say = (body: string, at: number): void => ((now = at), t.heard('p1', osc(body)))
+    // Heard for the first time while it asks, as after the Host started again
+    say('blocked:app=codex:kind=permission', 100)
+    expect(t.askedSince('p1')).toBeNull()
+    say('working:app=codex', 200)
+    expect(t.askedSince('p1')).toBeNull()
+    say('blocked:app=codex:kind=permission', 300)
+    say('blocked:app=codex:kind=permission', 400)
+    expect(t.askedSince('p1')).toBe(200)
+    say('working:app=codex', 500)
+    expect(t.askedSince('p1')).toBeNull()
+  })
+
   it('a sign-in is a question to the person', async () => {
     const t = createCodexTurns({ rolloutOf: () => null })
     t.heard('p1', osc('blocked:app=codex:kind=auth'))

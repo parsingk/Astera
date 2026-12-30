@@ -6,6 +6,7 @@ import { Button } from '../ui/Button'
 import { LookProvider, useLook } from '../ui/Look'
 import { Screen } from '../ui/Screen'
 import { Text } from '../ui/Text'
+import { Toast } from '../ui/Toast'
 
 /** A link opens its screen over this one, so that there is a way back from it. */
 export const unstable_settings = { anchor: 'index' }
@@ -29,7 +30,12 @@ function Screens(): ReactNode {
           <Text as="hero">{t('start.unread')}</Text>
         </Screen>
       ) : (
-        start === 'ready' && <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: c.ground } }} />
+        start === 'ready' && (
+          <>
+            <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: c.ground } }} />
+            <Toast />
+          </>
+        )
       )}
     </>
   )

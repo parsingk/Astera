@@ -47,6 +47,7 @@ import { commitDuty, externalRepairSection, lackingSection, revisionSection, spe
 import { revisionSectionOf, type RevisionSection } from '../revise'
 import { repairSectionOf } from './repair'
 import { mergeUsage, recordExternalUsage } from './externalUsage'
+import { permissionText } from './permissionText'
 import { observeStopEnd } from '../cancelTask'
 import { dispatchesWorkingIn, startEnds } from '../integrate'
 import { lackingHere, type TaskEnd } from './startCommit'
@@ -426,7 +427,7 @@ export function createExternalWorks(c: {
       pauseClock()
       try {
         const labels = req.options.map(labelOf)
-        const question = `외부 에이전트 ${name}의 권한 요청: ${req.title ?? req.kind ?? '알 수 없는 작업'}${req.kind && req.title ? ` (${req.kind})` : ''}`
+        const question = permissionText(name, req)
         let questionId: string | undefined
         while (!stopped && !cancelling) {
           let reply: { status: number; body: unknown }

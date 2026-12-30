@@ -8,10 +8,12 @@ import type { Palette } from './theme'
 const KINDS = {
   primary: ['accent', 'onAccent'],
   plain: ['fill', 'strong'],
-  danger: ['badSoft', 'bad']
-} as const satisfies Record<string, readonly [keyof Palette, keyof Palette]>
+  danger: ['badSoft', 'bad'],
+  line: [undefined, 'strong'],
+  text: [undefined, 'accent']
+} as const satisfies Record<string, readonly [keyof Palette | undefined, keyof Palette]>
 
-export function Button({ label, kind = 'primary', icon, height = 52, disabled, onPress }: { label: string; kind?: keyof typeof KINDS; icon?: IconName; height?: number; disabled?: boolean; onPress(): void }): ReactNode {
+export function Button({ label, kind = 'primary', icon, height = 52, grow, disabled, onPress }: { label: string; kind?: keyof typeof KINDS; icon?: IconName; height?: number; /** It takes its part of a line. */ grow?: boolean; disabled?: boolean; onPress(): void }): ReactNode {
   const { c } = useLook()
   const [ground, ink] = KINDS[kind]
   return (
@@ -22,7 +24,7 @@ export function Button({ label, kind = 'primary', icon, height = 52, disabled, o
       onPress={onPress}
       style={({ pressed }) => ({
         minHeight: height, paddingHorizontal: 18, paddingVertical: 8, borderRadius: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
-        backgroundColor: c[ground], opacity: disabled ? 0.4 : pressed ? 0.75 : 1
+        flex: grow ? 1 : undefined, borderWidth: kind === 'line' ? 1 : 0, borderColor: c.line, backgroundColor: ground && c[ground], opacity: disabled ? 0.4 : pressed ? 0.75 : 1
       })}
     >
       {icon && <Icon name={icon} colour={ink} width={2} />}

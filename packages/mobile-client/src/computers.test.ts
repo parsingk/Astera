@@ -710,6 +710,23 @@ describe('what is open on the screen', () => {
     expect(callOf(c.wire('a'), 'jobs-list')).toBeDefined()
   })
 
+  // The permission of an agent on a Task is answered with no event, and a person looks at the row they answered
+  it('reads what a change was about once it is settled, whether or not an event tells of it', async () => {
+    const c = await make([computer('a')])
+    const w = c.wire('a')
+    await signIn(w)
+    await fill(w)
+    for (const [cmd, lists] of [['questions-answer', ['jobs-list', 'questions-list']], ['runs-stop', ['jobs-list', 'questions-list']], ['jobs-run', ['jobs-list']], ['sessions-answer', ['jobs-list', 'sessions-list']]] as const) {
+      expect(lists.filter((l) => callOf(w, l))).toEqual([])
+      void c.at('a').run(cmd, { id: 'x', answer: 'y', request: 'r' })
+      await settled()
+      await give(w, cmd, {})
+      await settled()
+      expect(['jobs-list', 'questions-list', 'sessions-list'].filter((l) => callOf(w, l)), cmd).toEqual([...lists])
+      for (const l of lists) await give(w, l, [])
+    }
+  })
+
   it('a watch is the computer’s own', async () => {
     const c = await make([computer('a')])
     await signIn(c.wire('a'))

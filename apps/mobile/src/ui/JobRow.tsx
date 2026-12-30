@@ -10,7 +10,7 @@ import { useLook } from './Look'
 import { Strip } from './Strip'
 import { Text } from './Text'
 
-export function JobRow({ computer, job, place, now, still, warn }: { computer: string; job: Job; /** Its project, or its computer. */ place?: string; now: number; still: boolean; warn?: boolean }): ReactNode {
+export function JobRow({ computer, job, place, now, still, warn, onAsk }: { computer: string; job: Job; /** Its project, or its computer. */ place?: string; now: number; still: boolean; warn?: boolean; /** What it asks can be answered here. */ onAsk?(): void }): ReactNode {
   const { t, language } = useLook()
   const router = useRouter()
   const line = jobLine(job, now, language, t)
@@ -22,7 +22,7 @@ export function JobRow({ computer, job, place, now, still, warn }: { computer: s
       agent={job.agent === undefined ? null : { name: job.agent, mark: job.mark }}
       still={still}
       warn={warn}
-      onPress={() => router.push({ pathname: '/job/[computer]/[id]', params: { computer, id: job.id } })}
+      onPress={onAsk ?? (() => router.push({ pathname: '/job/[computer]/[id]', params: { computer, id: job.id } }))}
       metaSaid={[counted && t('job.count.said', { done: job.done, total: job.total }), where].filter(Boolean).join(', ')}
       meta={
         (counted || where) && line.code === undefined && line.more === undefined ? (

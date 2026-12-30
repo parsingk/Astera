@@ -3,6 +3,7 @@
 import type { ComputerView, Facts, LinkState, Part, SessionRow, Talk, View } from '../../../../packages/mobile-client/src'
 import { KIND_BY_TOOL, type ToolKind } from '../../../../src/core/agents/toolKinds'
 import type { Key, Say } from '../words'
+import { cardAsk, permissionSaid, type Ask } from './ask'
 import type { Sent } from './changes'
 import { plain } from './words'
 
@@ -95,6 +96,10 @@ export interface Asked {
   title: string
   /** What it wants to do. */
   code?: string
+  /** What it is for, in the agent's words. */
+  about?: string
+  /** This phone was not given it to answer. */
+  off?: true
   questions: { text: string; choices: string[] }[]
 }
 const texts = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
@@ -102,6 +107,8 @@ const texts = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is s
 /** What the session waits for the person with, the first of it. */
 export function asked(facts: Facts | null, t: Say): Asked | null {
   if (!facts?.alive || (facts.prompt !== 'permission' && facts.prompt !== 'question')) return null
+  const { asking } = facts
+  if (asking) return { title: permissionSaid(asking.tool, t), code: asking.command, ...(asking.about ? { about: asking.about } : {}), questions: [] }
   const [card] = facts.requests
   const title = t((card ? card.kind === 'approval' : facts.prompt === 'permission') ? 'job.asks.permission' : 'job.asks.answer')
   if (card?.kind === 'approval') {
@@ -129,6 +136,9 @@ export function workingSince(talk: Talk): { since?: string } | null {
 export type Low =
   /** `stop`: what it works on can be stopped. `now`: it takes a message at this moment. */
   | { at: 'composer'; stop: boolean; now: boolean }
+  /** What this phone can answer. */
+  | { at: 'card'; ask: Ask }
+  /** What is answered on the computer. */
   | { at: 'asks'; asked: Asked }
   | { at: 'cannot'; why: 'no-reply' | 'menu' | 'not-now' | 'working' | 'limit' | 'ended'; stop: boolean }
 
@@ -141,7 +151,12 @@ export function lowOf(o: { computer: Pick<ComputerView, 'may'>; row: SessionRow 
   if (!facts) return null
   const waits = asked(facts, t)
   // A menu of a terminal: its choices are on the screen of the computer alone
-  if (waits) return row.kind === 'terminal' && waits.code === undefined && waits.questions.length === 0 ? cannot('menu') : { at: 'asks', asked: waits }
+  if (waits && row.kind === 'terminal') return waits.code === undefined ? cannot('menu') : { at: 'asks', asked: waits }
+  if (waits) {
+    const off = computer.may('sessions-answer') !== null
+    const ask = !off && facts.requests.length > 0 ? cardAsk(row.id, facts.requests[0], facts.proc) : null
+    return ask ? { at: 'card', ask } : { at: 'asks', asked: off ? { ...waits, off } : waits }
+  }
   if (row.limit) return cannot('limit')
   const works = facts.status === 'working'
   if (row.kind === 'terminal' && facts.status !== 'waiting') return cannot(works ? 'working' : 'not-now')

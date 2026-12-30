@@ -25,6 +25,8 @@ export interface CodexSaid {
   state: Exclude<ProgramState, 'clear'>
   prompt: 'permission' | 'question' | null
   at: number
+  /** Of one that asks: when it last said anything else. */
+  from?: number
 }
 
 export interface CodexTurn {
@@ -95,6 +97,8 @@ export interface CodexTurns {
   heard(ptyId: string, data: string): void
   /** The pty's turn; `at` is when the turn it waits after ended, or null when that is not what it was read from. */
   turnOf(ptyId: string, lastInputAt: number | null): Promise<CodexTurn & { at: number | null }>
+  /** When the pty that asks now last said that it does something else; null when it does not ask, or never said. */
+  askedSince(ptyId: string): number | null
   /** The pty ended. */
   forget(ptyId: string): void
 }
@@ -133,7 +137,11 @@ export function createCodexTurns(d: {
       if (!scanner) scanners.set(ptyId, (scanner = createProgramStatusScanner()))
       for (const r of scanner.push(data)) {
         if (r.state === 'clear') said.delete(ptyId)
-        else if (r.id === undefined) said.set(ptyId, { state: r.state, prompt: agentStateOf(r)?.prompt ?? null, at: now() })
+        else if (r.id === undefined) {
+          const was = said.get(ptyId)
+          const from = r.state === 'blocked' ? (was?.state === 'blocked' ? was.from : was?.at) : undefined
+          said.set(ptyId, { state: r.state, prompt: agentStateOf(r)?.prompt ?? null, at: now(), ...(from === undefined ? {} : { from }) })
+        }
       }
     },
     turnOf: async (ptyId, lastInputAt) => {
@@ -142,6 +150,7 @@ export function createCodexTurns(d: {
       const turn = codexTurnOf({ mark, said: said.get(ptyId) ?? null, screen: d.onScreen?.(ptyId) ?? null, lastInputAt, now: now() })
       return { ...turn, at: turn.state === 'waiting' && mark !== null ? mark.at : null }
     },
+    askedSince: (ptyId) => said.get(ptyId)?.from ?? null,
     forget: (ptyId) => {
       scanners.delete(ptyId)
       said.delete(ptyId)

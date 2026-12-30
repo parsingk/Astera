@@ -45,6 +45,8 @@ import type { PtyEntry } from '../core/host/protocol'
 import type { Account } from '../core/types'
 import { ptyDriver } from '../core/sessions/sessionDriver'
 import type { CodexTurns } from '../core/sessions/codexTurn'
+import { codexAskOf, type CodexAsk } from '../core/sessions/codexAsk'
+import { tailLines } from '../core/rolling/tailLines'
 import { agentProfileIdOf, sandboxedOf } from '../core/sessions/noteInfo'
 import { readChatTurns, type ChatTurn } from '../core/sessions/chatRead'
 import { findClaudeTranscript } from '../core/history/strategies/claude'
@@ -84,6 +86,8 @@ export interface HostSessions {
    *  the turn before, however late it landed, and reads `unknown`. null for a session this Host does not
    *  hold. Optional so a Host double that never waits need not have it. */
   sessionTurn?(id: string, since?: number): Promise<SessionTurn | null>
+  /** What a Codex terminal asks a permission for, where that is known (core/sessions/codexAsk.ts); null for any other. */
+  askingOf?(id: string): Promise<CodexAsk | null>
 }
 
 /** One terminal session's turn, as `sessionTurn` reads it. */
@@ -251,8 +255,8 @@ export function registrySessions(a: {
    *  is the manager's. */
   agentTerminals?: Pick<AgentTerminalsPort, 'list' | 'turnOf'>
   /** What a Codex terminal is doing (codexTurns.ts); without it a Codex session's state is unknown. */
-  codexTurns?: Pick<CodexTurns, 'turnOf'>
-}): HostSessions & Required<Pick<HostSessions, 'sessionTurn'>> {
+  codexTurns?: Pick<CodexTurns, 'turnOf' | 'askedSince'>
+}): HostSessions & Required<Pick<HostSessions, 'sessionTurn' | 'askingOf'>> {
   const mintId = a.mintId ?? (() => `astera-host-${randomUUID()}`)
   /** The pty behind an agent session's id — only an agent session's, so a shell tab's id is nobody: an agent CLI's on an
    *  account (`session`), or an agent terminal session's (`agent`, S5b), read and typed into the same way. */
@@ -402,6 +406,11 @@ export function registrySessions(a: {
         return held ?? (await deliver(id, value, enter, by, guard))
       }),
     sessionTurn: (id, since) => turnOf(id, since === undefined ? {} : { since }),
+    askingOf: async (id) => {
+      const e = a.ptys.list().find((x) => x.alive && x.meta?.kind === 'session' && x.meta.id === id)
+      const since = e && a.codexTurns?.askedSince(e.id)
+      return typeof since === 'number' ? codexAskOf((await tailLines(hookEventsFileIn(a.hookEventsDir, id))) ?? [], since) : null
+    },
     readChat: async (id, turns) => {
       const e = chatOf(id)
       if (e === null) return []

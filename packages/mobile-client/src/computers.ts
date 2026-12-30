@@ -143,9 +143,11 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
     for (const talk of talks.keys()) talk.heard()
   }
   const follow = createFollow({ calls, platform, onAll: readAll, onHeard: heard })
-  // No event tells of what is done to a session, and whoever did it looks for what came of it
+  // Not everything that is done has an event that tells of it, and whoever did it looks for what came of it. A command is
+  // named for what it changes: `sessions-send`, `runs-stop`.
   changes.onSettled((c) => {
-    if (c.cmd.startsWith('sessions-')) heard([{ type: 'session.changed', sessionId: c.target }])
+    const of = c.cmd.slice(0, c.cmd.indexOf('s-'))
+    heard([{ type: `${of}.changed`, ...(of === 'session' ? { sessionId: c.target } : {}) }])
   })
 
   const clear = async (): Promise<void> => {

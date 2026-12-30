@@ -1,4 +1,5 @@
 // The Jobs and sessions of a made-up computer, each state once, at times counted back from now.
+import { permissionText } from '../../../src/core/orchestration/exec/permissionText'
 import type { HostSession } from '../../../src/core/orchestration/command'
 import type { OrchState } from '../../../src/core/orchestration/state'
 
@@ -85,7 +86,7 @@ function state(jobs: Made[], projects: Record<string, string>, folderOf: (id: st
         })
       }
       if (t.ask) s.gates.push({ id: `gate_${n}_${i}`, runId: run, taskId: task, question: t.ask.text, options: t.ask.options, status: 'open', createdAt: ago(t.ask.at) })
-      if (t.allow) s.messages.push({ id: `msg_${n}_${i}`, runId: run, type: 'question', taskId: task, dispatchId: `disp_${n}_${i}_1`, subject: '권한', body: t.allow.text, options: ['허용', '거부'], answered: false, createdAt: ago(t.allow.at) })
+      if (t.allow) s.messages.push({ id: `msg_${n}_${i}`, runId: run, type: 'question', taskId: task, dispatchId: `disp_${n}_${i}_1`, subject: '권한', body: permissionText(typeof t.who === 'object' ? t.who.name : 'Goose', { title: t.allow.text, kind: 'execute' }), options: ['허용', '거부'], answered: false, createdAt: ago(t.allow.at) })
     })
   })
   return s as unknown as OrchState

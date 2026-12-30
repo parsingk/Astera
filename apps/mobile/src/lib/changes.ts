@@ -157,7 +157,8 @@ export interface EndSaid {
   sure: boolean
 }
 
-function whyOf(s: Said, text: string | null): Key {
+/** Why a computer refused it. */
+export function whyNot(s: Said, text: string | null): Key {
   switch (s.say) {
     case 'not-waiting':
       return `sent.why.${s.reason ?? 'unknown'}`
@@ -179,5 +180,5 @@ export function endSaid(end: ChangeEnd, t: Say, text: string | null): EndSaid | 
   if (end.at === 'refused' && end.said.say === 'left-in-input') return { title: t('left.title'), sub: t(end.said.reason === 'prompt' ? 'left.menu' : 'left.other'), sure: true }
   // An error with no name may have come after the words were taken
   if (end.at !== 'refused' || end.said.say === 'unknown' || end.said.say === 'answered-before') return { title: t('sent.lost'), sub: t(end.at === 'lost' && end.restarted ? 'sent.lost.restarted' : 'sent.lost.sub'), act: 'copy', sure: false }
-  return { title: t('sent.no'), sub: t(whyOf(end.said, text)), act: mayGoAgain(end) ? 'again' : 'copy', sure: true }
+  return { title: t('sent.no'), sub: t(whyNot(end.said, text)), act: mayGoAgain(end) ? 'again' : 'copy', sure: true }
 }
