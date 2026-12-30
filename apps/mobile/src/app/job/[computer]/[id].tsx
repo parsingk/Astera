@@ -7,6 +7,7 @@ import { useComputer, useJob, useTalk } from '../../../client'
 import { canAnswer } from '../../../lib/ask'
 import { isGone } from '../../../lib/computer'
 import { isMissing, jobAct, jobLine, taskLine } from '../../../lib/jobs'
+import { opens } from '../../../lib/result'
 import { ago } from '../../../lib/time'
 import { activity, type ToolsSaid } from '../../../lib/talk'
 import { plain } from '../../../lib/words'
@@ -106,6 +107,7 @@ const agentOf = (task: TaskRow): { name: string; mark?: string } | null => (task
 
 function Tasks({ computer, job, paused, tasks, place, now, still }: { computer: ComputerView; job: string; paused: boolean; tasks: readonly TaskRow[]; place?: string; now: number; still: boolean }): ReactNode {
   const { c, t, language } = useLook()
+  const router = useRouter()
   const [asking, setAsking] = useState<Asking | null>(null)
   const close = useCallback(() => setAsking(null), [])
   return (
@@ -115,6 +117,7 @@ function Tasks({ computer, job, paused, tasks, place, now, still }: { computer: 
         const going = line.mark === 'run' || line.mark === 'ask'
         const last = i === tasks.length - 1
         const { asks } = task
+        const open = opens(task, computer.grant.namesOnly)
         return (
           <View key={task.id} style={{ flexDirection: 'row', gap: 14 }}>
             <View style={{ width: 44, alignItems: 'center' }}>
@@ -122,14 +125,24 @@ function Tasks({ computer, job, paused, tasks, place, now, still }: { computer: 
               {!last && <View style={{ flex: 1, width: 2, marginTop: 12, marginBottom: 6, borderRadius: 1, backgroundColor: c.line }} />}
             </View>
             <View style={going ? { flex: 1, marginBottom: last ? 0 : 22, borderRadius: 18, backgroundColor: c.card, overflow: 'hidden' } : { flex: 1, paddingBottom: last ? 0 : 24, minHeight: 44 }}>
-              <View accessible accessibilityLabel={[line.title, line.said, line.code, line.more, line.when].filter(Boolean).join(', ')} style={going && { padding: 16, paddingTop: 14, gap: 6 }}>
+              <Pressable
+                accessible
+                accessibilityRole={open ? 'button' : 'text'}
+                accessibilityLabel={[line.title, line.said, line.code, line.more, line.when].filter(Boolean).join(', ')}
+                disabled={!open}
+                onPress={() => router.push({ pathname: '/task/[computer]/[id]', params: { computer: computer.runtimeId, id: task.id, title: line.title, ...(tasks.length > 1 ? { job } : {}) } })}
+                style={({ pressed }) => [going ? { padding: 16, paddingTop: 14, gap: 6 } : { minHeight: 44 }, pressed && { opacity: 0.6 }]}
+              >
                 <View>
-                  <Text as="name">{line.title}</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <Text as="name" style={{ flex: 1 }}>{line.title}</Text>
+                    {open && <Icon name="right" size={18} colour="dim" />}
+                  </View>
                   <Text as="sub" colour={line.mark === 'run' ? 'accent' : line.mark === 'ask' ? 'warn' : line.mark === 'fail' ? 'bad' : 'dim'} style={going && { fontWeight: '500' }}>{line.said}</Text>
                 </View>
                 {line.code !== undefined && <Text as="small" mono colour="text">{line.code}</Text>}
                 {(line.more !== undefined || (going && line.when !== '')) && <Text as="small">{[line.more, line.when].filter(Boolean).join(', ')}</Text>}
-              </View>
+              </Pressable>
               {going && asks && canAnswer(computer, asks) && <Go label={t('ask.answer')} onPress={() => setAsking({ asks, needs: task.needs, name: line.title, agent: agentOf(task), place, session: task.sessionId })} />}
               {going && task.sessionId !== undefined && <Doing key={task.sessionId} computer={computer} session={task.sessionId} job={job} />}
             </View>

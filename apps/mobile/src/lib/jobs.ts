@@ -62,7 +62,7 @@ export function jobLine(j: JobRow, now: number, language: Language, t: Say): Lin
   if (isOver(j)) {
     const { passed, total } = j.checks ?? { passed: 0, total: 0 }
     const good = j.outcome === 'completed'
-    const said = passed < total ? t('job.partly', { n: passed, total }) : good && total > 0 ? t('job.passed', { n: total }) : t(good ? 'job.done' : 'job.failed')
+    const said = good && j.stale ? t('task.stale') : passed < total ? t('job.partly', { n: passed, total }) : good && total > 0 ? t('job.passed', { n: total }) : t(good ? 'job.done' : 'job.failed')
     return { title, mark: good ? 'done' : 'fail', said, when: j.endedAt ? at(j.endedAt, now, language, t) : '' }
   }
   const when = j.startedAt ? elapsed(j.startedAt, now, t) : ''
@@ -95,6 +95,7 @@ export function taskLine(task: TaskRow, now: number, language: Language, t: Say,
   if (!over && (task.needs || task.status === 'blocked')) return { title, ...askSaid(task, t), when: task.askedAt ? elapsed(task.askedAt, now, t) : '' }
   if (over) {
     const good = task.status === 'completed'
+    if (good && task.stale) return line('done', t('task.stale'))
     const passed = good && task.checks !== undefined && task.checks.passed === task.checks.total
     const what = t(passed ? 'task.passed' : good ? 'job.done' : 'job.failed')
     const tried = task.attempts ? t('task.try', { n: task.attempts, what }) : what

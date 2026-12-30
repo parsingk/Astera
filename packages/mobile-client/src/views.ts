@@ -263,8 +263,8 @@ export interface Watch<T> {
   read(body: unknown): T | null
   hears(e: Heard): boolean
   onView(v: View<T>): void
-  /** How often it is read with nothing heard; a minute where it does not say. */
-  every?: number
+  /** How often it is read with nothing heard, or what says so after each time; a minute where it does not say. */
+  every?: number | (() => number | undefined)
 }
 
 export interface Views {
@@ -341,7 +341,7 @@ export function createViews(o: { runtimeId: string; calls: Pick<Calls, 'call'>; 
     questions: () => lists.questions.view(),
     sessions: () => lists.sessions.view(),
     watch: (cmd, args, w) => {
-      const reader = createReader({ cmd, args, read: w.read, every: () => w.every ?? EVERY_MS, calls, platform, onView: w.onView })
+      const reader = createReader({ cmd, args, read: w.read, every: () => (typeof w.every === 'function' ? w.every() : w.every) ?? EVERY_MS, calls, platform, onView: w.onView })
       const one = { reader: reader as Reader<unknown>, hears: w.hears }
       watched.add(one)
       reader.ask()

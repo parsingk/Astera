@@ -6,20 +6,30 @@ import { useLocked } from '../client'
 import { useLook } from './Look'
 import { Text } from './Text'
 
-export function Sheet({ onClose, children }: { onClose(): void; children: ReactNode }): ReactNode {
+export function Sheet({ scrolls = true, onClose, children }: { /** Not where a list in it does. */ scrolls?: boolean; onClose(): void; children: ReactNode }): ReactNode {
   const { c, t } = useLook()
   const edge = useSafeAreaInsets()
   // A window of its own, which would be over the lock
   if (useLocked()) return null
+  const inside = { paddingTop: 10, paddingHorizontal: 20, paddingBottom: Math.max(edge.bottom, 16) + 8, gap: 18 }
+  const all = (
+    <>
+      <View style={{ alignSelf: 'center', width: 38, height: 5, borderRadius: 3, backgroundColor: c.dim, opacity: 0.5 }} />
+      {children}
+    </>
+  )
   return (
     <Modal transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1, justifyContent: 'flex-end' }}>
         <Pressable accessibilityRole="button" accessibilityLabel={t('close')} onPress={onClose} style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, backgroundColor: c.scrim }} />
         <View accessibilityViewIsModal style={{ maxHeight: '85%', borderTopLeftRadius: 26, borderTopRightRadius: 26, backgroundColor: c.sheet }}>
-          <ScrollView bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingTop: 10, paddingHorizontal: 20, paddingBottom: Math.max(edge.bottom, 16) + 8, gap: 18 }}>
-            <View style={{ alignSelf: 'center', width: 38, height: 5, borderRadius: 3, backgroundColor: c.dim, opacity: 0.5 }} />
-            {children}
-          </ScrollView>
+          {scrolls ? (
+            <ScrollView bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={inside}>
+              {all}
+            </ScrollView>
+          ) : (
+            <View style={[inside, { flexShrink: 1 }]}>{all}</View>
+          )}
         </View>
       </KeyboardAvoidingView>
     </Modal>

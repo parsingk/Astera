@@ -89,6 +89,9 @@ describe('the line of a Job', () => {
     expect(line({ outcome: 'completed' }).said).toBe('완료')
     expect(line({ outcome: 'failed', checks: { passed: 7, total: 9 } })).toMatchObject({ mark: 'fail', said: '검사 9개 중 7개 통과' })
     expect(line({ outcome: 'failed', checks: { passed: 9, total: 9 } }).said).toBe('실패')
+    // What its checks said is of other code
+    expect(line({ outcome: 'completed', checks: { passed: 9, total: 9 }, stale: true })).toMatchObject({ mark: 'done', said: '검사한 뒤 코드가 바뀜' })
+    expect(line({ outcome: 'failed', stale: true }).said).toBe('실패')
   })
   it('has a title of one line, whatever is in it', () => {
     expect(jobLine(job('j', { title: '  \u202Eabc\u0000\tdef ' }), NOW, 'ko', ko).title).toBe('abc def')
@@ -108,6 +111,7 @@ describe('the line of a Task', () => {
     const over = { status: 'completed' as const, startedAt: ago(30), endedAt: ago(12) }
     expect(line({ ...over, attempts: 2, checks: { passed: 2, total: 2 } })).toMatchObject({ mark: 'done', said: '2번째 시도에 검사 통과, 18분' })
     expect(line({ ...over, checks: { passed: 2, total: 2 } }).said).toBe('검사 통과, 18분')
+    expect(line({ ...over, checks: { passed: 2, total: 2 }, attempts: 2, stale: true })).toMatchObject({ mark: 'done', said: '검사한 뒤 코드가 바뀜' })
     expect(line(over).said).toBe('완료, 18분')
     expect(line({ ...over, status: 'failed', attempts: 3 })).toMatchObject({ mark: 'fail', said: '3번째 시도에 실패, 18분' })
     // Of a clock that is wrong

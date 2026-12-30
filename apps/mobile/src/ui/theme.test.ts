@@ -19,9 +19,10 @@ const ON: ReadonlyArray<readonly [keyof Palette, readonly (keyof Palette)[]]> = 
   ['dim', GROUNDS],
   ['accent', ['ground', 'card', 'sheet', 'accentSoft']],
   ['onAccent', ['accent']],
-  ['good', ['ground', 'card', 'goodSoft']],
+  ['good', ['ground', 'card', 'goodSoft', 'added']],
   ['warn', ['ground', 'card', 'warnSoft']],
-  ['bad', ['ground', 'card', 'badSoft']]
+  ['bad', ['ground', 'card', 'badSoft', 'removed']],
+  ...(['text', 'dim', 'codeWord', 'codeName', 'codeString'] as const).map((ink) => [ink, ['ground', 'added', 'removed']] as const)
 ]
 
 describe.each(['dark', 'light'] as const)('%s', (mode) => {

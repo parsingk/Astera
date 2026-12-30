@@ -296,6 +296,20 @@ describe('something watched', () => {
     expect(v.count('accounts-usage')).toBe(2)
   })
 
+  it('is read as often as what it last read has it', async () => {
+    const v = await make()
+    let busy = true
+    v.views.watch('tasks-result', { id: 't' }, { read: (b) => b as { busy: boolean }, hears: () => false, onView: (x) => (busy = x.value!.busy), every: () => (busy ? 5_000 : undefined) })
+    await v.asked.last('tasks-result').give({ busy: true })
+    await v.p.clock.pass(5_000)
+    expect(v.count('tasks-result')).toBe(2)
+    await v.asked.last('tasks-result').give({ busy: false })
+    await v.p.clock.pass(59_000)
+    expect(v.count('tasks-result')).toBe(2)
+    await v.p.clock.pass(1_000)
+    expect(v.count('tasks-result')).toBe(3)
+  })
+
   it('that this phone may not see any more shows nothing of what it was', async () => {
     const v = await filled()
     const w = watch(v)

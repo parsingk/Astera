@@ -27,6 +27,13 @@ export interface Palette {
   warnLine: string
   bad: string
   badSoft: string
+  /** Behind a line of code that was put in, and one that was taken out. */
+  added: string
+  removed: string
+  /** Of code: its own words, a name that is given, a string or a number. */
+  codeWord: string
+  codeName: string
+  codeString: string
   /** Claude's own; every other agent's mark is `strong`. */
   claude: string
 }
@@ -44,6 +51,7 @@ export const colours: Readonly<Record<Mode, Palette>> = {
     good: '#79c98f', goodSoft: '#19301f',
     warn: '#ecc65f', warnSoft: '#2c2517', warnLine: '#55451f',
     bad: '#f28b82', badSoft: '#3a2120',
+    added: '#15281c', removed: '#331e1d', codeWord: '#b9a0f2', codeName: '#7fc6f2', codeString: '#a3d18f',
     claude: '#d97757'
   },
   light: {
@@ -53,6 +61,7 @@ export const colours: Readonly<Record<Mode, Palette>> = {
     good: '#1c7439', goodSoft: '#e0f3e6',
     warn: '#855700', warnSoft: '#fff6df', warnLine: '#ecd18a',
     bad: '#b93228', badSoft: '#fde8e6',
+    added: '#e4f6e9', removed: '#fdeae8', codeWord: '#6f42c1', codeName: '#0b63b5', codeString: '#1c7439',
     claude: '#c25f3c'
   }
 }

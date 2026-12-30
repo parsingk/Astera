@@ -2,12 +2,13 @@
 import Constants from 'expo-constants'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Appearance, AppState, Platform } from 'react-native'
-import { agentRows, createMobileClient, jobDetail, loadOf, usageRows, type AgentRow, type ComputerView, type JobDetail, type LinkState, type Load, type PairStep, type Talk, type UsageRow, type View } from '../../../packages/mobile-client/src'
+import { agentRows, createMobileClient, filesRead, jobDetail, loadOf, taskResult, usageRows, type AgentRow, type ComputerView, type FilesRead, type JobDetail, type LinkState, type Load, type PairStep, type Said, type Talk, type TaskResult, type UsageRow, type View } from '../../../packages/mobile-client/src'
 import Link, { type NetworkKind } from '../modules/astera-link'
 import { createAnswers, type Answered } from './lib/ask'
 import { createSends, type Sent } from './lib/changes'
 import { chosenOf, isGone } from './lib/computer'
 import { createDrafts } from './lib/drafts'
+import { createHeld } from './lib/held'
 import { isComing, steady, type Net } from './lib/link'
 import { createLock } from './lib/lock'
 import { createPairing } from './lib/pairing'
@@ -259,5 +260,63 @@ export function useTalk(c: ComputerView, id: string, open: boolean): { view: Vie
     }
   }, [runtimeId, id, open])
   return { view: open ? view : null, older: useCallback(async () => (await current.current?.older()) ?? false, []) }
+}
+
+const held = createHeld()
+function useHeld(key: string, start: (put: (value: unknown) => void) => () => void): unknown {
+  return useSyncExternalStore(useCallback((cb) => held.on(key, start, cb), [key]), () => held.of(key))
+}
+
+/** While its checks run again it is read more often: nobody says when they are done. */
+const CHECKING_MS = 5_000
+/** What a Task came to, kept current while a screen shows it. */
+export function useResult(c: ComputerView, id: string): View<TaskResult> | null {
+  const { runtimeId } = c
+  const view = useHeld(`result ${runtimeId} ${id}`, (put) => {
+    let now: TaskResult | null = null
+    const stop = client.computers().find((x) => x.runtimeId === runtimeId)?.watch('tasks-result', { id }, {
+      read: taskResult,
+      // What this phone changed is said of no Task
+      hears: (e) => e.taskId === id || e.type === 'tasks.changed',
+      onView: (v) => {
+        now = v.value
+        put(v)
+      },
+      every: () => (now?.recheck ? CHECKING_MS : undefined)
+    })
+    return stop ?? (() => {})
+  })
+  return (view as View<TaskResult> | undefined) ?? null
+}
+
+export type Got<T> = { value: T } | { problem: Said }
+/** What is read once for a screen, and again where the connection was not there for it: `got` is null until it is here. `of`
+ *  is what it is read of: another is another. Where there are no `args` yet nothing is asked. */
+export function useRead<T>(c: ComputerView, cmd: string, args: Record<string, unknown> | null, read: (body: unknown) => T | null, of = ''): { got: Got<T> | null; again(): void } {
+  const [turn, setTurn] = useState(0)
+  const { runtimeId } = c
+  const got = (useHeld(args ? JSON.stringify([cmd, runtimeId, args, of, turn]) : '', (put) => {
+    const at = client.computers().find((x) => x.runtimeId === runtimeId)
+    if (args && at) void at.read(cmd, args, read).then(put)
+    return () => {}
+  }) ?? null) as Got<T> | null
+  const live = c.state.at === 'live'
+  const missed = got !== null && 'problem' in got && got.problem.say === 'not-reached'
+  const again = useCallback(() => setTurn((n) => n + 1), [])
+  useEffect(() => {
+    if (live && missed) again()
+    // One that was not reached while the connection stood is the person's to ask for again
+  }, [live])
+  return { got, again }
+}
+
+/** The files a Task changed. While those of a later moment are read the earlier ones stay. */
+export function useFiles(c: ComputerView, id: string, r: TaskResult | null): { got: Got<FilesRead> | null; again(): void } {
+  const { got, again } = useRead(c, 'runs-changed-files', r && { id: r.runId, taskId: id }, filesRead, r ? [r.status, r.revision, r.commit.now].join(' ') : '')
+  const [last, setLast] = useState<Got<FilesRead> | null>(null)
+  useEffect(() => {
+    if (got && 'value' in got) setLast(got)
+  }, [got])
+  return { got: got ?? last, again }
 }
 export const usePairing = (): PairStep | null => useSyncExternalStore(pairing.on, pairing.step)
