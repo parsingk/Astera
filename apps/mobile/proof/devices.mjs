@@ -45,6 +45,94 @@ export function android({ device, adb: file = 'adb' }) {
     for (let i = 0; i < 60 && !/mCurrentFocus=.*(BiometricPrompt|ConfirmDeviceCredential|ConfirmLock)/.test(adb('shell', 'dumpsys', 'window')); i++) await sleep(250)
     await sleep(700)
   }
+  /** Waits for a thing of this kind on the screen, and presses the middle of it. */
+  const pressOn = async (has) => {
+    for (let i = 0; i < 40; i++) {
+      // Looked for on the phone: whatever else is on a person's screen stays there
+      const node = adb('shell', `uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; tr '>' '\\n' </sdcard/ui.xml 2>/dev/null | grep -F -m1 '${has}'; rm -f /sdcard/ui.xml`)
+      const [, x1, y1, x2, y2] = /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(node) ?? []
+      if (y2 !== undefined) return void adb('shell', 'input', 'tap', String((Number(x1) + Number(x2)) >> 1), String((Number(y1) + Number(y2)) >> 1))
+      await sleep(500)
+    }
+    throw new Error('it is not on the screen')
+  }
+  const screens = () => adb('shell', 'dumpsys', 'activity', 'activities').split(/\r?\n/).filter((l) => /\* Hist .*run\.astera\.app/.test(l))
+  /** Notices, and the app off the screen. A person's phone has its screen turned off and no more: whether it sleeps is its own
+   *  affair, only the app's own task is taken away, and it is not started again. */
+  const held = {
+    /** The way to this computer that is looked at: not the cable where it can be helped, which a sleeping phone keeps open. */
+    over: persons ? '127.0.0.1' : '10.0.2.2',
+    allow: () => pressOn('permission_allow_button'),
+    /** Those of the app that are up now: `id` 1 are notices, 2 is the lasting one. */
+    notices: (id = 1) =>
+      adb('shell', 'dumpsys', 'notification', '--noredact', '-p', APP)
+        .split(/(?=^ {4}NotificationRecord\()/m)
+        .filter((r) => new RegExp(`^ {4}NotificationRecord\\(.*pkg=${APP}.* id=${id} `).test(r))
+        .map((r) => ({
+          key: / tag=(\S+)/.exec(r)?.[1],
+          channel: /Notification\(channel=(\S+)/.exec(r)?.[1],
+          title: /android\.title=String \((.*)\)/.exec(r)?.[1],
+          text: /android\.text=String \((.*)\)/.exec(r)?.[1]
+        }))
+        .filter((n, i, all) => all.findIndex((x) => x.key === n.key) === i),
+    async press(text) {
+      adb('shell', 'cmd', 'statusbar', 'expand-notifications')
+      await sleep(1000)
+      await pressOn(`text="${text}"`)
+    },
+    /** Before Android 14 it does not say of which types it is. */
+    service: () => /isForeground=true foregroundId=\d+(?: types=0x\w+)?/.exec(adb('shell', 'dumpsys', 'activity', 'services', APP))?.[0] ?? null,
+    screen: () => (screens().length > 0 ? 'with a screen' : 'with no screen'),
+    async sleep(on) {
+      if (on) home()
+      await sleep(500)
+      adb('shell', 'input', 'keyevent', on ? 'KEYCODE_SLEEP' : 'KEYCODE_WAKEUP')
+      if (!persons) {
+        adb('shell', 'dumpsys', 'battery', ...(on ? ['unplug'] : ['reset']))
+        await sleep(1000)
+        const said = adb('shell', 'dumpsys', 'deviceidle', on ? 'force-idle' : 'unforce')
+        if (on && !/forced in to deep idle/.test(said)) throw new Error(said)
+      }
+      if (!on) adb('shell', 'wm', 'dismiss-keyguard')
+    },
+    async swipe() {
+      start()
+      await sleep(1500)
+      if (persons) {
+        // A swipe may take another app's
+        adb('shell', 'am', 'stack', 'remove', / t(\d+)[ }]/.exec(screens()[0])[1])
+        await sleep(2000)
+        if (screens().length > 0) throw new Error(`it was not taken away: ${screens()[0]}`)
+        return home()
+      }
+      adb('shell', 'input', 'keyevent', 'KEYCODE_APP_SWITCH')
+      await sleep(2500)
+      const [, w, h] = /(\d+)x(\d+)/.exec(adb('shell', 'wm', 'size'))
+      // One that starts too low, or ends at the very edge, is not taken for it
+      for (let i = 0; i < 4 && screens().length > 0; i++) {
+        adb('shell', 'input', 'swipe', String(w >> 1), String(Math.round(h * 0.46)), String(w >> 1), '50', '150')
+        await sleep(2000)
+      }
+      if (screens().length > 0) throw new Error(`it was not swiped away: ${screens()[0]}`)
+      home()
+    },
+    // Harder than when the phone needs its memory, which an emulator lets nobody but itself do
+    kill: async () => void adb('shell', 'am', 'crash', APP),
+    update: async (app) => void adb('install', '-r', app),
+    restart: !persons
+      ? async () => {
+          adb('reboot')
+          await sleep(5000)
+          run(file, ['-s', device, 'wait-for-device'])
+          for (let i = 0; i < 180; i++) {
+            let up = ''
+            quietly(() => (up = adb('shell', 'getprop', 'sys.boot_completed')))
+            if (up.trim() === '1') return
+            await sleep(1000)
+          }
+        }
+      : undefined
+  }
   return {
     os: 'android',
     install(app) {
@@ -108,6 +196,7 @@ export function android({ device, adb: file = 'adb' }) {
         }
       : undefined,
     shot: (to) => writeFileSync(to, run(file, ['-s', device, 'exec-out', 'screencap', '-p'], { encoding: 'buffer' })),
+    ...held,
     said: () => adb('logcat', '-d', '-t', '400').split('\n').filter((l) => /ReactNativeJS|AndroidRuntime|FATAL|astera/i.test(l)).slice(-40).join('\n'),
     leave() {
       if (installed) {

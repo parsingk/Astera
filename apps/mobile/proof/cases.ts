@@ -6,6 +6,7 @@ import { openFilm, type OpenFilm } from '../src/film'
 import { PIECE, type FilmState } from '../src/lib/film'
 import { createSave, type SaveState } from '../src/lib/save'
 import { createPlatform } from '../src/platform'
+import { hold, notices } from './hold'
 
 const HOST = '127.0.0.1'
 /** Nothing here takes as long: a case that waits longer has failed. */
@@ -15,8 +16,11 @@ const LONGEST_MS = 20_000
 export interface Start {
   port: number
   pin: string
-  /** `again`: the app was stopped and started anew, and what it kept is all it has. `tour`: its screens, for a picture of each. */
-  part: 'first' | 'again' | 'tour'
+  /** `again`: the app was stopped and started anew, and what it kept is all it has. `tour`: its screens, for a picture of each.
+   *  `hold`: notices, and the app off the screen; `held`: started by the phone, with no screen. */
+  part: 'first' | 'again' | 'tour' | 'hold' | 'held'
+  /** Of the last two: where the computer is for the connection that is looked at. */
+  over?: string
 }
 /** The app's own record of its next start, which is told nothing. */
 export const NEXT = 'proof'
@@ -101,6 +105,10 @@ export async function prove({ part, ...at }: Start, show: (line: string) => void
     })
   const live = (ms?: number): Promise<unknown> => until('live', (c) => c?.state.at === 'live', ms)
 
+  if (part === 'hold') {
+    await notices({ held, done, same })
+    return hold({ ...at, part }, { held, done, same })
+  }
   if (part === 'again') {
     await held('started anew, it knows its computer and signs in', async () => {
       await client.load()

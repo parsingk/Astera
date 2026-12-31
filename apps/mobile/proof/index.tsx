@@ -5,14 +5,15 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { Linking, Platform, ScrollView, Settings, Text } from 'react-native'
 import Link from '../modules/astera-link'
 import { NEXT, prove, type Start } from './cases'
+import { beat } from './hold'
 
 /** An iPhone is given it as an argument, for of an address it asks the person first. */
 const told = async (): Promise<string | null> => (Platform.OS === 'ios' ? (Settings.get('proof') as string | null) : ((await Linking.getInitialURL())?.replace('astera://proof/', '') ?? null))
 const startOf = async (): Promise<Start | null> => {
   const kept = await Link.read(NEXT)
   if (kept) return JSON.parse(kept) as Start
-  const [, port, pin] = /^(\d+)\/([\w-]+)$/.exec((await told()) ?? '') ?? []
-  return port && pin ? { port: Number(port), pin, part: 'first' } : null
+  const [, port, pin, over] = /^(\d+)\/([\w-]+)(?:\/hold\/([\d.]+))?$/.exec((await told()) ?? '') ?? []
+  return port && pin ? { port: Number(port), pin, ...(over ? { part: 'hold', over } : { part: 'first' }) } : null
 }
 
 function Proof(): ReactNode {
@@ -24,6 +25,7 @@ function Proof(): ReactNode {
     void startOf()
       .then((start) => {
         if (!start) return show('Start it with: node proof/drive.mjs')
+        if (start.part === 'held') return show('Held.')
         if (start.part !== 'tour') return prove(start, show, setFilm)
         // The app itself, which starts as it is loaded
         const { Tour } = require('./tour') as typeof import('./tour')
@@ -41,4 +43,6 @@ function Proof(): ReactNode {
   )
 }
 
+// Where the phone started it, no screen is ever drawn
+void startOf().then((start) => (start?.part === 'held' ? beat(start) : undefined))
 registerRootComponent(Proof)

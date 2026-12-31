@@ -12,6 +12,25 @@ type Told = {
   denied(): void
   /** A film is read here, or its reader stands here for want of it. */
   need(e: { id: string; offset: number; length: number }): void
+  /** Android began to keep the app at work off the screen, or stopped to. */
+  held(e: { on: boolean }): void
+  /** A quarter of an hour is over, for an app that is held: a phone at rest runs no timer. */
+  tick(): void
+}
+
+export type NoticeKind = 'asks' | 'ends' | 'replies'
+export interface Notice {
+  /** Another with the same one takes its place. */
+  key: string
+  channel: NoticeKind
+  title: string
+  text: string
+  /** What a press opens. */
+  link: string
+  /** When what it tells of was. */
+  at: number
+  /** It says nothing of the work, and may be read on any lock screen. */
+  plain: boolean
 }
 
 declare class AsteraLinkModule extends NativeModule<Told> {
@@ -62,6 +81,21 @@ declare class AsteraLinkModule extends NativeModule<Told> {
   /** Rejects with the code `FORMAT` where an iPhone's library takes none of its kind; it is still to be dropped then. */
   saveEnd(id: string): Promise<void>
   saveDrop(id: string): Promise<void>
+  /** `ask`: the person was not asked yet, or may be once more. `off`: only the phone's settings change it. */
+  noticeState(): 'on' | 'off' | 'ask'
+  noticeAsk(): Promise<boolean>
+  /** Opens them. */
+  noticeSettings(): void
+  /** What the kinds are called in the phone's settings; `hold` is the lasting notice's. Android's, before any is shown. */
+  noticeNames(names: Record<NoticeKind | 'hold', string>): void
+  noticeShow(n: Notice): void
+  noticeDrop(keys: string[]): void
+  /** Those that are still up. */
+  noticeKeys(): string[]
+  /** Android's: keeps the app at work off the screen, with a notice that lasts as long; null ends it. False where it may not
+   *  begin now, which it may while the app is on the screen. It begins again by itself after the phone was off. */
+  hold(lasting: { title: string; text: string; link: string } | null): boolean
+  holding(): boolean
 }
 
 export default requireNativeModule<AsteraLinkModule>('AsteraLink')

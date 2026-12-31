@@ -1,5 +1,6 @@
 package run.astera.link
 
+import android.Manifest
 import android.app.Application
 import android.content.Context
 import android.os.Build
@@ -7,14 +8,33 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.view.WindowManager
+import expo.modules.interfaces.permissions.PermissionsStatus
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import expo.modules.kotlin.records.Field
+import expo.modules.kotlin.records.Record
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+
+class Notice : Record {
+  @Field val key = ""
+  @Field val channel = ""
+  @Field val title = ""
+  @Field val text = ""
+  @Field val link = ""
+  @Field val at = 0.0
+  @Field val plain = false
+}
+
+class Lasting : Record {
+  @Field val title = ""
+  @Field val text = ""
+  @Field val link = ""
+}
 
 /** What the client's Platform needs of the phone (Mobile M3a design §4). `src/platform.ts` is the other half. */
 class AsteraLinkModule : Module() {
@@ -26,11 +46,14 @@ class AsteraLinkModule : Module() {
   private var cover: Cover? = null
   private val films = ConcurrentHashMap<String, Film>()
   private val saves = ConcurrentHashMap<String, Save>()
+  private val notices by lazy { Notices(context) }
+  /** On whatever thread it is told: `sendEvent` takes any. */
+  private val held: (String) -> Unit = { what -> if (what == "held") sendEvent("held", mapOf("on" to Hold.on)) else sendEvent(what) }
   private val filmFolder by lazy { File(context.cacheDir, "films") }
 
   override fun definition() = ModuleDefinition {
     Name("AsteraLink")
-    Events("line", "end", "network", "denied", "need")
+    Events("line", "end", "network", "denied", "need", "held", "tick")
 
     OnCreate {
       network = NetworkWatch(context) { kind -> sendEvent("network", mapOf("kind" to kind)) }.also { it.start() }
@@ -38,8 +61,10 @@ class AsteraLinkModule : Module() {
       // Of an app that was stopped while it had them open
       filmFolder.deleteRecursively()
       Save.forget(context)
+      Hold.heard.add(held)
     }
     OnDestroy {
+      Hold.heard.remove(held)
       network?.stop()
       clock.removeCallbacksAndMessages(null)
       cover?.let { clock.post(it::stop) }
@@ -54,8 +79,12 @@ class AsteraLinkModule : Module() {
     // On a thread of its own: an address nobody answers at holds it for seconds, and the module's one queue with it
     AsyncFunction("connect") { id: String, address: String, port: Int, pin: String, promise: Promise ->
       val link = Link(
-        onLine = { text -> sendEvent("line", mapOf("id" to id, "text" to text)) },
+        onLine = { text ->
+          if (Hold.on) Hold.awake(context)
+          sendEvent("line", mapOf("id" to id, "text" to text))
+        },
         onEnd = {
+          if (Hold.on) Hold.awake(context)
           links.remove(id)
           sendEvent("end", mapOf("id" to id))
         }
@@ -111,6 +140,20 @@ class AsteraLinkModule : Module() {
     }
     Function("cover") { on: Boolean -> clock.post { cover?.set(on, appContext.currentActivity) } }
     Function("uncover") { clock.post { cover?.lift() } }
+
+    Function("noticeState") { notices.state(appContext.permissions) }
+    AsyncFunction("noticeAsk") { promise: Promise ->
+      val permissions = appContext.permissions
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || permissions == null) promise.resolve(notices.state(permissions) == "on")
+      else permissions.askForPermissions({ promise.resolve(it[Manifest.permission.POST_NOTIFICATIONS]?.status == PermissionsStatus.GRANTED) }, Manifest.permission.POST_NOTIFICATIONS)
+    }
+    Function("noticeSettings") { notices.settings() }
+    Function("noticeNames") { n: Map<String, String> -> notices.name(n.getValue("asks"), n.getValue("ends"), n.getValue("replies"), n.getValue("hold")) }
+    Function("noticeShow") { n: Notice -> notices.show(n.key, n.channel, n.title, n.text, n.link, n.at.toLong(), n.plain) }
+    Function("noticeDrop") { keys: List<String> -> notices.drop(keys) }
+    Function("noticeKeys") { notices.keys() }
+    Function("hold") { lasting: Lasting? -> Hold.want(context, lasting?.run { Hold.Lasting(title, text, link) }) }
+    Function("holding") { Hold.on }
 
     AsyncFunction("filmOpen") { id: String, size: Double, name: String ->
       filmFolder.mkdirs()

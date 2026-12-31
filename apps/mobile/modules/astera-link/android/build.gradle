@@ -17,3 +17,8 @@ android {
     versionName "0.1.0"
   }
 }
+
+dependencies {
+  // The one the app has: its version is the app's own
+  implementation 'com.facebook.react:react-android'
+}

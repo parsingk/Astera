@@ -1,8 +1,9 @@
 // The computer's side of the proof (index.tsx): installs the app, answers it, and prints what it says, a line for each case.
-//   node proof/drive.mjs --app <.apk or .app> --device <serial or udid> [--adb <file>] [--shots <folder>] [--keep]
+//   node proof/drive.mjs --app <.apk or .app> --device <serial or udid> [--adb <file>] [--shots <folder>] [--keep] [--hold]
 // The app pairs with a made-up computer (stage/), whose Gateway is the real one. `--shots`: it then goes through its screens,
 // and a picture of each is left there. It is removed at the end unless `--keep`, and a person's phone that has the app already
-// is left as it is.
+// is left as it is. `--hold`: instead of all that, notices and the app off the screen, on Android. An emulator is put to sleep
+// and started again for it, and a person's phone is not.
 import { createHash, createPublicKey, verify } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -13,7 +14,7 @@ import { parseArgs } from 'node:util'
 import { start as startStage } from '../stage/index.mjs'
 import { android, iphone } from './devices.mjs'
 
-const { values: o } = parseArgs({ options: { app: { type: 'string' }, device: { type: 'string' }, adb: { type: 'string' }, shots: { type: 'string' }, keep: { type: 'boolean' } } })
+const { values: o } = parseArgs({ options: { app: { type: 'string' }, device: { type: 'string' }, adb: { type: 'string' }, shots: { type: 'string' }, keep: { type: 'boolean' }, hold: { type: 'boolean' } } })
 /** No case takes as long without a word. */
 const SILENT_MS = 90_000
 
@@ -24,6 +25,33 @@ const stage = await startStage(folder, 47_950)
 const { keyPem: key, certPem: cert, spkiSha256: pin } = await stage.say('identity')
 await stage.say('scene', { name: 'all' })
 if (o.shots) mkdirSync(o.shots, { recursive: true })
+
+/** The connection that is looked at while the phone sleeps: a line every two seconds, and which of them were answered. */
+const beats = { connections: 0, sent: 0, answered: 0, slowest: 0 }
+const BEAT_MS = 2000
+/** Counts for so long; `failed` where a line was not answered, or the connection was made again. */
+const count = async (seconds, { anew = 0 } = {}) => {
+  const from = { ...beats }
+  beats.slowest = 0
+  await sleep(seconds * 1000)
+  const sent = beats.sent - from.sent
+  const answered = beats.answered - from.answered
+  const made = beats.connections - from.connections
+  const said = `${answered} of ${sent} lines answered, the slowest in ${beats.slowest} ms, connected anew ${made} times`
+  return sent >= (seconds * 1000) / BEAT_MS - 2 && sent - answered <= 1 && made <= anew ? { said } : { failed: said }
+}
+/** The app was started by the phone: it is waited for until it connects. */
+const back = async (ms) => {
+  const { connections } = beats
+  const from = Date.now()
+  while (beats.connections === connections && Date.now() - from < ms) await sleep(250)
+  return beats.connections === connections ? null : Date.now() - from
+}
+const tell = (name, { said, failed: why }) => {
+  heard()
+  console.log(why ? `FAILED ${name}: ${why}` : `OK ${name}: ${said}`)
+  if (why) failed++
+}
 
 let secured = 0
 let failed = 0
@@ -44,12 +72,12 @@ process.on('uncaughtException', (e) => {
 })
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => void ends(130))
 let silent
-const heard = () => {
+const heard = (ms = SILENT_MS) => {
   clearTimeout(silent)
   silent = setTimeout(() => {
     console.log(`NO ANSWER in time. What the phone logged:\n${phone.said()}`)
     void ends(3)
-  }, SILENT_MS)
+  }, ms)
 }
 
 const DOES = {
@@ -95,6 +123,47 @@ const DOES = {
     await stage.say('accept', { id: offer.id, digits: asked.digits, allow })
   },
   away: () => stage.say('unplug'),
+  async allow() {
+    await phone.allow()
+    return true
+  },
+  notices: () => phone.notices(),
+  async press({ text }) {
+    await phone.press(text)
+    return true
+  },
+  async lasting({ title, text }) {
+    const n = phone.notices(2)[0]
+    const service = phone.service()
+    return service && n?.title === title && n.text === text && n.channel === 'hold' ? { said: service } : { failed: `${service} ${JSON.stringify(n)}` }
+  },
+  async asleep({ seconds }) {
+    await phone.sleep(true)
+    const r = await count(seconds)
+    await phone.sleep(false)
+    return r
+  },
+  async swiped({ seconds }) {
+    await phone.swipe()
+    return count(seconds)
+  },
+  /** The app is not asked any more: it is ended, updated, and the phone started anew, and it has to be back each time. */
+  async alone() {
+    for (const [name, end] of [['ended by a failure, it is started again with no screen', phone.kill], ['updated, so is it', () => phone.update(o.app)], ['and so after the phone was off', phone.restart]]) {
+      if (!end) continue
+      // A phone that starts takes minutes, and says nothing
+      heard(360_000)
+      await end()
+      const took = await back(120_000)
+      if (took === null) tell(name, { failed: `not back in two minutes; ${phone.service()}` })
+      else {
+        const r = await count(20)
+        tell(name, r.said ? { said: `back ${took} ms after; ${r.said}; ${phone.screen()}` } : r)
+      }
+    }
+    console.log(failed ? `ENDED with ${failed} failed` : 'ENDED, all held')
+    await ends(failed ? 1 : 0)
+  },
   shots: () => o.shots !== undefined,
   async look(m) {
     await phone.look?.(m)
@@ -106,7 +175,7 @@ const DOES = {
   }
 }
 /** What the app is told nothing back for. */
-const UNANSWERED = new Set(['say', 'end', 'again', 'confirm', 'away', 'enter', 'giveUp'])
+const UNANSWERED = new Set(['say', 'end', 'again', 'confirm', 'away', 'enter', 'giveUp', 'alone'])
 
 const server = createServer({ key, cert, minVersion: 'TLSv1.3' }, (sock) => {
   secured++
@@ -121,6 +190,10 @@ const server = createServer({ key, cert, minVersion: 'TLSv1.3' }, (sock) => {
     held = lines.pop()
     for (const l of lines) {
       if (want === 'echo') sock.write(`${l}\n`)
+      else if (want === 'beat') {
+        beats.answered++
+        beats.slowest = Math.max(beats.slowest, Date.now() - JSON.parse(l).at)
+      }
       else if (want === 'desk') {
         heard()
         const m = JSON.parse(l)
@@ -135,7 +208,14 @@ const server = createServer({ key, cert, minVersion: 'TLSv1.3' }, (sock) => {
       } else {
         const m = JSON.parse(l)
         want = m.want
-        if (want === 'lines') {
+        if (want === 'beat') {
+          beats.connections++
+          const each = setInterval(() => {
+            beats.sent++
+            sock.write(`{"at":${Date.now()}}\n`)
+          }, BEAT_MS)
+          sock.on('close', () => clearInterval(each))
+        } else if (want === 'lines') {
           let i = 0
           const more = () => {
             while (i < m.n && !sock.destroyed) if (!sock.write(`{"i":${i++}}\n`)) return void sock.once('drain', more)
@@ -162,5 +242,5 @@ server.listen(0, '127.0.0.1', () => {
   phone.install(o.app)
   phone.reach(port)
   heard()
-  phone.start(`${port}/${pin}`)
+  phone.start(`${port}/${pin}${o.hold ? `/hold/${phone.over}` : ''}`)
 })
