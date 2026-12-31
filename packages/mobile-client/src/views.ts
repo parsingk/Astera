@@ -204,6 +204,25 @@ export const sessionRows = rows<SessionRow>((v) => {
   }
 })
 
+/** Something that happened to a Job, or to a session that is no Job's: one row for each, its newest or what it waits with. */
+export interface ActivityRow {
+  id: string
+  at: string
+  what: 'asks' | 'done' | 'failed' | 'replied' | 'limit' | 'switched'
+  stands: 'open' | 'answered' | 'over'
+  job?: JobRow
+  session?: SessionRow
+}
+const happened = rows<ActivityRow>((v) => {
+  const what = (['asks', 'done', 'failed', 'replied', 'limit', 'switched'] as const).find((w) => w === v.what)
+  const job = jobRows([v.job])?.[0]
+  const session = sessionRows([v.session])?.[0]
+  if (!what || !text(v.at) || !(job ?? session)) return null
+  return { id: v.id as string, at: v.at, what, stands: oneOf(v.stands, ['open', 'answered'], 'over'), ...(job ? { job } : { session }) }
+})
+/** The answer of `activity-list`. */
+export const activityRows = (body: unknown): ActivityRow[] | null => (isRecord(body) ? happened(body.rows) : null)
+
 /** How much of the computer is in use, in percent; null where it was not measured. */
 export interface Load {
   cpu: number | null
@@ -276,6 +295,9 @@ const KEPT_MS = 24 * 60 * 60_000
 /** Of what is kept: another shape is another number, and what has an older one is not read. */
 const KEPT_AS = 1
 
+const jobKept = ({ ask: _ask, ...j }: JobRow): JobRow => j
+const sessionKept = ({ last: _last, ...s }: SessionRow): SessionRow => s
+
 export interface Watch<T> {
   /** null for a shape it does not know. */
   read(body: unknown): T | null
@@ -291,6 +313,8 @@ export interface Views {
   /** The open ones. */
   questions(): View<QuestionRow[]>
   sessions(): View<SessionRow[]>
+  /** What happened, the newest first. */
+  activity(): View<ActivityRow[]>
   /** Reads something else and keeps it current, until what it gives back is called. */
   watch<T>(cmd: string, args: Record<string, unknown>, o: Watch<T>): () => void
   heard(e: Heard[]): void
@@ -322,7 +346,8 @@ export function createViews(o: { runtimeId: string; calls: Pick<Calls, 'call'>; 
     projects: list('projects-list', {}, projectRows),
     jobs: list('jobs-list', {}, jobRows),
     questions: list('questions-list', { status: 'open' }, questionRows),
-    sessions: list('sessions-list', {}, sessionRows, SESSIONS_MS)
+    sessions: list('sessions-list', {}, sessionRows, SESSIONS_MS),
+    activity: list('activity-list', {}, activityRows)
   }
   const watched = new Set<{ reader: Reader<unknown>; hears(e: Heard): boolean }>()
 
@@ -333,9 +358,10 @@ export function createViews(o: { runtimeId: string; calls: Pick<Calls, 'call'>; 
       if (value !== null) kept[name] = { at: readAt, rows: value.map(row) }
     }
     keep('projects', lists.projects.view(), (p) => p)
-    keep('jobs', lists.jobs.view(), ({ ask: _ask, ...j }) => j)
+    keep('jobs', lists.jobs.view(), jobKept)
     keep('questions', lists.questions.view(), ({ options: _options, ...q }) => ({ ...q, question: '' }))
-    keep('sessions', lists.sessions.view(), ({ last: _last, ...s }) => s)
+    keep('sessions', lists.sessions.view(), sessionKept)
+    keep('activity', lists.activity.view(), ({ job, session, ...r }) => ({ ...r, ...(job ? { job: jobKept(job) } : {}), ...(session ? { session: sessionKept(session) } : {}) }))
     await platform.store.set(key, JSON.stringify(kept))
   }
   const writeSoon = (): void => {
@@ -358,6 +384,7 @@ export function createViews(o: { runtimeId: string; calls: Pick<Calls, 'call'>; 
     jobs: () => lists.jobs.view(),
     questions: () => lists.questions.view(),
     sessions: () => lists.sessions.view(),
+    activity: () => lists.activity.view(),
     watch: (cmd, args, w) => {
       const reader = createReader({ cmd, args, read: w.read, every: () => (typeof w.every === 'function' ? w.every() : w.every) ?? EVERY_MS, calls, platform, onView: w.onView })
       const one = { reader: reader as Reader<unknown>, hears: w.hears }

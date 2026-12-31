@@ -7,10 +7,11 @@ import { createChanges, written, type ChangeEnd, type Changes, type OpenChange }
 import { openConversation, type Conversation, type Talk } from './conversation'
 import { createFollow, type Heard } from './follow'
 import { createLink, type LinkState, type Ready } from './link'
+import { judge, listed, readOf, takenIn, unread, wroteTo, type Choices, type Marks, type News } from './notices'
 import { startPairing, type Computer, type PairStep } from './pair'
 import type { Platform } from './platform'
 import { mayAsk, said, type Said } from './says'
-import { createViews, type JobRow, type ProjectRow, type QuestionRow, type SessionRow, type View, type Views, type Watch } from './views'
+import { createViews, type ActivityRow, type JobRow, type ProjectRow, type QuestionRow, type SessionRow, type View, type Views, type Watch } from './views'
 import { isRecord } from './wire'
 
 /** One computer as a screen shows it. The same object while nothing of it changed. */
@@ -26,6 +27,13 @@ export interface ComputerView {
   readonly jobs: View<JobRow[]>
   readonly questions: View<QuestionRow[]>
   readonly sessions: View<SessionRow[]>
+  /** What happened there, the newest first; of the sessions that said something, those this phone wrote to. */
+  readonly activity: View<ActivityRow[]>
+  /** The rows of it nobody looked at on this phone. */
+  readonly unread: ReadonlySet<string>
+  seen(rows: readonly string[] | 'all'): void
+  /** What the person is to be told of, which is told with this and not again; null while nothing is known of the computer. */
+  news(o: { choices: Choices; minute: number; seeing: string | null }): News | null
   /** What was sent and has no known answer. */
   readonly unknown: OpenChange[]
   /** Why this phone may not send a command there; null when it may. */
@@ -91,6 +99,19 @@ function keptOf(v: unknown): Kept | null {
   return { ...({ runtimeId, name, device, pin, keyId, port, addresses, pairedAt } as Omit<Computer, 'grant'>), grant, ...(v.gone === true ? { gone: true as const } : {}) }
 }
 
+const isTexts = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string')
+function marksOf(text: string | null): Marks | null {
+  let v: unknown = null
+  try {
+    v = JSON.parse(text ?? 'null')
+  } catch {
+    /* what nobody can read is nothing */
+  }
+  if (!isRecord(v) || !isTexts(v.told) || !isTexts(v.read) || !isRecord(v.wrote)) return null
+  const known = (w: unknown): boolean => isRecord(w) && (w.reply === undefined || typeof w.reply === 'string') && (w.before === undefined || w.before === null || typeof w.before === 'string')
+  return Object.values(v.wrote).every(known) ? { told: v.told, read: v.read, wrote: v.wrote as Marks['wrote'] } : null
+}
+
 interface Unit {
   record(): Kept
   view(): ComputerView
@@ -120,6 +141,11 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
   /** This phone is not on the computer's list. */
   let told = kept.gone === true
   const talks = new Map<Conversation, string>()
+  const marksKey = `marks:${runtimeId}`
+  let marks: Marks | null = null
+  let marksWrites: Promise<unknown> = Promise.resolve()
+  /** The row a session had as it was written to, by the change: the reply may be here before the change's own answer. */
+  const befores = new Map<string, string | null>()
 
   const changed = (): void => {
     view = null
@@ -130,7 +156,22 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
     o.onRecord()
   }
   const calls = createCalls({ send: (f) => link.send(f), platform })
-  const views = createViews({ runtimeId, calls, platform, onChange: changed })
+  const views = createViews({
+    runtimeId, calls, platform,
+    onChange: () => {
+      const rows = views.activity().value
+      if (rows) mark(takenIn(rows, marks))
+      changed()
+    }
+  })
+  const mark = (m: Marks): boolean => {
+    if (m === marks || record.gone) return false
+    marks = m
+    // One that is not kept is told of again after the next start
+    marksWrites = marksWrites.then(() => platform.store.set(marksKey, JSON.stringify(marks))).catch(() => {})
+    return true
+  }
+  const rowOf = (session: string): string | null => views.activity().value?.find((r) => r.session?.id === session)?.id ?? null
   const changes = createChanges({
     runtimeId, calls, platform, onChange: changed,
     // The computer keeps its receipts by the grant, as it wrote it
@@ -147,7 +188,14 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
   const follow = createFollow({ calls, platform, onAll: readAll, onHeard: heard })
   // Not everything that is done has an event that tells of it, and whoever did it looks for what came of it. A command is
   // named for what it changes: `sessions-send`, `runs-stop`.
-  changes.onSettled((c) => {
+  changes.onSettled((c, e) => {
+    const before = befores.get(c.id) ?? null
+    befores.delete(c.id)
+    const session = c.cmd === 'sessions-send' ? c.target : c.cmd === 'sessions-create' && e.at === 'done' && isRecord(e.body) ? e.body.id : undefined
+    if (e.at === 'done' && typeof session === 'string') {
+      const rows = views.activity().value ?? []
+      if (mark(takenIn(rows, wroteTo(marks ?? takenIn(rows, null), session, before)))) changed()
+    }
     const of = c.cmd.slice(0, c.cmd.indexOf('s-'))
     heard([{ type: `${of}.changed`, ...(of === 'session' ? { sessionId: c.target } : of === 'task' ? { taskId: c.target } : {}) }])
   })
@@ -158,7 +206,7 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
     for (const talk of talks.keys()) talk.close()
     talks.clear()
     changed()
-    const all = await Promise.allSettled([platform.keys.drop(keyId), views.clear(), changes.clear()].map((p) => written(platform, p)))
+    const all = await Promise.allSettled([platform.keys.drop(keyId), views.clear(), changes.clear(), marksWrites.then(() => platform.store.drop(marksKey))].map((p) => written(platform, p)))
     const failed = all.find((r) => r.status === 'rejected')
     if (failed) throw failed.reason
   }
@@ -196,7 +244,24 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
 
   const own = {
     may: (cmd: string) => mayAsk(cmd, record.grant),
-    run: changes.run,
+    run: (cmd: string, args: Record<string, unknown>) => {
+      const before = cmd === 'sessions-send' ? rowOf(String(args.id)) : null
+      const sent = changes.run(cmd, args)
+      if (cmd === 'sessions-send' && !befores.has(sent.id)) befores.set(sent.id, before)
+      return sent
+    },
+    seen: (ids: readonly string[] | 'all') => {
+      const rows = views.activity().value ?? []
+      if (marks && mark(readOf(marks, ids === 'all' ? rows.map((r) => r.id) : ids))) changed()
+    },
+    news: (n: { choices: Choices; minute: number; seeing: string | null }): News | null => {
+      const { value, problem } = views.activity()
+      if (value === null || !marks) return problem ? { show: [], stay: new Set(), quiet: false } : null
+      const { marks: next, ...news } = judge({ rows: value, marks, now: platform.now(), ...n })
+      const read = marks.read
+      if (mark(next) && next.read !== read) changed()
+      return news
+    },
     watch: <T>(cmd: string, args: Record<string, unknown>, w: Watch<T>) =>
       views.watch<T>(cmd, args, { read: guarded(platform, w.read, null), hears: guarded(platform, w.hears, true), onView: guarded(platform, w.onView, undefined), every: w.every }),
     read: async <T>(cmd: string, args: Record<string, unknown>, read: (body: unknown) => T | null): Promise<{ value: T } | { problem: Said }> => {
@@ -223,16 +288,20 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
     },
     onSettled: (cb: (c: OpenChange, e: ChangeEnd) => void) => changes.onSettled(guarded(platform, cb, undefined))
   }
+  const activity = (): Pick<ComputerView, 'activity' | 'unread'> => {
+    const { value, ...v } = views.activity()
+    return { activity: { ...v, value: value && marks ? listed(value, marks) : value }, unread: value && marks ? unread(value, marks) : new Set() }
+  }
   return {
     record: () => (leaving ? { ...record, gone: true } : record),
     view: () =>
       (view ??= {
         runtimeId, name: record.name, grant: record.grant, addresses: record.addresses, state: record.gone ? { at: 'ended', why: 'not-paired' } : link.state(),
-        projects: views.projects(), jobs: views.jobs(), questions: views.questions(), sessions: views.sessions(), unknown: changes.unknown(), ...own
+        projects: views.projects(), jobs: views.jobs(), questions: views.questions(), sessions: views.sessions(), ...activity(), unknown: changes.unknown(), ...own
       }),
     load: async () => {
       if (record.gone) void clear().catch(() => {})
-      else await Promise.all([views.load(), changes.load()])
+      else await Promise.all([views.load(), changes.load(), platform.store.get(marksKey).then((t) => void (marks = marksOf(t)), () => {})])
       view = null
     },
     connect: () => {

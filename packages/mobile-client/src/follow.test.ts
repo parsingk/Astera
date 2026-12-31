@@ -143,10 +143,10 @@ describe('following a computer', () => {
 
 describe('what an event touches', () => {
   it('is said for every type there is, and is everything for one there is not', () => {
-    const all = ['jobs', 'questions', 'sessions']
+    const all = ['jobs', 'questions', 'sessions', 'activity']
     for (const t of EVENT_TYPES) {
       const family = t.split('.')[0]
-      expect(kindsOf(t), t).toEqual(family === 'session' ? ['sessions', 'jobs'] : family === 'question' || family === 'run' ? ['jobs', 'questions'] : ['jobs'])
+      expect(kindsOf(t), t).toEqual(family === 'session' ? ['sessions', 'jobs', 'activity'] : family === 'question' || family === 'run' ? ['jobs', 'questions', 'activity'] : ['jobs'])
     }
     expect(kindsOf('made.up')).toEqual(all)
     expect(kindsOf('')).toEqual(all)

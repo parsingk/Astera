@@ -8,7 +8,7 @@ const job = (id: string, over: Record<string, unknown> = {}) => ({ id, objective
 const jobRow = (id: string) => ({ id, title: `${id} title`, projectId: 'p1', createdAt: 't', outcome: 'running', done: 1, total: 3, questionsOpen: 1, scheduled: false })
 const question = (id: string) => ({ id, runId: 'r1', taskId: 't1', question: 'a secret question', options: ['a', 'b'], status: 'open', createdAt: 't' })
 const session = (id: string) => ({ id, kind: 'terminal', title: 'fix it', accountId: 'acc', cwd: 'C:/x', alive: true, state: 'working', provider: 'claude', projectId: 'p1' })
-const LISTS = ['projects-list', 'jobs-list', 'questions-list', 'sessions-list']
+const LISTS = ['projects-list', 'jobs-list', 'questions-list', 'sessions-list', 'activity-list']
 
 const make = async (p: FakePlatform = fakePlatform()) => {
   const asked = askedCalls()
@@ -24,6 +24,7 @@ const filled = async (p?: FakePlatform) => {
   await v.asked.last('jobs-list').give([job('job_1')])
   await v.asked.last('questions-list').give([question('q1')])
   await v.asked.last('sessions-list').give([session('s1')])
+  await v.asked.last('activity-list').give({ rows: [{ id: 'ev_1', at: 't', what: 'asks', stands: 'open', job: job('job_1', { needs: 'answer', ask: 'a secret question' }) }] })
   return v
 }
 
@@ -75,7 +76,7 @@ describe('the lists', () => {
   it('that no event speaks of are read by the clock: sessions every 10 seconds, the others every minute', async () => {
     const v = await filled()
     await v.p.clock.pass(10_000)
-    expect(LISTS.map(v.count)).toEqual([1, 1, 1, 2])
+    expect(LISTS.map(v.count)).toEqual([1, 1, 1, 2, 1])
     await v.asked.last('sessions-list').give([])
     await v.p.clock.pass(10_000)
     expect(v.count('sessions-list')).toBe(3)
@@ -136,6 +137,20 @@ describe('names kept for the next start', () => {
     expect(text).toContain('job_1 title')
     expect(text).not.toContain('secret')
     expect(v.p.did.filter((d) => d === `set ${KEY}`)).toHaveLength(1)
+  })
+
+  it('of what happened are rows with the Job or the session as the lists have it, and no others', async () => {
+    const v = await filled()
+    expect(v.views.activity().value).toEqual([{ id: 'ev_1', at: 't', what: 'asks', stands: 'open', job: { ...jobRow('job_1'), needs: 'answer', ask: 'a secret question' } }])
+    v.views.heard([{ type: 'session.turn_ended', sessionId: 's1' }])
+    const row = { at: 't', stands: 'open' }
+    await v.asked.last('activity-list').give({
+      rows: [{ ...row, id: '1', what: 'replied', session: session('s1') }, { ...row, id: '2', what: 'made up', session: session('s1') }, { ...row, id: '3', what: 'done' }, { ...row, id: '4', what: 'done', job: { id: 'x' } }, { ...row, id: '5', what: 'done', stands: 'made up', job: job('job_1') }]
+    })
+    expect(v.views.activity().value).toMatchObject([{ id: '1', what: 'replied', session: { id: 's1', kind: 'terminal' } }, { id: '5', stands: 'over' }])
+    v.views.heard([{ type: 'run.completed' }])
+    await v.asked.last('activity-list').give([])
+    expect(v.views.activity().problem).toEqual({ say: 'unknown', code: 'SHAPE' })
   })
 
   it('have nothing of what a Job asks or what was said last in a session', async () => {

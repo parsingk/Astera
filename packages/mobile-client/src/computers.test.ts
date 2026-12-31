@@ -33,13 +33,15 @@ const signIn = async (w: FakeWire, over: Record<string, unknown> = {}) => {
   await settled()
 }
 /** Its lists, as after every sign-in. */
-const fill = async (w: FakeWire, o: { jobs?: unknown[]; sessions?: unknown[] } = {}) => {
+const fill = async (w: FakeWire, o: { jobs?: unknown[]; sessions?: unknown[]; activity?: unknown[] } = {}) => {
   await give(w, 'events-poll', { events: [], cursor: 'c1', gap: false })
   await give(w, 'projects-list', [{ id: 'p1', name: 'app' }])
   await give(w, 'jobs-list', o.jobs ?? [])
   await give(w, 'questions-list', [])
   await give(w, 'sessions-list', o.sessions ?? [])
+  await give(w, 'activity-list', { rows: o.activity ?? [] })
 }
+const CHOICES = { choices: { asks: true, ends: true, replies: true, quiet: null }, minute: 0, seeing: null }
 
 const make = async (computers: unknown[], p: FakePlatform = fakePlatform()) => {
   if (computers.length > 0) p.store.kept.set('computers', JSON.stringify({ as: 1, computers }))
@@ -249,7 +251,7 @@ describe('a store that answers late, or not at all', () => {
   }
 
   it('does not hold a removal, or the same computer paired again, for ever', async () => {
-    for (const at of ['drop key key_a', 'drop names:rt_a', 'drop changes:rt_a']) {
+    for (const at of ['drop key key_a', 'drop names:rt_a', 'drop changes:rt_a', 'drop marks:rt_a']) {
       const c = await make([computer('a')])
       holding(c, at)
       const { done } = await pair(c, 'vpn', 'rt_a')
@@ -497,7 +499,7 @@ describe('a computer that is not paired any more', () => {
     await c.p.clock.pass(5_000)
     const run = c.at('a').run('runs-stop', { id: 'r1' })
     await settled()
-    expect([...c.p.store.kept.keys()].sort()).toEqual(['changes:rt_a', 'computers', 'names:rt_a'])
+    expect([...c.p.store.kept.keys()].sort()).toEqual(['changes:rt_a', 'computers', 'marks:rt_a', 'names:rt_a'])
     return { ...c, run }
   }
 
@@ -585,7 +587,7 @@ describe('a computer whose removal did not get to its end', () => {
     await signIn(c.wire('a'))
     await fill(c.wire('a'), { jobs: [job('job_1', 'of a')] })
     await c.p.clock.pass(5_000)
-    expect(kept(c)).toEqual([['names:rt_a'], true])
+    expect(kept(c)).toEqual([['marks:rt_a', 'names:rt_a'], true])
     return c
   }
 
@@ -594,7 +596,7 @@ describe('a computer whose removal did not get to its end', () => {
     // The app is killed before anything was dropped
     c.p.store.before = (what) => (what.startsWith('drop') ? new Promise(() => {}) : undefined)
     await unheard(c)
-    expect(kept(c)).toEqual([['names:rt_a'], true])
+    expect(kept(c)).toEqual([['marks:rt_a', 'names:rt_a'], true])
     c.client.close()
     c.p.store.before = null
     const next = createMobileClient({ platform: c.p.platform, version: '1.0.0', os: 'android' })
@@ -604,7 +606,7 @@ describe('a computer whose removal did not get to its end', () => {
     expect(next.computers()).toMatchObject([{ state: { at: 'ended', why: 'not-paired' } }])
   })
 
-  it.each(['drop names:rt_a', 'drop key key_a'])('says so when the store failed (%s), and is removed when asked again', async (at) => {
+  it.each(['drop names:rt_a', 'drop key key_a', 'drop marks:rt_a'])('says so when the store failed (%s), and is removed when asked again', async (at) => {
     const c = await full()
     c.p.store.before = (what) => {
       if (what === at) throw new Error('locked')
@@ -794,5 +796,118 @@ describe('what is open on the screen', () => {
     expect(await read('t1')).toEqual({ problem: { say: 'not-reached' } })
     expect(JSON.stringify([...c.p.store.kept])).not.toContain('it broke')
     expect([...c.p.store.kept.keys()]).toEqual(kept.map(([k]) => k))
+  })
+})
+
+describe('what happened on a computer', () => {
+  const happened = (id: string, over: object = {}) => ({ id, at: '2026-12-30T00:00:00.000Z', what: 'done', stands: 'open', job: job('j1', 'fix it'), ...over })
+  const replied = (id: string) => happened(id, { what: 'replied', job: undefined, session: session('s1') })
+  const hears = async (w: FakeWire, rows: unknown[]) => {
+    await give(w, 'events-poll', { events: [{ type: 'question.created' }], cursor: 'c2', gap: false })
+    await give(w, 'activity-list', { rows })
+  }
+  const shown = (v: ComputerView) => v.news(CHOICES)?.show.map((n) => n.row.id)
+  const live = async (o: { p?: FakePlatform; activity?: unknown[] } = {}) => {
+    const c = await make([computer('a')], o.p)
+    await signIn(c.wire('a'))
+    await fill(c.wire('a'), { activity: o.activity ?? [] })
+    return c
+  }
+
+  it('is told of once, over a start of the app too, and nothing of before the first look', async () => {
+    const c = await make([computer('a')])
+    expect(c.at('a').news(CHOICES)).toBeNull()
+    await signIn(c.wire('a'))
+    await fill(c.wire('a'), { activity: [happened('e1')] })
+    expect(shown(c.at('a'))).toEqual([])
+    expect([...c.at('a').unread]).toEqual([])
+    await hears(c.wire('a'), [happened('e2')])
+    expect([...c.at('a').unread]).toEqual(['e2'])
+    expect(shown(c.at('a'))).toEqual(['e2'])
+    expect(shown(c.at('a'))).toEqual([])
+    c.client.close()
+    const next = await live({ p: c.p, activity: [happened('e2')] })
+    expect(shown(next.at('a'))).toEqual([])
+    expect([...next.at('a').unread]).toEqual(['e2'])
+  })
+
+  it('has a dot until it was seen', async () => {
+    const c = await live()
+    await hears(c.wire('a'), [happened('e2'), happened('e1', { job: job('j2', 'x') })])
+    let told = 0
+    c.client.on(() => void told++)
+    c.at('a').seen(['e1'])
+    expect([[...c.at('a').unread], told]).toEqual([['e2'], 1])
+    c.at('a').seen('all')
+    c.at('a').seen('all')
+    expect([[...c.at('a').unread], told]).toEqual([[], 2])
+  })
+
+  it('has the reply to what this phone wrote, and no other', async () => {
+    const c = await live({ activity: [replied('e1')] })
+    expect(c.at('a').activity.value).toEqual([])
+    const sent = c.at('a').run('sessions-send', { id: 's1', text: 'go on' })
+    await settled()
+    // The answer comes after what it brought about
+    await hears(c.wire('a'), [replied('e2')])
+    expect(c.at('a').activity.value).toEqual([])
+    await give(c.wire('a'), 'sessions-send', { ok: true })
+    await sent.end
+    await settled()
+    expect(c.at('a').activity.value?.map((r) => r.id)).toEqual(['e2'])
+    expect(shown(c.at('a'))).toEqual(['e2'])
+  })
+
+  it('has the first word of a session this phone began', async () => {
+    const c = await live()
+    const begun = c.at('a').run('sessions-create', { account: 'acc', project: 'p1', prompt: 'go' })
+    await settled()
+    await give(c.wire('a'), 'sessions-create', { id: 's1' })
+    await begun.end
+    await hears(c.wire('a'), [replied('e1')])
+    expect(shown(c.at('a'))).toEqual(['e1'])
+  })
+
+  it('is told of again after a start where the store kept nothing, and nothing worse', async () => {
+    const c = await live()
+    c.p.store.fails = true
+    await hears(c.wire('a'), [happened('e2')])
+    expect(shown(c.at('a'))).toEqual(['e2'])
+    expect(shown(c.at('a'))).toEqual([])
+    await settled()
+    c.client.close()
+    c.p.store.fails = false
+    expect(shown((await live({ p: c.p, activity: [happened('e2')] })).at('a'))).toEqual(['e2'])
+  })
+
+  it('of a store nobody can read is as at the first look', async () => {
+    for (const text of ['{', '7', '{"told":7}', '{"told":["a"],"read":[],"wrote":{"s":7}}']) {
+      const p = fakePlatform()
+      p.store.kept.set('marks:rt_a', text)
+      expect(shown((await live({ p, activity: [happened('e1')] })).at('a')), text).toEqual([])
+    }
+  })
+
+  it('goes with the computer, and stays read when the person has the names forgotten', async () => {
+    const c = await live()
+    await hears(c.wire('a'), [happened('e2')])
+    c.at('a').seen('all')
+    await settled()
+    await c.client.forget()
+    expect(c.at('a').activity.value).toBeNull()
+    await give(c.wire('a'), 'activity-list', { rows: [happened('e2')] })
+    expect([[...c.at('a').unread], shown(c.at('a'))]).toEqual([[], []])
+    c.wire('a').gives({ t: 'closing', code: 'PHONE_NOT_PAIRED' })
+    await settled()
+    expect(c.p.store.kept.has('marks:rt_a')).toBe(false)
+  })
+
+  it('that this phone may not see any more is no news, and leaves no notice up', async () => {
+    const c = await live()
+    await hears(c.wire('a'), [happened('e2')])
+    expect(c.at('a').news(CHOICES)?.stay).toEqual(new Set(['job:j1']))
+    await give(c.wire('a'), 'events-poll', { events: [{ type: 'run.completed' }], cursor: 'c3', gap: false })
+    await give(c.wire('a'), 'activity-list', { code: 'PHONE_NOT_ALLOWED' }, 403)
+    expect(c.at('a').news(CHOICES)).toEqual({ show: [], stay: new Set(), quiet: false })
   })
 })

@@ -13,7 +13,7 @@ export interface Heard {
   taskId?: string
   sessionId?: string
 }
-export type Kind = 'jobs' | 'questions' | 'sessions'
+export type Kind = 'jobs' | 'questions' | 'sessions' | 'activity'
 
 /** The computer answers sooner when something happens. */
 const WAIT_MS = 25_000
@@ -31,12 +31,12 @@ const KINDS: Readonly<Record<string, readonly Kind[]>> = {
   completion: ['jobs'],
   github: ['jobs'],
   // A Run that ends takes its open questions with it
-  run: ['jobs', 'questions'],
-  question: ['jobs', 'questions'],
+  run: ['jobs', 'questions', 'activity'],
+  question: ['jobs', 'questions', 'activity'],
   // What a Job waits for a person for may be on its session's screen
-  session: ['sessions', 'jobs']
+  session: ['sessions', 'jobs', 'activity']
 }
-const ALL: readonly Kind[] = ['jobs', 'questions', 'sessions']
+const ALL: readonly Kind[] = ['jobs', 'questions', 'sessions', 'activity']
 
 /** The lists an event touches: all of them for one a newer Astera made up. */
 export function kindsOf(type: string): Kind[] {
