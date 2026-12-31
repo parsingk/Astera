@@ -53,7 +53,9 @@ const GRADLE = `android {
 `
 it('is not signed for Google Play with a key everybody has', () => {
   const made = withUpload(GRADLE)
-  expect(made.split('\n').filter((l) => l.includes('signingConfig '))).toEqual(['            signingConfig signingConfigs.debug', `            signingConfig findProperty('${UPLOAD}') ? null : signingConfigs.debug`])
+  expect(made.split('\n').filter((l) => l.includes('signingConfig '))).toEqual(['            signingConfig signingConfigs.debug', `            signingConfig project.hasProperty('${UPLOAD}') ? null : signingConfigs.debug`])
+  // `-P<name>` alone gives it an empty value, which Groovy takes for false
+  expect(made).not.toContain('findProperty')
   // Made twice is made once
   expect(withUpload(made)).toBe(made)
   expect(() => withUpload('android {}')).toThrow('app/build.gradle')

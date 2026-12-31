@@ -1,7 +1,7 @@
 // Android's release as Google Play takes it: signed by nobody until the person signs it (scripts/mobile-release/android.mjs).
 const UPLOAD = 'asteraUpload'
 const SIGNED = 'signingConfig signingConfigs.debug'
-const UNSIGNED = `signingConfig findProperty('${UPLOAD}') ? null : signingConfigs.debug`
+const UNSIGNED = `signingConfig project.hasProperty('${UPLOAD}') ? null : signingConfigs.debug`
 
 /** app/build.gradle with a release that is signed with Expo's own debug key only where it is not to be uploaded. */
 function withUpload(gradle) {
