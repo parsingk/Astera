@@ -588,6 +588,11 @@ describe('--flag=value', () => {
     expect(parseArgs(['check', '--check=a', '--check=b'])).toMatchObject({ args: { check: ['a', 'b'] } })
   })
 
+  it('gives jobs computers the text of its --set, which is said once', () => {
+    expect(parseArgs(['jobs', 'computers', '--job', 'job_1', '--set', 'here,build-box'])).toMatchObject({ cmd: 'jobs-computers', args: { set: 'here,build-box' } })
+    expect(parseArgs(['plugins', 'configure', '--id', 'p', '--set', 'a=1'])).toMatchObject({ args: { set: ['a=1'] } })
+  })
+
   it('reads an inline JSON array, with the same error', () => {
     expect(parseArgs(['task-create', '--deps=["a"]'])).toMatchObject({ args: { deps: ['a'] } })
     expect(parseArgs(['task-create', '--deps=x'])).toEqual({ error: '--deps must be a JSON array' })

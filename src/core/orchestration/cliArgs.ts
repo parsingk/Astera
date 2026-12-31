@@ -456,7 +456,8 @@ export function parseArgs(all: string[]): ParsedArgs | { error: string } {
       }
       continue
     }
-    if (REPEATABLE.has(key)) {
+    // The --set of `jobs computers` is one list, said once
+    if (REPEATABLE.has(key) && cmd !== 'jobs-computers') {
       const prev = args[key]
       args[key] = Array.isArray(prev) ? [...prev, next] : [next]
       continue
