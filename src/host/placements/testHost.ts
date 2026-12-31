@@ -255,7 +255,7 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
   const phones = identity ? createPhoneRegistry({ fingerprint: () => identity.spkiSha256, records: phoneRecordsFile(store) }) : null
   await phones?.load()
   /** Who may reach it, as Settings has it, and what a phone is told of where. The Gateway itself is at 127.0.0.1. */
-  const lets: { phones: boolean; computers: boolean; listen: string; gateway?: GatewayState; /** As one that started again says it. */ boot?: string } = { phones: true, computers: true, listen: '192.168.0.10' }
+  const lets: { phones: boolean; computers: boolean; listen: string; gateway?: GatewayState; /** As one that started again says it. */ boot?: string; /** When its next events are of. */ at?: string } = { phones: true, computers: true, listen: '192.168.0.10' }
   let link: GatewayLinkHandle | null = null
   const links = o.remotes ? createRemoteLinks({ profileDir, version: '9.9.9', open: (a) => openRemoteLink({ ...a, reconnectForMs: 200 }) }) : null
 
@@ -307,7 +307,7 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
   })
   const blocked = new Set<string>()
   const bootId = o.bootId ?? 'b'
-  const events = o.events ? createHostEventLog({ dir: path.join(profileDir, 'orch'), bootId, now: () => new Date().toISOString(), log }) : null
+  const events = o.events ? createHostEventLog({ dir: path.join(profileDir, 'orch'), bootId, now: () => lets.at ?? new Date().toISOString(), log }) : null
   await events?.load()
   const terminals = o.sessions
   const sessionById = async (id: string): Promise<HostSession | null> => terminals?.rows.find((s) => s.id === id) ?? null
@@ -468,6 +468,7 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
     fingerprint: identity?.spkiSha256,
     phones,
     lets: lets,
+    events,
     /** A new QR code: its id, and the text in it. */
     qr: (): { id: string; text: string } => {
       const made = phones!.offer()

@@ -19,11 +19,17 @@ export interface Section<T> {
   data: T[]
 }
 
-export function Sections<T extends { id: string }>({ computer, list, now, title, sections, empty, row }: {
+export function Sections<T extends { id: string }>({ computer, list, now, title, end, start = true, count = true, sections, empty, row }: {
   computer: ComputerView
   list: Read<unknown>
   now: number
   title: string
+  /** At the end of the title's line. */
+  end?: ReactNode
+  /** Something can be started from here. */
+  start?: boolean
+  /** A section says how many are in it. */
+  count?: boolean
   sections: Section<T>[]
   empty: ReactElement
   row(item: T, warn: boolean): ReactNode
@@ -34,7 +40,7 @@ export function Sections<T extends { id: string }>({ computer, list, now, title,
   const pull = useRefresh(computer, list)
   return (
     <View style={{ flex: 1, paddingTop: edge.top }}>
-      <Head computer={computer} list={list} now={now} start />
+      <Head computer={computer} list={list} now={now} start={start} />
       <SectionList
         sections={sections}
         keyExtractor={(x) => x.id}
@@ -43,7 +49,10 @@ export function Sections<T extends { id: string }>({ computer, list, now, title,
         contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 16, paddingTop: 4, paddingBottom: 24 }}
         ListHeaderComponent={
           <View style={{ gap: 20 }}>
-            <Text as="page">{title}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <Text as="page" style={{ flex: 1 }}>{title}</Text>
+              {end}
+            </View>
             <LinkNote computer={computer} />
             {list.value === null && note === null && <Skeleton label={t('jobs.reading')} />}
           </View>
@@ -51,7 +60,7 @@ export function Sections<T extends { id: string }>({ computer, list, now, title,
         renderSectionHeader={({ section }) => (
           <View accessible style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, paddingHorizontal: 4, paddingTop: 22, paddingBottom: 10 }}>
             <Text as="section">{section.title}</Text>
-            <Text as="section" colour="dim" style={{ fontWeight: '400' }}>{String(section.data.length)}</Text>
+            {count && <Text as="section" colour="dim" style={{ fontWeight: '400' }}>{String(section.data.length)}</Text>}
           </View>
         )}
         renderItem={({ item, index, section }) => (

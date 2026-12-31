@@ -8,6 +8,7 @@ import { dotsOf, factLines, sizeOf, stopSaid, tooLarge, type Stopped, type StopS
 import { farSaid } from '../lib/save'
 import { at } from '../lib/time'
 import { plain } from '../lib/words'
+import { useCovers } from '../notices'
 import { Bar } from './Bar'
 import { Button } from './Button'
 import { Icon, Ring } from './Icon'
@@ -81,6 +82,7 @@ function Video({ computer, f, source, where, title, project, onAgain }: Of): Rea
   const open = useFilm(computer, failed ? null : source)
   const p = usePlaying(open, f, setFailed)
   const why = failed ?? whyOf(open)
+  useCovers(p.full && !why)
   const facts = factLines(f, p.found, t)
   const stop = why && stopSaid(why, f, t)
   return (

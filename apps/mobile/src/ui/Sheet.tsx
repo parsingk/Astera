@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { KeyboardAvoidingView, Modal, Pressable, ScrollView, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useLocked } from '../client'
+import { useCovers } from '../notices'
 import { useLook } from './Look'
 import { Text } from './Text'
 
@@ -10,7 +11,9 @@ export function Sheet({ scrolls = true, onClose, children }: { /** Not where a l
   const { c, t } = useLook()
   const edge = useSafeAreaInsets()
   // A window of its own, which would be over the lock
-  if (useLocked()) return null
+  const locked = useLocked()
+  useCovers(!locked)
+  if (locked) return null
   const inside = { paddingTop: 10, paddingHorizontal: 20, paddingBottom: Math.max(edge.bottom, 16) + 8, gap: 18 }
   const all = (
     <>

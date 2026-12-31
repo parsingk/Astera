@@ -9,7 +9,7 @@ import { loadOrCreateIdentity } from '../../../src/core/remote/identity'
 import type { PhoneGrant } from '../../../src/core/remote/phoneGrant'
 import { openSecretStore } from '../../../src/core/secrets/secretStore'
 import { addResults, CHECKS, commit, FILMS, git, RESULTS } from './results'
-import { scene, type Scene } from './scenes'
+import { HAPPENED, scene, type Happened, type Scene } from './scenes'
 import { begun, CARDS, goOn, talks, type Talk } from './talks'
 
 const cleanups: Array<() => Promise<void> | void> = []
@@ -88,6 +88,17 @@ async function computer(name: string, port: number, folders: Record<string, stri
       return { ...r, body: { ...job, tasks: job.tasks?.map((t) => { const id = `${t.id.replace('task', 'ses')}_1`; return all.has(id) ? { ...t, sessionId: id } : t }) } }
     }
     if (req.cmd === 'sessions-list') return { ...r, body: (r.body as Record<string, unknown>[]).map(of) }
+    if (req.cmd === 'activity-list')
+      return {
+        ...r,
+        body: {
+          rows: (r.body as { rows: Record<string, unknown>[] }).rows.map((x) => {
+            const over = x.session && all.get((x.session as { id: string }).id)?.over
+            if (!over) return x
+            return { ...x, session: of(x.session as Record<string, unknown>), ...(x.what === 'asks' && over.needs ? { stands: 'open' } : x.what === 'limit' && over.limit ? { stands: 'open' } : {}) }
+          })
+        }
+      }
     if (req.cmd === 'runtime-overview') return { ...r, body: { ...(r.body as object), platform: 'win32', cpu: { percent: 42, cores: 16 }, memory: { total: 100, available: 32 }, disk: { free: 13, total: 100, where: 'projects' } } }
     if (req.cmd === 'tasks-media') {
       const media = r.body as { files: { rel: string }[]; total: number }
@@ -142,6 +153,19 @@ async function computer(name: string, port: number, folders: Record<string, stri
 /** What `lose` is of. */
 const CHANGES = new Set(['sessions-send', 'sessions-answer', 'questions-answer', 'sessions-cancel', 'sessions-create', 'jobs-run', 'runs-stop', 'runs-resume', 'tasks-revise', 'tasks-recheck', 'sessions-model'])
 
+/** An event of its own, as the Host makes them of what its agents do. */
+function happened(c: Computer, type: Happened[1], of: Happened[2], payload: Happened[3] = {}, minutes = 0): void {
+  c.h.lets.at = new Date(Date.now() - minutes * 60_000).toISOString()
+  const at = 'job' in of ? { jobId: `job_${of.job}`, runId: `run_${of.job}`, projectId: c.h.state().jobs.find((j) => j.id === `job_${of.job}`)?.projectId } : { sessionId: of.session, projectId: c.h.state().projects.find((p) => p.path === c.talks.get(of.session)?.row.cwd)?.id }
+  c.h.events!.recorded([{ type, ...at, payload: 'job' in of ? { id: at.runId, ...payload } : { session: { id: of.session }, ...payload } }])
+  delete c.h.lets.at
+}
+/** Its turn is at its end, and it asks nothing. */
+function rests(t: Talk): void {
+  t.row.state = 'waiting'
+  happened(computers.find((c) => c.talks.has(t.row.id))!, 'session.turn_ended', { session: t.row.id })
+}
+
 /** A message is in its conversation, and answered after a while. */
 function hear(t: Talk, text: string): void {
   t.file ??= `${computers.find((c) => c.talks.has(t.row.id))!.dir}/${t.row.id}.jsonl`
@@ -150,7 +174,7 @@ function hear(t: Talk, text: string): void {
   setTimeout(() => {
     if (t.row.state !== 'working') return
     goOn(t, [{ ai: ['네, 그렇게 바꾸겠습니다. 관련 테스트도 함께 고치겠습니다.'] }])
-    t.row.state = 'waiting'
+    rests(t)
   }, 8_000)
 }
 function stopped(t: Talk): { status: number; body: unknown } {
@@ -211,6 +235,7 @@ const COMMANDS: Record<string, (c: Computer, q: Record<string, string>) => unkno
     c.talks.clear()
     for (const t of talks(q.name, c.dir, c.projects, (id) => c.h.state().projects.find((p) => p.id === id)!.path)) c.talks.set(t.row.id, t)
     c.sessions.rows = [...c.talks.values()].map((t) => t.row)
+    if (q.name === 'all') for (const [minutes, type, of, payload] of HAPPENED) happened(c, type, of, payload, minutes)
     return { jobs: made.state.jobs.length, sessions: c.talks.size }
   },
   // One more turn of a session: `me`, `ai`, or `run` a command; `n` of them, `every` so many ms
@@ -226,6 +251,8 @@ const COMMANDS: Record<string, (c: Computer, q: Record<string, string>) => unkno
     if (q.alive) t.row.alive = q.alive === 'yes'
     if (q.clear) quiet(t)
   },
+  // `what` of an event, to a `job` by its number or a `session`
+  tell: (c, q) => happened(c, q.what as Happened[1], q.session ? { session: q.session } : { job: Number(q.job) }, q.prompt ? { prompt: q.prompt } : {}),
   // One of `CARDS`, asked by a session
   ask: (c, q) => {
     const t = c.talks.get(q.id)!
@@ -233,6 +260,7 @@ const COMMANDS: Record<string, (c: Computer, q: Record<string, string>) => unkno
     t.row.state = 'waiting'
     t.row.alive = true
     Object.assign(t.over, { needs: t.facts.prompt === 'permission' ? 'permission' : 'answer', askedAt: new Date().toISOString() })
+    happened(c, 'session.input_needed', { session: q.id }, { prompt: t.facts.prompt })
   },
   // The next change: its `answer` never comes, the `text` itself never came, or that and the computer started again (`boot`);
   // or it takes its `time`, or is typed without its `enter`

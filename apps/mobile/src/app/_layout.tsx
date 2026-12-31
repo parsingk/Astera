@@ -7,6 +7,7 @@ import { Lock } from '../ui/Lock'
 import { LookProvider, useLook } from '../ui/Look'
 import { Screen } from '../ui/Screen'
 import { Text } from '../ui/Text'
+import { News } from '../ui/News'
 import { Toast } from '../ui/Toast'
 
 /** A link opens its screen over this one, so that there is a way back from it. */
@@ -38,6 +39,7 @@ function Screens(): ReactNode {
             <View style={{ flex: 1 }} importantForAccessibility={locked ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={locked}>
               <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: c.ground } }} />
               <Toast />
+              <News />
             </View>
             {locked && <Lock />}
           </>

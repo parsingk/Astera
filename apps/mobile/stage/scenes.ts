@@ -2,6 +2,7 @@
 import { permissionText } from '../../../src/core/orchestration/exec/permissionText'
 import type { HostSession } from '../../../src/core/orchestration/command'
 import type { OrchState } from '../../../src/core/orchestration/state'
+import type { EventType } from '../../../src/core/publicContract'
 
 export interface Scene { state: Omit<OrchState, 'projects'>; sessions: HostSession[] }
 type Rec = Record<string, unknown>
@@ -93,6 +94,24 @@ function state(jobs: Made[], projects: Record<string, string>, folderOf: (id: st
   })
   return s as unknown as OrchState
 }
+
+/** What happened on it: how long ago, what, and to which Job or session. */
+export type Happened = [minutes: number, type: EventType, of: { job: number } | { session: string }, payload?: Rec]
+const DAY = 24 * 60
+export const HAPPENED: Happened[] = [
+  [3 * DAY + 90, 'run.completed', { job: 10 }],
+  [DAY + 300, 'session.account_switched', { session: 's_open' }],
+  [DAY + 220, 'session.limit_waiting', { session: 's_shapes' }],
+  [DAY + 60, 'session.input_needed', { session: 's_long' }, { prompt: 'question' }],
+  [232, 'session.input_needed', { session: 's_logs' }, { prompt: 'permission' }],
+  [150, 'run.failed', { job: 9 }],
+  [100, 'run.completed', { job: 8 }],
+  [63, 'session.limit_waiting', { session: 's_limit' }],
+  [20, 'question.created', { job: 2 }, { id: 'gate_2_0' }],
+  [9, 'session.input_needed', { session: 's_video' }, { prompt: 'question' }],
+  [3, 'session.input_needed', { session: 'ses_1_0_1' }, { prompt: 'permission' }],
+  [2, 'session.input_needed', { session: 's_db' }, { prompt: 'permission' }]
+]
 
 const SCENES: Record<string, Made[]> = { all: SHOP, odd: ODD, none: [], many: many(500), few: SHOP.slice(8, 10) }
 export function scene(name: string, projects: Record<string, string>, folderOf: (id: string) => string): Scene {
