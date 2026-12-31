@@ -283,6 +283,7 @@ const EVENT_TYPE_SET = {
   'completion.converged': true,
   'completion.exhausted': true,
   'session.input_needed': true,
+  'session.turn_ended': true,
   'session.limit_waiting': true,
   'session.account_switched': true,
   'github.pr_bound': true,
@@ -299,9 +300,10 @@ const EVENT_TYPE_SET = {
 export const EVENT_TYPES: readonly EventType[] = Object.freeze(Object.keys(EVENT_TYPE_SET) as EventType[])
 /** The session a session event names (types.ts EventSession): five of `sessions list`'s fields. */
 export const EVENT_SESSION_FIELDS = Object.freeze(['id', 'kind', 'title', 'provider', 'cwd'] as const)
-/** Each session event's payload fields (types.ts SessionInputNeeded and the two after it). */
+/** Each session event's payload fields (types.ts SessionInputNeeded and the three after it). */
 export const SESSION_EVENT_FIELDS = Object.freeze({
   'session.input_needed': Object.freeze(['session', 'prompt'] as const),
+  'session.turn_ended': Object.freeze(['session'] as const),
   'session.limit_waiting': Object.freeze(['session', 'scope', 'nextRetryAt'] as const),
   'session.account_switched': Object.freeze(['session', 'accountLabel'] as const)
 } as const satisfies Record<Extract<EventType, `session.${string}`>, readonly string[]>)

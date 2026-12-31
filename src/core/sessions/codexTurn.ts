@@ -40,9 +40,14 @@ export interface CodexTurn {
   prompt: 'permission' | 'question' | null
 }
 
+/** What a terminal turned to, as it said so itself. `rests`: its turn is over and it asks nothing; `fails`: over with an error. */
+export type CodexMove = { to: 'works' } | { to: 'asks'; prompt: 'permission' | 'question' } | { to: 'rests' } | { to: 'fails' }
+
 /** How long a terminal at rest may be ahead of its rollout's end of the turn. Past it, a turn with no end was cut: its
  *  process died, and the session was opened again. Codex writes no end for such a turn. */
 export const CUT_AFTER_MS = 2_000
+/** How often its rollout is looked at for that end. */
+const END_POLL_MS = 250
 
 interface RolloutLine {
   type?: unknown
@@ -120,10 +125,13 @@ export function createCodexTurns(d: {
   onScreen?(ptyId: string): 'permission' | 'question' | null
   openedAt?(ptyId: string): number | null
   readTail?(path: string): Promise<string[] | null>
+  onMove?(ptyId: string, move: CodexMove): void
   now?(): number
+  wait?(ms: number, then: () => void): void
 }): CodexTurns {
   const now = d.now ?? Date.now
   const readTail = d.readTail ?? tailLines
+  const wait = d.wait ?? ((ms: number, then: () => void) => void setTimeout(then, ms).unref?.())
   const scanners = new Map<string, ReturnType<typeof createProgramStatusScanner>>()
   const said = new Map<string, CodexSaid>()
   const asked = new Map<string, { since: number; ended: number[] }>()
@@ -143,6 +151,21 @@ export function createCodexTurns(d: {
     return mark
   }
 
+  /** A turn is over: with a plan its menu asks, which the terminal does not say, and a rollout has the end a moment later. */
+  const ended = async (ptyId: string, s: CodexSaid): Promise<void> => {
+    const mark = await markOf(ptyId)
+    // It said something since, or is gone
+    if (said.get(ptyId) !== s) return
+    if (mark?.kind === 'started' && now() - s.at < CUT_AFTER_MS) return wait(END_POLL_MS, () => void ended(ptyId, s))
+    d.onMove?.(ptyId, mark?.kind === 'plan' ? { to: 'asks', prompt: 'question' } : { to: mark?.kind === 'failed' ? 'fails' : 'rests' })
+  }
+  const moved = (ptyId: string, s: CodexSaid): void => {
+    if (s.state === 'working') d.onMove?.(ptyId, { to: 'works' })
+    else if (s.state === 'blocked') d.onMove?.(ptyId, { to: 'asks', prompt: s.prompt ?? 'question' })
+    else if (s.state === 'error') d.onMove?.(ptyId, { to: 'fails' })
+    else if (s.state === 'done') void ended(ptyId, s)
+  }
+
   return {
     heard: (ptyId, data) => {
       let scanner = scanners.get(ptyId)
@@ -155,7 +178,9 @@ export function createCodexTurns(d: {
           if (r.state === 'working' && had) {
             if (said.get(ptyId)?.state === 'blocked') had.ended.push(at)
           } else if (r.state !== 'blocked') asked.set(ptyId, { since: at, ended: [] })
-          said.set(ptyId, { state: r.state, prompt: agentStateOf(r)?.prompt ?? null, at })
+          const s = { state: r.state, prompt: agentStateOf(r)?.prompt ?? null, at }
+          said.set(ptyId, s)
+          if (d.onMove) moved(ptyId, s)
         }
       }
     },

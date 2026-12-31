@@ -190,6 +190,72 @@ describe('createCodexTurns', () => {
     expect(t.asking('p1')).toBeNull()
   })
 
+  describe('tells each move of the terminal', () => {
+    const rig = (read: () => string[] | null): { say(body: string): void; moves: unknown[]; pass(): Promise<void>; later(ms: number): void } => {
+      let now = 1000
+      let wake: (() => void)[] = []
+      const moves: unknown[] = []
+      const t = createCodexTurns({ rolloutOf: () => file, readTail: async () => read(), now: () => now, wait: (_ms, then) => void wake.push(then), onMove: (id, m) => void moves.push([id, m]) })
+      return {
+        say: (body) => t.heard('p1', osc(`${body}:app=codex`)),
+        moves,
+        later: (ms) => void (now += ms),
+        pass: async () => {
+          const due = wake
+          wake = []
+          for (const w of due) w()
+          await new Promise((r) => setTimeout(r, 20))
+        }
+      }
+    }
+    it('to work, to asking, and to rest once its rollout has the end of the turn', async () => {
+      await fs.writeFile(file, 'a')
+      let lines = [started('07:41:40.182')]
+      const r = rig(() => lines)
+      r.say('idle')
+      r.say('working')
+      r.say('blocked:kind=permission')
+      r.say('working')
+      r.say('done')
+      await r.pass()
+      const before = [{ to: 'works' }, { to: 'asks', prompt: 'permission' }, { to: 'works' }].map((m) => ['p1', m])
+      expect(r.moves).toEqual(before)
+      lines = ended
+      await fs.writeFile(file, 'ab')
+      await r.pass()
+      expect(r.moves).toEqual([...before, ['p1', { to: 'rests' }]])
+    })
+    it('to a question where the turn ended with a plan, whose menu it says nothing of', async () => {
+      await fs.writeFile(file, 'a')
+      const r = rig(() => [started('07:42:04.646'), context('07:42:04.675', 'plan'), said('07:42:06.210', 'Plan'), complete('07:42:06.712')])
+      r.say('done')
+      await r.pass()
+      expect(r.moves).toEqual([['p1', { to: 'asks', prompt: 'question' }]])
+    })
+    it('to rest in two seconds where the rollout never has an end, and to nothing where it went on meanwhile', async () => {
+      await fs.writeFile(file, 'a')
+      const r = rig(() => [started('07:41:40.182')])
+      r.say('done')
+      await r.pass()
+      r.say('working')
+      await r.pass()
+      expect(r.moves).toEqual([['p1', { to: 'works' }]])
+      r.say('done')
+      await r.pass()
+      r.later(CUT_AFTER_MS)
+      await r.pass()
+      expect(r.moves.at(-1)).toEqual(['p1', { to: 'rests' }])
+    })
+    it('to a failure, by its own word or by its rollout’s', async () => {
+      await fs.writeFile(file, 'a')
+      const r = rig(() => [started('07:41:40.182'), complete('07:41:42.768', 'turn-1', { error: { message: 'x' } })])
+      r.say('error')
+      r.say('done')
+      await r.pass()
+      expect(r.moves).toEqual([['p1', { to: 'fails' }], ['p1', { to: 'fails' }]])
+    })
+  })
+
   it('a sign-in is a question to the person', async () => {
     const t = createCodexTurns({ rolloutOf: () => null })
     t.heard('p1', osc('blocked:app=codex:kind=auth'))

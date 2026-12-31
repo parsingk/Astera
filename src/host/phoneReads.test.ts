@@ -246,7 +246,7 @@ describe('what happened to its Jobs and sessions', () => {
   const add = (...drafts: Parameters<EventRing['append']>[0]): void => void ring.append(drafts, LATER)
   it('is one row for each, the newest first, as the lists have them', async () => {
     add(
-      { type: 'session.input_needed', projectId: MINE.project, sessionId: 'term_plain_a', payload: { session: { id: 'term_plain_a' }, prompt: null } },
+      { type: 'session.turn_ended', projectId: MINE.project, sessionId: 'term_plain_a', payload: { session: { id: 'term_plain_a' } } },
       { type: 'session.input_needed', sessionId: MINE.worker, projectId: MINE.project, payload: { session: { id: MINE.worker }, prompt: 'permission' } }
     )
     const rows = await list()

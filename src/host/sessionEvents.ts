@@ -1,5 +1,6 @@
 // The session events the Host records in its public event log (plugin Phase 3, events and notifications design N2,
-// N3): a session waiting on a person, stopped at a usage limit, or moved to another account. The same three things the
+// N3): a session waiting on a person, stopped at a usage limit, or moved to another account; and the end of a turn that
+// asks nothing (Mobile M4), which a phone tells the person who wrote to the session from it. The first three are what the
 // desktop notifications say, by the same rules (desktopNotifier.ts): input needed is a turn into `waiting` of the one
 // attention state (src/core/sessions/attention.ts), never a read of it per event, so subagents finishing under an open
 // prompt do not repeat it; a roll's `reattach` is a re-publish, not a new wait or switch.
@@ -9,7 +10,8 @@
 // and chains only the app holds. A forward for a session the Host sources itself is dropped, so each is recorded once.
 // The Host's ACP agent sessions (S5 Task 8) are chats it holds too: a permission card turns one to waiting. Its agent
 // terminal sessions (S5b Task 5) are judged by their manager, which says which move a person is told of (`notify`): each
-// such move is one `session.input_needed`, and nothing is kept for them here.
+// such move is one `session.input_needed`, and nothing is kept for them here. A Codex terminal says itself when it asks
+// and when its turn is over (codexTurns.ts); once it has, what a hook of it says later is not taken.
 //
 // **The session is read at the time of recording** (`sessionById`), falling back to what the app forwarded, then to
 // its id and kind. The reads are chained, so two events of one session keep their order. Never throws: a failure is
@@ -23,6 +25,7 @@ import { parseSessionSignal, type SignalSession } from '../core/sessions/session
 import type { EventDraft } from '../core/orchestration/publicEvents'
 import type { AgentTerminalSignal, HostSession } from '../core/orchestration/command'
 import type { ChatEvent } from '../core/chat/types'
+import type { CodexMove } from '../core/sessions/codexTurn'
 import type { EventType } from '../core/publicContract'
 import type { Attention, RollStateEvent } from '../core/types'
 import type { PtyRegistry } from './registry'
@@ -68,6 +71,8 @@ export function createHostSessionEvents(d: {
   /** The Host's ACP session manager (S5 Task 8): a status signal is a chat's status, `waiting` with `prompt: 'permission'`
    *  while a card is open; `ended` forgets the session. */
   acp?: { subscribe(cb: (id: string, s: AcpSessionSignal) => void): () => void }
+  /** The Host's Codex terminals (codexTurns.ts). */
+  codex?: { subscribe(cb: (id: string, move: CodexMove) => void): () => void }
   /** The Host's agent terminal sessions (S5b Task 5): each change of one's state, with whether a person is to know. */
   agentTerminals?: { subscribe(cb: (id: string, s: AgentTerminalSignal) => void): () => void }
   log(message: string): void
@@ -87,6 +92,8 @@ export function createHostSessionEvents(d: {
    *  turn end from before the latest prompt is the previous turn's. A waiting on an AskUserQuestion is a question. */
   const pending = createPendingPromptState()
   const kinds = new Map<string, Kind>()
+  /** The terminals that say themselves what they are at. */
+  const speaks = new Set<string>()
   /** The chat as an app forwarded it, for a chat the Host has no row for. A forwarded roll carries its own. */
   const told = new Map<string, SignalSession>()
   /** The sessions any of these maps holds, least recently heard first. */
@@ -138,7 +145,10 @@ export function createHostSessionEvents(d: {
     if (value === 'waiting') record(sessionId, 'session.input_needed', { prompt: asking.get(sessionId) ?? null })
   })
 
+  const turnEnded = (sessionId: string, kind?: Kind): void => record(sessionId, 'session.turn_ended', {}, told.get(sessionId), kind ?? kinds.get(sessionId))
+
   const ended = (sessionId: string): void => {
+    speaks.delete(sessionId)
     attention.forget(sessionId)
     asking.delete(sessionId)
     pending.forget(sessionId)
@@ -163,7 +173,21 @@ export function createHostSessionEvents(d: {
     // A chat's adapter emits its request before the status it puts the session in (adapterCore.ts flush), so the
     // prompt is known when the status turns to waiting.
     if (e.type === 'request') asking.set(sessionId, e.request === null ? null : e.request === 'approval' ? 'permission' : 'question')
-    else attention.set(sessionId, e.status)
+    else {
+      const ends = e.status === 'idle' && attention.get(sessionId) !== 'idle'
+      attention.set(sessionId, e.status)
+      if (ends) turnEnded(sessionId)
+    }
+  }
+
+  const onCodex = (sessionId: string, move: CodexMove): void => {
+    touch(sessionId)
+    kinds.set(sessionId, 'terminal')
+    speaks.add(sessionId)
+    if (move.to === 'asks') asking.set(sessionId, move.prompt)
+    const ends = move.to === 'rests' && attention.get(sessionId) !== 'idle'
+    attention.set(sessionId, move.to === 'works' ? 'working' : move.to === 'asks' ? 'waiting' : 'idle')
+    if (ends) turnEnded(sessionId)
   }
 
   /** A roll keeps nothing: it records or not by itself, with the session an app forwarded it with, if any. */
@@ -207,8 +231,10 @@ export function createHostSessionEvents(d: {
       guard('an agent terminal signal', () => {
         // The manager judged it: never the first state after the start, never a repeat, every other prompt
         if (s.notify) record(sessionId, 'session.input_needed', { prompt: s.prompt }, undefined, 'terminal')
+        if (s.notify && s.prompt === null) turnEnded(sessionId, 'terminal')
       })
     ) ?? (() => {}),
+    d.codex?.subscribe((sessionId, move) => guard('a move of a Codex terminal', () => onCodex(sessionId, move))) ?? (() => {}),
     d.registry.onExit((ptyId) =>
       guard('an exit', () => {
         const m = d.registry.metaOf(ptyId)
@@ -228,13 +254,15 @@ export function createHostSessionEvents(d: {
   return {
     onHookEvent: (sessionId, payload) =>
       guard('a hook event', () => {
-        if (typeof payload !== 'object' || payload === null) return
+        if (typeof payload !== 'object' || payload === null || speaks.has(sessionId)) return
         touch(sessionId)
         kinds.set(sessionId, 'terminal')
         pending.onHookEvent(sessionId, payload)
         // Set before attention hears the event: its subscriber, which records, runs inside onHookEvent.
         asking.set(sessionId, pending.get(sessionId)?.tool === 'AskUserQuestion' ? 'question' : hookEventPrompt(payload))
         attention.onHookEvent(sessionId, payload)
+        // Not StopFailure: a turn that a limit or an error ended has said nothing
+        if ((payload as { hook_event_name?: unknown }).hook_event_name === 'Stop') turnEnded(sessionId)
       }),
     onRollState: (e) => guard('a roll state', () => onRoll(e)),
     forwarded: (raw) =>

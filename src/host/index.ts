@@ -1229,6 +1229,7 @@ async function main(): Promise<void> {
     chats: rollingWiring?.chats ?? null,
     rolling: rollingWiring?.rolling ?? null,
     acp,
+    codex: codexTurns,
     // The agent terminal sessions' turns into waiting, as their manager judges them (S5b Task 5)
     agentTerminals,
     log: (m) => log.write(`session events: ${m}`)

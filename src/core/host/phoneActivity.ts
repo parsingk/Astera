@@ -4,7 +4,7 @@ import type { AsteraEvent, EventType, SessionInputNeeded } from '../publicContra
 import type { Dispatch, Gate } from '../orchestration/types'
 import type { JobGlance, SessionGlance } from './phoneGlance'
 
-/** `replied`: a session's turn ended, and nothing is asked. */
+/** `replied`: a session's turn ended and asks nothing. */
 export type ActivityWhat = 'asks' | 'done' | 'failed' | 'replied' | 'limit' | 'switched'
 /** Whether it is so still. `answered` is a question's; `over` is what ended without that, and what something later took the
  *  place of. */
@@ -24,7 +24,8 @@ const WHAT: Partial<Record<EventType, ActivityWhat>> = {
   'question.created': 'asks',
   'run.completed': 'done',
   'run.failed': 'failed',
-  'session.input_needed': 'replied',
+  'session.input_needed': 'asks',
+  'session.turn_ended': 'replied',
   'session.limit_waiting': 'limit',
   'session.account_switched': 'switched'
 }
@@ -67,9 +68,10 @@ export function activityRows(o: ActivityFrom): ActivityRow[] {
     const jobId = e.jobId ?? attempt?.jobId
     const job = jobId === undefined ? undefined : o.jobs.get(jobId)
     const own = jobId === undefined && session !== undefined ? o.sessions.get(session) : undefined
-    let what = WHAT[e.type]
+    const what = WHAT[e.type]
     if (!what || !(job ?? own)) continue
-    if (e.type === 'session.input_needed' && (e.payload as SessionInputNeeded).prompt) what = 'asks'
+    // Waiting for something nobody can name: there is nothing to answer
+    if (e.type === 'session.input_needed' && !(e.payload as SessionInputNeeded).prompt) continue
     // The end of a worker's turn is the coordinator's business
     if (what === 'replied' && job) continue
     const key = jobId === undefined ? `session:${session}` : `job:${jobId}`

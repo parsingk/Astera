@@ -903,6 +903,7 @@ export type EventType =
   | 'completion.converged'
   | 'completion.exhausted'
   | 'session.input_needed'
+  | 'session.turn_ended'
   | 'session.limit_waiting'
   | 'session.account_switched'
   | 'github.pr_bound'
@@ -1011,6 +1012,12 @@ export interface SessionInputNeeded {
   readonly prompt: 'permission' | 'question' | null
 }
 
+/** `session.turn_ended`: the session came to the end of a turn and asks nothing. A turn that a usage limit or an error
+ *  ended is not told where the Host can tell it from another. */
+export interface SessionTurnEnded {
+  readonly session: EventSession
+}
+
 /** `session.limit_waiting`: the session stopped at a usage limit and waits for it to reset; `scope` and `nextRetryAt`
  *  when the Host knows them. */
 export interface SessionLimitWaiting {
@@ -1048,6 +1055,7 @@ export interface EventPayloads {
   readonly 'completion.converged': TaskCompletion
   readonly 'completion.exhausted': TaskCompletion
   readonly 'session.input_needed': SessionInputNeeded
+  readonly 'session.turn_ended': SessionTurnEnded
   readonly 'session.limit_waiting': SessionLimitWaiting
   readonly 'session.account_switched': SessionAccountSwitched
   readonly 'github.pr_bound': Run

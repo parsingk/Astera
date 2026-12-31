@@ -20,7 +20,7 @@ import { JOB_FIELDS, shapeEvent, type EventType } from '../publicContract'
 import { briefTask, jobView, latestRunOf, runView } from './publicViews'
 import { outcomeOfTasks } from './running'
 import { countedCheck, findingsCounted, taskCompletionOf, taskCompletionState, type CompletionState } from './runCompletion'
-import type { OrchState } from './state'
+import { permissionQuestions, type OrchState } from './state'
 import { isGitHubGateKind, isPlaceholderSessionId, type Dispatch, type Gate, type Job, type JobRun, type Task } from './types'
 import type { GitHubLogKind, RunGitHubState } from '../github/lifecycle'
 
@@ -249,6 +249,19 @@ export function derivePublicEvents(prev: OrchState, next: OrchState): EventDraft
       if (was === g) continue
       if (was === undefined && g.status === 'open') push('question.created', idsOf(g.runId, g.taskId), g)
       if (g.status === 'resolved' && was?.status !== 'resolved') push('question.answered', idsOf(g.runId, g.taskId), g)
+    }
+  }
+
+  // What the agent of a Task asks for a permission is a message there and no Gate (state.ts permissionQuestions)
+  if (prev.messages !== next.messages) {
+    const before = new Set(prev.messages.map((m) => m.id))
+    const attempts = new Map<string, Dispatch>()
+    for (const d of next.dispatches) attempts.set(d.id, d)
+    for (const { question, open } of permissionQuestions({ ...next, messages: next.messages.filter((m) => !before.has(m.id)) })) {
+      const d = attempts.get(next.messages.find((m) => m.id === question.id)?.dispatchId ?? '')
+      if (!open || !d) continue
+      const title = next.tasks.find((t) => t.id === d.taskId)?.title
+      push('session.input_needed', { ...idsOf(question.runId, d.taskId), sessionId: d.sessionId }, { session: { id: d.sessionId, kind: 'chat', ...(title ? { title } : {}), cwd: d.cwd }, prompt: 'permission' })
     }
   }
 

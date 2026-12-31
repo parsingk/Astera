@@ -6,6 +6,7 @@ let n = 0
 const event = (type: string, over: object = {}): AsteraEvent => ({ id: `ev_${++n}`, type, sequence: n, occurredAt: `at ${n}`, projectId: 'p', payload: {}, ...over }) as unknown as AsteraEvent
 const ofJob = (type: string, over: object = {}): AsteraEvent => event(type, { jobId: 'j1', runId: 'r1', ...over })
 const asks = (gate: string, over: object = {}): AsteraEvent => ofJob('question.created', { payload: { id: gate }, ...over })
+const ends = (sessionId: string): AsteraEvent => event('session.turn_ended', { sessionId })
 const turn = (sessionId: string, prompt: string | null, over: object = {}): AsteraEvent => event('session.input_needed', { sessionId, payload: { session: { id: sessionId }, prompt }, ...over })
 
 const rows = (events: AsteraEvent[], over: Partial<ActivityFrom> = {}): ReturnType<typeof activityRows> =>
@@ -27,7 +28,7 @@ describe('activityRows', () => {
     expect(rows([ofJob('run.completed'), failed, ofJob('task.started')])).toEqual([{ id: failed.id, at: failed.occurredAt, what: 'failed', stands: 'open', job: { id: 'j1', runId: 'r1' } }])
   })
   it('has the newest first, and no more than asked for', () => {
-    const events = [ofJob('run.completed'), turn('s1', null), ofJob('run.failed', { jobId: 'j2', runId: 'r2' })]
+    const events = [ofJob('run.completed'), ends('s1'), ofJob('run.failed', { jobId: 'j2', runId: 'r2' })]
     expect(rows(events).map((r) => r.job ?? r.session)).toMatchObject([{ id: 'j2' }, { id: 's1' }, { id: 'j1' }])
     expect(rows(events, { limit: 2 })).toHaveLength(2)
   })
@@ -50,10 +51,10 @@ describe('activityRows', () => {
   it('gives what a Task’s own session does to its Job, and the end of its turn to nobody', () => {
     const attemptOf = (id: string): ReturnType<ActivityFrom['attemptOf']> => (id === 'w' ? { jobId: 'j1' } : undefined)
     const prompt = turn('w', 'permission')
-    expect(rows([prompt, turn('w', null)], { attemptOf, sessions: new Map([['w', { id: 'w', alive: true, state: 'waiting', needs: 'permission' }]]) })).toEqual([
+    expect(rows([prompt, ends('w')], { attemptOf, sessions: new Map([['w', { id: 'w', alive: true, state: 'waiting', needs: 'permission' }]]) })).toEqual([
       { id: prompt.id, at: prompt.occurredAt, what: 'asks', stands: 'open', job: { id: 'j1', runId: 'r1' } }
     ])
-    expect(rows([turn('w', null)], { attemptOf })).toEqual([])
+    expect(rows([ends('w')], { attemptOf })).toEqual([])
   })
   it('takes a prompt for answered where the attempt went on to its end, and for over where it was stopped', () => {
     expect(told([turn('w', 'permission')], { attemptOf: () => ({ jobId: 'j1', outcome: 'succeeded' }) })).toEqual([['asks', 'answered']])
@@ -75,10 +76,11 @@ describe('activityRows', () => {
     expect(told([ofJob('run.failed')], { jobs: new Map([['j1', { id: 'j1', runId: 'r9' }]]) })).toEqual([['failed', 'over']])
   })
   it('says that a session answered, and that it goes on with another account', () => {
-    expect(told([turn('s1', null)])).toEqual([['replied', 'open']])
+    expect(told([ends('s1')])).toEqual([['replied', 'open']])
     expect(told([event('session.account_switched', { sessionId: 's1' })])).toEqual([['switched', 'open']])
   })
-  it('has no row for what is gone', () => {
+  it('has no row for what is gone, nor for a waiting nobody can name', () => {
+    expect(rows([turn('s1', null)])).toEqual([])
     expect(rows([ofJob('run.completed', { jobId: 'gone' }), turn('gone', 'permission')])).toEqual([])
   })
 })

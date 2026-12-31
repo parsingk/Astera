@@ -7,11 +7,15 @@ is the guide.
 
 - `run.paused` and `run.resumed`: a Run with work left was stopped, or goes on. Both carry the `Run`. A `switch` over every
   event type needs a case for each, and an older Host refuses them in `types`.
+- `session.turn_ended`: a session came to the end of a turn and asks nothing. It carries `{ session }`. A `switch` over every
+  event type needs a case for it too.
+- `session.input_needed` is told of a Codex session in a terminal (Codex 0.163 and later), and of a permission the agent of
+  a Task asks for, with the Job, the Run and the Task it is of. Neither was told before.
 - A session event names its project (`projectId`), when the session is in one.
 - `SessionSources.conversation` can be `store`: a session of an agent in a terminal, whose conversation is read where the
   agent itself keeps it. A `switch` over it needs a case for that.
 - The `prompt` of a Codex session in a terminal is known: `sources.prompt` is `osc7501`, not `none`, for Codex 0.163 and
-  later says so itself. No event tells of it yet.
+  later says so itself.
 - A check says how many tests it ran (`CheckResult.tests`: `passed`, `failed`, `skipped`), when its run configuration names
   a test report, and what each failed test failed with (`CheckDiagnostic.detail`).
 - `tasks.result` names the commit the checks ran on (`observed.checkedCommit`), the one that work is at now

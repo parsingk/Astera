@@ -235,6 +235,20 @@ describe('derivePublicEvents', () => {
     expect(answered[0].payload).toMatchObject({ status: 'resolved', resolution: 'retry' })
   })
 
+  it('session.input_needed for a permission the agent of a Task asks for, once while it waits', () => {
+    const working = dispatch('d1', 't1', { externalAgent: { id: 'ext_1', name: 'My Copilot' }, sessionId: 'acp:1', cwd: 'D:/wt' })
+    const before = state({ tasks: [task('t1', 'dispatched', { title: 'Fix it' })], dispatches: [working] })
+    const message = { id: 'm1', runId: 'run_1', type: 'question', taskId: 't1', dispatchId: 'd1', subject: 's', body: 'npm test', createdAt: NOW, answered: false } as OrchState['messages'][number]
+    const asked = { ...before, messages: [message] }
+    expect(derivePublicEvents(before, asked)).toEqual([
+      { type: 'session.input_needed', projectId: 'proj_1', jobId: 'job_1', runId: 'run_1', taskId: 't1', sessionId: 'acp:1', payload: { session: { id: 'acp:1', kind: 'chat', title: 'Fix it', cwd: 'D:/wt' }, prompt: 'permission' } }
+    ])
+    expect(derivePublicEvents(asked, { ...asked, messages: [{ ...message }] })).toEqual([])
+    expect(derivePublicEvents(asked, { ...asked, messages: [{ ...message, answered: true, answerBody: 'Yes' }] })).toEqual([])
+    // A question of an agent with a terminal goes to its coordinator, and a reviewer's is not one of a Task's work
+    expect(derivePublicEvents({ ...before, dispatches: [dispatch('d1', 't1')] }, { ...asked, dispatches: [dispatch('d1', 't1')] }).map((e) => e.type)).not.toContain('session.input_needed')
+  })
+
   it('run.completed after the last Task completes, last', () => {
     const before = state({ tasks: [task('t1', 'completed'), task('t2', 'reviewing')] })
     const es = derivePublicEvents(before, withTask(before, task('t2', 'completed')))

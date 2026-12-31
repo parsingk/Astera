@@ -662,7 +662,7 @@ describe('publicFor runs-completion', () => {
 // SDK 1d: the public events (SDK spec §6). The envelope is an allowlist like any answer, and the payload is the public
 // DTO of its type, shaped by the same rules as the read that returns that object.
 describe('the event types', () => {
-  it('are the twenty-nine the Host produces, once each, frozen', () => {
+  it('are the thirty the Host produces, once each, frozen', () => {
     expect(pkg.EVENT_TYPES).toEqual([
       'job.created',
       'job.updated',
@@ -682,6 +682,7 @@ describe('the event types', () => {
       'completion.converged',
       'completion.exhausted',
       'session.input_needed',
+      'session.turn_ended',
       'session.limit_waiting',
       'session.account_switched',
       'github.pr_bound',
@@ -786,6 +787,7 @@ describe('shapeEvent', () => {
     const session = { id: 's1', kind: 'terminal', title: 't', provider: 'claude', cwd: 'D:\p' }
     const raw = { id: 'ev_0123456789ab_3', type: 'session.input_needed', sequence: 3, occurredAt: 'T', sessionId: 's1', payload: { session: { ...session, accountId: 'a1', alive: true }, prompt: 'permission', note: 1 } }
     expect(pkg.shapeEvent(raw)).toEqual({ id: 'ev_0123456789ab_3', type: 'session.input_needed', sequence: 3, occurredAt: 'T', sessionId: 's1', payload: { session, prompt: 'permission' } })
+    expect(pkg.shapeEvent({ ...raw, type: 'session.turn_ended', payload: { session, prompt: null } })).toEqual({ ...raw, type: 'session.turn_ended', payload: { session } })
     expect(pkg.shapeEvent({ ...raw, type: 'session.limit_waiting', payload: { session, scope: 'weekly', nextRetryAt: 'R', reattach: true } })).toEqual({ ...raw, type: 'session.limit_waiting', payload: { session, scope: 'weekly', nextRetryAt: 'R' } })
     expect(pkg.shapeEvent({ ...raw, type: 'session.account_switched', payload: { session, accountLabel: 'work', accountId: 'a2' } })).toEqual({ ...raw, type: 'session.account_switched', payload: { session, accountLabel: 'work' } })
   })
