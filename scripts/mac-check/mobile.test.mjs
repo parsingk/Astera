@@ -18,6 +18,11 @@ describe('the iPhone app on a person’s own Mac', () => {
     expect(simulatorOf([runtime('26.4', { supportedDeviceTypes: [phone('Air')] })])).toMatchObject({ says: 'iPhone Air, iOS 26.4' })
   })
 
+  it('takes the largest one for the pictures of the App Store', () => {
+    expect(simulatorOf([runtime('26.10')], true)).toMatchObject({ says: 'iPhone 17 Pro Max, iOS 26.10' })
+    expect(simulatorOf([runtime('26.4', { supportedDeviceTypes: [phone(17)] })], true)).toBeNull()
+  })
+
   it('finds none where no iOS is one the app runs on', () => {
     expect(simulatorOf([])).toBeNull()
     expect(simulatorOf([runtime('16.3'), runtime('26.4', { supportedDeviceTypes: [] })])).toBeNull()

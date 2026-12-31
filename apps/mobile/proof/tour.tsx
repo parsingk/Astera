@@ -5,7 +5,8 @@ import { App } from 'expo-router/build/qualified-entry'
 import { useEffect, type ReactNode } from 'react'
 import { filesRead, taskResult } from '../../../packages/mobile-client/src'
 import Link from '../modules/astera-link'
-import { client, lock, pairing, prefs } from '../src/client'
+import { client, lock, lookAround, pairing, prefs } from '../src/client'
+import { EXAMPLE } from '../src/example'
 import { createPlatform } from '../src/platform'
 import { toJobs } from '../src/ui/Down'
 import type { Start } from './cases'
@@ -32,10 +33,12 @@ async function tour(at: Start): Promise<void> {
     for (const end = Date.now() + LONGEST_MS; !is(); await pause(50)) if (Date.now() > end) throw new Error(`waited for ${what}`)
   }
   let n = 0
-  const shot = async (name: string): Promise<void> => {
+  const picture = async (name: string): Promise<void> => {
     await pause(STILL_MS)
-    await done({ do: 'shot', name: `${String(++n).padStart(2, '0')}-${name}` })
+    n++
+    await done({ do: 'shot', name })
   }
+  const shot = (name: string): Promise<void> => picture(`${String(n + 1).padStart(2, '0')}-${name}`)
   const open = async (to: Href, name: string): Promise<void> => {
     router.push(to)
     await shot(name)
@@ -43,9 +46,41 @@ async function tour(at: Start): Promise<void> {
     await pause(500)
   }
 
+  /** The example in the app, as the stores show it (docs/mobile-release.md): in each language, without any computer. */
+  const stores = async (): Promise<void> => {
+    if (!(await lookAround())) throw new Error('the example did not open')
+    const computer = EXAMPLE
+    for (const language of ['ko', 'en', 'ja', 'es'] as const) {
+      prefs.set({ language })
+      const its = (): string | undefined => client.computers()[0]?.sessions.value?.map((s) => s.title).join()
+      const before = its()
+      await until('the example in another language', () => client.computers()[0]?.state.at === 'live' && its() && (language === 'ko' || its() !== before))
+      const store = (name: string): Promise<void> => picture(`store-${language}-${name}`)
+      const at = async (to: Href, name: string): Promise<void> => {
+        router.push(to)
+        await store(name)
+        router.back()
+        await pause(500)
+      }
+      router.navigate('/jobs')
+      await store('1-jobs')
+      await at({ pathname: '/job/[computer]/[id]', params: { computer, id: 'job_ask' } }, '2-question')
+      await at({ pathname: '/talk/[computer]/[id]', params: { computer, id: 's_logs' } }, '3-permission')
+      await at({ pathname: '/task/[computer]/[id]', params: { computer, id: 'task_film_1' } }, '4-result')
+      await at({ pathname: '/diff/[computer]/[id]', params: { computer, id: 'task_failed_1' } }, '5-diff')
+      router.navigate('/activity')
+      await store('6-activity')
+      router.navigate('/settings')
+      await store('7-settings')
+    }
+    prefs.set({ language: 'system' })
+    toJobs()
+  }
+
   try {
     let looks = await done({ do: 'look', dark: true, large: false })
     await shot('welcome')
+    await stores()
     await open('/manual', 'manual')
     const { text } = await done({ do: 'pair' })
     // The same code, but for a port where nobody is
@@ -66,6 +101,8 @@ async function tour(at: Start): Promise<void> {
     await until('the pairing', () => pairing.step()?.at === 'paired')
     await shot('connected')
     toJobs()
+    // The example goes with the first real one
+    await until('the example to be gone', () => client.computers().length === 1 && client.computers()[0].runtimeId !== EXAMPLE)
     await until('its lists', () => client.computers()[0]?.jobs.value && client.computers()[0].sessions.value)
     await pause(STILL_MS)
     if (router.canGoBack()) throw new Error('the way back from the lists leads into the pairing')

@@ -64,6 +64,17 @@ node scripts/mobile-release/iphone.mjs --team <팀 ID> --upload
 
 App Store Connect로 보내는 것은 `--upload`를 붙였을 때뿐입니다. 만든 파일은 Xcode의 Organizer에서 올려도 됩니다.
 
+## 스토어 사진
+
+사진은 앱 안의 예시로 찍습니다. 실제 PC나 프로젝트의 이름은 나오지 않습니다. 네 언어로 일곱 장씩 `store-<언어>-<번호>-<화면>.png`라는
+이름으로 남습니다.
+
+- **iPhone**: Mac에서 `node scripts/mac-check/mobile.mjs --store`를 실행하면 `out/iphone/pictures`에 생깁니다. App Store가 받는 가장
+  큰 화면(Pro Max)으로 찍습니다. 앱을 시험하는 명령이라 다른 화면 사진도 함께 생깁니다.
+- **Android**: 에뮬레이터에서 `apps/mobile/proof/drive.mjs`를 `--shots <폴더>`와 함께 돌리면 생깁니다.
+
+Google Play에는 사진 2~8장, 아이콘(512x512), 대표 그림(1024x500)이 필요합니다. App Store에는 언어마다 1~10장을 올립니다.
+
 ## Google Play에 적을 것
 
 | 항목 | 답 |

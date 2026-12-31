@@ -3,6 +3,7 @@
 // half to what the client counts on (apps/mobile/proof) and leaves a picture of each screen.
 //
 //   node scripts/mac-check/mobile.mjs
+//   node scripts/mac-check/mobile.mjs --store     the same on the largest iPhone, whose pictures the App Store takes
 //
 // It works in the checkout it is in, and there only in what git ignores: node_modules where there is none yet, apps/mobile/ios,
 // and out/iphone with the logs and the pictures. Beyond that: a simulator of its own, removed at the end, a temporary folder,
@@ -21,16 +22,19 @@ const IOS = '16.4'
 const whole = (version) => [...version.split('.'), '0', '0'].slice(0, 3).join('.')
 export const isOlder = (a, b) => older(whole(a), whole(b))
 
-/** The simulator to make, of `simctl list -j runtimes`: the newest iOS, and the newest iPhone with a plain number. */
-export function simulatorOf(runtimes) {
+/** The simulator to make, of `simctl list -j runtimes`: the newest iOS, and the newest iPhone with a plain number, or the newest
+ *  Pro Max where it is `large`. */
+export function simulatorOf(runtimes, large = false) {
   const fit = runtimes
     .filter((r) => r.platform === 'iOS' && r.isAvailable && !isOlder(r.version, IOS))
     .map((r) => ({ ...r, phones: (r.supportedDeviceTypes ?? []).filter((d) => d.productFamily === 'iPhone') }))
     .filter((r) => r.phones.length > 0)
     .sort((a, b) => (isOlder(a.version, b.version) ? 1 : -1))[0]
   if (!fit) return null
-  const plain = fit.phones.filter((d) => /^iPhone \d+$/.test(d.name)).sort((a, b) => b.name.slice(7) - a.name.slice(7))
-  const phone = plain[0] ?? fit.phones[0]
+  const number = (d) => (large ? /^iPhone (\d+) Pro Max$/ : /^iPhone (\d+)$/).exec(d.name)?.[1]
+  const plain = fit.phones.filter(number).sort((a, b) => number(b) - number(a))
+  const phone = plain[0] ?? (large ? null : fit.phones[0])
+  if (!phone) return null
   return { runtime: fit.identifier, type: phone.identifier, says: `${phone.name}, iOS ${fit.version}` }
 }
 
@@ -101,11 +105,11 @@ export const install = (run, cwd) => {
   return process.platform === 'win32' ? run('cmd.exe', ['/d', '/c', 'npm', 'ci', '--ignore-scripts'], { cwd }) : run('npm', ['ci', '--ignore-scripts'], { cwd })
 }
 
-async function main() {
+async function main(store) {
   const { why, xcode } = toolsHere()
   if (why) refuse(why)
-  const simulator = simulatorOf(JSON.parse(ask('xcrun', ['simctl', 'list', '-j', 'runtimes']) ?? '{"runtimes":[]}').runtimes)
-  if (!simulator) refuse('iPhone 시뮬레이터가 없습니다: xcodebuild -downloadPlatform iOS')
+  const simulator = simulatorOf(JSON.parse(ask('xcrun', ['simctl', 'list', '-j', 'runtimes']) ?? '{"runtimes":[]}').runtimes, store)
+  if (!simulator) refuse(`${store ? 'Pro Max' : 'iPhone'} 시뮬레이터가 없습니다: xcodebuild -downloadPlatform iOS`)
 
   const root = realpathSync(join(dirname(fileURLToPath(import.meta.url)), '../..'))
   const app = join(root, 'apps', 'mobile')
@@ -171,4 +175,4 @@ async function main() {
   process.exit(good ? 0 : 1)
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) await main()
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) await main(process.argv.includes('--store'))

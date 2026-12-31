@@ -186,6 +186,9 @@ export function android({ device, adb: file = 'adb' }) {
     },
     look: !persons
       ? async ({ dark, large }) => {
+          // The hour of the pictures, and none of the system's own notices in them
+          adb('shell', 'settings', 'put', 'global', 'sysui_demo_allowed', '1')
+          for (const is of ['enter', 'clock -e hhmm 0930', 'notifications -e visible false', 'battery -e level 100 -e plugged false', 'network -e wifi show -e level 4 -e fully true']) adb('shell', 'am', 'broadcast', '-a', 'com.android.systemui.demo', '-e', 'command', ...is.split(' '))
           // A person sets it in the settings, and comes back to the app: it asks for the size of the text then
           home()
           adb('shell', 'settings', 'put', 'system', 'font_scale', large ? '2.0' : '1.0')
@@ -238,6 +241,7 @@ export function iphone({ device }) {
     async look({ dark, large }) {
       sim('ui', device, 'appearance', dark ? 'dark' : 'light')
       sim('ui', device, 'content_size', large ? 'accessibility-large' : 'large')
+      sim('status_bar', device, 'override', '--time', '9:30', '--batteryState', 'charged', '--batteryLevel', '100', '--wifiBars', '3', '--cellularMode', 'notSupported')
       await sleep(1000)
     },
     shot: (to) => void sim('io', device, 'screenshot', to),
