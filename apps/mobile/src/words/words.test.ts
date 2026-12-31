@@ -34,8 +34,8 @@ describe('the words of the app', () => {
   })
 
   it('take a name with no particle after it that a name could make wrong', () => {
-    // 와/과, 을/를, 이/가 and 은/는 go by the last sound of a name nobody here knows
-    for (const k of keys) expect([k, /\}(와|과|을|를|이|가|은|는|으로|로)(?![가-힣])/.test(ko[k])]).toEqual([k, false])
+    // 와/과, 을/를, 이/가 and 은/는 go by the last sound of a name nobody here knows; a size is always so many 바이트
+    for (const k of keys) expect([k, /(?<!\{size)\}(와|과|을|를|이|가|은|는|으로|로)(?![가-힣])/.test(ko[k])]).toEqual([k, false])
   })
 
   it('have their values put in, whatever those hold', () => {

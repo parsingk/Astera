@@ -21,6 +21,10 @@ const PATHS = {
   search: 'M11 4.5a6.5 6.5 0 1 0 .01 0M16 16l4.5 4.5',
   jobs: 'M4 6h16M4 12h10M4 18h13',
   pause: 'M8.5 6v12M15.5 6v12',
+  play: 'M8 5.5v13l10.5-6.5z',
+  /** The whole screen. */
+  full: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
+  image: 'M4 5h16v14H4zM4 16l4.5-4.5 4 4 3-3L20 17M15.5 9v.1',
   ask: 'M8.6 9a3.5 3.5 0 1 1 5.1 3.1c-1.1.6-1.7 1.3-1.7 2.6M12 18.6v.1',
   /** A newer version to be had. */
   save: 'M12 4v11M7 10.5l5 5 5-5M5 20h14',
@@ -42,10 +46,10 @@ const PATHS = {
 } as const
 export type IconName = keyof typeof PATHS
 
-export function Icon({ name, size = 20, colour = 'strong', width = 1.8 }: { name: IconName; size?: number; colour?: keyof Palette; width?: number }): ReactNode {
+export function Icon({ name, size = 20, colour = 'strong', width = 1.8, solid }: { name: IconName; size?: number; colour?: keyof Palette; width?: number; solid?: boolean }): ReactNode {
   const { c } = useLook()
   return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={c[colour]} strokeWidth={width} strokeLinecap="round" strokeLinejoin="round">
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill={solid ? c[colour] : 'none'} stroke={c[colour]} strokeWidth={width} strokeLinecap="round" strokeLinejoin="round">
       <Path d={PATHS[name]} />
     </Svg>
   )

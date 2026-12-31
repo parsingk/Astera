@@ -45,6 +45,23 @@ function rig(pieces: number, more = 0, ahead?: number) {
 }
 
 describe('which bytes of a film are asked for', () => {
+  it('says how far it is here from where the player stands', async () => {
+    const r = rig(40)
+    const to = (): number => (r.states.at(-1) as { to: number }).to / PIECE
+    r.film.need(0, 10)
+    await r.answer(1)
+    expect(to()).toBe(0)
+    await r.answer(0)
+    expect(to()).toBe(2)
+    r.film.need(20 * PIECE, 10)
+    await r.answer(2)
+    expect(to()).toBe(20)
+    await r.answer(20)
+    expect(to()).toBe(21)
+    r.film.need(PIECE, 10)
+    await r.answer(3)
+    expect(to()).toBe(4)
+  })
   it('is the wanted place first, then what is ahead of it, two at once and never a piece twice', async () => {
     const r = rig(40)
     r.film.need(2 * PIECE + 5, 10)
@@ -112,7 +129,7 @@ describe('which bytes of a film are asked for', () => {
     const r = rig(1, 100)
     r.film.need(0, r.size)
     await r.all()
-    expect(r.states).toEqual([{ at: 'reading', bytes: PIECE }, { at: 'reading', bytes: r.size }])
+    expect(r.states).toEqual([{ at: 'reading', bytes: PIECE, to: PIECE }, { at: 'reading', bytes: r.size, to: r.size }])
   })
 })
 
@@ -160,14 +177,14 @@ describe('a film that cannot be read on', () => {
     r.waits[0].run()
     expect(r.order()).toEqual([0, 1, 0, 1])
     await r.answer(0)
-    expect(r.states.at(-1)).toEqual({ at: 'reading', bytes: PIECE })
+    expect(r.states.at(-1)).toEqual({ at: 'reading', bytes: PIECE, to: PIECE })
   })
   it('goes on when what was asked beside it is answered after all', async () => {
     const r = rig(5)
     r.film.need(0, 10)
     await r.answer(0, { problem: { say: 'busy' } })
     await r.answer(1)
-    expect(r.states).toEqual([{ at: 'waiting' }, { at: 'reading', bytes: PIECE }])
+    expect(r.states).toEqual([{ at: 'waiting' }, { at: 'reading', bytes: PIECE, to: 0 }])
     expect(r.order()).toEqual([0, 1, 0, 2])
     expect(r.waits).toEqual([])
   })

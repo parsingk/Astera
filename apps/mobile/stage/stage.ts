@@ -12,7 +12,7 @@ import { scene, type Scene } from './scenes'
 import { begun, CARDS, goOn, talks, type Talk } from './talks'
 
 const cleanups: Array<() => Promise<void> | void> = []
-interface Computer { h: TestHost; sessions: TestSessions; projects: Record<string, string>; talks: Map<string, Talk>; dir: string; /** How the next change goes wrong. */ lose?: string }
+interface Computer { h: TestHost; sessions: TestSessions; projects: Record<string, string>; talks: Map<string, Talk>; dir: string; /** How the next change goes wrong. */ lose?: string; media?: string }
 const computers: Computer[] = []
 
 mkdirSync(process.argv[2], { recursive: true })
@@ -27,6 +27,7 @@ const USAGE: { id: string; name: string; provider: string; session: ReturnType<t
   { id: 'a3', name: 'Claude 예비', provider: 'claude', session: null, weekly: null, readAt: null }
 ]
 const COPILOT = { id: 'ext_0000c0de', agentId: 'github-copilot-cli', name: 'Copilot', mark: 'copilot', state: 'ready' }
+const AWAY = { status: 503, body: { error: 'build-box does not answer now', code: 'RUNTIME_OFFLINE', on: 'build-box' } }
 async function computer(name: string, port: number, folders: Record<string, string>): Promise<void> {
   const all = new Map<string, Talk>()
   const sessions: TestSessions = { rows: [], typed: [], transcript: (id) => all.get(id)?.file }
@@ -88,8 +89,18 @@ async function computer(name: string, port: number, folders: Record<string, stri
     if (req.cmd === 'sessions-list') return { ...r, body: (r.body as Record<string, unknown>[]).map(of) }
     if (req.cmd === 'runtime-overview') return { ...r, body: { ...(r.body as object), platform: 'win32', cpu: { percent: 42, cores: 16 }, memory: { total: 100, available: 32 }, disk: { free: 13, total: 100, where: 'projects' } } }
     if (req.cmd === 'tasks-media') {
-      const media = r.body as { files: { rel: string }[] }
-      return { ...r, body: { ...media, files: media.files.map((f) => ({ ...f, facts: FILMS[f.rel]?.facts })) } }
+      const media = r.body as { files: { rel: string }[]; total: number }
+      const files = media.files.map((f) => ({ ...f, facts: FILMS[f.rel]?.facts }))
+      if (files.length === 0) return r
+      if (me.media === 'offline') return AWAY
+      if (me.media === 'older') return { status: 501, body: { error: 'build-box needs a newer Astera', code: 'NOT_OFFERED', on: 'build-box' } }
+      return { ...r, body: { ...media, files, ...(me.media === 'many' ? { total: 34 } : me.media === 'left' ? { left: 3 } : {}) } }
+    }
+    if (req.cmd === 'tasks-media-chunk') {
+      if (me.media === 'slow') await new Promise((r) => setTimeout(r, 1_500))
+      if (me.media === 'away') return AWAY
+      if (me.media === 'changed') return { status: 409, body: { error: 'the file is another one now', code: 'FILE_REPLACED' } }
+      if (me.media === 'gone') return { status: 404, body: { error: 'no such file', code: 'FILE_NOT_FOUND' } }
     }
     if (req.cmd === 'accounts-usage') return { ...r, body: { accounts: port === PORT + 1 ? USAGE : [] } }
     if (req.cmd === 'sessions-facts') return { ...r, body: { ...(r.body as object), ...all.get(String(req.args.id))?.facts } }
@@ -219,6 +230,8 @@ const COMMANDS: Record<string, (c: Computer, q: Record<string, string>) => unkno
   // The next change: its `answer` never comes, the `text` itself never came, or that and the computer started again (`boot`);
   // or it takes its `time`, or is typed without its `enter`
   lose: (c, q) => void (c.lose = q.what),
+  // The files of a result from now on: offline | older | many | left, and a piece of one: slow | away | changed | gone
+  media: (c, q) => void (c.media = q.are),
   // The checks that run now end, one after another, each with the next of `codes`
   checked: async (c, q) => {
     for (const code of q.codes.split(',')) {

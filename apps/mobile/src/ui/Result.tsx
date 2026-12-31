@@ -16,6 +16,7 @@ import { useNotice } from './LinkNote'
 import { useLook } from './Look'
 import { Markdown } from './Markdown'
 import { Note } from './Note'
+import { Outputs } from './Outputs'
 import { useNow } from './now'
 import { Badge, Group, Part } from './Row'
 import { Text } from './Text'
@@ -68,7 +69,12 @@ export function Result({ computer, id, r }: { computer: ComputerView; id: string
   const to = { computer: computer.runtimeId, id }
   const output = (check: string, name: string) => (): void => router.push({ pathname: '/output/[computer]/[id]', params: { ...to, check, name, title: r.title } })
   // They are looked at once the work is known to be right, and else why it is not comes before them
-  const files = <FilesCard computer={computer} id={id} r={r} />
+  const files = (
+    <>
+      <Outputs computer={computer} id={id} r={r} />
+      <FilesCard computer={computer} id={id} r={r} />
+    </>
+  )
   return (
     <>
       <Hero mark={mark} title={t(key, params)} sub={underHeadline(r, now, language, t)} still={still} />

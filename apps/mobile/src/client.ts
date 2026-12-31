@@ -2,7 +2,7 @@
 import Constants from 'expo-constants'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Appearance, AppState, Platform } from 'react-native'
-import { agentRows, createMobileClient, diffRead, filesRead, jobDetail, loadOf, sessionModels, taskResult, usageRows, type AgentRow, type ComputerView, type DiffRead, type FileRow, type FilesRead, type JobDetail, type LinkState, type Load, type PairStep, type Said, type SessionModels, type Talk, type TaskResult, type UsageRow, type View } from '../../../packages/mobile-client/src'
+import { agentRows, createMobileClient, diffRead, filesRead, jobDetail, loadOf, sessionModels, taskOutputs, taskResult, usageRows, type AgentRow, type ComputerView, type DiffRead, type FileRow, type FilesRead, type JobDetail, type LinkState, type Load, type PairStep, type Said, type SessionModels, type Talk, type TaskOutputs, type TaskResult, type UsageRow, type View } from '../../../packages/mobile-client/src'
 import Link, { type NetworkKind } from '../modules/astera-link'
 import { createAnswers, type Answered } from './lib/ask'
 import { createSends, type Sent } from './lib/changes'
@@ -18,7 +18,9 @@ import { createStarts, starters, type Starter, type Starting } from './lib/start
 import { createToast } from './lib/toast'
 import { createPlatform } from './platform'
 
-export const client = createMobileClient({ platform: createPlatform(), version: Constants.expoConfig?.version ?? '', os: Platform.OS === 'ios' ? 'ios' : 'android' })
+const platform = createPlatform()
+export const { after } = platform
+export const client = createMobileClient({ platform, version: Constants.expoConfig?.version ?? '', os: Platform.OS === 'ios' ? 'ios' : 'android' })
 export const prefs = createPrefs({ get: (k) => Link.read(k), set: (k, v) => Link.write(k, v) })
 export const pairing = createPairing(
   (text, name, step) =>
@@ -342,6 +344,11 @@ export function useFiles(c: ComputerView, id: string, r: TaskResult | null): { g
   const { got, last, again } = useRead(c, 'runs-changed-files', r && { id: r.runId, taskId: id }, filesRead, r ? momentOf(r) : '')
   const missed = got !== null && 'problem' in got && r !== null && !isOver(r)
   return { got: (missed ? null : got) ?? last ?? got, again }
+}
+/** The videos and images it made, those of an earlier moment while the later ones are read. */
+export function useOutputs(c: ComputerView, id: string, r: TaskResult | null): { got: Got<TaskOutputs> | null; again(): void } {
+  const { got, last, again } = useRead(c, 'tasks-media', r && { id }, taskOutputs, r ? momentOf(r) : '')
+  return { got: got ?? last, again }
 }
 /** What changed in one of them. */
 export function useDiff(c: ComputerView, id: string, r: TaskResult, file: FileRow): { got: Got<DiffRead> | null; again(): void } {

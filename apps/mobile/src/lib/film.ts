@@ -11,8 +11,8 @@ export const AHEAD = 8 << 20
 const AGAIN_MS = 5_000
 
 export type FilmState =
-  /** `bytes`: how much of it is here. */
-  | { at: 'reading'; bytes: number }
+  /** `bytes`: how much of it is here; `to`: up to where all of it is, from where the player stands. */
+  | { at: 'reading'; bytes: number; to: number }
   /** The computer does not answer, or the one named: it goes on by itself. */
   | { at: 'waiting'; on?: string }
   /** `full`: this phone has no room for it. */
@@ -71,6 +71,11 @@ export function createFilm(o: {
     }
     return places[0] && open(places[0].to, places[0].to + (o.ahead ?? AHEAD) / PIECE)
   }
+  const to = (): number => {
+    let i = places[0]?.from ?? 0
+    while (here.has(i)) i++
+    return Math.min(o.size, i * PIECE)
+  }
   const isIt = (p: OutputPiece): boolean =>
     !p.changing && p.size === o.size && (version === null || (p.identity === version.identity && p.mtimeMs === version.mtimeMs))
 
@@ -100,7 +105,7 @@ export function createFilm(o: {
     if (good) {
       here.add(i)
       bytes += length
-      o.onState({ at: 'reading', bytes })
+      o.onState({ at: 'reading', bytes, to: to() })
     } else if (broken.has(i)) return end('changed')
     else broken.add(i)
     go()
