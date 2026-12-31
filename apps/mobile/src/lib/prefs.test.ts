@@ -76,14 +76,14 @@ describe('what the person chose for this app', () => {
   it('has notices off until they were asked for, and older choices get the new ones', async () => {
     const { prefs } = make('{"theme":"dark","lock":false}')
     await prefs.load()
-    expect(prefs.now()).toEqual({ theme: 'dark', language: 'system', computer: null, lock: false, notices: false, asks: true, ends: true, replies: true, hold: true, content: false, quiet: { on: false, from: 1320, to: 480 } })
+    expect(prefs.now()).toEqual({ theme: 'dark', language: 'system', computer: null, lock: false, asked: false, notices: false, asks: true, ends: true, replies: true, hold: true, content: false, quiet: { on: false, from: 1320, to: 480 } })
     const odd = make('{"notices":"yes","asks":0,"content":1,"quiet":{"on":true,"from":-1,"to":1440}}')
     await odd.prefs.load()
     expect(odd.prefs.now()).toEqual({ ...NONE, quiet: { on: true, from: 1320, to: 480 } })
   })
 
   it('has each of the new ones set and kept', async () => {
-    for (const over of [{ notices: true }, { asks: false }, { ends: false }, { replies: false }, { hold: false }, { content: true }, { quiet: { on: true, from: 0, to: 1410 } }]) {
+    for (const over of [{ asked: true }, { notices: true }, { asks: false }, { ends: false }, { replies: false }, { hold: false }, { content: true }, { quiet: { on: true, from: 0, to: 1410 } }]) {
       const { prefs, wrote } = make(null)
       await prefs.load()
       let told = 0

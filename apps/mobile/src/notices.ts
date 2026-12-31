@@ -8,7 +8,7 @@ import Link from '../modules/astera-link'
 import { after, client, isReady, lock, onStart, prefs, stateOf } from './client'
 import { isGone } from './lib/computer'
 import { isComing } from './lib/link'
-import { createCards, createTelling, subjectSeen, type Card, type Looked } from './lib/notices'
+import { createCards, createTelling, subjectSeen, type Card, type Looked, type NoticeState } from './lib/notices'
 import type { Asking } from './ui/Ask'
 import { languageOf, sayIn, type Language } from './words'
 
@@ -58,6 +58,23 @@ client.on(tell)
 prefs.on(tell)
 lock.on(tell)
 AppState.addEventListener('change', tell)
+
+export const useNoticeState = (): NoticeState =>
+  useSyncExternalStore(
+    (cb) => {
+      const s = AppState.addEventListener('change', cb)
+      return () => s.remove()
+    },
+    () => Link.noticeState()
+  )
+/** Asks the phone where it still lets an app ask, else leads to its settings: whoever comes back from there with them on wanted
+ *  that here. */
+export async function turnOn(): Promise<void> {
+  const state = Link.noticeState()
+  if (state === 'ask' && !(await Link.noticeAsk())) return
+  prefs.set({ notices: true })
+  if (state === 'off') Link.noticeSettings()
+}
 
 /** The person looks at this while the screen that calls it is the one on top. */
 export function useSeeing(runtimeId: string, kind: Looked['kind'], id: string): void {

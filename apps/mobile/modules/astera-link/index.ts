@@ -96,6 +96,8 @@ declare class AsteraLinkModule extends NativeModule<Told> {
    *  begin now, which it may while the app is on the screen. It begins again by itself after the phone was off. */
   hold(lasting: { title: string; text: string; link: string } | null): boolean
   holding(): boolean
+  /** Whether an iPhone starts the app now and then while it is closed (Background App Refresh). Only an iPhone's has it. */
+  wakes(): 'on' | 'off'
 }
 
 export default requireNativeModule<AsteraLinkModule>('AsteraLink')

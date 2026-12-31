@@ -15,6 +15,7 @@ import { Button } from '../../ui/Button'
 import { Head } from '../../ui/Head'
 import { useAsk } from '../../ui/Lock'
 import { useLook } from '../../ui/Look'
+import { Notices } from '../../ui/Notices'
 import { useNow } from '../../ui/now'
 import { Group, Part, Setting, Switch } from '../../ui/Row'
 import { Choices, Sheet } from '../../ui/Sheet'
@@ -56,6 +57,7 @@ function SettingsOf({ computer }: { computer: ComputerView }): ReactNode {
           <Setting icon="files" title={t('settings.projects')} value={t('settings.projects.n', { n: projects.value?.length ?? grant.projects.length })} onPress={() => router.push({ pathname: '/access', params })} />
           <Setting icon="link" title={t('settings.diagnose')} value={t(STANDS[verdict(stateOf(computer), net).is])} onPress={() => router.push({ pathname: '/diagnose', params })} />
         </Group>
+        <Notices />
         <Part title={t('settings.app')}>
           <Group inset={58}>
             <Switch icon="phone" title={t('settings.lock')} sub={lockable ? undefined : t('settings.lock.none')} on={locks} disabled={!lockable} onPress={() => void switchLock(!locks, { lock, ask, set: (on) => prefs.set({ lock: on }) })} />

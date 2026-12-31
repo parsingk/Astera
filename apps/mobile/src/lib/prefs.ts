@@ -8,6 +8,8 @@ export interface Prefs {
   computer: string | null
   /** The app asks who holds the phone, where the phone can. */
   lock: boolean
+  /** Whether they want to be told was asked. */
+  asked: boolean
   /** The person wants to be told. It is off until they said so, and what follows is of no use before. */
   notices: boolean
   asks: boolean
@@ -26,7 +28,7 @@ export const LANGUAGES = ['system', 'ko', 'en', 'ja', 'es'] as const satisfies r
 const KEY = 'prefs'
 export const NONE: Prefs = {
   theme: 'system', language: 'system', computer: null, lock: true,
-  notices: false, asks: true, ends: true, replies: true, hold: true, content: false, quiet: { on: false, from: 22 * 60, to: 8 * 60 }
+  asked: false, notices: false, asks: true, ends: true, replies: true, hold: true, content: false, quiet: { on: false, from: 22 * 60, to: 8 * 60 }
 }
 
 const minuteOf = (v: unknown, other: number): number => (Number.isInteger(v) && (v as number) >= 0 && (v as number) < 24 * 60 ? (v as number) : other)
@@ -43,12 +45,13 @@ const read = (text: string | null): Prefs => {
     /* what nobody can read is nothing chosen */
   }
   if (typeof v !== 'object' || v === null) return NONE
-  const { theme, language, computer, lock, notices, asks, ends, replies, hold, content, quiet } = v as Record<string, unknown>
+  const { theme, language, computer, lock, asked, notices, asks, ends, replies, hold, content, quiet } = v as Record<string, unknown>
   return {
     theme: THEMES.find((x) => x === theme) ?? NONE.theme,
     language: LANGUAGES.find((x) => x === language) ?? NONE.language,
     computer: typeof computer === 'string' ? computer : null,
     lock: lock !== false,
+    asked: asked === true,
     notices: notices === true,
     asks: asks !== false,
     ends: ends !== false,

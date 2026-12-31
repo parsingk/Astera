@@ -1,14 +1,15 @@
 // From a code to a paired computer: on its way, the number to compare, and how it ended. To leave it is to call it off.
 import { useRouter } from 'expo-router'
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Linking, View } from 'react-native'
 import type { PairStep } from '../../../../packages/mobile-client/src'
-import { pairing, useNet, usePairing } from '../client'
+import { pairing, prefs, useNet, usePairing } from '../client'
 import { failureView, systemName } from '../lib/pairing'
 import { Button } from '../ui/Button'
 import { Down, toJobs } from '../ui/Down'
 import { Icon, Ring, type IconName } from '../ui/Icon'
 import { useLook } from '../ui/Look'
+import { AskNotices } from '../ui/Notices'
 import { Badge, Group, Row, Tile } from '../ui/Row'
 import { Screen } from '../ui/Screen'
 import { MONO, Text } from '../ui/Text'
@@ -103,8 +104,10 @@ function Failed({ why }: { why: Parameters<typeof failureView>[0] }): ReactNode 
 
 function Connected({ name, grant }: Extract<PairStep, { at: 'paired' }>['computer']): ReactNode {
   const { t } = useLook()
+  // It stays what it was while it is answered
+  const [asks] = useState(() => !prefs.now().asked && !prefs.now().notices)
   return (
-    <Screen back={false} foot={<Button label={t('connected.jobs')} onPress={toJobs} />}>
+    <Screen back={false} foot={asks ? <AskNotices onEnd={toJobs} /> : <Button label={t('connected.jobs')} onPress={toJobs} />}>
       <View style={{ gap: 20 }}>
         <Badge icon="check" ground="goodSoft" ink="good" />
         <Text as="hero">{t('connected.title', { name })}</Text>

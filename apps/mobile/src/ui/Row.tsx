@@ -104,9 +104,25 @@ export function Switch({ icon, title, sub, on, disabled = false, onPress }: { ic
         <Text as="name" style={{ fontWeight: '400' }}>{title}</Text>
         {sub !== undefined && <Text as="sub">{sub}</Text>}
       </View>
-      <View style={{ width: 50, height: 30, borderRadius: 15, padding: 3, alignItems: on ? 'flex-end' : 'flex-start', backgroundColor: on ? c.accent : c.off, opacity: disabled ? 0.5 : 1 }}>
-        <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: '#ffffff' }} />
-      </View>
+      <Knob on={on} disabled={disabled} />
+    </Pressable>
+  )
+}
+
+function Knob({ on, disabled }: { on: boolean; disabled?: boolean }): ReactNode {
+  const { c } = useLook()
+  return (
+    <View style={{ width: 50, height: 30, borderRadius: 15, padding: 3, alignItems: on ? 'flex-end' : 'flex-start', backgroundColor: on ? c.accent : c.off, opacity: disabled ? 0.5 : 1 }}>
+      <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: '#ffffff' }} />
+    </View>
+  )
+}
+
+/** A switch by itself, next to the title of what it is of. */
+export function Toggle({ label, on, onPress }: { label: string; on: boolean; onPress(): void }): ReactNode {
+  return (
+    <Pressable accessibilityRole="switch" accessibilityState={{ checked: on }} accessibilityLabel={label} onPress={onPress} style={{ minWidth: 50, minHeight: 44, justifyContent: 'center' }}>
+      <Knob on={on} />
     </Pressable>
   )
 }

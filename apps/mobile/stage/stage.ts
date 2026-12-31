@@ -1,7 +1,7 @@
 // Two computers for looking at the app and for its proof: real Gateways over made-up Jobs and sessions, so that no agent runs
 // and no name of this PC is on a picture. `index.mjs` starts it with a folder and a port, and tells it what to do on that
 // port of 127.0.0.1; the computers are at the two after it.
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import { startTestHost, type TestHost, type TestSessions } from '../../../src/host/placements/testHost'
@@ -45,7 +45,8 @@ async function computer(name: string, port: number, folders: Record<string, stri
     writeFileSync(`${at.profileDir}/app-settings.json`, '{"orchAlwaysOnMigrated":true}')
   }
   rmSync(`${at.profileDir}/orch`, { recursive: true, force: true })
-  const h = await startTestHost({ name, version: '1.6.0', events: true, gateway: { port }, sessions, at }, cleanups)
+  // Its events are named for the boot: a phone that knew those of the last one takes none of these for them
+  const h = await startTestHost({ name, version: '1.6.0', events: true, bootId: randomUUID().replaceAll('-', ''), gateway: { port }, sessions, at }, cleanups)
   h.lets.listen = '192.0.2.10'
   const call = h.orch.call
   h.orch.call = async (req, ...rest) => {
@@ -93,9 +94,9 @@ async function computer(name: string, port: number, folders: Record<string, stri
         ...r,
         body: {
           rows: (r.body as { rows: Record<string, unknown>[] }).rows.map((x) => {
-            const over = x.session && all.get((x.session as { id: string }).id)?.over
-            if (!over) return x
-            return { ...x, session: of(x.session as Record<string, unknown>), ...(x.what === 'asks' && over.needs ? { stands: 'open' } : x.what === 'limit' && over.limit ? { stands: 'open' } : {}) }
+            if (!x.session) return x
+            const session = of(x.session as Record<string, unknown>)
+            return { ...x, session, ...((x.what === 'asks' && session.needs) || (x.what === 'limit' && session.limit) ? { stands: 'open' } : {}) }
           })
         }
       }
