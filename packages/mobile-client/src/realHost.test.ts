@@ -170,6 +170,34 @@ describe('two computers', () => {
     expect(p.of(b.h).state.at).toBe('live')
   })
 
+  it('an event reaches a phone at rest at once, and what it missed is there when it is back', async () => {
+    const c = await furnished('studio')
+    const one = (await c.h.ok('tasks-add', { job: c.job, title: 'one', spec: 'do it', account: 'acc_claude' })).id as string
+    await c.h.ok('tasks-add', { job: c.job, title: 'two', spec: 'then this', account: 'acc_claude', deps: [one] })
+    const run = (await c.h.ok('jobs-run', { id: c.job })).id as string
+    const task = c.h.state().tasks.find((t) => t.runId === run && t.title === 'two')!.id
+    const p = phone()
+    await pair(p, c)
+    p.node.at.held = true
+    p.node.at.show(false)
+    const sent: string[] = []
+    p.node.at.cut = (way, f) => {
+      if (way === 'out') sent.push(String(f.cmd ?? `${f.t} ${f.on}`))
+      return false
+    }
+    await until(() => expect(sent).toContain('phone-rest true'))
+    await until(() => expect(sent.at(-1)).toBe('events-poll'))
+    sent.length = 0
+    const from = Date.now()
+    await c.h.ok('gate-create', { task, question: 'Go on?' })
+    await until(() => expect(p.of(c.h).activity.value?.[0]).toMatchObject({ what: 'asks', stands: 'open', job: { id: c.job, ask: 'Go on?' } }))
+    expect(Date.now() - from).toBeLessThan(5_000)
+    expect([new Set(sent), p.of(c.h).questions.value]).toEqual([new Set(['events-poll', 'activity-list']), []])
+    p.node.at.show(true)
+    await until(() => expect(p.of(c.h).questions.value?.map((q) => q.question)).toEqual(['Go on?']))
+    expect(p.node.at.connects).toBe(2)
+  })
+
   it('a question answered at the desk first is told with that answer (AMC-34)', async () => {
     const c = await furnished('studio')
     const task = (await c.h.ok('tasks-add', { job: c.job, title: 'one', spec: 'do it', account: 'acc_claude' })).id as string

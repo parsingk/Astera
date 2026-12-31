@@ -17,6 +17,7 @@ const make = async (first = page(['c', 'd'], 200), f = facts()) => {
   const asked = askedCalls()
   const seen: Array<View<Talk>> = []
   const talk = openConversation({ id: 's1', calls: asked.calls, platform: clock, onView: (v) => seen.push(v) })
+  talk.heard()
   await asked.last('sessions-facts').give(f)
   await asked.last('sessions-conversation').give(first)
   return { clock, asked, seen, talk, ids: () => seen.at(-1)!.value?.turns.map((t) => t.id), count: () => asked.of('sessions-conversation').length, newest: () => asked.last('sessions-conversation') }

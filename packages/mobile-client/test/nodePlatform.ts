@@ -15,8 +15,18 @@ export function nodePlatform() {
   const kept = new Map<string, string>()
   const keys = new Map<string, KeyObject>()
   const watching = new Set<(shown: boolean) => void>()
+  let leaving = false
   const at = {
     shown: true,
+    /** The phone keeps the app at work off the screen. */
+    held: false,
+    /** What the client waits for once it is off the screen is short as well. */
+    show: (on: boolean): void => {
+      at.shown = on
+      leaving = !on
+      for (const cb of [...watching]) cb(on)
+      leaving = false
+    },
     connects: 0,
     /** Asked of every frame: true cuts the connection there, and that frame goes no further. With `late` the phone has lost the
      *  connection and the computer has not: the frame is still on its way, and arrives when `at.late` is called. */
@@ -82,10 +92,11 @@ export function nodePlatform() {
     newId: () => randomUUID(),
     now: () => Date.now(),
     after: (ms, run) => {
-      const t = setTimeout(run, isPause(ms) ? ms / 50 : ms)
+      const t = setTimeout(run, leaving || isPause(ms) ? ms / 50 : ms)
       return () => clearTimeout(t)
     },
     shown: { is: () => at.shown, on: (cb) => (watching.add(cb), () => void watching.delete(cb)) },
+    hold: { is: () => at.held, on: () => () => {}, onTick: () => () => {} },
     network: { on: () => () => {} },
     broke: (e) => {
       throw e

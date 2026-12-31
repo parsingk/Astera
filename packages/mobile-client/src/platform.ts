@@ -41,6 +41,9 @@ export interface Platform {
   after(ms: number, run: () => void): () => void
   /** Whether the app is on screen, and each change of it. */
   shown: { is(): boolean; on(cb: (shown: boolean) => void): () => void }
+  /** Whether the phone keeps the app at work off the screen, and each change of it. `onTick` is told now and then while it does:
+   *  no timer runs while the phone sleeps. Without it the app is on its own there. */
+  hold?: { is(): boolean; on(cb: () => void): () => void; onTick(cb: () => void): () => void }
   /** Told when the phone is on another network than before: a connection made over that one may be dead and not say so. */
   network: { on(cb: () => void): () => void }
   /** What a callback of the screen threw. It ends nothing here, and is the app's to see. */

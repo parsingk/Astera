@@ -318,6 +318,8 @@ export interface Views {
   /** Reads something else and keeps it current, until what it gives back is called. */
   watch<T>(cmd: string, args: Record<string, unknown>, o: Watch<T>): () => void
   heard(e: Heard[]): void
+  /** Off the screen: only what happened is read, and by no clock. All of it again takes an `all()`. */
+  rest(on: boolean): void
   /** Everything is read, as after a sign-in. */
   all(): void
   ended(): void
@@ -333,10 +335,12 @@ export function createViews(o: { runtimeId: string; calls: Pick<Calls, 'call'>; 
   const key = `names:${o.runtimeId}`
   let writes: Promise<unknown> = Promise.resolve()
   let stopWrite: (() => void) | null = null
+  /** Nobody sees what is read. */
+  let resting = false
 
   const list = <T>(cmd: string, args: Record<string, unknown>, read: (b: unknown) => T[] | null, ms = EVERY_MS): Reader<T[]> =>
     createReader<T[]>({
-      cmd, args, read, every: () => ms, calls, platform,
+      cmd, args, read, every: () => (resting ? null : ms), calls, platform,
       onView: (v) => {
         if (v.problem === null) writeSoon()
         o.onChange()
@@ -389,7 +393,7 @@ export function createViews(o: { runtimeId: string; calls: Pick<Calls, 'call'>; 
       const reader = createReader({ cmd, args, read: w.read, every: () => (typeof w.every === 'function' ? w.every() : w.every) ?? EVERY_MS, calls, platform, onView: w.onView })
       const one = { reader: reader as Reader<unknown>, hears: w.hears }
       watched.add(one)
-      reader.ask()
+      if (!resting) reader.ask()
       return () => {
         watched.delete(one)
         reader.clear()
@@ -397,10 +401,19 @@ export function createViews(o: { runtimeId: string; calls: Pick<Calls, 'call'>; 
     },
     heard: (events) => {
       const kinds = new Set<Kind>(events.flatMap((e) => kindsOf(e.type)))
+      if (resting) return void (kinds.has('activity') && lists.activity.ask())
       for (const k of kinds) lists[k].ask()
       for (const w of watched) if (events.some((e) => w.hears(e))) w.reader.ask()
     },
+    rest: (on) => {
+      resting = on
+      if (!on) return
+      for (const l of Object.values(lists)) l.ended()
+      for (const w of watched) w.reader.ended()
+      lists.activity.ask()
+    },
     all: () => {
+      if (resting) return lists.activity.ask()
       for (const l of Object.values(lists)) l.ask()
       for (const w of watched) w.reader.ask()
     },

@@ -115,7 +115,7 @@ export function fakeWire(address = 'a', did: string[] = []): FakeWire {
 }
 
 /** A whole platform. `reach` says what is at an address; without it every address answers. */
-export function fakePlatform(o: { clock?: FakeClock; reach?: (address: string) => 'yes' | 'no' | 'other' | Promise<'yes' | 'no' | 'other'> } = {}) {
+export function fakePlatform(o: { clock?: FakeClock; /** A phone that can keep the app at work off the screen, and whether it does. */ holds?: boolean; reach?: (address: string) => 'yes' | 'no' | 'other' | Promise<'yes' | 'no' | 'other'> } = {}) {
   const clock = o.clock ?? fakeClock()
   const did: string[] = []
   const store = fakeStore(did)
@@ -124,7 +124,10 @@ export function fakePlatform(o: { clock?: FakeClock; reach?: (address: string) =
   const watching = new Set<(shown: boolean) => void>()
   const moving = new Set<() => void>()
   const broken: unknown[] = []
+  const holding = new Set<() => void>()
+  const ticking = new Set<() => void>()
   let shown = true
+  let holds = o.holds === true
   let ids = 0
   const platform: Platform = {
     connect: async ({ address }) => {
@@ -155,6 +158,7 @@ export function fakePlatform(o: { clock?: FakeClock; reach?: (address: string) =
     after: clock.after,
     shown: { is: () => shown, on: (cb) => (watching.add(cb), () => void watching.delete(cb)) },
     network: { on: (cb) => (moving.add(cb), () => void moving.delete(cb)) },
+    ...(o.holds === undefined ? {} : { hold: { is: () => holds, on: (cb: () => void) => (holding.add(cb), () => void holding.delete(cb)), onTick: (cb: () => void) => (ticking.add(cb), () => void ticking.delete(cb)) } }),
     broke: (e) => void broken.push(e)
   }
   return {
@@ -172,6 +176,13 @@ export function fakePlatform(o: { clock?: FakeClock; reach?: (address: string) =
     },
     /** The newest connection. */
     wire: () => wires.at(-1)!,
+    hold: (on: boolean) => {
+      holds = on
+      for (const cb of [...holding]) cb()
+    },
+    tick: () => {
+      for (const cb of [...ticking]) cb()
+    },
     show: (on: boolean) => {
       shown = on
       for (const cb of [...watching]) cb(on)

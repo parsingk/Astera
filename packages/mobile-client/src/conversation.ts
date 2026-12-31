@@ -122,7 +122,7 @@ const STILL_MS = 10_000
 export interface Conversation {
   /** Reads the page before the oldest there is. False when it could not. */
   older(): Promise<boolean>
-  /** Something was heard of the session, or the connection is back. */
+  /** It is to be read: at first, when something was heard of the session, and when the connection is back. */
   heard(): void
   ended(): void
   close(): void
@@ -157,7 +157,6 @@ export function openConversation(o: { id: string; calls: Pick<Calls, 'call'>; pl
     facts.ask()
     newest.ask()
   }
-  ask()
 
   return {
     older: async () => {

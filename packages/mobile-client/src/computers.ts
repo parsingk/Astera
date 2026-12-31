@@ -1,6 +1,7 @@
 // The computers this phone is paired with (Mobile M2 design §9). Each has a key, a connection, lists and changes of its own,
 // under its Runtime's id, so a Job or a session is never taken by its id alone: two computers may well have the same. While
-// the app is on screen all of them are connected; off it none is, after a short while.
+// the app is on screen all of them are connected. Off it, after a short while, none is; where the phone holds the app they stay,
+// at rest, and only what happened is read (Mobile M4 design §4).
 import { savedGrant, type PhoneGrant } from '../../../src/core/remote/phoneGrant'
 import { createCalls } from './calls'
 import { createChanges, written, type ChangeEnd, type Changes, type OpenChange } from './changes'
@@ -64,6 +65,9 @@ export interface MobileClient {
    *  let go of some of it. */
   forget(): Promise<void>
   on(cb: () => void): () => void
+  /** Off the screen, on a phone that does not hold the app: connects, reads what happened, and lets go again, unless the app is
+   *  on the screen by then. It is over within `ms`. */
+  visit(ms: number): Promise<void>
   close(): void
 }
 
@@ -119,6 +123,10 @@ interface Unit {
   /** Connects, and at once where it waits to. */
   connect(): void
   disconnect(): void
+  /** Nobody sees it: it says little, and reads only what happened. Turned off, everything is read. */
+  rest(on: boolean): void
+  /** Finds out whether a connection that said nothing for long still lives. */
+  check(): void
   /** Connects anew, whatever connection it has. */
   again(): void
   /** Asks the computer to forget this phone, where it can be asked; whether it has. */
@@ -138,6 +146,7 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
   let view: ComputerView | null = null
   let ready: Ready | null = null
   let leaving = false
+  let resting = false
   /** This phone is not on the computer's list. */
   let told = kept.gone === true
   const talks = new Map<Conversation, string>()
@@ -179,10 +188,12 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
   })
   const heard = (events: Heard[]): void => {
     views.heard(events)
+    if (resting) return
     for (const [talk, id] of talks) if (events.some((e) => e.sessionId === id)) talk.heard()
   }
   const readAll = (): void => {
     views.all()
+    if (resting) return
     for (const talk of talks.keys()) talk.heard()
   }
   const follow = createFollow({ calls, platform, onAll: readAll, onHeard: heard })
@@ -274,6 +285,7 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
     conversation: (id: string, onView: (v: View<Talk>) => void) => {
       const talk = openConversation({ id, calls, platform, onView: guarded(platform, onView, undefined) })
       talks.set(talk, id)
+      if (!resting) talk.heard()
       return {
         older: talk.older,
         close: () => {
@@ -310,6 +322,16 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
       link.now()
     },
     disconnect: link.stop,
+    rest: (on) => {
+      if (resting === on) return
+      resting = on
+      views.rest(on)
+      if (on) for (const talk of talks.keys()) talk.ended()
+      link.rest(on)
+      // It reads everything once it is turned off
+      follow.rest(on)
+    },
+    check: link.check,
     again: link.again,
     tell: async () => {
       // Its answer, or the connection it closes: either may come first
@@ -335,8 +357,9 @@ export function createMobileClient(o: { platform: Platform; version: string; os:
   let loaded = false
   let writes: Promise<unknown> = Promise.resolve()
   const listeners = new Set<() => void>()
-  /** Connections are to be up. */
-  let up = platform.shown.is()
+  const held = (): boolean => platform.hold?.is() === true
+  /** What the connections are to be: `rest` is up, with nobody to see what they bring. */
+  let at: 'on' | 'rest' | 'off' = platform.shown.is() ? 'on' : held() ? 'rest' : 'off'
   let hiddenAt: number | null = null
   let stopTimer = (): void => {}
 
@@ -351,28 +374,37 @@ export function createMobileClient(o: { platform: Platform; version: string; os:
   const unitOf = (kept: Kept): Unit => createUnit(kept, { platform, version: o.version, onChange: changed, onRecord: saveSoon })
   const find = (runtimeId: string): number => units.findIndex((u) => u.record().runtimeId === runtimeId)
 
-  const connect = (): void => {
-    up = true
-    for (const u of units) u.connect()
+  const put = (u: Unit): void => {
+    if (at === 'off') return u.disconnect()
+    u.rest(at === 'rest')
+    u.connect()
   }
-  const disconnect = (): void => {
-    up = false
-    for (const u of units) u.disconnect()
+  const go = (to: typeof at): void => {
+    at = to
+    for (const u of units) put(u)
   }
+  const leave = (): void => go(held() ? 'rest' : 'off')
   const unwatch = platform.shown.on((shown) => {
     stopTimer()
     if (!shown) {
       hiddenAt = platform.now()
-      stopTimer = platform.after(OFF_SCREEN_MS, disconnect)
+      stopTimer = platform.after(OFF_SCREEN_MS, leave)
       return
     }
-    // A phone that holds the app still runs no timer either: what was open then is not to be trusted
-    if (hiddenAt !== null && platform.now() - hiddenAt >= OFF_SCREEN_MS) disconnect()
+    // A phone that stops the app runs no timer either: what was open then is not to be trusted. At rest it is asked instead
+    if (at === 'on' && hiddenAt !== null && platform.now() - hiddenAt >= OFF_SCREEN_MS) go('off')
     hiddenAt = null
-    connect()
+    go('on')
+  })
+  const unhold = platform.hold?.on(() => {
+    // On the screen, and for a while after it, the connections are up either way
+    if (at !== 'on') leave()
+  })
+  const untick = platform.hold?.onTick(() => {
+    if (at === 'rest') for (const u of units) u.check()
   })
   const unmove = platform.network.on(() => {
-    if (up) for (const u of units) u.again()
+    if (at !== 'off') for (const u of units) u.again()
   })
 
   /** Takes a computer in, in the place of its earlier self where it was paired before. */
@@ -391,7 +423,7 @@ export function createMobileClient(o: { platform: Platform; version: string; os:
     }
     // Both keep their names and changes in one place: the old one is out of it before the new one begins
     await old?.clear().catch(() => {})
-    if (up) unit.connect()
+    put(unit)
     changed()
   }
 
@@ -408,7 +440,7 @@ export function createMobileClient(o: { platform: Platform; version: string; os:
     await Promise.all(all.map((u) => u.load()))
     units = all
     loaded = true
-    if (up) connect()
+    if (at !== 'off') go(at)
     changed()
   }
 
@@ -478,11 +510,33 @@ export function createMobileClient(o: { platform: Platform; version: string; os:
       listeners.add(one)
       return () => void listeners.delete(one)
     },
+    visit: (ms) => {
+      if (at !== 'off') return Promise.resolve()
+      const from = platform.now()
+      const over = (): boolean => loaded && units.every((u) => u.view().state.at === 'ended' || (u.view().activity.readAt ?? -1) >= from)
+      return new Promise((done) => {
+        const end = (): void => {
+          stop()
+          listeners.delete(look)
+          if (at === 'rest' && !held()) go('off')
+          done()
+        }
+        const look = (): void => {
+          if (over()) end()
+        }
+        const stop = platform.after(ms, end)
+        listeners.add(look)
+        go('rest')
+        look()
+      })
+    },
     close: () => {
       unwatch()
+      unhold?.()
+      untick?.()
       unmove()
       stopTimer()
-      disconnect()
+      go('off')
     }
   }
 }

@@ -911,3 +911,214 @@ describe('what happened on a computer', () => {
     expect(c.at('a').news(CHOICES)).toEqual({ show: [], stay: new Set(), quiet: false })
   })
 })
+
+describe('off the screen, where the phone holds the app', () => {
+  const LISTS = ['projects-list', 'jobs-list', 'questions-list', 'sessions-list', 'activity-list']
+  const asked = (w: FakeWire) => LISTS.map((cmd) => w.of('call').filter((f) => f.cmd === cmd).length)
+  const happened = (id: string) => ({ id, at: '2026-12-30T00:00:00.000Z', what: 'done', stands: 'open', job: job('j1', 'fix it') })
+  /** Live, read, and then off the screen for long enough. */
+  const away = async (p = fakePlatform({ holds: true })) => {
+    const c = await make([computer('a')], p)
+    await signIn(c.wire('a'))
+    await fill(c.wire('a'))
+    c.p.show(false)
+    await c.p.clock.pass(20_000)
+    return c
+  }
+
+  it('it stays, and reads only what happened', async () => {
+    const p = fakePlatform({ holds: true })
+    const c = await make([computer('a')], p)
+    await signIn(c.wire('a'))
+    await fill(c.wire('a'), { sessions: [session('s1')] })
+    const w = c.wire('a')
+    c.at('a').conversation('s1', () => {})
+    c.at('a').watch('jobs-get', { id: 'j1' }, { read: (b) => b, hears: () => true, onView: () => {} })
+    await settled()
+    p.show(false)
+    await p.clock.pass(20_000)
+    expect([w.closed, c.at('a').state.at, w.of('phone-rest')]).toEqual([false, 'live', [{ t: 'phone-rest', on: true }]])
+    // What happened up to now, and then nothing by the clock but the wait for more
+    await give(w, 'activity-list', { rows: [] })
+    await give(w, 'events-poll', { events: [], cursor: 'c2', gap: false })
+    const before = w.of('call').length
+    expect(w.of('call').at(-1)).toMatchObject({ cmd: 'events-poll', args: { after: 'c2', waitMs: 240_000 } })
+    await p.clock.pass(230_000)
+    expect(w.of('call')).toHaveLength(before)
+    await give(w, 'events-poll', { events: [{ type: 'session.turn_ended', sessionId: 's1' }], cursor: 'c3', gap: false })
+    expect(w.of('call').slice(before).map((f) => f.cmd)).toEqual(['activity-list', 'events-poll'])
+    await give(w, 'activity-list', { rows: [happened('e1')] })
+    expect(c.at('a').news(CHOICES)?.show.map((n) => n.row.id)).toEqual(['e1'])
+    await give(w, 'events-poll', { events: [{ type: 'job.updated' }], cursor: 'c4', gap: false })
+    expect(w.of('call').slice(before).map((f) => f.cmd)).toEqual(['activity-list', 'events-poll', 'events-poll'])
+  })
+
+  it('it lets go when it is not held any more, and is back at rest when it is again', async () => {
+    const c = await away()
+    c.p.hold(false)
+    expect([c.wire('a').closed, c.at('a').state]).toEqual([true, { at: 'off' }])
+    c.p.hold(true)
+    await settled()
+    expect(c.p.wires).toHaveLength(2)
+    await signIn(c.wire('a'))
+    expect(c.wire('a').of('phone-rest')).toEqual([{ t: 'phone-rest', on: true }])
+  })
+
+  it('what is held changes nothing on the screen, nor in the first 20 seconds off it', async () => {
+    const p = fakePlatform({ holds: false })
+    const c = await make([computer('a')], p)
+    await signIn(c.wire('a'))
+    p.hold(true)
+    p.hold(false)
+    p.show(false)
+    p.hold(true)
+    await p.clock.pass(10_000)
+    expect([p.wires.length, c.wire('a').closed, c.wire('a').of('phone-rest')]).toEqual([1, false, []])
+    p.hold(false)
+    await p.clock.pass(10_000)
+    expect(c.wire('a').closed).toBe(true)
+  })
+
+  it('started with no screen it connects, at rest, as soon as it is held', async () => {
+    for (const early of [true, false]) {
+      const p = fakePlatform({ holds: early })
+      p.show(false)
+      const c = await make([computer('a')], p)
+      expect(p.wires).toHaveLength(early ? 1 : 0)
+      p.hold(true)
+      await settled()
+      expect(p.wires).toHaveLength(1)
+      await signIn(c.wire('a'))
+      await give(c.wire('a'), 'events-poll', { events: [], cursor: 'c1', gap: false })
+      expect([c.wire('a').of('phone-rest').length, asked(c.wire('a'))]).toEqual([1, [0, 0, 0, 0, 1]])
+    }
+  })
+
+  it('a tick finds the dead connection, and leaves one that lives', async () => {
+    const c = await away()
+    c.wire('a').gives({ t: 'ping' })
+    c.p.tick()
+    await settled()
+    expect(c.p.wires).toHaveLength(1)
+    c.p.clock.sleep(3_600_000)
+    c.p.tick()
+    await settled()
+    expect(c.p.wires.map((w) => w.closed)).toEqual([true, false])
+  })
+
+  it('the waits between two tries grow to a quarter of an hour, and another network is tried at once', async () => {
+    let there: 'yes' | 'no' = 'yes'
+    const c = await away(fakePlatform({ holds: true, reach: () => there }))
+    there = 'no'
+    c.wire('a').drops()
+    await c.p.clock.pass(6 * 3_600_000)
+    const tries = () => c.p.did.filter((d) => d === 'connect a').length
+    const by = tries()
+    await c.p.clock.pass(3_600_000)
+    expect(tries() - by).toBeGreaterThanOrEqual(4)
+    expect(tries() - by).toBeLessThanOrEqual(7)
+    there = 'yes'
+    c.p.move()
+    await settled()
+    expect(c.at('a').state.at).toBe('signing-in')
+  })
+
+  it('back on the screen all is read, on the same connection', async () => {
+    const c = await away()
+    const w = c.wire('a')
+    w.gives({ t: 'ping' })
+    const views: unknown[] = []
+    // A screen that is drawn while nobody sees it
+    c.at('a').watch('jobs-get', { id: 'j1' }, { read: (b) => b, hears: () => true, onView: (v) => void views.push(v) })
+    c.at('a').conversation('s1', () => {})
+    await settled()
+    expect(w.of('call').filter((f) => ['jobs-get', 'sessions-facts', 'sessions-conversation'].includes(f.cmd as string))).toEqual([])
+    await give(w, 'activity-list', { rows: [] })
+    const before = asked(w)
+    c.p.show(true)
+    w.gives({ t: 'pong' })
+    await settled()
+    expect(w.of('phone-rest').at(-1)).toEqual({ t: 'phone-rest', on: false })
+    const poll = w.of('call').filter((f) => f.cmd === 'events-poll').at(-1)!
+    expect(poll.args).toEqual({ tail: true })
+    w.gives({ t: 'result', id: poll.id, status: 200, body: { events: [], cursor: 'c9', gap: false } })
+    await settled()
+    expect(asked(w)).toEqual(before.map((n) => n + 1))
+    expect(['jobs-get', 'sessions-facts', 'sessions-conversation'].every((cmd) => w.of('call').some((f) => f.cmd === cmd))).toBe(true)
+    expect(c.p.wires).toHaveLength(1)
+  })
+})
+
+describe('a visit off the screen', () => {
+  const hidden = async (o: Parameters<typeof fakePlatform>[0] = {}) => {
+    const p = fakePlatform(o)
+    p.show(false)
+    return make([computer('a'), computer('b')], p)
+  }
+  const answers = async (w: FakeWire) => {
+    await signIn(w)
+    await give(w, 'events-poll', { events: [], cursor: 'c1', gap: false })
+    await give(w, 'activity-list', { rows: [] })
+  }
+  const during = (v: Promise<void>) => {
+    const s = { over: false }
+    void v.then(() => void (s.over = true))
+    return s
+  }
+
+  it('connects, reads what happened, and closes', async () => {
+    const c = await hidden()
+    const v = during(c.client.visit(20_000))
+    await settled()
+    expect(c.p.wires).toHaveLength(2)
+    await answers(c.wire('a'))
+    expect(v.over).toBe(false)
+    await answers(c.wire('b'))
+    expect([v.over, c.p.wires.map((w) => w.closed), c.at('a').activity.value]).toEqual([true, [true, true], []])
+    expect(c.wire('a').of('call').map((f) => f.cmd)).toEqual(['events-poll', 'activity-list', 'events-poll'])
+    // The next one reads anew
+    await c.p.clock.pass(1_000)
+    const next = during(c.client.visit(20_000))
+    await settled()
+    await answers(c.wire('a'))
+    expect(next.over).toBe(false)
+    await answers(c.wire('b'))
+    expect(next.over).toBe(true)
+  })
+
+  it('that nobody answers ends in its time', async () => {
+    const c = await hidden({ reach: (a) => (a === 'a' ? 'yes' : 'no') })
+    const v = during(c.client.visit(20_000))
+    await settled()
+    await answers(c.wire('a'))
+    await c.p.clock.pass(19_000)
+    expect(v.over).toBe(false)
+    await c.p.clock.pass(1_000)
+    expect([v.over, c.p.wires.every((w) => w.closed), c.at('b').state.at]).toEqual([true, true, 'off'])
+    await c.p.clock.pass(3_600_000)
+    expect(c.p.wires).toHaveLength(1)
+  })
+
+  it('that the person comes into stays', async () => {
+    const c = await hidden()
+    const v = during(c.client.visit(20_000))
+    await settled()
+    c.p.show(true)
+    await settled()
+    await answers(c.wire('a'))
+    await answers(c.wire('b'))
+    await c.p.clock.pass(20_000)
+    expect([v.over, c.p.wires.some((w) => w.closed), c.wire('a').of('phone-rest').length]).toEqual([true, false, 0])
+  })
+
+  it('reads nothing where all is read already, and does not wait for a computer that let the phone go', async () => {
+    const c = await make([computer('a')])
+    await c.client.visit(20_000)
+    expect(c.p.wires).toHaveLength(1)
+    const p = fakePlatform()
+    p.show(false)
+    const gone = await make([{ ...computer('a'), gone: true }], p)
+    await gone.client.visit(20_000)
+    expect(p.wires).toEqual([])
+  })
+})
