@@ -19,7 +19,7 @@ const XCODE = '26.4'
 const IOS = '16.4'
 
 const whole = (version) => [...version.split('.'), '0', '0'].slice(0, 3).join('.')
-const isOlder = (a, b) => older(whole(a), whole(b))
+export const isOlder = (a, b) => older(whole(a), whole(b))
 
 /** The simulator to make, of `simctl list -j runtimes`: the newest iOS, and the newest iPhone with a plain number. */
 export function simulatorOf(runtimes) {
@@ -51,36 +51,28 @@ function refuse(why) {
   process.exit(2)
 }
 /** A command's output, or null when it failed. */
-function ask(command, args) {
+export function ask(command, args) {
   const r = spawnSync(command, args, { encoding: 'utf8', maxBuffer: 1 << 26 })
   return r.status === 0 ? r.stdout.trim() : null
 }
 
-async function main() {
-  if (process.platform !== 'darwin') refuse(`이 명령은 macOS 전용입니다 (이 컴퓨터: ${process.platform}). 아무것도 하지 않았습니다.`)
-  if (isOlder(process.versions.node, '22.13.0')) refuse(`Node 22.13 이상이 필요합니다 (지금 ${process.versions.node}). 24를 권합니다.`)
+/** The Xcode of this Mac, or why the app cannot be built here. */
+export function toolsHere() {
+  if (process.platform !== 'darwin') return { why: `이 명령은 macOS 전용입니다 (이 컴퓨터: ${process.platform}). 아무것도 하지 않았습니다.` }
+  if (isOlder(process.versions.node, '22.13.0')) return { why: `Node 22.13 이상이 필요합니다 (지금 ${process.versions.node}). 24를 권합니다.` }
   const xcode = /Xcode (\S+)/.exec(ask('xcodebuild', ['-version']) ?? '')?.[1]
-  if (!xcode) refuse('Xcode가 없습니다. App Store에서 설치한 뒤 실행하세요: sudo xcode-select -s /Applications/Xcode.app')
-  if (isOlder(xcode, XCODE)) refuse(`Xcode ${XCODE} 이상이 필요합니다 (지금 ${xcode}).`)
-  if (ask('pod', ['--version']) === null) refuse('CocoaPods가 없습니다: brew install cocoapods')
-  const simulator = simulatorOf(JSON.parse(ask('xcrun', ['simctl', 'list', '-j', 'runtimes']) ?? '{"runtimes":[]}').runtimes)
-  if (!simulator) refuse('iPhone 시뮬레이터가 없습니다: xcodebuild -downloadPlatform iOS')
+  if (!xcode) return { why: 'Xcode가 없습니다. App Store에서 설치한 뒤 실행하세요: sudo xcode-select -s /Applications/Xcode.app' }
+  if (isOlder(xcode, XCODE)) return { why: `Xcode ${XCODE} 이상이 필요합니다 (지금 ${xcode}).` }
+  if (ask('pod', ['--version']) === null) return { why: 'CocoaPods가 없습니다: brew install cocoapods' }
+  return { xcode }
+}
 
-  const root = realpathSync(join(dirname(fileURLToPath(import.meta.url)), '../..'))
-  const app = join(root, 'apps', 'mobile')
-  const [logs, pictures] = ['logs', 'pictures'].map((d) => join(root, 'out', 'iphone', d))
-  for (const d of [logs, pictures]) rmSync(d, { recursive: true, force: true })
-  for (const d of [logs, pictures]) mkdirSync(d, { recursive: true })
-  console.log(`Xcode ${xcode}, ${simulator.says}, Node ${process.versions.node}\n기록 ${logs.replace(homedir(), '~')}\n`)
-  spawn('caffeinate', ['-i', '-w', String(process.pid)], { stdio: 'ignore' }).unref() // awake until this ends
-
-  // CocoaPods reads its files as UTF-8 only where the shell says so
-  const env = { ...cleanEnv(process.env), LANG: 'en_US.UTF-8', EXPO_NO_TELEMETRY: '1' }
+/** Each step of a run: one line of the result, with a log of its own. False where it failed. `hide`: what of a log is shown. */
+export function createSteps({ logs, env, cwd: here, hide = (line) => line }) {
   let n = 0
-  /** One line of the result. False where the step failed. */
-  const step = async (name, work) => {
+  return async (name, work) => {
     const log = join(logs, `${String(++n).padStart(2, '0')}-${name}.log`)
-    const run = (command, args, { cwd = app, more = {}, says = false } = {}) =>
+    const run = (command, args, { cwd = here, more = {}, says = false } = {}) =>
       new Promise((resolve, reject) => {
         const to = openSync(log, 'a')
         const child = spawn(command, args, { cwd, env: { ...env, ...more }, stdio: ['ignore', says ? 'inherit' : to, to] })
@@ -96,16 +88,36 @@ async function main() {
       return true
     } catch (e) {
       const said = existsSync(log) ? faultsIn(readFileSync(log, 'utf8'), homedir()) : []
-      console.log(`FAIL  ${name.padEnd(12)} ${took()}\n${[e.message, ...said, log.replace(homedir(), '~')].map((l) => `      ${l}`).join('\n')}`)
+      console.log(`FAIL  ${name.padEnd(12)} ${took()}\n${[e.message, ...said, log.replace(homedir(), '~')].map((l) => `      ${hide(l)}`).join('\n')}`)
       return false
     }
   }
-  /** Installed once, and again when its lock file has changed. Nothing here needs what the packages build for themselves. */
-  const install = (run, cwd) => {
-    const [lock, made] = [join(cwd, 'package-lock.json'), join(cwd, 'node_modules', '.package-lock.json')]
-    if (existsSync(made) && statSync(made).mtimeMs >= statSync(lock).mtimeMs) return
-    return run('npm', ['ci', '--ignore-scripts'], { cwd })
-  }
+}
+/** Installed once, and again when its lock file has changed. Nothing here needs what the packages build for themselves. */
+export const install = (run, cwd) => {
+  const [lock, made] = [join(cwd, 'package-lock.json'), join(cwd, 'node_modules', '.package-lock.json')]
+  if (existsSync(made) && statSync(made).mtimeMs >= statSync(lock).mtimeMs) return
+  // Windows starts a command file only by its shell
+  return process.platform === 'win32' ? run('cmd.exe', ['/d', '/c', 'npm', 'ci', '--ignore-scripts'], { cwd }) : run('npm', ['ci', '--ignore-scripts'], { cwd })
+}
+
+async function main() {
+  const { why, xcode } = toolsHere()
+  if (why) refuse(why)
+  const simulator = simulatorOf(JSON.parse(ask('xcrun', ['simctl', 'list', '-j', 'runtimes']) ?? '{"runtimes":[]}').runtimes)
+  if (!simulator) refuse('iPhone 시뮬레이터가 없습니다: xcodebuild -downloadPlatform iOS')
+
+  const root = realpathSync(join(dirname(fileURLToPath(import.meta.url)), '../..'))
+  const app = join(root, 'apps', 'mobile')
+  const [logs, pictures] = ['logs', 'pictures'].map((d) => join(root, 'out', 'iphone', d))
+  for (const d of [logs, pictures]) rmSync(d, { recursive: true, force: true })
+  for (const d of [logs, pictures]) mkdirSync(d, { recursive: true })
+  console.log(`Xcode ${xcode}, ${simulator.says}, Node ${process.versions.node}\n기록 ${logs.replace(homedir(), '~')}\n`)
+  spawn('caffeinate', ['-i', '-w', String(process.pid)], { stdio: 'ignore' }).unref() // awake until this ends
+
+  // CocoaPods reads its files as UTF-8 only where the shell says so
+  const env = { ...cleanEnv(process.env), LANG: 'en_US.UTF-8', EXPO_NO_TELEMETRY: '1' }
+  const step = createSteps({ logs, env, cwd: app })
 
   let device = null
   let told = null
