@@ -39,6 +39,8 @@ export const PHONE_COMMANDS: Readonly<Record<string, PhoneCommand>> = {
   'runtime-overview': { action: 'see', args: [] },
   // Types, times and ids of what happened in its projects, with nothing the event carries (host/phoneReads.ts)
   'events-poll': { action: 'see', args: ['after', 'types', 'limit', 'waitMs', 'tail'] },
+  // The same of the last days, one for each Job and session, with the row its list has for it
+  'activity-list': { action: 'see', args: ['limit'] },
   // What it may name when it starts a session: an account, with how much it has used, or a registered agent
   'accounts-usage': { action: 'see', args: [] },
   'accounts-models': { action: 'see', args: ['account'] },

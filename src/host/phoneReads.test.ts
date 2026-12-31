@@ -176,6 +176,7 @@ const READS: Record<string, ((s: Side) => Record<string, unknown>) | null> = {
   'requests-show': null,
   'runtime-overview': null,
   'events-poll': null,
+  'activity-list': null,
   'accounts-usage': null,
   'accounts-models': null,
   'agents-list': null,
@@ -237,6 +238,40 @@ describe('every read of the phone’s table', () => {
     const r = await ask(cmd, READS[cmd]?.(MINE) ?? wholly(cmd), all, { request: 'r-9' })
     // `requests-show` reads a receipt, so it may be asked under an id as anybody may
     expect(r.status).toBe(cmd === 'requests-show' ? 200 : 400)
+  })
+})
+
+describe('what happened to its Jobs and sessions', () => {
+  const list = async (args: Record<string, unknown> = {}, grant = all): Promise<Record<string, any>[]> => ((await ask('activity-list', args, grant)).body as { rows: Record<string, any>[] }).rows
+  const add = (...drafts: Parameters<EventRing['append']>[0]): void => void ring.append(drafts, LATER)
+  it('is one row for each, the newest first, as the lists have them', async () => {
+    add(
+      { type: 'session.input_needed', projectId: MINE.project, sessionId: 'term_plain_a', payload: { session: { id: 'term_plain_a' }, prompt: null } },
+      { type: 'session.input_needed', sessionId: MINE.worker, projectId: MINE.project, payload: { session: { id: MINE.worker }, prompt: 'permission' } }
+    )
+    const rows = await list()
+    expect(rows.map((r) => [r.id, r.at, r.what, r.stands])).toEqual([
+      ['ev_0123456789ab_6', LATER, 'asks', 'open'],
+      ['ev_0123456789ab_5', LATER, 'replied', 'open']
+    ])
+    expect(rows[0].job).toEqual(((await ask('jobs-list')).body as unknown[])[0])
+    expect(rows[1].session).toEqual(((await ask('sessions-list')).body as { id: string }[]).find((s) => s.id === 'term_plain_a'))
+    expect(await list({ limit: 1 })).toEqual(rows.slice(0, 1))
+  })
+  it('has nothing of another project, and no text for a phone of names only', async () => {
+    add(
+      { type: 'run.failed', projectId: THEIRS.project, jobId: THEIRS.job, runId: THEIRS.run, payload: { id: THEIRS.run } },
+      { type: 'session.input_needed', projectId: THEIRS.project, sessionId: THEIRS.worker, payload: { session: { id: THEIRS.worker }, prompt: 'permission' } },
+      { type: 'question.created', projectId: MINE.project, jobId: MINE.job, runId: MINE.run, taskId: MINE.task, payload: { id: MINE.question, question: `${CONTENT} asks` } }
+    )
+    expect((await list()).map((r) => r.job?.id)).toEqual([MINE.job])
+    expect(JSON.stringify(await list())).not.toContain(SECRET)
+    expect(JSON.stringify(await list({}, names))).not.toContain(CONTENT)
+    expect(await list({}, names)).toMatchObject([{ what: 'asks', stands: 'open', job: { id: MINE.job } }])
+  })
+  it('is of 1 to 100', async () => {
+    for (const limit of [0, 101, 1.5, '5']) expect((await ask('activity-list', { limit })).status).toBe(400)
+    expect((await ask('activity-list', { limit: 100 })).status).toBe(200)
   })
 })
 

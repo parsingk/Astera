@@ -5,6 +5,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { ControllerPrincipal } from '../core/host/orchProtocol'
+import { ACTIVITY_LIMIT, ACTIVITY_LIMIT_MAX, ACTIVITY_TYPES, activityRows, type ActivityJob, type ActivitySession } from '../core/host/phoneActivity'
 import { PHONE_COMMANDS } from '../core/host/phoneGate'
 import { jobGlance, resultGlance, sessionGlance, taskGlances, type GlanceFrom, type TurnSaid } from '../core/host/phoneGlance'
 import { phoneHears, phoneReadDeps, phoneSessionRow, phoneTargetIn, phoneWorld } from '../core/host/phoneScope'
@@ -29,7 +30,7 @@ import { terminalPresetOf } from '../core/agents/catalog'
 import type { AgentRow } from '../core/agents/view'
 import type { AccountModels } from './accountModels'
 import type { AccountsUsage } from './accountsUsage'
-import type { HostEventLog } from './eventLog'
+import { EVENT_RETAIN_EVENTS, type HostEventLog } from './eventLog'
 import { pollEvents } from './eventsPoll'
 import type { SinceChecks } from './sinceChecks'
 
@@ -200,6 +201,36 @@ export function createPhoneReads(h: PhoneReadsHost): PhoneReads {
       }
       case 'events-poll':
         return pollEvents(h.events, args, { only: (e) => phoneHears(h.state(), e, grant), bare: true })
+      case 'activity-list': {
+        const { limit = ACTIVITY_LIMIT } = args
+        if (!Number.isInteger(limit) || (limit as number) < 1 || (limit as number) > ACTIVITY_LIMIT_MAX) return coded(400, 'INVALID_ARGUMENT', `activity-list needs limit: 1 to ${ACTIVITY_LIMIT_MAX}`)
+        if (!h.events) return coded(501, 'NOT_OFFERED', 'this Host does not answer activity-list')
+        const [jobs, sessions] = await Promise.all([answer('jobs-list', {}, principal), answer('sessions-list', {}, principal)])
+        const failed = [jobs, sessions].find((r) => r.status !== 200)
+        if (failed) return failed
+        const read = h.events.read({ types: ACTIVITY_TYPES, only: (e) => phoneHears(h.state(), e, grant), limit: EVENT_RETAIN_EVENTS })
+        const state = world()
+        const jobOfRun = new Map(state.runs.map((r) => [r.id, r.jobId]))
+        const jobOfTask = new Map(state.tasks.flatMap((t) => (t.runId === undefined ? [] : [[t.id, jobOfRun.get(t.runId)] as const])))
+        const attempts = new Map(
+          state.dispatches.flatMap((d) => {
+            const jobId = jobOfTask.get(d.taskId)
+            return jobId === undefined ? [] : [[d.sessionId, { ...d, jobId }] as const]
+          })
+        )
+        const waits = new Set(permissionQuestions(state).flatMap((q) => (q.open ? [q.question.taskId] : [])))
+        const byId = <T>(r: Reply): Map<string, T> => new Map((r.body as ({ id: string } & T)[]).map((x) => [x.id, x]))
+        const rows = activityRows({
+          events: 'error' in read ? [] : read.events,
+          jobs: byId<ActivityJob>(jobs),
+          sessions: byId<ActivitySession>(sessions),
+          attemptOf: (id) => attempts.get(id),
+          asking: (id) => waits.has(attempts.get(id)?.taskId ?? ''),
+          gate: (id) => state.gates.find((g) => g.id === id),
+          limit: limit as number
+        })
+        return { status: 200, body: { rows } }
+      }
       case 'accounts-usage':
         return h.accountsUsage ? { status: 200, body: await h.accountsUsage.read() } : coded(501, 'NOT_OFFERED', 'this Host does not answer accounts-usage')
       case 'accounts-models': {
