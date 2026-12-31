@@ -80,7 +80,10 @@ async function tour(at: Start): Promise<void> {
   try {
     let looks = await done({ do: 'look', dark: true, large: false })
     await shot('welcome')
+    // Light, where a text on a small picture reads best
+    if (looks) await done({ do: 'look', dark: false, large: false })
     await stores()
+    if (looks) await done({ do: 'look', dark: true, large: false })
     await open('/manual', 'manual')
     const { text } = await done({ do: 'pair' })
     // The same code, but for a port where nobody is
