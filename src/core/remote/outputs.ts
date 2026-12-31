@@ -51,6 +51,22 @@ export interface RunOutputs {
   files: OutputFile[]
 }
 
+export interface TaskMediaFile extends OutputFile {
+  /** Its work folder is gone, and it was kept from it. */
+  kept?: true
+  /** The folder `rel` is in. For this machine's own windows only. */
+  dir?: string
+}
+export interface TaskMedia {
+  /** How many there are; `files` has the first twenty. */
+  total: number
+  /** The look stopped at its limit: there may be more. */
+  cut: boolean
+  /** How many went with the folder, past the twenty that are kept of one. */
+  left?: number
+  files: TaskMediaFile[]
+}
+
 /** How many outputs a run's row carries and its strip lists; the rest are a count. */
 export const OUTPUTS_SHOWN = 20
 

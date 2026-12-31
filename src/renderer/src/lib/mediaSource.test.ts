@@ -1,7 +1,7 @@
 // Remote render and outputs design §7.2: where the media viewer gets a file from, this computer or a paired Runtime
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { mediaUrl, remoteMediaUrl } from '../../../core/files/media'
-import { localMediaSource, probeDropped, probeDue, probeFactsOf, remoteLookOf, remoteMediaSource } from './mediaSource'
+import { mediaUrl, remoteMediaUrl, taskMediaUrl } from '../../../core/files/media'
+import { localMediaSource, probeDropped, probeDue, probeFactsOf, remoteLookOf, remoteMediaSource, taskMediaSource } from './mediaSource'
 import { noteServerAnswer, serverLinkOf } from './serverLinks'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -166,5 +166,30 @@ describe('probeDropped', () => {
       { status: 403, body: { code: 'RUNTIME_PERMISSION_DENIED' } }
     ])
       expect(probeDropped(r), JSON.stringify(r)).toBe(false)
+  })
+})
+
+describe('taskMediaSource', () => {
+  const t = { runtimeId: 'local', computer: 'rt-1', taskId: 'task_1', file: 'out/intro.mp4' }
+  it('is the file by its name, in its folder, at the address of its Task', () => {
+    const s = taskMediaSource(t, async () => ({ status: 404, body: null }))
+    expect([s.path, s.title, s.folder]).toEqual(['out/intro.mp4', 'intro.mp4', 'out'])
+    expect(s.url('v', 1)).toBe(taskMediaUrl(t, 'v', 1))
+    expect(s.key).not.toBe(taskMediaSource({ ...t, taskId: 'task_2' }).key)
+  })
+  it('looks with an empty piece: the file, gone, or not to be asked now', async () => {
+    const asked: unknown[] = []
+    const look = (r: { status: number; body: unknown } | Error) =>
+      taskMediaSource(t, async (runtimeId, args) => {
+        asked.push([runtimeId, args])
+        if (r instanceof Error) throw r
+        return r
+      }).stat()
+    expect(await look({ status: 200, body: { identity: '8:1', size: 5, mtimeMs: 9 } })).toEqual({ identity: '8:1', size: 5, mtimeMs: 9 })
+    expect(asked[0]).toEqual(['local', { id: 'task_1', file: 'out/intro.mp4', offset: 0, length: 0 }])
+    expect(await look({ status: 404, body: { code: 'FILE_NOT_FOUND' } })).toBeNull()
+    expect(await look({ status: 503, body: { code: 'RUNTIME_OFFLINE', on: 'build-box' } })).toBe('unknown')
+    expect(await look({ status: 409, body: { code: 'HOST_NOT_RUNNING' } })).toBe('unknown')
+    expect(await look(new Error('ipc'))).toBe('unknown')
   })
 })

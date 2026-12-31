@@ -20,7 +20,7 @@ const door = (reply: { status: number; body: unknown } = { status: 200, body: {}
 
 /** A ui whose dialogs answer as told and that records what it was asked and what it showed. */
 const ui = (o: { confirm?: boolean; checked?: string[] | null; hide?: boolean } = {}) => {
-  const asked: Array<{ title: string; body: string; choices?: Array<{ id: string }> }> = []
+  const asked: Array<{ title: string; body: string; choices?: Array<{ id: string }>; notice?: { title: string } }> = []
   const errors: string[] = []
   const hidden: string[] = []
   const u: ActionUi = {
@@ -48,7 +48,29 @@ describe('Job actions through a door (remote runtime design Phase 7)', () => {
     await deleteRun(d, snapshot(), 'r1', u)
     expect(u.asked[0].body).toContain('"objective":"ship it"')
     expect(u.asked[0].choices?.map((c) => c.id)).toEqual(['merge', 'hide', 'worktrees'])
-    expect(d.sent).toEqual([['run-delete', { id: 'r1', merge: true, removeWorktrees: true }]])
+    expect(d.sent).toEqual([
+      ['runs-kept', { id: 'r1' }],
+      ['run-delete', { id: 'r1', merge: true, removeWorktrees: true }]
+    ])
+    expect(u.asked[0].notice).toBeUndefined()
+  })
+  it('the delete says how many kept files go with it and how large, and nothing where there are none or it was not told', async () => {
+    const said = async (r: { status: number; body: unknown } | 'throws'): Promise<string | undefined> => {
+      const d = door()
+      const u = ui({ checked: null })
+      d.command = async () => {
+        if (r === 'throws') throw new Error('ipc')
+        return r
+      }
+      await deleteRun(d, snapshot(), 'r1', u)
+      expect(u.errors).toEqual([])
+      return u.asked[0].notice?.title
+    }
+    expect(await said({ status: 200, body: { files: 3, bytes: 73_400_320 } })).toBe('jobs.run.deleteKept {"count":3,"size":"70.0 MB"}')
+    expect(await said({ status: 200, body: { files: 0, bytes: 0 } })).toBeUndefined()
+    // A Runtime from before the command, and one that cannot be reached
+    expect(await said({ status: 400, body: { error: 'unknown command: runs-kept' } })).toBeUndefined()
+    expect(await said('throws')).toBeUndefined()
   })
   // Plugin 4d review I1: a Job made from a ticket is asked about by the name its card shows, not by its whole objective
   it('delete names a Job made from a ticket by the ticket’s title', async () => {
@@ -79,7 +101,7 @@ describe('Job actions through a door (remote runtime design Phase 7)', () => {
   it('a declined delete sends nothing', async () => {
     const d = door()
     await deleteRun(d, snapshot(), 'r1', ui({ checked: null }))
-    expect(d.sent).toEqual([])
+    expect(d.sent.map(([cmd]) => cmd)).not.toContain('run-delete')
   })
   it('a merge that failed is said as one, not as a worker that still runs', async () => {
     const u = ui({ checked: ['merge'] })

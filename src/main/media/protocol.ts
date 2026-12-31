@@ -81,7 +81,7 @@ export async function handleMediaRequest(req: Request, deps: MediaDeps): Promise
 
 /** The scheme's one handler (remote render and outputs design §7.3): an address's host picks its reader and nothing
  *  else does. `file` is a file of this computer, read from disk behind the allowlist; `remote` is a file of a paired
- *  Runtime, read over its link (./remoteProtocol.ts). So a remote address can never open a path here, and a local one
+ *  Runtime and `task` a Task's on another computer, both read over a link (./remoteProtocol.ts). So a remote address can never open a path here, and a local one
  *  never reaches a Runtime (A2). Any other host is nothing of ours. */
 export function routeMediaRequest(
   req: Request,
@@ -89,6 +89,6 @@ export function routeMediaRequest(
 ): Promise<Response> {
   const host = mediaHostOf(req.url)
   if (host === 'file') return h.local(req)
-  if (host === 'remote') return h.remote(req)
+  if (host === 'remote' || host === 'task') return h.remote(req)
   return Promise.resolve(status(404))
 }

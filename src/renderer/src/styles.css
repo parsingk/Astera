@@ -708,6 +708,7 @@ button.primary:disabled { background: var(--elevated); border-color: var(--line-
 .confirm-notice { display: flex; flex-direction: column; gap: 6px; padding: 10px 14px; font-size: 12.5px; background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 8px; }
 .confirm-notice-title { color: var(--warn-ink); font-weight: 600; }
 .confirm-notice ul { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.confirm-notice ul:empty { display: none; }
 .confirm-notice li { display: flex; flex-direction: column; gap: 4px; min-width: 0; color: var(--text); }
 .confirm-notice-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .confirm-notice-head > span:not(.provider-badge) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -4336,6 +4337,11 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 .run-outputs-actions { margin-left: auto; flex: none; display: flex; gap: 6px; }
 .run-outputs-btn { font-size: 12px; padding: 1px 10px; }
 .run-outputs-more { padding: 4px 12px 8px; color: var(--text-dim); font-size: 12px; }
+/* The same rows in a Run's window, for the Task chosen (mobile outputs design §6): a block of its column, not a strip */
+.task-outputs { max-height: none; overflow: visible; padding: 6px 0; border-top: 0; border-bottom: 1px solid var(--line-soft); background: none; }
+.task-outputs .run-outputs-head, .task-outputs .run-outputs-row, .task-outputs .run-outputs-more { padding-left: 0; padding-right: 0; }
+.task-outputs .run-outputs-title { font-weight: 600; }
+.task-outputs .run-outputs-more { margin: 0; padding-bottom: 0; }
 /* The console plus what floats over it (the find bar). The host is the xterm mount as before. */
 .run-panel-body { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; }
 .run-panel-body > .run-panel-host { flex: 1; min-width: 0; }

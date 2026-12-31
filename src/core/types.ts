@@ -89,6 +89,7 @@ import type { Hiding } from './credentials/types'
 import type { RuntimeFacts, RuntimeSnapshot } from './controlPlane/report'
 import type { ComparisonRow } from './controlPlane/compare'
 import type { ConvTurn } from './history/convTypes'
+import type { TaskFileTarget } from './panes/tabId'
 export type { ConvTurn } from './history/convTypes'
 // The Jobs sidebar shows a Task's status, so the orchestration domain's own enum comes in here. Only
 // orchestration/types.ts is safe to reach for on its own: its single import is a type-only
@@ -2163,6 +2164,9 @@ export interface CoreApi {
   media: {
     /** null when the file is gone or was never resolved. mtimeMs busts the viewer's cache. */
     stat(path: string): Promise<{ mtimeMs: number; size: number } | null>
+    /** `tasks-media-chunk` for a Task's file on another computer (mobile outputs design §6), asked of its Run's Runtime or,
+     *  for `local`, through this computer's Host. */
+    task(runtimeId: string, args: Record<string, unknown>): Promise<{ status: number; body: unknown }>
     /** Opens the file in the OS's default app. */
     openExternal(path: string): Promise<void>
     /** Shows the file in the OS file manager. */
@@ -3001,7 +3005,8 @@ export type DownloadRow = {
 }
 /** Server file downloads: main asks where, downloads in checked pieces and tells the strip how each goes. */
 export interface ServerFilesApi {
-  download(a: { runtimeId: string; projectId: string; rel: string }): Promise<{ id: string } | { cancelled: true }>
+  /** A file of a remote project, or a Task's on another computer (mobile outputs design §6). */
+  download(a: { runtimeId: string; projectId: string; rel: string } | TaskFileTarget): Promise<{ id: string } | { cancelled: true }>
   cancel(id: string): Promise<void>
   /** Shows a finished download in its folder. */
   reveal(id: string): Promise<void>

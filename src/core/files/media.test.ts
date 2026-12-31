@@ -11,6 +11,8 @@ import {
   reloadStep,
   remoteMediaUrl,
   remoteOfMediaUrl,
+  taskMediaUrl,
+  taskOfMediaUrl,
   resumeAt,
   type ReloadState
 } from './media'
@@ -303,5 +305,22 @@ describe('outageStep', () => {
     const held = outageStep({ down: true, errored: true }, 'reopen')
     expect(held).toEqual({ state: { down: true, errored: true }, retry: false, broken: false, look: false })
     expect(outageStep(held.state, 'up').retry).toBe(true)
+  })
+})
+
+describe('a Task’s file by its address', () => {
+  const t = { runtimeId: 'local', taskId: 'task_1', file: 'out/a b#1 100%?.mp4' }
+  it('names the Run’s computer, the Task and the file, whatever the name holds', () => {
+    const url = taskMediaUrl(t, '8:1-5-9', 2)
+    expect(url.startsWith('astera-media://task/local/task_1/')).toBe(true)
+    expect(taskOfMediaUrl(url)).toEqual(t)
+    expect(mediaHostOf(url)).toBe('task')
+    expect(taskMediaUrl(t, 'v')).not.toBe(taskMediaUrl(t, 'v', 1))
+  })
+  it('an address that is no Task’s is refused', () => {
+    for (const url of ['astera-media://task/local/task_1', 'astera-media://task/local//a.mp4', 'astera-media://task/local/task_1/a/b.mp4', 'astera-media://task/local/task_1/%E0%A4%A', 'https://task/local/task_1/a.mp4', 'nonsense'])
+      expect(taskOfMediaUrl(url), url).toBeNull()
+    expect(taskOfMediaUrl(remoteMediaUrl({ runtimeId: 'rt', projectId: 'p', path: 'a.mp4' }))).toBeNull()
+    expect(remoteOfMediaUrl(taskMediaUrl(t))).toBeNull()
   })
 })

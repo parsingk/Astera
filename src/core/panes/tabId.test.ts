@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { appTab, browserTab, recordTab, fileTab, parseTab, sessionTab, remoteSessionKey, parseRemoteSessionKey, isRemoteSessionKey, kubeTab, parseKubeTab, pluginTab, parsePluginTab, gitDiffTab, parseGitDiffTab, gitBlameTab, parseGitBlameTab, remoteFileTab, parseRemoteFileTab, remoteMediaTab, parseRemoteMediaTab, remoteDiffTab, parseRemoteDiffTab, remoteGitDiffKey, parseRemoteGitDiffKey } from './tabId'
+import { appTab, browserTab, recordTab, fileTab, parseTab, sessionTab, remoteSessionKey, parseRemoteSessionKey, isRemoteSessionKey, kubeTab, parseKubeTab, pluginTab, parsePluginTab, gitDiffTab, parseGitDiffTab, gitBlameTab, parseGitBlameTab, remoteFileTab, parseRemoteFileTab, remoteMediaTab, parseRemoteMediaTab, remoteDiffTab, parseRemoteDiffTab, remoteGitDiffKey, parseRemoteGitDiffKey, parseTaskMediaTab, taskMediaTab } from './tabId'
 import type { GitDiffTarget } from '../git/panelTypes'
 
 describe('tabId', () => {
@@ -227,5 +227,16 @@ describe('remoteGitDiffKey', () => {
     expect(parseRemoteMediaTab('rt:p1:out/a:b\\c.mp4')).toEqual(t)
     expect(parseRemoteMediaTab('rt:p1:')).toBeNull()
     expect(parseRemoteMediaTab('rt')).toBeNull()
+  })
+})
+
+describe('a Task’s file in a tab', () => {
+  const t = { runtimeId: 'local', computer: 'rt-1', taskId: 'task_1', file: 'out/a:b/c d.mp4' }
+  it('the tab id is the whole record', () => {
+    expect(parseTab(taskMediaTab(t))).toEqual({ kind: 'tmedia', id: 'local:rt-1:task_1:out/a:b/c d.mp4' })
+    expect(parseTaskMediaTab('local:rt-1:task_1:out/a:b/c d.mp4')).toEqual(t)
+  })
+  it('anything else names no file', () => {
+    for (const rest of ['', 'local', 'local:rt-1:task_1', 'local:rt-1:task_1:', ':rt-1:task_1:a.mp4', 'local::task_1:a.mp4', 'local:rt-1::a.mp4']) expect(parseTaskMediaTab(rest), rest).toBeNull()
   })
 })

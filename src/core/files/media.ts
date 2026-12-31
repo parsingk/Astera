@@ -151,15 +151,28 @@ const REMOTE_PREFIX = `${MEDIA_SCHEME}://remote/`
  *  makes a changed file a new URL; `retry`, past zero, makes the same version one too, for an element that gave up
  *  while its Runtime could not be reached. Main reads the query for neither. */
 export function remoteMediaUrl(t: RemoteMediaTarget, version?: string, retry?: number): string {
-  const base = `${REMOTE_PREFIX}${encodeURIComponent(t.runtimeId)}/${encodeURIComponent(t.projectId)}/${encodeURIComponent(t.path)}`
+  return versioned(`${REMOTE_PREFIX}${encodeURIComponent(t.runtimeId)}/${encodeURIComponent(t.projectId)}/${encodeURIComponent(t.path)}`, version, retry)
+}
+
+function versioned(base: string, version?: string, retry?: number): string {
   if (version === undefined) return base
   const v = `?v=${encodeURIComponent(version)}`
   return retry !== undefined && retry > 0 ? `${base}${v}&r=${Math.trunc(retry)}` : `${base}${v}`
 }
 
-/** Which of the scheme's two hosts an address names: `file` for this computer's (mediaUrl), `remote` for a paired
- *  Runtime's (remoteMediaUrl); null for anything else. The handler picks its reader by this and nothing else. */
-export function mediaHostOf(url: string): 'file' | 'remote' | null {
+/** A Task's video or image on another computer: whose Run it is (a paired Runtime's id, or `local` for this computer's,
+ *  whose Host has the links), the Task there, and the name its `tasks-media` gave. */
+export type TaskMediaTarget = { runtimeId: string; taskId: string; file: string }
+
+/** The URL the viewer loads one from (mobile outputs design §6), as remoteMediaUrl's. */
+export function taskMediaUrl(t: TaskMediaTarget, version?: string, retry?: number): string {
+  return versioned(`${MEDIA_SCHEME}://task/${encodeURIComponent(t.runtimeId)}/${encodeURIComponent(t.taskId)}/${encodeURIComponent(t.file)}`, version, retry)
+}
+
+/** Which of the scheme's hosts an address names: `file` for this computer's (mediaUrl), `remote` for a paired Runtime's
+ *  (remoteMediaUrl), `task` for a Task's on another computer (taskMediaUrl); null for anything else. The handler picks its
+ *  reader by this and nothing else. */
+export function mediaHostOf(url: string): 'file' | 'remote' | 'task' | null {
   let u: URL
   try {
     u = new URL(url)
@@ -167,18 +180,28 @@ export function mediaHostOf(url: string): 'file' | 'remote' | null {
     return null
   }
   if (u.protocol !== `${MEDIA_SCHEME}:`) return null
-  return u.hostname === 'file' || u.hostname === 'remote' ? u.hostname : null
+  return u.hostname === 'file' || u.hostname === 'remote' || u.hostname === 'task' ? u.hostname : null
 }
 
-/** The remote file a media URL names, or null when it is not a remote one of ours: exactly three segments after the
- *  host, none empty. Never throws. */
+/** The remote file a media URL names, or null when it is not a remote one of ours. Never throws. */
 export function remoteOfMediaUrl(url: string): RemoteMediaTarget | null {
-  if (mediaHostOf(url) !== 'remote') return null
+  const s = segmentsOf(url, 'remote')
+  return s && { runtimeId: s[0], projectId: s[1], path: s[2] }
+}
+
+/** The Task's file a media URL names, or null when it is not one of ours. Never throws. */
+export function taskOfMediaUrl(url: string): TaskMediaTarget | null {
+  const s = segmentsOf(url, 'task')
+  return s && { runtimeId: s[0], taskId: s[1], file: s[2] }
+}
+
+/** The three segments after `host`, none empty; null for an address of any other shape. */
+function segmentsOf(url: string, host: 'remote' | 'task'): string[] | null {
+  if (mediaHostOf(url) !== host) return null
   const segs = new URL(url).pathname.replace(/^\//, '').split('/')
   if (segs.length !== 3 || segs.some((x) => x === '')) return null
   try {
-    const [runtimeId, projectId, path] = segs.map((x) => decodeURIComponent(x))
-    return runtimeId === '' || projectId === '' || path === '' ? null : { runtimeId, projectId, path }
+    return segs.map((x) => decodeURIComponent(x))
   } catch {
     return null
   }

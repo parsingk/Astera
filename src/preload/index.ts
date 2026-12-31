@@ -371,6 +371,7 @@ const api = {
   },
   media: {
     stat: invoke('media.stat'),
+    task: invoke('media.task'),
     openExternal: invoke('media.openExternal'),
     reveal: invoke('media.reveal')
   },

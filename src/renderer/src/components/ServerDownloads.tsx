@@ -3,6 +3,7 @@
 // runs, dismiss once it stopped). A finished row offers to show the file in its folder; a stopped one says why.
 import { useEffect, useState } from 'react'
 import { X } from 'lucide-react'
+import type { TaskFileTarget } from '../../../core/panes/tabId'
 import type { DownloadRow } from '../../../core/types'
 import { useI18n } from '../i18n/I18nProvider'
 import { toast } from '../lib/toast'
@@ -66,6 +67,12 @@ export async function startServerDownload(root: { runtimeId: string; projectId: 
     toast.error(failed)
   }
 }
+/** The same for a Task's file on another computer (mobile outputs design §6). */
+export const startTaskDownload = (target: TaskFileTarget, failed: string): Promise<void> =>
+  window.api.serverFiles.download(target).then(
+    () => {},
+    () => void toast.error(failed)
+  )
 
 /** The strip, its buttons wired to main: an explorer's, or the one about a remote in Settings. */
 export function ServerDownloadsStrip({ about }: { about?: string } = {}): React.JSX.Element | null {

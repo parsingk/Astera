@@ -14,12 +14,12 @@ import {
   type PaneNode,
   type Rect
 } from '../../../core/panes/tree'
-import { parseGitBlameTab, parseGitDiffTab, parseKubeTab, parseRemoteMediaTab, parseTab, sessionTab } from '../../../core/panes/tabId'
+import { parseGitBlameTab, parseGitDiffTab, parseKubeTab, parseRemoteMediaTab, parseTab, parseTaskMediaTab, sessionTab } from '../../../core/panes/tabId'
 import { isSandboxPartition } from '../../../core/preview/guards'
 import { remoteChip, remoteChipTitle } from '../lib/remotePreview'
 import { mediaKindOf } from '../../../core/files/media'
 import { MediaViewer } from './MediaViewer'
-import { RemoteMediaViewer } from './RemoteMediaViewer'
+import { RemoteMediaViewer, TaskMediaViewer } from './RemoteMediaViewer'
 import { localMediaSource } from '../lib/mediaSource'
 import { KubeObjectTab, type KubeTabHost } from './kube/cluster/KubeObjectTab'
 import { GitDiffTab, gitDiffTitle } from './git/GitDiffTab'
@@ -342,7 +342,7 @@ export function PaneGrid({
       if (ref?.kind === 'session') paneOfSession.set(ref.id, l)
       else if (ref?.kind === 'browser') paneOfBrowser.set(tabId, l)
       else if (ref?.kind === 'media') paneOfMedia.set(tabId, l)
-      else if (ref?.kind === 'rmedia') paneOfRemoteMedia.set(tabId, l)
+      else if (ref?.kind === 'rmedia' || ref?.kind === 'tmedia') paneOfRemoteMedia.set(tabId, l)
       else if (ref?.kind === 'kube') paneOfKube.set(tabId, l)
       else if (ref?.kind === 'plugin') paneOfPlugin.set(tabId, l)
       else if (ref?.kind === 'git') paneOfGit.set(tabId, l)
@@ -799,8 +799,10 @@ export function PaneGrid({
       {[...paneOfRemoteMedia.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([tabId, pane]) => {
         const rect = rects.get(pane.id)
         const visible = rect != null && pane.activeTabId === tabId
-        const target = parseRemoteMediaTab(tabId.slice('rmedia:'.length))
-        if (!target) return null
+        const target = tabId.startsWith('rmedia:') ? parseRemoteMediaTab(tabId.slice('rmedia:'.length)) : null
+        // A Task's file on another computer (mobile outputs design §6)
+        const task = target === null ? parseTaskMediaTab(tabId.slice('tmedia:'.length)) : null
+        if (!target && !task) return null
         return (
           <div
             key={tabId}
@@ -818,13 +820,17 @@ export function PaneGrid({
             }
             onMouseDown={() => onFocusPane(pane.id)}
           >
-            <RemoteMediaViewer
-              target={target}
-              runtimeName={remoteMedia?.runtimeName(target.runtimeId) ?? target.runtimeId}
-              canProbe={remoteMedia?.canProbe(target.runtimeId) === true}
-              active={visible}
-              nonce={mediaNonces[tabId] ?? 0}
-            />
+            {target ? (
+              <RemoteMediaViewer
+                target={target}
+                runtimeName={remoteMedia?.runtimeName(target.runtimeId) ?? target.runtimeId}
+                canProbe={remoteMedia?.canProbe(target.runtimeId) === true}
+                active={visible}
+                nonce={mediaNonces[tabId] ?? 0}
+              />
+            ) : task ? (
+              <TaskMediaViewer target={task} runtimeName={remoteMedia?.runtimeName(task.computer) ?? task.computer} active={visible} nonce={mediaNonces[tabId] ?? 0} />
+            ) : null}
           </div>
         )
       })}
@@ -1131,6 +1137,12 @@ export function PaneGrid({
               if (!m) return null
               const title = m.path.split('/').pop() || t('media.tab.untitled')
               return { tabId, kind: 'media', path: m.path, title, video: mediaKindOf(m.path) === 'video', server: remoteMedia?.runtimeName(m.runtimeId) ?? m.runtimeId }
+            }
+            if (ref?.kind === 'tmedia') {
+              const m = parseTaskMediaTab(ref.id)
+              if (!m) return null
+              const title = m.file.split('/').pop() || t('media.tab.untitled')
+              return { tabId, kind: 'media', path: m.file, title, video: mediaKindOf(m.file) === 'video', server: remoteMedia?.runtimeName(m.computer) ?? m.computer }
             }
             if (ref?.kind === 'kube') {
               const obj = parseKubeTab(ref.id)

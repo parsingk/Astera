@@ -14,7 +14,7 @@ export function changesView(r: { status: number; body: unknown }): ChangesView {
   return { kind: 'failed', message: String(b?.error ?? r.status) }
 }
 
-const UNDER_WAY: ReadonlySet<JobTask['status']> = new Set(['dispatched', 'validating', 'reviewing', 'blocked'])
+export const UNDER_WAY: ReadonlySet<JobTask['status']> = new Set(['dispatched', 'validating', 'reviewing', 'blocked'])
 
 /** The other computer the chosen Task is under way on, or, with none chosen, the Run's work as far as it began: what it
  *  changes comes here when it ends. Undefined for work that is over, or that is on this computer. */

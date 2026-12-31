@@ -1,7 +1,7 @@
 // Remote render and outputs design §7.3: a remote video or image answered by range, from pieces read with files-chunk
 import { describe, it, expect, vi } from 'vitest'
 import { createHash } from 'node:crypto'
-import { mediaUrl, remoteMediaUrl } from '../../core/files/media'
+import { mediaUrl, remoteMediaUrl, taskMediaUrl } from '../../core/files/media'
 import {
   MEDIA_OFFLINE_GIVE_UP_MS,
   MEDIA_OFFLINE_RETRY_MS,
@@ -516,5 +516,31 @@ describe('remoteMediaHandler', () => {
     expect(await body(r)).toEqual(data.subarray(0, 10))
     registerRemoteMediaCall(null)
     expect((await handler(get())).status).toBe(503)
+  })
+})
+
+describe('a Task’s file', () => {
+  const t = { runtimeId: 'local', taskId: 'task_1', file: 'out/intro.mp4' }
+  it('is read with the Task’s own command, by the name its list gave', async () => {
+    const { call, calls, seen } = fakeRemote(data)
+    const r = await createRemoteMedia({ call, pieceBytes: 600 }).handle(get(undefined, 'GET', taskMediaUrl(t, 'v')))
+    expect(r.status).toBe(200)
+    expect(r.headers.get('content-type')).toBe('video/mp4')
+    expect(await body(r)).toEqual(data)
+    expect(new Set(seen.map(String))).toEqual(new Set(['local,tasks-media-chunk']))
+    expect(calls[0]).toEqual({ id: 'task_1', file: 'out/intro.mp4', offset: 0, length: 0 })
+    expect(calls[1]).toEqual({ id: 'task_1', file: 'out/intro.mp4', offset: 0, length: 600, since: { identity: '8:1', size: 1000 } })
+  })
+  it('that is no video or image is refused before anything is asked', async () => {
+    const { call, calls } = fakeRemote(data)
+    expect((await createRemoteMedia({ call }).handle(get(undefined, 'GET', taskMediaUrl({ ...t, file: '.env' })))).status).toBe(403)
+    expect(calls).toEqual([])
+  })
+  it('of a Run here waits out this computer’s Host as it does a link', async () => {
+    const slept: number[] = []
+    const { call } = fakeRemote(data, { fail: (n) => (n === 1 ? { status: 409, body: { code: 'HOST_NOT_RUNNING', error: 'x' } } : n === 2 ? { status: 502, body: { code: 'HOST_LOST', error: 'x' } } : null) })
+    const r = await createRemoteMedia({ call, sleep: async (ms) => void slept.push(ms) }).handle(get(undefined, 'GET', taskMediaUrl(t)))
+    expect(await body(r)).toEqual(data)
+    expect(slept).toEqual([MEDIA_OFFLINE_RETRY_MS, MEDIA_OFFLINE_RETRY_MS])
   })
 })

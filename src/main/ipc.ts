@@ -66,6 +66,7 @@ import { hostPidFilePath, parseHostPidFile } from '../core/host/pidFile'
 import { ensureAppKey, readHostKey } from '../core/host/hostKey'
 import { hostAddress, retireOlderHosts } from '../host/address'
 import { folderHead, folderState } from '../host/folderCommit'
+import { createMediaProbe, findFfprobe } from '../host/media/probe'
 import { isFolder } from '../core/files/isFolder'
 import { createHostPtyFactory } from './host/ptyFactory'
 import { createHostProcFactory } from './host/procFactory'
@@ -1224,6 +1225,9 @@ export function registerIpc(
   // ── Agent orchestration ────────────────────────────────────────────
   // The pure layers, the store, the server, the coordinator, and the CLI are first connected here.
   const orchLog = orchWiring?.log ?? ((): void => {})
+  // The lengths and sizes of a Task's videos and images: this app answers for its own Runs, and the ffprobe it reads them
+  // with is on the PATH it already took from the person's login shell (main/loginPath.ts)
+  const mediaProbe = createMediaProbe({ find: () => findFfprobe({ loginPath: { fresh: async () => null }, env: process.env, platform: process.platform }), log: (m) => orchLog(`media: ${m}`) })
   /** The file `orchLog` writes to, for the one surface that names it — the Jobs view's "cannot reach
    *  the Host" state. Empty when there is no orchestration wiring, which is also when that state can
    *  never be reached (`bootOrch` does not run). */
@@ -3822,7 +3826,7 @@ export function registerIpc(
       files: createFilesPort(fileIndex, { history: core.localHistory }),
       // The files this profile's observe audit saw a Task write (Phase 3 Part 4): "confirmed by observe audit"
       auditWrites: (a) => auditWriteTargets(app.getPath('userData'), a),
-      resultFiles: createResultFiles(),
+      resultFiles: createResultFiles({ probe: (real) => mediaProbe.probe(real) }),
       // Passed in a form that is definitely awaited — the caller's await contract stays. save() itself
       // now serialises writes too, but what that prevents is inversion when two flows overlap; within a
       // single flow, waiting for the previous write before re-reading is still the caller's
@@ -6056,10 +6060,23 @@ export function registerIpc(
   ipcMain.handle('orch.command', (_e, projectPath: string, cmd: string, args: Record<string, unknown>, runtimeId?: string) =>
     orchRouter.command(projectPath, cmd, args, runtimeId)
   )
+  // A Task's video or image on another computer (mobile outputs design §6), for the viewer and a download: asked of its
+  // Run's Runtime, or, for a Run here whose Task ran elsewhere, of this computer's Host, which has the link there. Never a
+  // file of this computer: those are the local reader's, behind its allowlist
+  const taskMedia = (runtimeId: string, args: Record<string, unknown>): Promise<{ status: number; body: unknown }> =>
+    !isLocalRuntime(runtimeId)
+      ? orchRouter.command('', 'tasks-media-chunk', args, runtimeId)
+      : orch && mediaIsAway(orch.deps.getState(), 'tasks-media-chunk', args)
+        ? hostComputers('tasks-media-chunk', args)
+        : Promise.resolve({ status: 404, body: { code: 'FILE_NOT_FOUND', error: 'no Task of this computer has its files on another one by that name' } })
+  ipcMain.handle('media.task', (_e, runtimeId: unknown, args: unknown) => {
+    if (typeof runtimeId !== 'string' || typeof args !== 'object' || args === null) throw new Error('a look at a Task’s file names its Run’s computer and the file')
+    return taskMedia(runtimeId, args as Record<string, unknown>)
+  })
   // Server file downloads (server file operations design): main asks where, downloads in checked pieces over the
   // Runtime's link and sends the strip its rows; quitting cancels them (index.ts)
   const serverDownloads = createServerDownloads({
-    call: (runtimeId, cmd, args) => orchRouter.command('', cmd, args, runtimeId),
+    call: (runtimeId, cmd, args) => (cmd === 'tasks-media-chunk' ? taskMedia(runtimeId, args) : orchRouter.command('', cmd, args, runtimeId)),
     askDest: async (p) => {
       // Linux's dialog asks before replacing only when told to; the others always ask
       const r = await dialog.showSaveDialog(win, { defaultPath: p, properties: ['showOverwriteConfirmation'] })
@@ -6074,7 +6091,11 @@ export function registerIpc(
   // remote reader asks the file's Runtime for pieces with `files-chunk`. Never this computer's own Host (A2): the
   // router runs a call for `local` here, and this computer's files are the local reader's, behind its allowlist.
   registerRemoteMediaCall((runtimeId, cmd, args) =>
-    isLocalRuntime(runtimeId) ? Promise.resolve({ status: 404, body: { code: 'RUNTIME_NOT_FOUND', error: 'this computer is not a remote Runtime' } }) : orchRouter.command('', cmd, args, runtimeId)
+    cmd === 'tasks-media-chunk'
+      ? taskMedia(runtimeId, args)
+      : isLocalRuntime(runtimeId)
+        ? Promise.resolve({ status: 404, body: { code: 'RUNTIME_NOT_FOUND', error: 'this computer is not a remote Runtime' } })
+        : orchRouter.command('', cmd, args, runtimeId)
   )
   ipcMain.handle('serverFiles.download', (_e, a: unknown) => serverDownloads.download(a as Parameters<typeof serverDownloads.download>[0]))
   ipcMain.handle('serverFiles.cancel', (_e, id: unknown) => {

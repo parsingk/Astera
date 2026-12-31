@@ -316,6 +316,10 @@ describe('keepSavedTab, remote media', () => {
     expect(keep('rmedia:rt:p1:out/a.mp4')).toBe(true)
     expect(keep('rmedia:gone:p1:out/a.mp4')).toBe(false)
     expect(keep('rmedia:rt:p1:')).toBe(false)
+    // A Task's file, while the computer it is on is paired
+    expect(keep('tmedia:local:rt:task_1:out/a.mp4')).toBe(true)
+    expect(keep('tmedia:local:gone:task_1:out/a.mp4')).toBe(false)
+    expect(keep('tmedia:local:rt:task_1:')).toBe(false)
     expect(keepSavedTab(null, new Set(), new Set())('rmedia:rt:p1:out/a.mp4')).toBe(false)
   })
   it('is not asked of main: its Runtime may be down at start', async () => {

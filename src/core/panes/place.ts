@@ -26,7 +26,7 @@ import {
   type PaneLeaf,
   type PaneNode
 } from './tree'
-import { gitBlameTab, gitDiffTab, kubeTab, mediaTab, parseRemoteMediaTab, parseTab, pluginTab, remoteDiffTab, remoteMediaTab, type RemoteDiffTarget, type RemoteFileTarget } from './tabId'
+import { gitBlameTab, gitDiffTab, kubeTab, mediaTab, parseRemoteMediaTab, parseTab, pluginTab, remoteDiffTab, remoteMediaTab, taskMediaTab, type RemoteDiffTarget, type RemoteFileTarget, type TaskFileTarget } from './tabId'
 import { foldPathCase, runtimePlatform } from '../files/paths'
 import { isSubPath } from '../files/ops'
 import type { ObjectRef } from '../kube/cluster/types'
@@ -222,7 +222,15 @@ function placeOnce(root: PaneNode | null, id: string, opts: PlaceOptions): Place
  *  pane it sits (remote render and outputs design §7.2). `reopened` names a tab that was already there, so the caller
  *  can tell its viewer to look at the file again, as placeMediaTab does. */
 export function placeRemoteMediaTab(root: PaneNode | null, t: RemoteFileTarget, opts: PlaceOptions = {}): PlaceResult & { reopened: string | null } {
-  const id = remoteMediaTab(t)
+  return placeViewer(root, remoteMediaTab(t), opts)
+}
+
+/** The same for a Task's file on another computer (mobile outputs design §6). */
+export function placeTaskMediaTab(root: PaneNode | null, t: TaskFileTarget, opts: PlaceOptions = {}): PlaceResult & { reopened: string | null } {
+  return placeViewer(root, taskMediaTab(t), opts)
+}
+
+function placeViewer(root: PaneNode | null, id: string, opts: PlaceOptions): PlaceResult & { reopened: string | null } {
   const act = root && groupOfTab(root, id) ? activateTab(root, id) : null
   if (act) return { root: act.root, paneId: act.paneId, splitFellBack: false, reopened: id }
   return { ...placeTab(root, id, opts), reopened: null }

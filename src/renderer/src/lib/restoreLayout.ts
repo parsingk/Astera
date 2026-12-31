@@ -9,7 +9,7 @@
 // agent terminal session's (S5b Task 9) the same way, through the same list, ended or not (it is resumed from its tab).
 
 import { savedLeaves, type SavedLayout, type SavedTabs } from '../../../core/panes/savedLayout'
-import { parseKubeTab, parsePluginTab, parseRemoteMediaTab, parseTab, sessionTab } from '../../../core/panes/tabId'
+import { parseKubeTab, parsePluginTab, parseRemoteMediaTab, parseTab, parseTaskMediaTab, sessionTab } from '../../../core/panes/tabId'
 import { panelInfo, pluginRowsOf, type PluginRow } from '../../../core/plugins/pluginRows'
 import { isAcpSessionId } from '../../../core/acpSessions/ids'
 import { isAgentTerminalId, TERMINAL_PRESETS } from '../../../core/agentTerminals/ids'
@@ -129,6 +129,11 @@ export function keepSavedTab(
       case 'rmedia': {
         const target = parseRemoteMediaTab(ref.id)
         return target !== null && paired?.has(target.runtimeId) === true
+      }
+      // A Task's file on another computer, the same: while the computer it is on is paired
+      case 'tmedia': {
+        const target = parseTaskMediaTab(ref.id)
+        return target !== null && paired?.has(target.computer) === true
       }
       default:
         return false

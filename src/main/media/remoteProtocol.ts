@@ -5,9 +5,13 @@
 // memory (A1). This reader never opens a path of this computer (A2): all it has is the call main gives it, and an
 // address that names this computer as its Runtime (`local`, which main's router would run on this computer's own
 // Host) is refused before that call is made.
+//
+// A Task's file on another computer (mobile outputs design §6) comes the same way by its own command, `tasks-media-chunk`.
+// Its address may name this computer, whose Run gave the Task away and whose Host has the link: main's call asks for such a
+// one only when the Task ran elsewhere (main/ipc.ts taskMedia).
 
 import { createHash } from 'node:crypto'
-import { mediaMime, remoteOfMediaUrl } from '../../core/files/media'
+import { mediaMime, remoteOfMediaUrl, taskOfMediaUrl } from '../../core/files/media'
 import { isLocalRuntime } from '../remote/orchRouter'
 import { parseRange } from './protocol'
 
@@ -26,10 +30,11 @@ export const MEDIA_READS_PER_FILE = 4
  *  the one before it has come, and moving in a large video waits for every way there and back. */
 export const MEDIA_AHEAD = 2
 
-export type RemoteMediaCall = (runtimeId: string, cmd: 'files-chunk', args: Record<string, unknown>) => Promise<{ status: number; body: unknown }>
+export type RemoteMediaCall = (runtimeId: string, cmd: 'files-chunk' | 'tasks-media-chunk', args: Record<string, unknown>) => Promise<{ status: number; body: unknown }>
 
 type Answer = { status: number; body: unknown }
-const OFFLINE_CODES = new Set(['RUNTIME_OFFLINE', 'REMOTE_TIMEOUT'])
+// This computer's own Host is a link too, to the computer a Task of its Runs was given to (main/host/hostRoute.ts)
+const OFFLINE_CODES = new Set(['RUNTIME_OFFLINE', 'REMOTE_TIMEOUT', 'HOST_NOT_RUNNING', 'HOST_LOST', 'TIMEOUT'])
 const codeOf = (r: Answer): string | null => {
   const code = (r.body as { code?: unknown } | null)?.code
   return typeof code === 'string' ? code : null
@@ -38,6 +43,17 @@ const isOffline = (r: Answer): boolean => OFFLINE_CODES.has(codeOf(r) ?? '')
 const status = (code: number, headers?: Record<string, string>): Response => new Response(null, { status: code, headers })
 const realSleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
+/** What an address asks for: of whom, by which command, and the file as that command names it. */
+type AskedFile = { runtimeId: string; cmd: 'files-chunk' | 'tasks-media-chunk'; args: Record<string, string>; path: string }
+function askedFileOf(url: string): AskedFile | null {
+  const task = taskOfMediaUrl(url)
+  if (task) return { runtimeId: task.runtimeId, cmd: 'tasks-media-chunk', args: { id: task.taskId, file: task.file }, path: task.file }
+  const t = remoteOfMediaUrl(url)
+  // A2: `local` is this computer to the router, and a file of this computer is the local reader's, behind its allowlist
+  if (t === null || isLocalRuntime(t.runtimeId)) return null
+  return { runtimeId: t.runtimeId, cmd: 'files-chunk', args: { root: t.projectId, path: t.path }, path: t.path }
+}
+
 export function createRemoteMedia(d: { call: RemoteMediaCall; pieceBytes?: number; sleep?: (ms: number) => Promise<void>; now?: () => number }): {
   handle(req: Request): Promise<Response>
 } {
@@ -45,9 +61,9 @@ export function createRemoteMedia(d: { call: RemoteMediaCall; pieceBytes?: numbe
   const sleep = d.sleep ?? realSleep
   const now = d.now ?? Date.now
   /** A call the link dropped is the same as one it answered offline. */
-  const ask = async (runtimeId: string, args: Record<string, unknown>): Promise<Answer> => {
+  const ask = async (f: AskedFile, args: Record<string, unknown>): Promise<Answer> => {
     try {
-      return await d.call(runtimeId, 'files-chunk', args)
+      return await d.call(f.runtimeId, f.cmd, { ...f.args, ...args })
     } catch (e) {
       return { status: 503, body: { code: 'RUNTIME_OFFLINE', error: e instanceof Error ? e.message : String(e) } }
     }
@@ -77,18 +93,16 @@ export function createRemoteMedia(d: { call: RemoteMediaCall; pieceBytes?: numbe
 
   const handle = async (req: Request): Promise<Response> => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return status(405)
-    const t = remoteOfMediaUrl(req.url)
-    // A2: `local` is this computer to the router, and a file of this computer is the local reader's, behind its allowlist
-    if (t === null || isLocalRuntime(t.runtimeId)) return status(404)
+    const t = askedFileOf(req.url)
+    if (t === null) return status(404)
     // The extension is checked before anything is asked of the remote: this scheme reads videos and images only
     const mime = mediaMime(t.path)
     if (!mime) return status(403)
-    const file = { root: t.projectId, path: t.path }
     // A zero-length piece is the look at the file: its size, and the identity every later read must still find. An
     // offline spell is waited out as a piece's is: the player asks again right after a drop (a seek, a retry), and a
     // 503 at once would end an element whose Runtime is back seconds later
-    let look = await ask(t.runtimeId, { ...file, offset: 0, length: 0 })
-    for (const offlineSince = now(); isOffline(look); look = await ask(t.runtimeId, { ...file, offset: 0, length: 0 })) {
+    let look = await ask(t, { offset: 0, length: 0 })
+    for (const offlineSince = now(); isOffline(look); look = await ask(t, { offset: 0, length: 0 })) {
       if (now() - offlineSince >= MEDIA_OFFLINE_GIVE_UP_MS) return status(503)
       await sleep(MEDIA_OFFLINE_RETRY_MS)
       // The player let the request go meanwhile: nothing more is asked for it
@@ -105,7 +119,7 @@ export function createRemoteMedia(d: { call: RemoteMediaCall; pieceBytes?: numbe
     const range = parseRange(req.headers.get('range'), size)
     if (range === 'unsatisfiable') return status(416, { ...base, 'Content-Range': `bytes */${size}` })
     const head = req.method === 'HEAD'
-    const key = `${t.runtimeId}\n${t.projectId}\n${t.path}`
+    const key = `${t.runtimeId}\n${JSON.stringify(t.args)}`
 
     /** The bytes `start..end` (inclusive), a piece per pull. */
     const open = (start: number, end: number): ReadableStream<Uint8Array> => {
@@ -125,7 +139,7 @@ export function createRemoteMedia(d: { call: RemoteMediaCall; pieceBytes?: numbe
         const gone = (): boolean => cancelled || p.dropped
         let offlineSince: number | null = null
         for (;;) {
-          const r = await inTurn(key, gone, () => ask(t.runtimeId, { ...file, offset, length: want, since }))
+          const r = await inTurn(key, gone, () => ask(t, { offset, length: want, since }))
           if (r === null || gone()) return null
           if (isOffline(r)) {
             offlineSince ??= now()

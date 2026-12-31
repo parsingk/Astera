@@ -4,7 +4,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { heldIn } from '../git/held'
-import { OUTPUTS_SHOWN, compareOutputs, type MediaFacts, type OutputFile } from '../remote/outputs'
+import { OUTPUTS_SHOWN, compareOutputs, type MediaFacts, type OutputFile, type TaskMedia, type TaskMediaFile } from '../remote/outputs'
 import { keptDirOf, keptNoteOf, keptOf } from '../worktrees/keepOutputs'
 import { askUntilAnswered, defaultActionPresenceCheck } from '../worktrees/presence'
 import { mediaKindOf } from './media'
@@ -20,22 +20,6 @@ export interface OutputSpan {
   since: number
   until?: number
   base?: string
-}
-
-export interface TaskMediaFile extends OutputFile {
-  /** Its work folder is gone, and it was kept from it. */
-  kept?: true
-  /** The folder `rel` is in. For this machine's own windows only. */
-  dir?: string
-}
-export interface TaskMedia {
-  /** How many there are; `files` has the first twenty. */
-  total: number
-  /** The look stopped at its limit: there may be more. */
-  cut: boolean
-  /** How many went with the folder, past the twenty that are kept of one. */
-  left?: number
-  files: TaskMediaFile[]
 }
 
 /** As another computer or a phone is told of them: where they lie is for this machine's own windows. */

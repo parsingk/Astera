@@ -4,7 +4,8 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { gitSync, makeRepo, tempDir } from '../worktrees/testRepo'
 import { keepOutputs, keptDirOf } from '../worktrees/keepOutputs'
-import { createResultFiles, type OutputSpan, type TaskMedia } from './resultFiles'
+import { createResultFiles, type OutputSpan } from './resultFiles'
+import type { TaskMedia } from '../remote/outputs'
 
 const SLOW_IO = { timeout: 60_000 }
 const start = Date.now() - 600_000

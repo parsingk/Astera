@@ -89,6 +89,24 @@ describe('serverDownloads', () => {
     expect(h.revealed).toEqual([join(dir, 'notes.txt')])
   })
 
+  it('a Task’s file comes down by its Task, and ends with the computer it is on', async () => {
+    const h = harness()
+    await h.d.download({ runtimeId: 'local', computer: 'rt-1', taskId: 'task_1', file: 'out/intro.mp4' })
+    await until(() => h.rows[h.rows.length - 1]?.state === 'done')
+    expect(h.asked).toEqual([join(dir, 'Downloads', 'intro.mp4')])
+    expect(h.calls[0]).toMatchObject({ runtimeId: 'local', cmd: 'tasks-media-chunk', args: { id: 'task_1', file: 'out/intro.mp4', offset: 0 } })
+    expect(Object.keys(h.calls[0].args)).not.toContain('root')
+    expect(readFileSync(join(dir, 'notes.txt')).toString()).toBe('server text')
+
+    const held = harness({ hold: true, dest: join(dir, 'b.mp4') })
+    await held.d.download({ runtimeId: 'local', computer: 'rt-1', taskId: 'task_1', file: 'out/intro.mp4' })
+    await until(() => held.calls.length > 0)
+    held.d.cancelRuntime('rt-1')
+    held.release()
+    await until(() => held.rows[held.rows.length - 1]?.state === 'failed')
+    expect(held.rows[held.rows.length - 1]).toMatchObject({ reason: 'RUNTIME_DISCONNECTED' })
+  })
+
   it('cancel stops a running download and removes its part file', async () => {
     const h = harness({ hold: true })
     const r = (await h.d.download({ runtimeId: 'rt', projectId: 'p1', rel: 'a.bin' })) as { id: string }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { placeGitBlameTab, placeGitDiffTab, placeKubeTab, placePluginTab, placeRemoteDiffTab, placeRemoteMediaTab, placeTab, remoteMediaTabsUnder } from './place'
-import { gitBlameTab, gitDiffTab, kubeTab, pluginTab, remoteDiffTab, remoteMediaTab } from './tabId'
+import { placeGitBlameTab, placeGitDiffTab, placeKubeTab, placePluginTab, placeRemoteDiffTab, placeRemoteMediaTab, placeTab, placeTaskMediaTab, remoteMediaTabsUnder } from './place'
+import { gitBlameTab, gitDiffTab, kubeTab, pluginTab, remoteDiffTab, remoteMediaTab, taskMediaTab } from './tabId'
 import {
   MAX_PANES,
   addTab,
@@ -411,5 +411,16 @@ describe('placeRemoteMediaTab / remoteMediaTabsUnder', () => {
     // the project's root holds every one of its tabs: what closing the project closes
     expect(remoteMediaTabsUnder(root, { ...at, rel: '' })).toEqual(['rmedia:rt:p1:out/a.mp4', 'rmedia:rt:p1:outer/b.mp4'])
     expect(remoteMediaTabsUnder(root, { runtimeId: 'rt', projectId: 'p2', rel: '' })).toEqual(['rmedia:rt:p2:out/a.mp4'])
+  })
+})
+
+describe('placeTaskMediaTab', () => {
+  it('opens a Task’s file once: a second open brings its tab forward and says so', () => {
+    const t = { runtimeId: 'local', computer: 'rt', taskId: 'task_1', file: 'out/a.mp4' }
+    const first = placeTaskMediaTab(null, t)
+    expect(first.reopened).toBeNull()
+    const again = placeTaskMediaTab(first.root, t)
+    expect(again.reopened).toBe(taskMediaTab(t))
+    expect(leaves(again.root!).flatMap((l) => l.tabIds)).toEqual([taskMediaTab(t)])
   })
 })
