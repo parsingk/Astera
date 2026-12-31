@@ -21,7 +21,7 @@ const config: ExpoConfig = {
   platforms: ['android', 'ios'],
   android: {
     package: 'run.astera.app',
-    adaptiveIcon: { foregroundImage: './assets/icon-android.png', backgroundColor: '#0f1523' },
+    adaptiveIcon: { foregroundImage: './assets/icon-android.png', backgroundImage: './assets/icon-android-back.png' },
     // Names, states and the paired computers are of this phone alone, and its keys cannot go with them
     allowBackup: false,
     // Expo's defaults ask for more than the app does

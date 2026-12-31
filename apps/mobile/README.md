@@ -11,6 +11,7 @@ that is no screen is `packages/mobile-client`; here are the screens and the nati
 | `proof` | that native half, held to what the client counts on, on a phone; and a walk through the screens, for a picture of each |
 | `stage` | two made-up computers, for `proof` and for a look at the app: no agent runs, and nothing on a picture is anybody's |
 | `plugins` | what the made Android and Xcode projects have that Expo has no setting for |
+| `assets/logo` | the originals of the icons in `assets`, which are these at 1024 by 1024 |
 
 `android/` and `ios/` are made by `npx expo prebuild` and are not in the repository: a change belongs in `app.config.ts`,
 `plugins` or `modules`.
