@@ -8,6 +8,7 @@ import { farSaid, saveSaid } from '../lib/save'
 import { plain } from '../lib/words'
 import { Button } from './Button'
 import { Icon } from './Icon'
+import { Live } from './Live'
 import { useLook } from './Look'
 import { readerOf, type Source } from './open'
 import { Text } from './Text'
@@ -51,14 +52,15 @@ export function SaveFoot({ computer, f, source, onAgain }: { computer: ComputerV
       </View>
     )
   }
+  const done = t(Platform.OS === 'ios' ? 'save.done.ios' : 'save.done')
   if (mine?.at === 'saved')
     return (
       <>
         <Text as="small" center>{t('save.kept')}</Text>
-        <View accessible accessibilityLiveRegion="polite" style={{ minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 16, backgroundColor: c.goodSoft }}>
+        <Live said={[done]} style={{ minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 16, backgroundColor: c.goodSoft }}>
           <Icon name="check" colour="good" width={2.4} />
-          <Text as="name" colour="good" style={{ flexShrink: 1 }}>{t(Platform.OS === 'ios' ? 'save.done.ios' : 'save.done')}</Text>
-        </View>
+          <Text as="name" colour="good" style={{ flexShrink: 1 }}>{done}</Text>
+        </Live>
       </>
     )
   const failed = mine && saveSaid(mine.why, mine.size, t)
@@ -66,10 +68,10 @@ export function SaveFoot({ computer, f, source, onAgain }: { computer: ComputerV
   return (
     <>
       {failed ? (
-        <View accessible accessibilityLiveRegion="polite" style={{ gap: 2 }}>
+        <Live said={[failed.title, failed.sub]} style={{ gap: 2 }}>
           <Text as="sub" colour="bad" center style={{ fontWeight: '600' }}>{failed.title}</Text>
           {failed.sub !== undefined && <Text as="small" center>{failed.sub}</Text>}
-        </View>
+        </Live>
       ) : (
         <Text as="small" center>{t(other ? 'save.other' : 'save.kept')}</Text>
       )}

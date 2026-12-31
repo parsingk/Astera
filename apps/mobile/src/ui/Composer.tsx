@@ -11,6 +11,8 @@ import { hint, Text } from './Text'
 
 const LINE = 24
 const LINES = 6
+/** Over the text and under it: the field is as tall as a finger needs it. */
+const EDGES = 20
 
 /** Whether the keyboard is up: what is at the bottom needs no room for the edge of the screen then. */
 export function useKeyboard(): boolean {
@@ -69,7 +71,7 @@ export function Composer({ runtimeId, id, low, live, busy, after, model, termina
   const empty = text.trim() === ''
   const what = t(terminal ? 'say.reply' : 'say.what')
   return (
-    <View style={{ paddingTop: 12, paddingBottom: 4, paddingLeft: 16, paddingRight: 6, borderRadius: 24, borderWidth: 1, borderColor: c.line, backgroundColor: c.card }}>
+    <View style={{ paddingBottom: 4, paddingLeft: 16, paddingRight: 6, borderRadius: 24, borderWidth: 1, borderColor: c.line, backgroundColor: c.card }}>
       <TextInput
         multiline
         value={text}
@@ -78,7 +80,7 @@ export function Composer({ runtimeId, id, low, live, busy, after, model, termina
         placeholderTextColor={c.dim}
         accessibilityLabel={what}
         selectionColor={c.accent}
-        style={{ minHeight: LINE + 2, maxHeight: LINE * LINES * Math.min(fontScale, 1.5), marginRight: 10, padding: 0, fontSize: 16, lineHeight: LINE, color: c.strong, textAlignVertical: 'top' }}
+        style={{ minHeight: LINE + EDGES, maxHeight: LINE * LINES * Math.min(fontScale, 1.5) + EDGES, marginRight: 10, padding: 0, paddingTop: 12, paddingBottom: EDGES - 12, fontSize: 16, lineHeight: LINE, color: c.strong, textAlignVertical: 'top' }}
       />
       {long && <Text as="small" colour="bad" style={{ marginRight: 10 }}>{t('say.long', { n: TEXT_MAX.toLocaleString(language) })}</Text>}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>

@@ -14,6 +14,7 @@ export const isComing = (s: LinkState): boolean => s.at === 'off' || s.at === 'c
 export function headLine(s: LinkState, list: View<unknown>, now: number, language: Language, t: Say): { is: 'on' | 'coming' | 'off'; said: string } {
   if (isComing(s)) return { is: 'coming', said: t('link.coming') }
   if (s.at === 'live') {
+    if (list.problem?.say === 'older-astera') return { is: 'on', said: t('diagnose.connected') }
     if (list.readAt === null || list.kept) return { is: 'on', said: t('link.reading') }
     const iso = new Date(list.readAt).toISOString()
     return { is: 'on', said: now - list.readAt < 60_000 ? t('link.now') : t('link.fresh', { time: elapsed(iso, now, t) }) }

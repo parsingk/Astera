@@ -58,7 +58,7 @@ export function Sections<T extends { id: string }>({ computer, list, now, title,
           </View>
         }
         renderSectionHeader={({ section }) => (
-          <View accessible style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, paddingHorizontal: 4, paddingTop: 22, paddingBottom: 10 }}>
+          <View accessible accessibilityRole="header" style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, paddingHorizontal: 4, paddingTop: 22, paddingBottom: 10 }}>
             <Text as="section">{section.title}</Text>
             {count && <Text as="section" colour="dim" style={{ fontWeight: '400' }}>{String(section.data.length)}</Text>}
           </View>

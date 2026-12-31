@@ -323,6 +323,7 @@ export const ko = {
   'tools.left': '앞의 {n}개는 줄였습니다',
   'talk.open': '대화 열기',
   'talk.reading': '대화를 불러오는 중',
+  'talk.mine': '보낸 메시지',
   'talk.none': '아직 대화가 없습니다',
   'talk.over': '대화 기록이 없습니다',
   'talk.closed': '터미널 내용은\nPC에서 확인해 주세요',

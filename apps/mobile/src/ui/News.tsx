@@ -11,6 +11,7 @@ import { ask, cards, useAsked, useCard } from '../notices'
 import { AskSheet } from './Ask'
 import { Avatar } from './Avatar'
 import { Icon } from './Icon'
+import { useSaid } from './Live'
 import { useLook } from './Look'
 import { Text } from './Text'
 
@@ -53,6 +54,8 @@ function CardView({ card }: { card: Card }): ReactNode {
   const [y] = useState(() => new Animated.Value(-120))
   const [now] = useState(Date.now)
   const line = activityLine(card.row, now, language, t)
+  const said = [line.title, line.said].join(', ')
+  useSaid(said)
   useEffect(() => {
     let gone = false
     void AccessibilityInfo.isReduceMotionEnabled().then((less) => {
@@ -81,7 +84,7 @@ function CardView({ card }: { card: Card }): ReactNode {
       <Pressable
         accessibilityRole="button"
         accessibilityLiveRegion="polite"
-        accessibilityLabel={[line.title, line.said].join(', ')}
+        accessibilityLabel={said}
         accessibilityActions={[{ name: 'dismiss', label: t('close') }]}
         onAccessibilityAction={() => cards.drop()}
         onPress={() => {

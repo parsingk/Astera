@@ -1,11 +1,12 @@
 // One row of a conversation, and what the session waits for or is at, below the last of them.
 import * as Clipboard from 'expo-clipboard'
 import { memo, useState, type ReactNode } from 'react'
-import { Pressable, ScrollView, useWindowDimensions, View } from 'react-native'
+import { Pressable, ScrollView, View } from 'react-native'
 import { sends } from '../client'
 import { endSaid, type Sent } from '../lib/changes'
 import { sameRow, toolSaid, toolsSaid, type Asked, type Row, type Tool } from '../lib/talk'
 import { Icon, Ring } from './Icon'
+import { Live } from './Live'
 import { Long } from './Long'
 import { useLook } from './Look'
 import { Code, Markdown } from './Markdown'
@@ -13,21 +14,21 @@ import { Text } from './Text'
 
 export const TalkRow = memo(
   function TalkRow({ row, term }: { row: Row; term: boolean }): ReactNode {
-    const { c } = useLook()
+    const { c, t } = useLook()
     switch (row.kind) {
       case 'me':
         if (term)
           return (
             <View style={{ flexDirection: 'row', gap: 8 }}>
-              <Text as="small" mono style={{ lineHeight: 21 }}>{'>'}</Text>
+              <Text as="small" mono accessible={false} importantForAccessibility="no" style={{ lineHeight: 21 }}>{'>'}</Text>
               <View style={{ flex: 1 }}>
-                <Long mono lines={12} text={row.text} style={{ fontSize: 13, lineHeight: 21, color: c.dim }} />
+                <Long mono by={t('talk.mine')} lines={12} text={row.text} style={{ fontSize: 13, lineHeight: 21, color: c.dim }} />
               </View>
             </View>
           )
         return (
           <View style={{ alignSelf: 'flex-end', marginLeft: 52, paddingHorizontal: 15, paddingVertical: 10, borderRadius: 20, borderBottomRightRadius: 6, backgroundColor: c.fill }}>
-            <Long lines={12} text={row.text} style={{ fontSize: 16, lineHeight: 24, color: c.strong }} />
+            <Long by={t('talk.mine')} lines={12} text={row.text} style={{ fontSize: 16, lineHeight: 24, color: c.strong }} />
           </View>
         )
       case 'said':
@@ -50,7 +51,6 @@ export const TalkRow = memo(
 
 function Tools({ tools }: { tools: readonly Tool[] }): ReactNode {
   const { t } = useLook()
-  const { fontScale } = useWindowDimensions()
   const [open, setOpen] = useState(false)
   const said = toolsSaid(tools, t)
   const failed = said.failed === 0 ? '' : tools.length === 1 ? t('mark.fail') : t('tools.failed', { n: said.failed })
@@ -64,7 +64,7 @@ function Tools({ tools }: { tools: readonly Tool[] }): ReactNode {
         style={({ pressed }) => ({ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10, opacity: pressed ? 0.6 : 1 })}
       >
         <Icon name={said.icon} size={18} colour="dim" />
-        <Text as="sub" mono={said.code} numberOfLines={fontScale > 1.3 ? 2 : 1} style={{ flex: 1 }}>{said.text}</Text>
+        <Text as="sub" mono={said.code} numberOfLines={1} style={{ flex: 1 }}>{said.text}</Text>
         {failed !== '' && <Text as="small" colour="bad">{failed}</Text>}
         <Icon name={open ? 'down' : 'right'} size={16} colour="dim" />
       </Pressable>
@@ -100,14 +100,14 @@ function All({ tools }: { tools: readonly Tool[] }): ReactNode {
 export function Waits({ asked }: { asked: Asked }): ReactNode {
   const { c, t } = useLook()
   return (
-    <View accessibilityLiveRegion="polite" style={{ flexShrink: 1, padding: 16, gap: 12, borderRadius: 20, backgroundColor: c.card }}>
-      <View accessible style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+    <View style={{ flexShrink: 1, padding: 16, gap: 12, borderRadius: 20, backgroundColor: c.card }}>
+      <Live said={[asked.title, t('talk.onComputer')]} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <Icon name="ask" size={22} colour="warn" />
         <View style={{ flex: 1 }}>
           <Text as="name">{asked.title}</Text>
           <Text as="sub">{t('talk.onComputer')}</Text>
         </View>
-      </View>
+      </Live>
       {(asked.code !== undefined || asked.questions.length > 0) && (
         <ScrollView nestedScrollEnabled style={{ maxHeight: 260 }} contentContainerStyle={{ gap: 12 }}>
           {asked.code !== undefined && <Code text={asked.code} ground="ground" />}
@@ -138,6 +138,7 @@ export function SentRow({ sent, checking, term }: { sent: Pick<Sent, 'key' | 'te
   const said = end && endSaid(end, t, text)
   const title = said ? said.title : end ? '' : t(checking ? 'sent.checking' : 'sent.sending')
   const ink = said ? (said.sure ? 'bad' : 'warn') : 'dim'
+  const at = text === null ? t('sent.earlier', { what: title }) : title
   const side = term ? 'flex-start' : 'flex-end'
   const copy = (): void => void Clipboard.setStringAsync(text!).then(() => setCopied(true))
   return (
@@ -150,10 +151,10 @@ export function SentRow({ sent, checking, term }: { sent: Pick<Sent, 'key' | 'te
       {title !== '' && (
         <View style={{ alignItems: side, paddingLeft: term && text !== null ? 16 : 0 }}>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: side, columnGap: 14 }}>
-            <View accessible accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 28 }}>
+            <Live said={[at, said?.sub]} style={{ flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 28 }}>
               {said ? <Icon name={said.sure ? 'x' : 'ask'} size={15} width={2.4} colour={ink} /> : <Ring size={14} colour={checking ? 'warn' : 'accent'} />}
-              <Text as="small" colour={ink}>{text === null ? t('sent.earlier', { what: title }) : title}</Text>
-            </View>
+              <Text as="small" colour={ink}>{at}</Text>
+            </Live>
             {said?.act === 'again' && text !== null && <Act label={t('sent.again')} onPress={() => sends.again(key)} />}
             {said && text !== null && said.act !== 'again' && <Act label={t(copied ? 'talk.copied' : 'sent.copy')} onPress={copy} />}
             {said && <Act label={t('delete')} quiet onPress={() => sends.drop(key)} />}
@@ -167,7 +168,7 @@ export function SentRow({ sent, checking, term }: { sent: Pick<Sent, 'key' | 'te
 
 function Act({ label, quiet, onPress }: { label: string; quiet?: boolean; onPress(): void }): ReactNode {
   return (
-    <Pressable accessibilityRole="button" onPress={onPress} hitSlop={{ left: 6, right: 6 }} style={({ pressed }) => ({ minHeight: 44, marginVertical: -8, justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}>
+    <Pressable accessibilityRole="button" onPress={onPress} hitSlop={{ left: 6, right: 6 }} style={({ pressed }) => ({ minWidth: 44, minHeight: 44, marginVertical: -8, justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}>
       <Text as="sub" colour={quiet ? 'dim' : 'accent'} style={{ fontWeight: '600' }}>{label}</Text>
     </Pressable>
   )

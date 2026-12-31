@@ -325,6 +325,7 @@ export const en: Record<Key, string> = {
   'tools.left': '{n} before these are left out',
   'talk.open': 'Open conversation',
   'talk.reading': 'Loading the conversation',
+  'talk.mine': 'Your message',
   'talk.none': 'No conversation yet',
   'talk.over': 'No conversation was kept',
   'talk.closed': 'See this terminal\non the computer',

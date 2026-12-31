@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react'
 import { Animated, Image, PanResponder, View, type NativeTouchEvent } from 'react-native'
 import { fit, moved, pinched, tapped, WHOLE, type Zoom } from '../lib/zoom'
+import { useStill } from './still'
 
 interface Size {
   width: number
@@ -32,6 +33,7 @@ const between = (a: NativeTouchEvent, b: NativeTouchEvent): Place & { far: numbe
 
 function Drawn({ uri, label, size, frame, onFail }: { uri: string; label: string; size: Size; frame: Size; onFail(): void }): ReactNode {
   const box = useRef<ComponentRef<typeof View>>(null)
+  const still = useStill()
   const whole = fit(size, frame)
   const k = Math.max(1, Math.min(DRAWN / Math.max(whole.width, whole.height), size.width / whole.width))
   const [{ x, y, scale, drag }] = useState(() => {
@@ -40,7 +42,7 @@ function Drawn({ uri, label, size, frame, onFail }: { uri: string; label: string
     const put = (to: Zoom, softly = false): void => {
       now = to
       for (const [v, toValue] of [[x, to.x], [y, to.y], [scale, to.scale / k]] as const) {
-        if (softly) Animated.timing(v, { toValue, duration: 180, useNativeDriver: true }).start()
+        if (softly && !still.current) Animated.timing(v, { toValue, duration: 180, useNativeDriver: true }).start()
         else v.setValue(toValue)
       }
     }

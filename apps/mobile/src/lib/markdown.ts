@@ -151,6 +151,12 @@ export function blocks(text: string): Block[] {
 /** The words alone, as they are read aloud. */
 export const spoken = (of: readonly Inline[]): string => of.map((x) => (x.kind === 'break' ? '\n' : 'text' in x ? x.text : spoken(x.of))).join('')
 
+/** Longer, and it has to be able to break. */
+const SHORT = 24
+/** Whether a piece of code in a line is drawn on a ground of its own, which makes it no text of that line: a screen reader then
+ *  finds nothing to press in a link. */
+export const isChip = (code: string, at: { cell: boolean; link: boolean; term: boolean }): boolean => !at.cell && !at.link && !at.term && code.length <= SHORT
+
 const wide = /[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uff60]/gu
 /** How many letters wide each column of a table is. */
 export function columns(rows: readonly Inline[][][]): number[] {

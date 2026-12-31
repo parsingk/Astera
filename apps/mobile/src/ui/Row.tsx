@@ -3,7 +3,7 @@ import { Children, type ReactNode } from 'react'
 import { Pressable, View } from 'react-native'
 import { Icon, type IconName } from './Icon'
 import { useLook } from './Look'
-import { Text } from './Text'
+import { Text, useLarge } from './Text'
 import type { Palette } from './theme'
 
 export function Group({ inset = 60, children }: { /** Where the line under a row begins. */ inset?: number; children: ReactNode }): ReactNode {
@@ -57,7 +57,7 @@ export function Badge({ icon, ground, ink }: { icon: IconName; ground: keyof Pal
 export function Part({ title, count, children }: { title: string; count?: number; children: ReactNode }): ReactNode {
   return (
     <View style={{ gap: 10 }}>
-      <View accessible style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, paddingHorizontal: 4 }}>
+      <View accessible accessibilityRole="header" style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, paddingHorizontal: 4 }}>
         <Text as="section" style={{ flexShrink: 1 }}>{title}</Text>
         {count !== undefined && <Text as="section" colour="dim" style={{ fontWeight: '400' }}>{String(count)}</Text>}
       </View>
@@ -69,6 +69,7 @@ export function Part({ title, count, children }: { title: string; count?: number
 /** A line of the settings: what it is, how it is set, and where it leads. */
 export function Setting({ icon, title, value, ink = 'dim', onPress }: { icon: IconName; title: string; value?: string; ink?: keyof Palette; onPress?(): void }): ReactNode {
   const { c } = useLook()
+  const large = useLarge()
   return (
     <Pressable
       accessible
@@ -79,8 +80,10 @@ export function Setting({ icon, title, value, ink = 'dim', onPress }: { icon: Ic
       style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: pressed ? c.fill : undefined })}
     >
       <Tile icon={icon} />
-      <Text as="name" style={{ flex: 1, fontWeight: '400' }}>{title}</Text>
-      {value !== undefined && <Text colour={ink} style={{ flexShrink: 1, maxWidth: '45%', textAlign: 'right', fontWeight: ink === 'dim' ? '400' : '600' }}>{value}</Text>}
+      <View style={{ flex: 1, flexDirection: large ? 'column' : 'row', alignItems: large ? 'stretch' : 'center', gap: large ? 2 : 12 }}>
+        <Text as="name" style={{ flex: large ? undefined : 1, fontWeight: '400' }}>{title}</Text>
+        {value !== undefined && <Text colour={ink} style={{ flexShrink: 1, maxWidth: large ? undefined : '57%', textAlign: large ? 'left' : 'right', fontWeight: ink === 'dim' ? '400' : '600' }}>{value}</Text>}
+      </View>
       {onPress && <Icon name="right" size={18} colour="dim" />}
     </Pressable>
   )

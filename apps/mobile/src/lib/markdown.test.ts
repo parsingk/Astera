@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MEDIA_EXTENSIONS } from '../../../../src/core/files/media'
-import { blocks, columns, LINES_MAX, spoken, TEXT_MAX, type Block, type Inline } from './markdown'
+import { LINES_MAX, TEXT_MAX, blocks, columns, isChip, spoken, type Block, type Inline } from './markdown'
 
 const text = (t: string): Inline => ({ kind: 'text', text: t })
 const said = (t: string): Block => ({ kind: 'text', of: [text(t)] })
@@ -120,4 +120,14 @@ describe('columns', () => {
     const [b] = blocks(`| a | 이름 | long |\n|---|---|---|\n| 1 | 주문 조회 | ${'x'.repeat(90)} |`) as [Extract<Block, { kind: 'table' }>]
     expect(columns(b.rows)).toEqual([4, 9, 28])
   })
+})
+
+describe('a short piece of code', () => {
+  const plain = { cell: false, link: false, term: false }
+  it('has a ground of its own in a line of text', () => expect(isChip('npm test', plain)).toBe(true))
+  it('has none where it has to be able to break, or stands in a table or a terminal', () => {
+    expect([isChip('x'.repeat(25), plain), isChip('npm test', { ...plain, cell: true }), isChip('npm test', { ...plain, term: true })]).toEqual([false, false, false])
+  })
+  // What is no text of the line is nothing a screen reader can press there
+  it('has none in a link', () => expect(isChip('out/intro.mp4', { ...plain, link: true })).toBe(false))
 })

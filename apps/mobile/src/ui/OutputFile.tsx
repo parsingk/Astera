@@ -1,7 +1,7 @@
 // A video or an image of a computer, over the whole screen: one a Task made, or one a conversation names.
 import { Stack } from 'expo-router/stack'
 import { useState, type ReactNode } from 'react'
-import { useWindowDimensions, View } from 'react-native'
+import { View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { ComputerView, OutputRow, Said } from '../../../../packages/mobile-client/src'
 import { dotsOf, factLines, sizeOf, stopSaid, tooLarge, type Stopped, type StopSaid } from '../lib/outputs'
@@ -13,6 +13,7 @@ import { Bar } from './Bar'
 import { Button } from './Button'
 import { Icon, Ring } from './Icon'
 import { LinkNote, useNotice } from './LinkNote'
+import { Live } from './Live'
 import { useLook } from './Look'
 import { useNow } from './now'
 import { useFilm, type Opened, type Source } from './open'
@@ -22,7 +23,7 @@ import { Missing } from './Result'
 import { Group, Part } from './Row'
 import { SaveFoot } from './SaveFoot'
 import { Screen } from './Screen'
-import { Text } from './Text'
+import { Text, useLarge } from './Text'
 
 /** What the computer said of it: `at` is that answer, and `file` null where it has none by that name. */
 export interface Looked {
@@ -82,30 +83,34 @@ function Video({ computer, f, source, where, title, project, onAgain }: Of): Rea
   const open = useFilm(computer, failed ? null : source)
   const p = usePlaying(open, f, setFailed)
   const why = failed ?? whyOf(open)
-  useCovers(p.full && !why)
+  const full = p.full && !why
+  useCovers(full)
   const facts = factLines(f, p.found, t)
+  const large = useLarge()
   const stop = why && stopSaid(why, f, t)
   return (
     <View style={{ flex: 1 }}>
-      <Stack.Screen options={{ navigationBarHidden: p.full && !why, gestureEnabled: !p.full }} />
-      <Screen title={title} sub={project} side={16} foot={(!stop || stop.save) && <SaveFoot computer={computer} f={f} source={source} onAgain={onAgain} />}>
-        <Waits computer={computer} open={open} />
-        {stop ? <Stop said={stop} onAgain={onAgain} /> : <Player p={p} />}
-        {facts.length > 0 && (
-          <Part title={t('film.facts')}>
-            <Group inset={16}>
-              {facts.map(([title, said]) => (
-                <View key={title} accessible style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, minHeight: 48, paddingHorizontal: 16, paddingVertical: 10 }}>
-                  <Text>{title}</Text>
-                  <Text as="name" style={{ flexShrink: 1, fontSize: 15, textAlign: 'right' }}>{said}</Text>
-                </View>
-              ))}
-            </Group>
-          </Part>
-        )}
-        <Named f={f} name={where} />
-      </Screen>
-      {p.full && !why && <FullPlayer p={p} title={title} />}
+      <Stack.Screen options={{ navigationBarHidden: full, gestureEnabled: !p.full }} />
+      <View style={{ flex: 1 }} importantForAccessibility={full ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={full}>
+        <Screen title={title} sub={project} side={16} foot={(!stop || stop.save) && <SaveFoot computer={computer} f={f} source={source} onAgain={onAgain} />}>
+          <Waits computer={computer} open={open} />
+          {stop ? <Stop said={stop} onAgain={onAgain} /> : <Player p={p} />}
+          {facts.length > 0 && (
+            <Part title={t('film.facts')}>
+              <Group inset={16}>
+                {facts.map(([title, said]) => (
+                  <View key={title} accessible style={{ flexDirection: 'row', flexWrap: large ? 'wrap' : 'nowrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 12, minHeight: 48, paddingHorizontal: 16, paddingVertical: 10 }}>
+                    <Text>{title}</Text>
+                    <Text as="name" style={{ flexShrink: 1, fontSize: 15, textAlign: 'right' }}>{said}</Text>
+                  </View>
+                ))}
+              </Group>
+            </Part>
+          )}
+          <Named f={f} name={where} />
+        </Screen>
+      </View>
+      {full && <FullPlayer p={p} title={title} />}
     </View>
   )
 }
@@ -114,11 +119,11 @@ function Video({ computer, f, source, where, title, project, onAgain }: Of): Rea
 function Named({ f, name = f.rel.slice(f.rel.lastIndexOf('/') + 1) }: { f: OutputRow; name?: string }): ReactNode {
   const { t, language } = useLook()
   const now = useNow()
-  const { fontScale } = useWindowDimensions()
+  const large = useLarge()
   return (
     <View accessible style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 4 }}>
       <Icon name="file" size={18} colour="dim" />
-      <View style={{ flex: 1, flexDirection: fontScale > 1.3 ? 'column' : 'row', gap: 10, rowGap: 2 }}>
+      <View style={{ flex: 1, flexDirection: large ? 'column' : 'row', gap: 10, rowGap: 2 }}>
         <Text as="sub" colour="strong" style={{ flexGrow: 1, flexShrink: 1, fontWeight: '500' }}>{plain(name)}</Text>
         <Text as="sub">{[sizeOf(f.size), at(new Date(f.mtimeMs).toISOString(), now, language, t)].join(', ')}</Text>
       </View>
@@ -171,10 +176,11 @@ function Waits({ computer, open: { state } }: { computer: ComputerView; open: Op
   const { c, t } = useLook()
   if (useNotice(computer)) return <LinkNote computer={computer} />
   if (state?.at !== 'waiting') return null
+  const said = state.on === undefined ? t('film.link') : t('outputs.offline', { name: plain(state.on) })
   return (
-    <View accessible accessibilityLiveRegion="polite" style={{ paddingHorizontal: 16, paddingVertical: 12, borderRadius: 14, backgroundColor: c.warnSoft }}>
-      <Text as="sub" colour="warn" style={{ fontWeight: '600' }}>{state.on === undefined ? t('film.link') : t('outputs.offline', { name: plain(state.on) })}</Text>
-    </View>
+    <Live said={[said]} style={{ paddingHorizontal: 16, paddingVertical: 12, borderRadius: 14, backgroundColor: c.warnSoft }}>
+      <Text as="sub" colour="warn" style={{ fontWeight: '600' }}>{said}</Text>
+    </Live>
   )
 }
 
@@ -184,10 +190,10 @@ function Stop({ said: { icon, title, sub, again }, onAgain }: { said: StopSaid; 
   return (
     <View style={{ minHeight: 201, paddingHorizontal: 24, paddingVertical: 24, borderRadius: 18, alignItems: 'center', justifyContent: 'center', gap: 14, backgroundColor: c.card }}>
       <Icon name={icon} size={28} colour="dim" />
-      <View accessible accessibilityLiveRegion="polite" style={{ gap: 4 }}>
+      <Live said={[title, sub]} style={{ gap: 4 }}>
         <Text as="name" center>{title}</Text>
         {sub !== undefined && <Text as="sub" center>{sub}</Text>}
-      </View>
+      </Live>
       {again && onAgain && <Button kind="plain" height={44} label={t(again === 'reopen' ? 'film.reopen' : 'retry')} onPress={onAgain} />}
     </View>
   )

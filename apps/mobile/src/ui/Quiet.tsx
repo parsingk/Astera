@@ -4,6 +4,7 @@ import { View } from 'react-native'
 import { prefs } from '../client'
 import { halfHours, isNoTime } from '../lib/wheel'
 import { Button } from './Button'
+import { Live } from './Live'
 import { useLook } from './Look'
 import { Toggle } from './Row'
 import { Sheet } from './Sheet'
@@ -32,7 +33,7 @@ export function Quiet({ onClose }: { onClose(): void }): ReactNode {
           <Wheel key={end} label={t(`quiet.${end}`)} all={all} at={at(quiet[end])} disabled={!quiet.on} onTurn={(i) => setQuiet((q) => ({ ...q, [end]: hours[i].minute }))} />
         ))}
       </View>
-      {none && <Text as="sub" colour="warn" center accessibilityLiveRegion="polite">{t('quiet.none')}</Text>}
+      {none && <Live said={[t('quiet.none')]}><Text as="sub" colour="warn" center>{t('quiet.none')}</Text></Live>}
       <Button
         label={t('quiet.done')}
         disabled={none}

@@ -12,7 +12,7 @@ import type { Key, Say } from '../words'
 import { Icon, type IconName } from './Icon'
 import { useLook } from './Look'
 import { Sheet } from './Sheet'
-import { Text } from './Text'
+import { Text, useLarge } from './Text'
 
 type Lines = { added?: number; removed?: number }
 const linesSaid = ({ added, removed }: Lines, t: Say): string => (added === undefined || removed === undefined ? '' : t('file.lines', { added, removed }))
@@ -147,6 +147,7 @@ export function FilesSheet({ read, r, chosen, onChoose, onClose }: { read: Files
 
 const FileLine = memo(function FileLine({ file: f, on, onPress }: { file: FileRow; on: boolean; onPress(file: string): void }): ReactNode {
   const { c, t } = useLook()
+  const large = useLarge()
   const path = plain(f.path)
   const cut = path.lastIndexOf('/')
   const status = statusSaid(f, t)
@@ -164,8 +165,9 @@ const FileLine = memo(function FileLine({ file: f, on, onPress }: { file: FileRo
       <View style={{ flex: 1 }}>
         <Text as="name" mono style={{ fontSize: 15 }}>{path.slice(cut + 1)}</Text>
         {sub !== '' && <Text as="small">{sub}</Text>}
+        {large && <LineCount {...f} />}
       </View>
-      <LineCount {...f} />
+      {!large && <LineCount {...f} />}
     </Pressable>
   )
 })

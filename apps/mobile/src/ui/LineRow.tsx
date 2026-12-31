@@ -1,10 +1,10 @@
 // A Job, a Task or a session as a row of a list, and the part of a card it is drawn on where the rows of one are a list's.
 import type { ReactNode } from 'react'
-import { Pressable, useWindowDimensions, View } from 'react-native'
+import { Pressable, View } from 'react-native'
 import type { Line } from '../lib/jobs'
 import { Avatar } from './Avatar'
 import { useLook } from './Look'
-import { Text } from './Text'
+import { Text, useLarge } from './Text'
 import type { Key } from '../words'
 
 export interface LineRowProps {
@@ -25,9 +25,7 @@ export interface LineRowProps {
 
 export function LineRow({ line, agent, meta, metaSaid, still, warn, fresh, even, onPress }: LineRowProps): ReactNode {
   const { c, t } = useLook()
-  const { fontScale } = useWindowDimensions()
-  // Of the largest text one line holds a word or two
-  const lines = fontScale > 1.3 ? 2 : 1
+  const large = useLarge()
   // The mark may be said by the line too
   const asks = line.mark === 'ask' && !even
   const said = [...new Set([fresh && t('activity.unread'), line.title, !even && line.mark !== 'none' && t(`mark.${line.mark}` as Key), line.said, line.code, line.more, line.when, metaSaid])].filter(Boolean).join(', ')
@@ -42,14 +40,15 @@ export function LineRow({ line, agent, meta, metaSaid, still, warn, fresh, even,
       <Avatar agent={agent} mark={line.mark} on={warn ? 'warnSoft' : 'card'} still={still} />
       <View style={{ flex: 1, gap: 2 }}>
         <View style={{ flexDirection: 'row', gap: 10 }}>
-          <Text as="name" numberOfLines={lines} style={{ flex: 1 }}>{line.title}</Text>
-          {line.when !== '' && <Text as="small" style={{ lineHeight: 22 }}>{line.when}</Text>}
+          <Text as="name" numberOfLines={1} style={{ flex: 1 }}>{line.title}</Text>
+          {line.when !== '' && !large && <Text as="small" style={{ lineHeight: 22 }}>{line.when}</Text>}
           {fresh && <View style={{ width: 8, height: 8, marginTop: 7, marginLeft: -4, borderRadius: 4, backgroundColor: c.accent }} />}
         </View>
-        {line.said !== '' && <Text as="sub" colour={asks ? 'warn' : 'dim'} numberOfLines={lines} style={asks && { fontWeight: '600' }}>{line.said}</Text>}
+        {line.said !== '' && <Text as="sub" colour={asks ? 'warn' : 'dim'} numberOfLines={1} style={asks && { fontWeight: '600' }}>{line.said}</Text>}
         {line.code !== undefined && <Text as="small" mono colour="text" numberOfLines={1} style={{ marginTop: 3 }}>{line.code}</Text>}
         {line.more !== undefined && <Text as="small" style={{ marginTop: 3 }}>{line.more}</Text>}
         {meta}
+        {line.when !== '' && large && <Text as="small">{line.when}</Text>}
       </View>
     </Pressable>
   )

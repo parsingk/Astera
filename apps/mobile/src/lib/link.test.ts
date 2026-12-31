@@ -19,6 +19,9 @@ describe('the line under the name of the computer', () => {
     // Kept of yesterday, and not read since
     expect(line(live, read(900, { kept: true }))).toEqual({ is: 'on', said: '연결됨, 불러오는 중' })
   })
+  it('does not say that what the computer cannot tell is on its way', () => {
+    expect(line(live, read(null, { problem: { say: 'older-astera' } }))).toEqual({ is: 'on', said: '연결됨' })
+  })
   it('says of when it is where there is no connection', () => {
     expect(line(waiting('unreachable'), read(2))).toEqual({ is: 'off', said: '연결 끊김, 오후 2:07 기준' })
     // A moment ago is a time as well: it does not stay a moment ago

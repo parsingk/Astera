@@ -221,7 +221,7 @@ export function FullPlayer({ p, title }: { p: Playing; title: string }): ReactNo
       <View accessibilityViewIsModal onLayout={(e) => setFrame(e.nativeEvent.layout)} style={[FILL, { backgroundColor: '#000000' }]}>
         <View style={side}>
           <View pointerEvents="none" style={FILL}><Film p={p} /></View>
-          <Pressable accessible={false} onPress={() => setShown(!shown)} style={[FILL, { alignItems: 'center', justifyContent: 'center' }]}>
+          <Pressable accessible={false} importantForAccessibility="no" onPress={() => setShown(!shown)} style={[FILL, { alignItems: 'center', justifyContent: 'center' }]}>
             {comes(p) && <Ring size={40} colour="strong" width={3} />}
           </Pressable>
           {(shown || !p.playing) && (

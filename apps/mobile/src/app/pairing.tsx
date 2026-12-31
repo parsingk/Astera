@@ -8,6 +8,7 @@ import { failureView, systemName } from '../lib/pairing'
 import { Button } from '../ui/Button'
 import { Down, toJobs } from '../ui/Down'
 import { Icon, Ring, type IconName } from '../ui/Icon'
+import { Live } from '../ui/Live'
 import { useLook } from '../ui/Look'
 import { AskNotices } from '../ui/Notices'
 import { Badge, Group, Row, Tile } from '../ui/Row'
@@ -30,10 +31,10 @@ function Connecting(): ReactNode {
   const router = useRouter()
   return (
     <Screen foot={<Button kind="plain" label={t('cancel')} onPress={() => router.back()} />}>
-      <View accessibilityLiveRegion="polite" style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 18 }}>
+      <Live said={[t('pairing.connecting')]} style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 18 }}>
         <Ring size={36} />
         <Text>{t('pairing.connecting')}</Text>
-      </View>
+      </Live>
     </Screen>
   )
 }

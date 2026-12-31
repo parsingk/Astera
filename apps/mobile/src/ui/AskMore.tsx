@@ -10,6 +10,7 @@ import { useAct } from './act'
 import { Avatar } from './Avatar'
 import { Button } from './Button'
 import { LinkNote } from './LinkNote'
+import { Live } from './Live'
 import { useLook } from './Look'
 import { Sheet } from './Sheet'
 import { hint, Text } from './Text'
@@ -63,10 +64,10 @@ export function AskMore({ computer, id, r, main }: { computer: ComputerView; id:
           />
           {text.length > MORE_MAX && <Text as="small" colour="bad">{t('say.long', { n: MORE_MAX.toLocaleString(language) })}</Text>}
           {failed && (
-            <View accessible accessibilityLiveRegion="assertive" style={{ gap: 2 }}>
+            <Live now said={[failed.title, failed.sub]} style={{ gap: 2 }}>
               <Text as="name" colour="bad">{failed.title}</Text>
               {failed.sub !== undefined && <Text as="sub">{failed.sub}</Text>}
-            </View>
+            </Live>
           )}
           <Text as="small">{t(checked ? 'more.sub' : 'more.sub.only')}</Text>
           <Button label={t('more.go')} disabled={off || !canAsk(text, computer.state.at === 'live')} onPress={() => void send()} />

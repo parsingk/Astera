@@ -14,6 +14,7 @@ import { AgentMark } from './Avatar'
 import { Button } from './Button'
 import { Icon, Ring, type IconName } from './Icon'
 import { LinkNote } from './LinkNote'
+import { Live } from './Live'
 import { useLook } from './Look'
 import { Sheet } from './Sheet'
 import { hint, Text } from './Text'
@@ -58,10 +59,10 @@ export function Start({ computer, project, onClose }: { computer: ComputerView; 
   const foot = (
     <>
       {failed && (
-        <View accessible accessibilityLiveRegion="assertive" style={{ gap: 2 }}>
+        <Live now said={[failed.title, failed.sub]} style={{ gap: 2 }}>
           <Text as="name" colour="bad">{failed.title}</Text>
           {failed.sub !== undefined && <Text as="sub">{failed.sub}</Text>}
-        </View>
+        </Live>
       )}
       {going && <Underway checking={computer.unknown.some((x) => x.id === going.change)} />}
     </>

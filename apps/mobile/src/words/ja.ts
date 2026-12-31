@@ -325,6 +325,7 @@ export const ja: Record<Key, string> = {
   'tools.left': 'これより前の{n}件は省略しました',
   'talk.open': '会話を開く',
   'talk.reading': '会話を読み込み中',
+  'talk.mine': '送信したメッセージ',
   'talk.none': 'まだ会話がありません',
   'talk.over': '会話の記録がありません',
   'talk.closed': 'ターミナルの内容は\nPCで確認してください',

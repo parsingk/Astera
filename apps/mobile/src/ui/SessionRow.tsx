@@ -8,11 +8,12 @@ import { plain } from '../lib/words'
 import { Icon } from './Icon'
 import { LineRow } from './LineRow'
 import { useLook } from './Look'
-import { Text } from './Text'
+import { Text, useLarge } from './Text'
 
 export function SessionRow({ computer, session, place, now, still, warn }: { computer: string; session: Session; /** Its project, or its computer. */ place?: string; now: number; still: boolean; warn?: boolean }): ReactNode {
   const { t, language } = useLook()
   const router = useRouter()
+  const large = useLarge()
   const line = sessionLine(session, now, language, t)
   const ended = !session.alive && line.said !== t('session.ended') ? t('session.ended') : ''
   const terminal = session.kind === 'terminal' ? t('session.terminal') : ''
@@ -28,7 +29,7 @@ export function SessionRow({ computer, session, place, now, still, warn }: { com
       metaSaid={meta.join(', ')}
       meta={
         meta.length > 0 && !warn ? (
-          <View style={{ marginTop: 3, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <View style={{ marginTop: 3, flexDirection: 'row', flexWrap: large ? 'wrap' : 'nowrap', alignItems: 'center', columnGap: 8 }}>
             {ended !== '' && <Text as="small">{ended}</Text>}
             {terminal !== '' && (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>

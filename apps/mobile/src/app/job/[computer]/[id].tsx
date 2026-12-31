@@ -29,7 +29,7 @@ import { Badge, Group } from '../../../ui/Row'
 import { Screen } from '../../../ui/Screen'
 import { Skeleton } from '../../../ui/Skeleton'
 import { Strip } from '../../../ui/Strip'
-import { Text } from '../../../ui/Text'
+import { Text, useLarge } from '../../../ui/Text'
 import type { Key } from '../../../words'
 
 export default function Job(): ReactNode {
@@ -41,6 +41,7 @@ export default function Job(): ReactNode {
 function JobOf({ computer, id }: { computer: ComputerView; id: string }): ReactNode {
   const { c, t, language } = useLook()
   const now = useNow()
+  const large = useLarge()
   const read = useJob(computer, id)
   useSeeing(computer.runtimeId, 'job', id)
   const pull = useRefresh(computer, read)
@@ -87,7 +88,7 @@ function JobOf({ computer, id }: { computer: ComputerView; id: string }): ReactN
         <View accessible accessibilityLabel={[at || t(`mark.${line.mark}` as Key), count && t('job.count.said', { done: job.done, total: job.total }), plain(computer.name), project].filter(Boolean).join(', ')} style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 10, rowGap: 6 }}>
           <Strip done={job.done} total={job.total} going={line.mark === 'run' && job.now !== undefined} />
           <Text as="sub">{[at, count].filter(Boolean).join(', ')}</Text>
-          <Text as="sub" numberOfLines={1} style={{ marginLeft: 'auto', flexShrink: 1 }}>{[plain(computer.name), project && plain(project)].filter(Boolean).join(', ')}</Text>
+          <Text as="sub" numberOfLines={1} style={{ marginLeft: large ? 0 : 'auto', flexShrink: 1 }}>{[plain(computer.name), project && plain(project)].filter(Boolean).join(', ')}</Text>
         </View>
       </View>
       <LinkNote computer={computer} />

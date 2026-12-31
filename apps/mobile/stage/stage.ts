@@ -13,7 +13,7 @@ import { HAPPENED, scene, type Happened, type Scene } from './scenes'
 import { begun, CARDS, goOn, talks, type Talk } from './talks'
 
 const cleanups: Array<() => Promise<void> | void> = []
-interface Computer { h: TestHost; sessions: TestSessions; projects: Record<string, string>; talks: Map<string, Talk>; dir: string; /** How the next change goes wrong. */ lose?: string; media?: string }
+interface Computer { h: TestHost; sessions: TestSessions; projects: Record<string, string>; talks: Map<string, Talk>; dir: string; /** How the next change goes wrong. */ lose?: string; media?: string; /** What it says of what happened on it, where that is not what did. */ happens?: string }
 const computers: Computer[] = []
 
 mkdirSync(process.argv[2], { recursive: true })
@@ -89,6 +89,8 @@ async function computer(name: string, port: number, folders: Record<string, stri
       return { ...r, body: { ...job, tasks: job.tasks?.map((t) => { const id = `${t.id.replace('task', 'ses')}_1`; return all.has(id) ? { ...t, sessionId: id } : t }) } }
     }
     if (req.cmd === 'sessions-list') return { ...r, body: (r.body as Record<string, unknown>[]).map(of) }
+    if (req.cmd === 'activity-list' && me.happens === 'older') return { status: 501, body: { error: 'this Host does not answer activity-list', code: 'NOT_OFFERED' } }
+    if (req.cmd === 'activity-list' && me.happens === 'nothing') return { ...r, body: { rows: [] } }
     if (req.cmd === 'activity-list')
       return {
         ...r,
@@ -157,7 +159,7 @@ const CHANGES = new Set(['sessions-send', 'sessions-answer', 'questions-answer',
 /** An event of its own, as the Host makes them of what its agents do. */
 function happened(c: Computer, type: Happened[1], of: Happened[2], payload: Happened[3] = {}, minutes = 0): void {
   c.h.lets.at = new Date(Date.now() - minutes * 60_000).toISOString()
-  const at = 'job' in of ? { jobId: `job_${of.job}`, runId: `run_${of.job}`, projectId: c.h.state().jobs.find((j) => j.id === `job_${of.job}`)?.projectId } : { sessionId: of.session, projectId: c.h.state().projects.find((p) => p.path === c.talks.get(of.session)?.row.cwd)?.id }
+  const at = 'job' in of ? { jobId: `job_${of.job}`, runId: `run_${of.job}`, projectId: c.h.state().jobs.find((j) => j.id === `job_${of.job}`)?.projectId } : { sessionId: of.session, projectId: c.h.state().projects.find((p) => p.path === (c.talks.get(of.session)?.row.cwd ?? c.h.state().dispatches.find((d) => d.sessionId === of.session)?.cwd))?.id }
   c.h.events!.recorded([{ type, ...at, payload: 'job' in of ? { id: at.runId, ...payload } : { session: { id: of.session }, ...payload } }])
   delete c.h.lets.at
 }
@@ -268,6 +270,8 @@ const COMMANDS: Record<string, (c: Computer, q: Record<string, string>) => unkno
   lose: (c, q) => void (c.lose = q.what),
   // The files of a result from now on: offline | older | many | left, and a piece of one: slow | away | changed | gone
   media: (c, q) => void (c.media = q.are),
+  // What happened, from now on: nothing | older, which is a computer that cannot say
+  happens: (c, q) => void (c.happens = q.is),
   /** One of `FILMS`, as it is on this computer. */
   made: (c, q) => ({ sha256: createHash('sha256').update(readFileSync(`${c.h.state().projects.find((p) => p.id === c.projects.video)!.path}/${q.file}`)).digest('hex') }),
   // The checks that run now end, one after another, each with the next of `codes`

@@ -19,7 +19,7 @@ import { Note } from './Note'
 import { Outputs } from './Outputs'
 import { useNow } from './now'
 import { Badge, Group, Part } from './Row'
-import { Text } from './Text'
+import { Text, useLarge } from './Text'
 import type { Palette } from './theme'
 
 const HEROES = {
@@ -123,10 +123,11 @@ export function Result({ computer, id, r }: { computer: ComputerView; id: string
 /** The commit its checks ran on, beside the one the code is at. */
 function Commits({ commit }: { commit: TaskResult['commit'] }): ReactNode {
   const { c, t } = useLook()
+  const large = useLarge()
   return (
-    <View style={{ flexDirection: 'row', gap: 10 }}>
+    <View style={{ flexDirection: large ? 'column' : 'row', gap: 10 }}>
       {commitsOf(commit).map(([title, id]) => (
-        <View key={title} accessible style={{ flex: 1, gap: 3, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 14, backgroundColor: c.card }}>
+        <View key={title} accessible style={{ flex: large ? undefined : 1, gap: 3, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 14, backgroundColor: c.card }}>
           <Text as="small">{t(title)}</Text>
           <Text as="name" mono colour={title === 'result.commit.now' ? 'strong' : 'dim'}>{short(id)}</Text>
         </View>

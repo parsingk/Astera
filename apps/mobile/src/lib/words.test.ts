@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { flow, inside, plain, whole } from './words'
+import { flow, inside, linesIn, plain, whole } from './words'
 
 const J = String.fromCharCode(0x2060)
 const seen = (s: string): string => s.replaceAll(J, '~')
@@ -27,6 +27,11 @@ describe('lines broken by hand', () => {
     expect(flow('PCの\nAstera を更新', 2)).toBe('PCのAstera を更新')
     expect(flow('接続しないでください。\n番号が違います。', 2)).toBe('接続しないでください。\n番号が違います。')
   })
+})
+
+describe('what is cut to some lines', () => {
+  it('has as many as were asked for at the usual size', () => expect([linesIn(1, 1), linesIn(2, 1.3)]).toEqual([1, 2]))
+  it('has twice as many of large text, a line of which holds a word or two', () => expect([linesIn(1, 1.31), linesIn(2, 2)]).toEqual([2, 4]))
 })
 
 describe('inside', () => {

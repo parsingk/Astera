@@ -20,12 +20,14 @@ import { Composer, Round, useKeyboard } from '../../../ui/Composer'
 import { Down } from '../../../ui/Down'
 import { Icon, Ring, type IconName } from '../../../ui/Icon'
 import { LinkNote, useNotice } from '../../../ui/LinkNote'
+import { Live } from '../../../ui/Live'
 import { Dark, useLook } from '../../../ui/Look'
 import { ModelChip, useModel } from '../../../ui/Models'
 import { OnFile } from '../../../ui/Markdown'
 import { useNow } from '../../../ui/now'
 import { Revoked } from '../../../ui/Revoked'
 import { Badge } from '../../../ui/Row'
+import { useStill } from '../../../ui/still'
 import { Text } from '../../../ui/Text'
 import { TERMINAL } from '../../../ui/theme'
 import { SentRow, TalkRow, Waits, Works } from '../../../ui/Turn'
@@ -129,7 +131,7 @@ function Stop({ computer, id, off }: { computer: ComputerView; id: string; off: 
   }
   return (
     <>
-      {at === 'failed' && <Text as="small" colour="bad" accessibilityLiveRegion="polite" style={{ flexShrink: 1 }}>{t('stop.failed')}</Text>}
+      {at === 'failed' && <Live said={[t('stop.failed')]} style={{ flexShrink: 1 }}><Text as="small" colour="bad">{t('stop.failed')}</Text></Live>}
       <Round kind="stop" label={t('say.stop')} turns={at === 'stopping'} disabled={off} onPress={press} />
     </>
   )
@@ -172,12 +174,15 @@ function Work({ since, still }: { since?: string; still: boolean }): ReactNode {
   return <Works since={since === undefined || now - Date.parse(since) < 60_000 ? '' : elapsed(since, now, t)} still={still} />
 }
 
+/** Of the space between two rows, what is under the upper one: what can be pressed at its end reaches into it. */
+const UNDER = 10
 /** A screen of it further up than this, and there is a way back down. */
 const AWAY = 700
 
 function Rows({ talk, older, term = false, below }: { talk: Said; older(): Promise<boolean>; term?: boolean; /** What comes after the last of them. */ below: ReactNode[] }): ReactNode {
   const { c, t } = useLook()
   const list = useRef<FlatList>(null)
+  const still = useStill()
   const [reading, setReading] = useState(false)
   const [away, setAway] = useState(false)
   const rows = useMemo(() => talkRows(talk.turns).reverse(), [talk.turns])
@@ -195,7 +200,7 @@ function Rows({ talk, older, term = false, below }: { talk: Said; older(): Promi
         data={rows}
         keyExtractor={(r) => r.key}
         renderItem={({ item }) => (
-          <View style={{ paddingTop: gap }}>
+          <View style={{ paddingTop: gap - UNDER, paddingBottom: UNDER }}>
             <TalkRow row={item} term={term} />
           </View>
         )}
@@ -206,8 +211,8 @@ function Rows({ talk, older, term = false, below }: { talk: Said; older(): Promi
         onEndReachedThreshold={1.5}
         onScroll={(e) => setAway(e.nativeEvent.contentOffset.y > AWAY)}
         scrollEventThrottle={100}
-        contentContainerStyle={{ paddingHorizontal: term ? 16 : 20, paddingTop: term ? 16 : 14, paddingBottom: term ? 0 : 4 }}
-        ListHeaderComponent={below.length > 0 ? <View style={{ paddingTop: gap, gap }}>{below}</View> : undefined}
+        contentContainerStyle={{ paddingHorizontal: term ? 16 : 20, paddingTop: below.length > 0 ? (term ? 16 : 14) : (term ? 16 : 14) - UNDER, paddingBottom: UNDER + (term ? 0 : 4) }}
+        ListHeaderComponent={below.length > 0 ? <View style={{ paddingTop: gap - UNDER, gap }}>{below}</View> : undefined}
         ListFooterComponent={
           reading ? (
             <View accessible accessibilityLabel={t('talk.reading')} style={{ paddingTop: 20, alignItems: 'center' }}>
@@ -220,7 +225,7 @@ function Rows({ talk, older, term = false, below }: { talk: Said; older(): Promi
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t('talk.end')}
-          onPress={() => list.current?.scrollToOffset({ offset: 0, animated: true })}
+          onPress={() => list.current?.scrollToOffset({ offset: 0, animated: !still.current })}
           style={({ pressed }) => ({ position: 'absolute', right: 16, bottom: 20, width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: c.line, backgroundColor: pressed ? c.fill : c.sheet })}
         >
           <Icon name="down" size={22} width={2} />

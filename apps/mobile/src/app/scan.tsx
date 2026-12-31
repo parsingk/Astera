@@ -8,6 +8,7 @@ import Svg, { Path } from 'react-native-svg'
 import { pairing } from '../client'
 import { cameraOff } from '../lib/pairing'
 import { Button, IconButton } from '../ui/Button'
+import { Live } from '../ui/Live'
 import { useLook } from '../ui/Look'
 import { Text } from '../ui/Text'
 
@@ -60,7 +61,7 @@ export default function Scan(): ReactNode {
         <View style={{ gap: 6 }}>
           <Text as="sheet">{t(refused ? 'scan.noCamera' : 'scan.title')}</Text>
           <Text colour="dim">{t(refused ? 'scan.noCamera.how' : 'scan.where')}</Text>
-          {other && <Text colour="warn" accessibilityLiveRegion="polite">{t('scan.other')}</Text>}
+          {other && <Live said={[t('scan.other')]}><Text colour="warn">{t('scan.other')}</Text></Live>}
         </View>
         <View style={{ gap: 10 }}>
           {refused && <Button label={t('phone.settings')} onPress={() => void Linking.openSettings()} />}

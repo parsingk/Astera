@@ -2,16 +2,15 @@
 import * as Clipboard from 'expo-clipboard'
 import { createContext, memo, use, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Linking, Platform, Pressable, ScrollView, Text as Native, useWindowDimensions, View, type TextStyle } from 'react-native'
-import { blocks, columns, spoken, type Block, type Inline } from '../lib/markdown'
+import { blocks, columns, isChip, spoken, type Block, type Inline } from '../lib/markdown'
 import { inside } from '../lib/words'
 import { Icon } from './Icon'
+import { useSaid } from './Live'
 import { More } from './Long'
 import { useLook } from './Look'
 import { MONO, Text } from './Text'
 
 const HEADINGS = [[20, 28], [18, 27], [16, 25]] as const
-/** Longer, and it has to be able to break. */
-const SHORT = 24
 
 const Term = createContext(false)
 /** Opens a video or an image by the name a text has for it. Where nothing does, it is text. */
@@ -65,7 +64,7 @@ function Line({ of, heading, cell = false, style }: { of: readonly Inline[]; hea
   return (
     <Native
       accessibilityRole={heading ? 'header' : undefined}
-      accessibilityLabel={Platform.OS === 'android' ? spoken(of) : undefined}
+      accessibilityLabel={spoken(of)}
       lineBreakStrategyIOS="hangul-word"
       style={[{ fontSize: 16, lineHeight: 26, color: c.text }, term && { fontFamily: MONO }, style, term && { fontSize: 13, lineHeight: 21 }]}
     >
@@ -88,10 +87,10 @@ function Pieces({ of, cell, link = false }: { of: readonly Inline[]; cell: boole
         const color = link ? c.accent : c.strong
         if (term) return <Native key={i} style={{ color }}>{x.text}</Native>
         // A ground of its own is drawn below the line it stands in, which shows beside the other cells
-        if (cell || x.text.length > SHORT) return <Native key={i} style={{ fontFamily: MONO, fontSize: 14, color }}>{x.text}</Native>
+        if (!isChip(x.text, { cell, link, term })) return <Native key={i} style={{ fontFamily: MONO, fontSize: 14, color }}>{x.text}</Native>
         return (
           <View key={i} style={{ paddingHorizontal: 6, borderRadius: 6, backgroundColor: c.fill, transform: [{ translateY: 6 }] }}>
-            <Native style={{ fontFamily: MONO, fontSize: 14, lineHeight: 22, color, textDecorationLine: link ? 'underline' : 'none' }}>{x.text}</Native>
+            <Native style={{ fontFamily: MONO, fontSize: 14, lineHeight: 22, color }}>{x.text}</Native>
           </View>
         )
       }
@@ -189,6 +188,7 @@ export function Copy({ text }: { text: string }): ReactNode {
     const timer = setTimeout(() => setCopied(false), COPIED_MS)
     return () => clearTimeout(timer)
   }, [copied])
+  useSaid(copied ? t('talk.copied') : null)
   return (
     <Pressable
       accessibilityRole="button"

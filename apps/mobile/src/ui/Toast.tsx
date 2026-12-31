@@ -10,6 +10,7 @@ import { saveSaid } from '../lib/save'
 import { startSaid } from '../lib/start'
 import { plain } from '../lib/words'
 import { Icon } from './Icon'
+import { useSaid } from './Live'
 import { useLook } from './Look'
 import { Text } from './Text'
 
@@ -51,13 +52,15 @@ export function Toast(): ReactNode {
       }),
     [t]
   )
-  if (!said) return null
+  const words = said && [said.title, said.sub].filter(Boolean).join(', ')
+  useSaid(words)
+  if (!said || words === null) return null
   return (
     <View pointerEvents="box-none" style={{ position: 'absolute', left: 16, right: 16, ...(high ? { top: edge.top + 60 } : { bottom: Math.max(edge.bottom, 16) + TABS }) }}>
       <Pressable
         accessibilityRole="alert"
         accessibilityLiveRegion="polite"
-        accessibilityLabel={[said.title, said.sub].filter(Boolean).join(', ')}
+        accessibilityLabel={words}
         onPress={toast.drop}
         style={{ minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 18, paddingVertical: 13, borderRadius: 16, backgroundColor: c.strong, elevation: 8, shadowColor: '#000', shadowOpacity: 0.35, shadowRadius: 15, shadowOffset: { width: 0, height: 8 } }}
       >

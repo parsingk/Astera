@@ -80,7 +80,7 @@ export default function Search(): ReactNode {
           </View>
         }
         renderSectionHeader={({ section }) => (
-          <View accessible style={{ flexDirection: 'row', gap: 6, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 10 }}>
+          <View accessible accessibilityRole="header" style={{ flexDirection: 'row', gap: 6, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 10 }}>
             <Text as="section">{t(section.key === 'jobs' ? 'search.jobs' : 'tab.sessions')}</Text>
             <Text as="section" colour="dim" style={{ fontWeight: '400' }}>{String(section.data.length)}</Text>
           </View>

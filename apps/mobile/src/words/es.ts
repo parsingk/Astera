@@ -325,6 +325,7 @@ export const es: Record<Key, string> = {
   'tools.left': 'Anteriores omitidas: {n}',
   'talk.open': 'Abrir la conversación',
   'talk.reading': 'Cargando la conversación',
+  'talk.mine': 'Tu mensaje',
   'talk.none': 'Aún no hay conversación',
   'talk.over': 'No se guardó la conversación',
   'talk.closed': 'Mira este terminal\nen tu PC',

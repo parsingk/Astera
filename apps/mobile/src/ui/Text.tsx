@@ -1,7 +1,7 @@
 // Text in the sizes the mockups use. It grows with the person's own text size.
 import type { ReactNode } from 'react'
 import { Platform, Text as Native, useWindowDimensions, type TextProps, type TextStyle } from 'react-native'
-import { flow, whole } from '../lib/words'
+import { flow, isLarge, linesIn, whole } from '../lib/words'
 import { useLook } from './Look'
 import type { Palette } from './theme'
 
@@ -27,6 +27,9 @@ const TITLES: ReadonlySet<TextKind> = new Set<TextKind>(['hero', 'page', 'title'
 
 export const MONO = 'IBM Plex Mono'
 
+/** What stands side by side is then one above another. */
+export const useLarge = (): boolean => isLarge(useWindowDimensions().fontScale)
+
 /** What an empty field says, its words kept whole as `Text` keeps them. A screen reader has the field's own label. */
 export const hint = (said: string): string => (Platform.OS === 'android' ? whole(said) : said)
 
@@ -43,7 +46,10 @@ export function Text({
   const { c } = useLook()
   const { fontScale } = useWindowDimensions()
   const [fontSize, lineHeight, fontWeight, ink] = KINDS[as]
-  const said = typeof children !== 'string' || rest.selectable || rest.numberOfLines === 1 ? null : asWritten ? children : mono ? null : flow(children, fontScale)
+  // What does not grow with the rest keeps its one line, and so does what is cut at its head, which Android does to one alone
+  const free = rest.maxFontSizeMultiplier == null && !rest.adjustsFontSizeToFit && rest.ellipsizeMode === undefined
+  const lines = rest.numberOfLines && free ? linesIn(rest.numberOfLines, fontScale) : rest.numberOfLines
+  const said = typeof children !== 'string' || rest.selectable || lines === 1 ? null : asWritten ? children : mono ? null : flow(children, fontScale)
   const drawn = said !== null && Platform.OS === 'android' ? whole(said) : said
   return (
     <Native
@@ -51,6 +57,7 @@ export function Text({
       lineBreakStrategyIOS="hangul-word"
       accessibilityLabel={drawn === said ? undefined : (said ?? undefined)}
       {...rest}
+      numberOfLines={lines}
       style={[{ fontSize, lineHeight, fontWeight, color: c[colour ?? ink] }, mono && { fontFamily: MONO, fontWeight: '400' }, center && { textAlign: 'center' }, style]}
     >
       {drawn ?? children}

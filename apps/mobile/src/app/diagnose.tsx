@@ -11,6 +11,7 @@ import { plain } from '../lib/words'
 import { Button } from '../ui/Button'
 import { Down } from '../ui/Down'
 import { Icon, Ring, type IconName } from '../ui/Icon'
+import { Live } from '../ui/Live'
 import { useLook } from '../ui/Look'
 import { Revoked } from '../ui/Revoked'
 import { Group, Part, Row, Tile } from '../ui/Row'
@@ -71,13 +72,13 @@ function DiagnosisOf({ computer }: { computer: ComputerView }): ReactNode {
         </>
       }
     >
-      <View accessible accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+      <Live said={[t(said)]} style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
         <View style={{ width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center', backgroundColor: c[ground] }}>{is === 'unknown' ? <Ring size={26} /> : <Icon name={icon} size={28} colour={ink} width={2.6} />}</View>
         <View style={{ flex: 1 }}>
           <Text as="sheet">{t(said)}</Text>
           {at !== null && <Text as="sub">{t('diagnose.at', { time: clock(at, language) })}</Text>}
         </View>
-      </View>
+      </Live>
       <Group inset={56}>
         {diagnosis(state, net).map((s) => (
           <StepRow key={s.what} step={s} more={more(s)} />

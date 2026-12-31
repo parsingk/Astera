@@ -14,6 +14,7 @@ import { Avatar } from './Avatar'
 import { Button } from './Button'
 import { Icon, Ring } from './Icon'
 import { LinkNote } from './LinkNote'
+import { Live } from './Live'
 import { useLook } from './Look'
 import { Copy } from './Markdown'
 import { Sheet } from './Sheet'
@@ -84,7 +85,7 @@ function Approve({ ask, off, small, onGive }: Part<Approval> & { small?: boolean
               ))}
             </Native>
           </ScrollView>
-          <View style={{ paddingTop: 3, paddingRight: 8 }}>
+          <View style={{ paddingTop: 14, paddingRight: 8 }}>
             <Copy text={text} />
           </View>
           {!seen && <Fade />}
@@ -215,13 +216,13 @@ function After({ computer, at }: { computer: ComputerView; at: string }): ReactN
   if (stand.at === 'sending') return <Underway checking={computer.unknown.some((x) => x.id === answered!.change)} />
   if (stand.at !== 'open' || !stand.said) return null
   return (
-    <View accessible accessibilityLiveRegion="polite" style={{ flexDirection: 'row', gap: 8 }}>
+    <Live said={[stand.said.title, stand.said.sub]} style={{ flexDirection: 'row', gap: 8 }}>
       <Icon name={stand.said.at === 'no' ? 'x' : 'ask'} size={18} width={2.4} colour={stand.said.at === 'no' ? 'bad' : 'warn'} />
       <View style={{ flex: 1 }}>
         <Text as="small" colour={stand.said.at === 'no' ? 'bad' : 'warn'}>{stand.said.title}</Text>
         {stand.said.sub !== undefined && <Text as="small">{stand.said.sub}</Text>}
       </View>
-    </View>
+    </Live>
   )
 }
 
@@ -236,12 +237,12 @@ export function AskCard({ computer, ask }: { computer: ComputerView; ask: Ask })
   if (at === 'done' || at === 'over') return null
   return (
     <View style={{ flexShrink: 1, paddingTop: 18, paddingHorizontal: 16, paddingBottom: ask.kind === 'approval' && ask.may.includes('acceptForSession') ? 8 : 16, gap: 14, borderRadius: 24, borderWidth: 1, borderColor: c.warnLine, backgroundColor: c.sheet }}>
-      <View accessible accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+      <Live said={[titleOf(ask, t)]} accessibilityRole="header" style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
         <View style={{ width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: c.warnSoft }}>
           <Icon name="ask" size={17} width={2.4} colour="warn" />
         </View>
-        <Text as="name" asWritten accessibilityRole="header" style={{ flex: 1, fontSize: 17, lineHeight: 24, fontWeight: '700' }}>{titleOf(ask, t)}</Text>
-      </View>
+        <Text as="name" asWritten style={{ flex: 1, fontSize: 17, lineHeight: 24, fontWeight: '700' }}>{titleOf(ask, t)}</Text>
+      </Live>
       {partOf(ask, { small: true, off: at === 'sending' || computer.state.at !== 'live', onGive: (given) => void answers.give(runtimeId, ask, given) })}
       <After computer={computer} at={ask.key} />
     </View>
