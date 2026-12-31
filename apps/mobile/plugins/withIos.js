@@ -2,6 +2,7 @@
 const { withAppDelegate, withDangerousMod } = require('expo/config-plugins')
 const fs = require('node:fs')
 const path = require('node:path')
+const { withStart } = require('./start')
 
 const NAME = 'Ground'
 const parts = (hex) => Object.fromEntries(['red', 'green', 'blue'].map((k, i) => [k, (parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16) / 255).toFixed(3)]))
@@ -46,22 +47,6 @@ const withMark = (config, mark) =>
     return c
   }])
 
-const START = 'startWithoutWindow'
-/** React Native is started by the window's scene, and iOS may start the app with none, to look for what is new
- *  (ios/Wake.swift). A window that comes later takes the one that runs. */
-const withStart = (source) => {
-  if (source.includes(START)) return source
-  if (!/class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider \{/.test(source)) throw new Error('AppDelegate.swift is not as it was: it has no factory of React Native to start')
-  return `${source.trimEnd()}
-
-extension AppDelegate {
-  @objc func ${START}() {
-    guard let factory = reactNativeFactory else { return }
-    factory.rootViewFactory.initializeReactHost(withLaunchOptions: nil, bundleConfiguration: factory.bundleConfiguration, devMenuConfiguration: RCTDevMenuConfiguration.default())
-  }
-}
-`
-}
 const withLook = (config) =>
   withAppDelegate(config, (c) => {
     c.modResults.contents = withStart(c.modResults.contents)
@@ -69,5 +54,3 @@ const withLook = (config) =>
   })
 
 module.exports = (config, { ground, mark }) => withLook(withMark(withGround(config, ground), mark))
-module.exports.withStart = withStart
-module.exports.START = START

@@ -5,7 +5,7 @@ import { expect, it } from 'vitest'
 import config from '../app.config'
 
 const swift = (name: string): string => readFileSync(new URL(`../modules/astera-link/ios/${name}.swift`, import.meta.url), 'utf8')
-const { withStart, START } = createRequire(import.meta.url)('../plugins/withIos') as { withStart(source: string): string; START: string }
+const { withStart, START } = createRequire(import.meta.url)('../plugins/start') as { withStart(source: string): string; START: string }
 const plist = config.ios!.infoPlist!
 
 it('lets iOS start the app to look, by the name the module asks with', () => {
