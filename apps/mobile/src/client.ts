@@ -13,7 +13,7 @@ import { isComing, steady, type Net } from './lib/link'
 import { createLock } from './lib/lock'
 import { createPairing } from './lib/pairing'
 import { createPrefs, type Prefs } from './lib/prefs'
-import { isOver } from './lib/result'
+import { isOver, shownOf } from './lib/result'
 import { createSave } from './lib/save'
 import { createStarts, starters, type Starter, type Starting } from './lib/start'
 import { createToast } from './lib/toast'
@@ -367,13 +367,12 @@ const momentOf = (r: TaskResult): string => [r.status, r.revision, r.commit.now]
  *  where that reading failed too: another comes. */
 export function useFiles(c: ComputerView, id: string, r: TaskResult | null): { got: Got<FilesRead> | null; again(): void } {
   const { got, last, again } = useRead(c, 'runs-changed-files', r && { id: r.runId, taskId: id }, filesRead, r ? momentOf(r) : '')
-  const missed = got !== null && 'problem' in got && r !== null && !isOver(r)
-  return { got: (missed ? null : got) ?? last ?? got, again }
+  return { got: shownOf(got, last, r === null || isOver(r)), again }
 }
-/** The videos and images it made, those of an earlier moment while the later ones are read. */
+/** The videos and images it made, and what stays of an earlier reading as with its files. */
 export function useOutputs(c: ComputerView, id: string, r: TaskResult | null): { got: Got<TaskOutputs> | null; again(): void } {
   const { got, last, again } = useRead(c, 'tasks-media', r && { id }, taskOutputs, r ? momentOf(r) : '')
-  return { got: got ?? last, again }
+  return { got: shownOf(got, last, r === null || isOver(r)), again }
 }
 /** A video or an image a session's conversation names, as it is when it is asked for. */
 export function useNamed(c: ComputerView, id: string, file: string): { got: Got<NonNullable<ReturnType<typeof namedOutput>>> | null; again(): void } {

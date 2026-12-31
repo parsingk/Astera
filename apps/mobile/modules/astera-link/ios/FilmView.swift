@@ -2,6 +2,36 @@ import AVFoundation
 import ExpoModulesCore
 import UIKit
 
+/// The phone's sound, which one film has at a time. Both ways wait for the system, so they go one after the other off the main
+/// thread, and a film that leaves as another begins does not silence that one.
+@MainActor private enum Sound {
+  private static let queue = DispatchQueue(label: "astera-link.sound")
+  private static var turn = 0
+
+  /// `then` once it is had. Answers what it is given back with.
+  static func take(_ then: @escaping @MainActor () -> Void) -> Int {
+    turn += 1
+    queue.async {
+      let session = AVAudioSession.sharedInstance()
+      // As every player of films: heard with the ringer off too
+      try? session.setCategory(.playback, mode: .moviePlayback)
+      try? session.setActive(true)
+      DispatchQueue.main.async { then() }
+    }
+    return turn
+  }
+
+  /// The music that was on goes on, but not in the moment between two views of one film.
+  static func give(_ mine: Int) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+      MainActor.assumeIsolated {
+        guard mine == turn else { return }
+        queue.async { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+      }
+    }
+  }
+}
+
 /// Plays an open film, fitted into itself. The bytes it waits for are the film's to get. All of it on the main thread.
 final class FilmView: ExpoView {
   let onReady = EventDispatcher()
@@ -20,6 +50,9 @@ final class FilmView: ExpoView {
   private var watch: [NSKeyValueObservation] = []
   private var clock: Any?
   private var end: NSObjectProtocol?
+  private var sound: Int?
+  /// The player was told to go on: a stop is one nobody here asked for.
+  private var goesOn = false
 
   var begins = 0.0
   var playing = false {
@@ -33,6 +66,21 @@ final class FilmView: ExpoView {
     super.init(appContext: appContext)
     screen.videoGravity = .resizeAspect
     layer.addSublayer(screen)
+  }
+
+  /// No one tells a view that it is taken away, and a player whose observer is not removed is an error.
+  deinit {
+    let (player, watch, clock, end, sound) = (self.player, self.watch, self.clock, self.end, self.sound)
+    DispatchQueue.main.async { FilmView.free(player, watch, clock, end, sound) }
+  }
+
+  private static func free(_ player: AVPlayer?, _ watch: [NSKeyValueObservation], _ clock: Any?, _ end: NSObjectProtocol?, _ sound: Int?) {
+    watch.forEach { $0.invalidate() }
+    if let clock { player?.removeTimeObserver(clock) }
+    if let end { NotificationCenter.default.removeObserver(end) }
+    player?.pause()
+    player?.replaceCurrentItem(with: nil)
+    if let sound { Sound.give(sound) }
   }
 
   override func layoutSubviews() {
@@ -62,7 +110,7 @@ final class FilmView: ExpoView {
       }
     ]
     clock = p.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] at in
-      MainActor.assumeIsolated { if self?.ready == true { self?.onAt(["ms": Int(at.seconds * 1000)]) } }
+      MainActor.assumeIsolated { if self?.ready == true { self?.onAt(["ms": FilmView.ms(at)]) } }
     }
     end = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated {
@@ -79,14 +127,12 @@ final class FilmView: ExpoView {
   }
 
   func leave() {
-    watch.forEach { $0.invalidate() }
+    FilmView.free(player, watch, clock, end, sound)
     watch = []
-    if let clock { player?.removeTimeObserver(clock) }
-    if let end { NotificationCenter.default.removeObserver(end) }
     clock = nil
     end = nil
-    if ready { rest() }
-    player?.replaceCurrentItem(with: nil)
+    sound = nil
+    goesOn = false
     screen.player = nil
     player = nil
     film = nil
@@ -103,7 +149,7 @@ final class FilmView: ExpoView {
     // Its sound may be known where its pictures are not
     if size.width == 0 { return fails("format") }
     ready = true
-    onReady(["durationMs": Int(item.duration.seconds * 1000), "width": Int(size.width), "height": Int(size.height)])
+    onReady(["durationMs": FilmView.ms(item.duration), "width": Int(size.width), "height": Int(size.height)])
     if begins > 0 { seek(begins) }
     if playing { go() }
   }
@@ -116,7 +162,7 @@ final class FilmView: ExpoView {
       waits = on
       onWait(["on": on])
     }
-    if playing && !ended && p.timeControlStatus == .paused {
+    if playing && goesOn && !ended && p.timeControlStatus == .paused {
       playing = false
       onStop()
     }
@@ -124,17 +170,23 @@ final class FilmView: ExpoView {
 
   private func go() {
     if ended { seek(0) }
-    let session = AVAudioSession.sharedInstance()
-    // As every player of films: heard with the ringer off too
-    try? session.setCategory(.playback, mode: .moviePlayback)
-    try? session.setActive(true)
-    player?.play()
+    let p = player
+    sound = Sound.take { [weak self] in
+      guard let self, self.playing, self.player === p else { return }
+      self.goesOn = true
+      p?.play()
+    }
   }
 
   private func rest() {
+    goesOn = false
     player?.pause()
-    DispatchQueue.global().async { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+    if let sound { Sound.give(sound) }
+    sound = nil
   }
+
+  /// One that is not known is none: it cannot be made a number.
+  private static func ms(_ t: CMTime) -> Int { t.isNumeric ? Int(t.seconds * 1000) : 0 }
 
   private func fails(_ why: String) {
     leave()

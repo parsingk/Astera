@@ -29,6 +29,9 @@ const last = (rel: string): string => rel.slice(rel.lastIndexOf('/') + 1)
 /** Its name, and its folder too where another of them has that name. */
 export const nameIn = (files: readonly OutputRow[], f: OutputRow): string => (files.some((x) => x !== f && last(x.rel) === last(f.rel)) ? f.rel : last(f.rel))
 
+/** Its path in the project, where the name a conversation has for it does not say that: another may have the name too. */
+export const whereOf = (rel: string, said: string): string | undefined => (`/${said.replaceAll('\\', '/')}`.endsWith(`/${rel}`) ? undefined : rel)
+
 /** With a decimal only where that tells something. */
 export const sizeOf = (bytes: number): string => sizeText(bytes).replace(/^\d{2,}\.\d/, (n) => String(Math.round(Number(n))))
 /** As a player counts, to the nearest second, and no film is none. */

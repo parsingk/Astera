@@ -54,6 +54,11 @@ export function useFilm(c: ComputerView, of: Source | null, whole = false): Open
       setNow({ film: null, state: null })
     }
   }, [what, whole, turn])
+  // Once nothing plays it any more: a phone that is out of room gets back what it holds
+  const over = now.state?.at === 'ended'
+  useEffect(() => {
+    if (over) void now.film?.close()
+  }, [over, now.film])
   const live = c.state.at === 'live'
   useEffect(() => {
     if (live) now.film?.retry()

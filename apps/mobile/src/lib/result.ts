@@ -12,6 +12,9 @@ export interface Headline {
   params?: Record<string, number>
 }
 
+/** What a screen shows of something read again and again: while the Task is worked on, what was read stays where a later reading
+ *  failed, since another comes. */
+export const shownOf = <G extends object>(got: G | null, last: G | null, over: boolean): G | null => (got !== null && 'problem' in got && !over ? null : got) ?? last ?? got
 export const isOver = ({ status }: Pick<TaskRow, 'status'>): boolean => status === 'completed' || status === 'failed'
 
 /** One that is over, or was checked before it was sent back. */

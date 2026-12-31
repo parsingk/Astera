@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { OutputRow, Said, TaskOutputs } from '../../../../packages/mobile-client/src'
 import { sayIn } from '../words'
-import { clockOf, factLines, lengthOf, nameIn, outputsSaid, shortFacts, sizeOf, stopSaid, tooLarge, whatFailed } from './outputs'
+import { clockOf, factLines, lengthOf, nameIn, outputsSaid, shortFacts, sizeOf, stopSaid, tooLarge, whatFailed, whereOf } from './outputs'
 
 const t = sayIn('ko')
 const MB = 1 << 20
@@ -75,5 +75,16 @@ describe('why one is not shown', () => {
   })
   it('one that could not be opened here has no room, or another reason', () => {
     expect([whatFailed({ code: 'NO_ROOM' }), whatFailed(new Error('x'))]).toEqual(['full', { say: 'unknown' }])
+  })
+})
+
+describe('where a file is that a conversation names', () => {
+  it('is said where the name does not say it', () => {
+    expect(whereOf('out/v2/intro.mp4', 'intro.mp4')).toBe('out/v2/intro.mp4')
+    expect(whereOf('packages/web/out/intro.mp4', 'out/intro.mp4')).toBe('packages/web/out/intro.mp4')
+  })
+  it('is not said twice', () => {
+    for (const said of ['out/intro.mp4', './out/intro.mp4', 'out\\intro.mp4', 'F:\\work\\shop\\out\\intro.mp4', '/home/me/shop/out/intro.mp4']) expect(whereOf('out/intro.mp4', said), said).toBeUndefined()
+    expect(whereOf('intro.mp4', 'intro.mp4')).toBeUndefined()
   })
 })

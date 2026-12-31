@@ -26,12 +26,14 @@ import { Text } from './Text'
 /** What the computer said of it: `at` is that answer, and `file` null where it has none by that name. */
 export interface Looked {
   at: unknown
-  file: { f: OutputRow; source: Source } | null
+  file: { f: OutputRow; source: Source; where?: string } | null
 }
 interface Of {
   computer: ComputerView
   f: OutputRow
   source: Source
+  /** Its path in the project, where the name it was asked for by does not say that. */
+  where?: string
   /** Those of the Task or the session it is of. */
   title: string
   project: string
@@ -73,7 +75,7 @@ export function OutputFile({ computer, looked, problem, name, title, project, ag
 
 const whyOf = ({ state }: Opened): Stopped | null => (state?.at === 'ended' ? state.why : null)
 
-function Video({ computer, f, source, title, project, onAgain }: Of): ReactNode {
+function Video({ computer, f, source, where, title, project, onAgain }: Of): ReactNode {
   const { t } = useLook()
   const [failed, setFailed] = useState<Stopped | null>(null)
   const open = useFilm(computer, failed ? null : source)
@@ -99,7 +101,7 @@ function Video({ computer, f, source, title, project, onAgain }: Of): ReactNode 
             </Group>
           </Part>
         )}
-        <Named f={f} />
+        <Named f={f} name={where} />
       </Screen>
       {p.full && !why && <FullPlayer p={p} title={title} />}
     </View>
@@ -107,7 +109,7 @@ function Video({ computer, f, source, title, project, onAgain }: Of): ReactNode 
 }
 
 /** Its name, how large it is, and when it was made. */
-function Named({ f }: { f: OutputRow }): ReactNode {
+function Named({ f, name = f.rel.slice(f.rel.lastIndexOf('/') + 1) }: { f: OutputRow; name?: string }): ReactNode {
   const { t, language } = useLook()
   const now = useNow()
   const { fontScale } = useWindowDimensions()
@@ -115,14 +117,14 @@ function Named({ f }: { f: OutputRow }): ReactNode {
     <View accessible style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 4 }}>
       <Icon name="file" size={18} colour="dim" />
       <View style={{ flex: 1, flexDirection: fontScale > 1.3 ? 'column' : 'row', gap: 10, rowGap: 2 }}>
-        <Text as="sub" colour="strong" style={{ flexGrow: 1, flexShrink: 1, fontWeight: '500' }}>{plain(f.rel.slice(f.rel.lastIndexOf('/') + 1))}</Text>
+        <Text as="sub" colour="strong" style={{ flexGrow: 1, flexShrink: 1, fontWeight: '500' }}>{plain(name)}</Text>
         <Text as="sub">{[sizeOf(f.size), at(new Date(f.mtimeMs).toISOString(), now, language, t)].join(', ')}</Text>
       </View>
     </View>
   )
 }
 
-function Still({ computer, f, source, title, onAgain }: Of): ReactNode {
+function Still({ computer, f, source, where, title, onAgain }: Of): ReactNode {
   const { c, t, language } = useLook()
   const edge = useSafeAreaInsets()
   const now = useNow()
@@ -151,7 +153,7 @@ function Still({ computer, f, source, title, onAgain }: Of): ReactNode {
         </View>
       )}
       <View accessible style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', columnGap: 14, paddingHorizontal: 16, paddingTop: 12 }}>
-        {[dotsOf(f.facts), sizeOf(f.size), at(new Date(f.mtimeMs).toISOString(), now, language, t)].filter(Boolean).map((x) => <Text key={x} as="sub">{x}</Text>)}
+        {[where && plain(where), dotsOf(f.facts), sizeOf(f.size), at(new Date(f.mtimeMs).toISOString(), now, language, t)].filter(Boolean).map((x) => <Text key={x} as="sub">{x}</Text>)}
       </View>
       {(!stop || stop.save) && (
         <View style={{ paddingHorizontal: 16, paddingTop: 14, gap: 10 }}>

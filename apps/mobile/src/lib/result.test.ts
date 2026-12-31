@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { CheckRow, FilesRead, Finding, TaskResult, TaskRow } from '../../../../packages/mobile-client/src'
 import { CATALOGS, sayIn } from '../words'
-import { checkSaid, commitSaid, commitsOf, failuresOf, filesSaid, findingsOf, headline, isEarly, locationOf, opens, restOf, reviewLine, severityOf, underHeadline } from './result'
+import { checkSaid, commitSaid, commitsOf, failuresOf, filesSaid, findingsOf, headline, isEarly, locationOf, opens, restOf, reviewLine, severityOf, shownOf, underHeadline } from './result'
 
 const ko = sayIn('ko')
 const check = (id: string, status: CheckRow['status'], over: Partial<CheckRow> = {}): CheckRow => ({ id, name: id, status, failures: [], more: 0, output: false, ...over })
@@ -218,5 +218,20 @@ describe('the findings of a review', () => {
     expect(locationOf(finding('a', { file: './src\\coupon\\use.ts' }), files)).toEqual({ said: 'src/coupon/use.ts', file: 'f1' })
     expect(locationOf(finding('a', { file: 'src/other.ts', line: 3 }), files)).toEqual({ said: 'src/other.ts:3' })
     expect(locationOf(finding('a'), files)).toBeNull()
+  })
+})
+
+describe('what is read again while a Task is worked on', () => {
+  const read = { value: 1 }
+  const missed = { problem: { say: 'not-reached' } }
+  it('stays as it was where a later reading failed, since another comes', () => {
+    expect(shownOf(missed, read, false)).toBe(read)
+    expect(shownOf(missed, null, false)).toBe(missed)
+    expect(shownOf(null, read, false)).toBe(read)
+    expect(shownOf({ value: 2 }, read, false)).toEqual({ value: 2 })
+  })
+  it('says so of a Task that is over, and reads nothing yet where nothing was read', () => {
+    expect(shownOf(missed, read, true)).toBe(missed)
+    expect(shownOf(null, null, true)).toBeNull()
   })
 })
