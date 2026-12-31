@@ -65,8 +65,9 @@ export interface PhoneReadsHost {
   version: string
 }
 
-/** Reads of the whole record: the state sent anywhere else leaves out a check's output and a Run's report. */
-const WHOLE: ReadonlySet<string> = new Set(['tasks-check-output', 'runs-report'])
+/** Reads of the whole record: the state sent anywhere else leaves out a check's output, a Run's report, and the key by which
+ *  another computer is asked for the files of the work it was given. */
+const WHOLE: ReadonlySet<string> = new Set(['tasks-check-output', 'runs-report', 'tasks-media', 'tasks-media-chunk'])
 /** The longest name of a file that is looked for. */
 const NAME_MAX = 4096
 const FILES: ReadonlySet<string> = new Set(['files-image', 'files-chunk', 'media-probe'])

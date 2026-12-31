@@ -22,6 +22,8 @@ let roots: { mine: string; theirs: string }
 let orch: ReturnType<typeof createHostOrch>
 let asked: string[]
 let glanced: string[]
+/** What another computer was asked for, by the key of the work it was given. */
+let away: unknown[]
 const LATER = '2026-12-30T09:00:00.000Z'
 let ring: EventRing
 let sessions: HostSession[]
@@ -53,6 +55,7 @@ beforeEach(async () => {
   ]
   asked = []
   glanced = []
+  away = []
   looked = []
   meanwhile = null
   ring = createEventRing({ boot: '0123456789ab', retainEvents: 100, retainChars: 1_000_000 })
@@ -140,6 +143,7 @@ beforeEach(async () => {
         ]
       })
     } as never,
+    computers: { media: async (work: { key: string }, cmd: string, args: unknown) => (away.push([work.key, cmd, args]), { status: 200, body: cmd === 'placements-media' ? { total: 1, cut: false, files: [{ rel: 'out/intro.mp4', kind: 'video', size: 9, mtimeMs: 1 }] } : { offset: 0 } }) } as never,
     holdNow: async () => ({ hold: null, held: { [MINE.run]: 1, [THEIRS.run]: 2 }, n: 3, away: [MINE.run, THEIRS.run] }),
     blockedSessions: () => new Map([[THEIRS.worker, { reason: 'login' as never, since: NOW }]]),
     overview: async () => ({ at: 1, startedAt: NOW, platform: 'win32', cpu: { percent: 3, cores: 8 }, memory: { total: 2, available: 1 }, disk: { free: 1, total: 2, where: 'astera' }, jobContinuity: true, appAttached: true, counts: { runs: 1 }, rowUsage: true, rows: [{ title: SECRET }], checks: [{ text: SECRET }], waiting: { n: 4, hold: null }, logs: { bytes: 9 } }) as never,
@@ -519,6 +523,17 @@ describe('what a phone’s reads say', () => {
       const no = await ask('tasks-media-chunk', { id: MINE.task, file, offset: 0, length: 100 })
       expect([file, no.status >= 400], JSON.stringify(no.body)).toEqual([file, true])
     }
+  })
+  it('is told those of a Task another computer did, which are asked for by the key that is shown to nobody', async () => {
+    const file = path.join(dir, 'orchestration.json')
+    const s = phoneTestState(roots)
+    const remote = { key: `plc_${SECRET}`, runtimeId: 'rt_b', computer: 'build-box', base: 'aaa', phase: 'placed' }
+    await fs.writeFile(file, JSON.stringify({ ...s, dispatches: s.dispatches.map((d) => (d.taskId === MINE.task ? { ...d, remote } : d)) }))
+    const r = await ask('tasks-media', { id: MINE.task })
+    expect(r).toMatchObject({ status: 200, body: { total: 1, files: [{ rel: 'out/intro.mp4' }] } })
+    expect((await ask('tasks-media-chunk', { id: MINE.task, file: 'out/intro.mp4', offset: 0, length: 9 })).status).toBe(200)
+    expect(away).toEqual([[remote.key, 'placements-media', {}], [remote.key, 'placements-media-chunk', { file: 'out/intro.mp4', offset: 0, length: 9 }]])
+    expect(JSON.stringify([r, await ask('tasks-get', { id: MINE.task })])).not.toContain(SECRET)
   })
   describe('a video or an image that a conversation names', () => {
     const tree = (): string => path.join(dir, 'trees', 'a')
