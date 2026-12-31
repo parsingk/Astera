@@ -64,8 +64,8 @@ async function tour(at: Start): Promise<void> {
       }
       router.navigate('/jobs')
       await store('1-jobs')
-      await at({ pathname: '/job/[computer]/[id]', params: { computer, id: 'job_ask' } }, '2-question')
-      await at({ pathname: '/talk/[computer]/[id]', params: { computer, id: 's_logs' } }, '3-permission')
+      await at({ pathname: '/talk/[computer]/[id]', params: { computer, id: 's_logs' } }, '2-permission')
+      await at({ pathname: '/talk/[computer]/[id]', params: { computer, id: 's_deploy' } }, '3-talk')
       await at({ pathname: '/task/[computer]/[id]', params: { computer, id: 'task_film_1' } }, '4-result')
       await at({ pathname: '/diff/[computer]/[id]', params: { computer, id: 'task_failed_1' } }, '5-diff')
       router.navigate('/activity')

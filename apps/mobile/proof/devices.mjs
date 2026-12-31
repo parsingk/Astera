@@ -196,6 +196,8 @@ export function android({ device, adb: file = 'adb' }) {
           await sleep(2000)
           start()
           await sleep(2000)
+          // After a key, what has the focus is drawn with a ground until the screen is touched: here where nothing is
+          adb('shell', 'input', 'tap', '540', '8')
         }
       : undefined,
     shot: (to) => writeFileSync(to, run(file, ['-s', device, 'exec-out', 'screencap', '-p'], { encoding: 'buffer' })),
