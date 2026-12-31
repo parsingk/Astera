@@ -175,7 +175,7 @@ const sessionRow = (pc: Pc, t: Talk): object => {
   return {
     id: t.id, kind: 'chat', title: wordsOf(pc, t.title), projectId: t.project, provider: t.agent, alive: !t.ended, state: t.ended ? 'unknown' : t.state,
     ...(card ? { needs: 'permission', askedAt: iso(card.at) } : {}),
-    ...(last === undefined ? {} : { last: last.split('\n')[0] }),
+    ...(last === undefined ? {} : { last: last.split('\n')[0].replace(/[`*]/g, '') }),
     lastAt: iso(t.turns.at(-1)!.at)
   }
 }

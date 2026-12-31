@@ -70,6 +70,10 @@ describe('the example computer', () => {
     expect(activity.value!.map((r) => [r.job?.id, r.what, r.stands])).toEqual([['job_may', 'asks', 'open'], ['job_ask', 'asks', 'open'], ['job_failed', 'failed', 'open'], ['job_film', 'done', 'open']])
     for (const v of [jobs, sessions, questions, projects, activity]) expect(v.problem).toBeNull()
   })
+  it.each(['ko', 'en', 'ja', 'es'] as const)('says the last words of a session with no marks around them, as a PC does: %s', async (l) => {
+    const { pc } = await open(l)
+    expect(pc().sessions.value!.map((s) => s.last ?? '').filter((said) => said === '' || /[`*#|]/.test(said))).toEqual([])
+  })
   it('has all of what a screen reads of it', async () => {
     const { read, pc } = await open()
     for (const j of pc().jobs.value!) {
