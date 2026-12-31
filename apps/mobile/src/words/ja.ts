@@ -112,6 +112,8 @@ export const ja: Record<Key, string> = {
   'settings.theme': 'テーマ',
   'settings.language': '言語',
   'settings.forget': '保存した内容を削除',
+  'settings.privacy': 'プライバシーポリシー',
+  'settings.contact': 'お問い合わせ',
   'settings.version': 'アプリ {app}',
   'settings.versions': 'アプリ {app}、PCの Astera {computer}',
   'pick.system': 'システム設定',

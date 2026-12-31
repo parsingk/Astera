@@ -112,6 +112,8 @@ export const en: Record<Key, string> = {
   'settings.theme': 'Theme',
   'settings.language': 'Language',
   'settings.forget': 'Clear saved data',
+  'settings.privacy': 'Privacy policy',
+  'settings.contact': 'Contact us',
   'settings.version': 'App {app}',
   'settings.versions': 'App {app}, Astera on the PC {computer}',
   'pick.system': 'Same as the phone',

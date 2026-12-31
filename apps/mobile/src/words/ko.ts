@@ -110,6 +110,8 @@ export const ko = {
   'settings.theme': '테마',
   'settings.language': '언어',
   'settings.forget': '저장된 내용 지우기',
+  'settings.privacy': '개인정보 처리방침',
+  'settings.contact': '문의하기',
   'settings.version': '앱 {app}',
   'settings.versions': '앱 {app}, PC의 Astera {computer}',
   'pick.system': '시스템 설정',

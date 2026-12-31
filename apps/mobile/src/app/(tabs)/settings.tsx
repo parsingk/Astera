@@ -2,7 +2,7 @@
 import Constants from 'expo-constants'
 import { Redirect, useRouter } from 'expo-router'
 import { useState, type ReactNode } from 'react'
-import { ScrollView, View } from 'react-native'
+import { Linking, ScrollView, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { ComputerView } from '../../../../../packages/mobile-client/src'
 import Link from '../../../modules/astera-link'
@@ -10,6 +10,7 @@ import { client, lock, prefs, stateOf, useChosen, useNet, usePrefs } from '../..
 import { isExample } from '../../example'
 import { maySaid } from '../../lib/computer'
 import { verdict } from '../../lib/diagnose'
+import { CONTACT, privacyLink } from '../../lib/links'
 import { switchLock } from '../../lib/lock'
 import { LANGUAGES, THEMES, type Prefs } from '../../lib/prefs'
 import { Button } from '../../ui/Button'
@@ -27,13 +28,15 @@ const THEME_WORDS = { system: 'pick.system', light: 'theme.light', dark: 'theme.
 const LANGUAGE_WORDS = { system: 'pick.system', ko: 'language.ko', en: 'language.en', ja: 'language.ja', es: 'language.es' } as const satisfies Record<Prefs['language'], Key>
 const STANDS = { ok: 'diagnose.short.ok', bad: 'diagnose.short.bad', unknown: 'diagnose.looking' } as const satisfies Record<string, Key>
 
+const web = (to: string): void => void Linking.openURL(to).catch(() => {})
+
 export default function Settings(): ReactNode {
   const computer = useChosen()
   return computer ? <SettingsOf computer={computer} /> : <Redirect href="/" />
 }
 
 function SettingsOf({ computer }: { computer: ComputerView }): ReactNode {
-  const { t } = useLook()
+  const { t, language: spoken } = useLook()
   const router = useRouter()
   const edge = useSafeAreaInsets()
   const now = useNow()
@@ -67,8 +70,14 @@ function SettingsOf({ computer }: { computer: ComputerView }): ReactNode {
             <Setting icon="globe" title={t('settings.language')} value={t(LANGUAGE_WORDS[language])} onPress={() => setOpen('language')} />
             <Setting icon="file" title={t('settings.forget')} onPress={() => setOpen('forget')} />
           </Group>
-          <Text as="small" style={{ paddingHorizontal: 4 }}>{state.at === 'live' && !example ? t('settings.versions', { app, computer: state.ready.version }) : t('settings.version', { app })}</Text>
         </Part>
+        <View style={{ gap: 10 }}>
+          <Group inset={58}>
+            <Setting icon="shield" title={t('settings.privacy')} onPress={() => web(privacyLink(spoken))} />
+            <Setting icon="chat" title={t('settings.contact')} onPress={() => web(CONTACT)} />
+          </Group>
+          <Text as="small" style={{ paddingHorizontal: 4 }}>{state.at === 'live' && !example ? t('settings.versions', { app, computer: state.ready.version }) : t('settings.version', { app })}</Text>
+        </View>
       </ScrollView>
       {open === 'theme' && <Choices title={t('settings.theme')} all={THEMES} chosen={theme} say={(v) => t(THEME_WORDS[v])} onChoose={(v) => prefs.set({ theme: v })} onClose={close} />}
       {open === 'language' && <Choices title={t('settings.language')} all={LANGUAGES} chosen={language} say={(v) => t(LANGUAGE_WORDS[v])} onChoose={(v) => prefs.set({ language: v })} onClose={close} />}

@@ -112,6 +112,8 @@ export const es: Record<Key, string> = {
   'settings.theme': 'Tema',
   'settings.language': 'Idioma',
   'settings.forget': 'Borrar los datos guardados',
+  'settings.privacy': 'Política de privacidad',
+  'settings.contact': 'Contacto',
   'settings.version': 'App {app}',
   'settings.versions': 'App {app}, Astera en tu PC {computer}',
   'pick.system': 'Igual que el sistema',

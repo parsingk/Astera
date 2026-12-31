@@ -10,10 +10,13 @@ const ASKS = {
 /** The theme's own (src/ui/theme.ts), which cannot be read from here. */
 const ground = { light: '#f3f3f6', dark: '#17171a' }
 
+/** Goes up by one with each upload to a store, which takes no number twice. */
+const BUILD = 1
+
 const config: ExpoConfig = {
   name: 'Astera',
   slug: 'astera',
-  version: '0.1.0',
+  version: '1.0.0',
   scheme: 'astera',
   orientation: 'portrait',
   userInterfaceStyle: 'automatic',
@@ -21,6 +24,7 @@ const config: ExpoConfig = {
   platforms: ['android', 'ios'],
   android: {
     package: 'run.astera.app',
+    versionCode: BUILD,
     adaptiveIcon: { foregroundImage: './assets/icon-android.png', backgroundImage: './assets/icon-android-back.png' },
     // Names, states and the paired computers are of this phone alone, and its keys cannot go with them
     allowBackup: false,
@@ -29,7 +33,17 @@ const config: ExpoConfig = {
   },
   ios: {
     bundleIdentifier: 'run.astera.app',
+    buildNumber: String(BUILD),
     supportsTablet: false,
+    // TLS, and signatures with keys of the phone: what Apple asks no papers for
+    config: { usesNonExemptEncryption: false },
+    privacyManifests: {
+      NSPrivacyTracking: false,
+      NSPrivacyTrackingDomains: [],
+      NSPrivacyCollectedDataTypes: [],
+      // Whether there is room for a video (modules/astera-link/ios/AsteraLinkModule.swift)
+      NSPrivacyAccessedAPITypes: [{ NSPrivacyAccessedAPIType: 'NSPrivacyAccessedAPICategoryDiskSpace', NSPrivacyAccessedAPITypeReasons: ['E174.1'] }]
+    },
     // `fetch`: iOS starts the app now and then to look for what is new (modules/astera-link/ios/Wake.swift)
     infoPlist: { CFBundleAllowMixedLocalizations: true, UIBackgroundModes: ['fetch'], BGTaskSchedulerPermittedIdentifiers: ['run.astera.app.look'], NSLocalNetworkUsageDescription: ASKS.en.NSLocalNetworkUsageDescription, NSFaceIDUsageDescription: ASKS.en.NSFaceIDUsageDescription, NSPhotoLibraryAddUsageDescription: ASKS.en.NSPhotoLibraryAddUsageDescription }
   },

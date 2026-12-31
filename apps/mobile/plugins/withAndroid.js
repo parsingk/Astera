@@ -1,5 +1,6 @@
 // What the made Android project has that Expo has no setting for.
 const { AndroidConfig, withAndroidColors, withAndroidColorsNight, withAndroidManifest, withAndroidStyles, withAppBuildGradle, withGradleProperties } = require('expo/config-plugins')
+const { withUpload } = require('./upload')
 
 /** Android 10 and later: the first with TLS 1.3 of its own (Mobile M3a design §11). A property instead of a package that
  *  sets it. */
@@ -17,6 +18,12 @@ const withShortNames = (config) =>
     const at = 'defaultConfig {'
     if (!c.modResults.contents.includes(at)) throw new Error('app/build.gradle has no defaultConfig to add to')
     c.modResults.contents = c.modResults.contents.replace(at, `${at}\n        externalNativeBuild { cmake { arguments "-DCMAKE_OBJECT_PATH_MAX=240" } }`)
+    return c
+  })
+
+const withUnsigned = (config) =>
+  withAppBuildGradle(config, (c) => {
+    c.modResults.contents = withUpload(c.modResults.contents)
     return c
   })
 
@@ -63,4 +70,4 @@ const withNoRestart = (config) =>
     return c
   })
 
-module.exports = (config, { ground }) => withGround(withNoRestart(withNoReports(withShortNames(withFloor(config)))), ground)
+module.exports = (config, { ground }) => withGround(withNoRestart(withNoReports(withUnsigned(withShortNames(withFloor(config))))), ground)
