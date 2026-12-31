@@ -5,7 +5,7 @@ import { AHEAD, AT_ONCE, createFilm, PIECE, type FilmState } from './film'
 type Got = { value: OutputPiece } | { problem: Said }
 const MB = 1 << 20
 /** A film of so many pieces, and what was asked of the computer; each question is answered by the test. */
-function rig(pieces: number, more = 0) {
+function rig(pieces: number, more = 0, ahead?: number) {
   const size = pieces * PIECE + more
   const asked: Array<{ i: number; a: { offset: number; length: number; since?: unknown }; done(g: Got): void }> = []
   const put: number[] = []
@@ -13,7 +13,7 @@ function rig(pieces: number, more = 0) {
   const waits: Array<{ ms: number; run(): void }> = []
   const r = { size, asked, put, states, waits, good: (_: number): boolean | Error | Promise<boolean> => true }
   const film = createFilm({
-    size,
+    size, ahead,
     read: (a) => new Promise((done) => void asked.push({ i: a.offset / PIECE, a, done })),
     put: async (offset) => {
       const ok = await r.good(offset / PIECE)
@@ -74,6 +74,12 @@ describe('which bytes of a film are asked for', () => {
     await r.all()
     expect(r.order()).toEqual([0, 1, 2])
     expect(r.put.sort()).toEqual([0, 1, 2])
+  })
+  it('reads nothing ahead for who wants only that', async () => {
+    const r = rig(40, 0, 0)
+    r.film.need(5 * PIECE, 2 * PIECE)
+    await r.all()
+    expect(r.order()).toEqual([5, 6])
   })
   it('asks for whole pieces, and for what is left at the end', async () => {
     const r = rig(1, 100)

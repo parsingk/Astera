@@ -11,6 +11,7 @@ import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -22,14 +23,18 @@ class AsteraLinkModule : Module() {
   private val store by lazy { Store(context) }
   private val clock = Handler(Looper.getMainLooper())
   private var cover: Cover? = null
+  private val films = ConcurrentHashMap<String, Film>()
+  private val filmFolder by lazy { File(context.cacheDir, "films") }
 
   override fun definition() = ModuleDefinition {
     Name("AsteraLink")
-    Events("line", "end", "network", "denied")
+    Events("line", "end", "network", "denied", "need")
 
     OnCreate {
       network = NetworkWatch(context) { kind -> sendEvent("network", mapOf("kind" to kind)) }.also { it.start() }
       cover = Cover(context.applicationContext as Application).also { clock.post(it::start) }
+      // Of an app that was stopped while it had them open
+      filmFolder.deleteRecursively()
     }
     OnDestroy {
       network?.stop()
@@ -37,6 +42,8 @@ class AsteraLinkModule : Module() {
       cover?.let { clock.post(it::stop) }
       links.values.forEach { it.close() }
       links.clear()
+      films.values.forEach { it.close() }
+      films.clear()
     }
 
     // On a thread of its own: an address nobody answers at holds it for seconds, and the module's one queue with it
@@ -99,5 +106,30 @@ class AsteraLinkModule : Module() {
     }
     Function("cover") { on: Boolean -> clock.post { cover?.set(on, appContext.currentActivity) } }
     Function("uncover") { clock.post { cover?.lift() } }
+
+    AsyncFunction("filmOpen") { id: String, size: Double, name: String ->
+      filmFolder.mkdirs()
+      if (filmFolder.usableSpace < size + SPARE) throw CodedException("NO_ROOM", "$size bytes do not fit", null)
+      val file = File(filmFolder, id + Regex("\\.[A-Za-z0-9]{1,5}$").find(name)?.value.orEmpty())
+      films[id] = Film(file, size.toLong()) { offset, length -> sendEvent("need", mapOf("id" to id, "offset" to offset.toDouble(), "length" to length)) }
+      file.path
+    }
+    AsyncFunction("filmPut") { id: String, offset: Double, base64: String, sha256: String -> films[id]?.put(offset.toLong(), base64, sha256) ?: true }
+    // On a thread of its own: it waits for bytes that come through this module
+    AsyncFunction("filmFirst") { id: String, promise: Promise -> Thread({ promise.resolve(films[id]?.first()) }, "astera-film-first").start() }
+    AsyncFunction("filmClose") { id: String -> films.remove(id)?.close() ?: true }
+    View(FilmView::class) {
+      Events("onReady", "onAt", "onWait", "onStop", "onEnd", "onFail")
+      Prop("film") { view: FilmView, id: String -> view.show(films[id]) }
+      Prop("playing") { view: FilmView, on: Boolean -> view.playing = on }
+      Prop("at") { view: FilmView, ms: Double -> view.begins = ms.toLong() }
+      AsyncFunction("seek") { view: FilmView, ms: Double -> view.seek(ms.toLong()) }
+      OnViewDestroys { view: FilmView -> view.leave() }
+    }
+  }
+
+  private companion object {
+    /** What is left to the phone beside a film. */
+    const val SPARE = 200L shl 20
   }
 }

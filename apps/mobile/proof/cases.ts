@@ -1,6 +1,9 @@
-import { Platform } from 'react-native'
-import { createMobileClient, diffRead, filesRead, outputRead, sessionModels, taskResult, type ComputerView, type PairStep, type Talk, type TaskResult, type Wire } from '../../../packages/mobile-client/src'
-import Link from '../modules/astera-link'
+import { createElement, type ReactNode } from 'react'
+import { Image, Platform } from 'react-native'
+import { createMobileClient, diffRead, filesRead, outputRead, outputPiece, sessionModels, taskOutputs, taskResult, type ComputerView, type PairStep, type Talk, type TaskResult, type Wire } from '../../../packages/mobile-client/src'
+import Link, { FilmView, type FilmPlayer, type FilmViewProps } from '../modules/astera-link'
+import { openFilm, type OpenFilm } from '../src/film'
+import { PIECE, type FilmState } from '../src/lib/film'
 import { createPlatform } from '../src/platform'
 
 const HOST = '127.0.0.1'
@@ -17,7 +20,7 @@ export interface Start {
 /** The app's own record of its next start, which is told nothing. */
 export const NEXT = 'proof'
 
-export async function prove({ part, ...at }: Start, show: (line: string) => void): Promise<void> {
+export async function prove({ part, ...at }: Start, show: (line: string) => void, put: (film: ReactNode) => void): Promise<void> {
   const platform = createPlatform()
   const to = (over: { port?: number; pin?: string } = {}): Promise<Wire> => platform.connect({ address: HOST, ...at, ...over })
   const hex = async (text: string): Promise<string> => [...(await platform.sha256(text))].map((b) => b.toString(16).padStart(2, '0')).join('')
@@ -307,6 +310,95 @@ export async function prove({ part, ...at }: Start, show: (line: string) => void
     const long = await read('runs-diff', { id: runId, taskId: id, file: files[3].id }, diffRead)
     same(long.cut, true)
     return `${long.patch.length} letters`
+  })
+  /** A film of the stage's, what was asked of it, and what its player said. */
+  const film = async (name: string, ahead?: number) => {
+    const id = await taskOf('상품 소개 영상')
+    const { files } = await read('tasks-media', { id }, taskOutputs)
+    const row = files.find((f) => f.rel === name)!
+    const asked: number[] = []
+    let state: FilmState | null = null
+    const open: OpenFilm = await openFilm({
+      name, size: row.size, ahead, after: platform.after, onState: (s) => void (state = s),
+      read: (a) => (asked.push(a.offset), client.computers()[0].read('tasks-media-chunk', { id, file: name, ...a }, outputPiece))
+    })
+    const said: { ready?: number[]; at: number; waits: boolean[]; end: boolean; fail?: string } = { at: -1, waits: [], end: false }
+    let player: FilmPlayer | null = null
+    const props: FilmViewProps = {
+      film: open.id, playing: false, at: 0, style: { width: 320, height: 180 },
+      ref: (p) => void (player = p),
+      onReady: ({ nativeEvent: e }) => void (said.ready = [e.durationMs, e.width, e.height]), onWait: (e) => void said.waits.push(e.nativeEvent.on), onAt: (e) => void (said.at = e.nativeEvent.ms), onEnd: () => void (said.end = true), onFail: (e) => void (said.fail = e.nativeEvent.why)
+    }
+    const show = (over: Partial<FilmViewProps>): void => put(createElement(FilmView, { key: open.id, ...props, ...over }))
+    const is = async (what: string, ok: () => boolean): Promise<void> => {
+      for (const end = Date.now() + LONGEST_MS; !ok(); await pause(50)) if (Date.now() > end || said.fail) throw new Error(`${what}: ${JSON.stringify([said, state, asked.length])}`)
+    }
+    const whole = (): boolean => state?.at === 'reading' && state.bytes === row.size
+    return { open, row, asked, whole, seek: (ms: number) => player!.seek(ms), waiting: () => state?.at === 'waiting', said, show, is, mb: () => `${((asked.length * PIECE) / 1e6).toFixed(1)} of ${(row.size / 1e6).toFixed(1)} MB`, close: () => (put(null), open.close()) }
+  }
+  const size = (uri: string): Promise<number[] | null> => new Promise((give) => Image.getSize(uri, (w, h) => give([w, h]), () => give(null)))
+  await held('a video plays while its end is not read', async () => {
+    const f = await film('out/intro-final.mp4')
+    f.show({ playing: true })
+    await f.is('playing', () => f.said.at > 1000)
+    same([f.said.ready, f.asked.some((o) => o > f.row.size / 2)], [[30_000, 1920, 1080], false])
+    f.close()
+    return f.mb()
+  })
+  await held('one with its index at the end plays', async () => {
+    const f = await film('out/intro-teaser.mp4')
+    f.show({ playing: true })
+    await f.is('playing', () => f.said.at > 1000)
+    same(f.asked.some((o) => o + PIECE >= f.row.size), true)
+    f.close()
+    return f.mb()
+  })
+  await held('a jump reads there', async () => {
+    const f = await film('out/intro-final.mp4')
+    f.show({ playing: true })
+    await f.is('playing', () => f.said.at > 200)
+    await f.seek(25_000)
+    await f.is('playing from there', () => f.said.at > 25_500)
+    same([f.asked.some((o) => o > f.row.size * 0.8), f.asked.some((o) => o > f.row.size * 0.4 && o < f.row.size * 0.6)], [true, false])
+    await f.is('its end', () => f.said.end)
+    f.close()
+    return f.mb()
+  })
+  await held('the connection goes: it plays through what is here, waits, and goes on', async () => {
+    const f = await film('out/intro-final.mp4')
+    f.show({ playing: true, at: 10_000 })
+    await f.is('playing from there', () => f.said.at > 10_200)
+    await stage('unplug')
+    await f.is('waiting', () => f.waiting() && f.said.waits.at(-1) === true)
+    const stood = f.said.at
+    await stage('plug')
+    await live()
+    f.open.retry()
+    await f.is('going on', () => f.said.at > stood + 1000 && f.said.waits.at(-1) === false)
+    await f.close()
+    return `${stood - 10_000} ms of it were here`
+  })
+  await held('its first picture is made of less than 4 MB', async () => {
+    const f = await film('out/intro-final.mp4', 0)
+    const picture = await Link.filmFirst(f.open.id)
+    f.close()
+    same([picture?.slice(0, 23), f.asked.length * PIECE < 4 << 20], ['data:image/jpeg;base64,', true])
+    return `${f.mb()}, ${picture!.length} letters`
+  })
+  await held('closed, nothing is left in the cache', async () => {
+    const f = await film('out/cover.jpg')
+    f.open.need(0, f.row.size)
+    await f.is('all of it', () => f.whole())
+    same(await size(`file://${f.open.path}`), [1280, 720])
+    same(await f.close(), true)
+    same(await size(`file://${f.open.path}?gone`), null)
+  })
+  await held('a format the phone does not know is said', async () => {
+    const f = await film('out/master.mov')
+    f.show({})
+    for (const end = Date.now() + LONGEST_MS; !f.said.fail && Date.now() < end; await pause(50));
+    f.close()
+    same([f.said.fail, f.said.ready], ['format', undefined])
   })
   await held('checks are run again, to their end', async () => {
     const id = await taskOf('로그인 오류 수정')

@@ -7,7 +7,7 @@ import { startTestHost, type TestHost, type TestSessions } from '../../../src/ho
 import { loadOrCreateIdentity } from '../../../src/core/remote/identity'
 import type { PhoneGrant } from '../../../src/core/remote/phoneGrant'
 import { openSecretStore } from '../../../src/core/secrets/secretStore'
-import { addResults, CHECKS, commit, git, RESULTS } from './results'
+import { addResults, CHECKS, commit, FILMS, git, RESULTS } from './results'
 import { scene, type Scene } from './scenes'
 import { begun, CARDS, goOn, talks, type Talk } from './talks'
 
@@ -87,6 +87,10 @@ async function computer(name: string, port: number, folders: Record<string, stri
     }
     if (req.cmd === 'sessions-list') return { ...r, body: (r.body as Record<string, unknown>[]).map(of) }
     if (req.cmd === 'runtime-overview') return { ...r, body: { ...(r.body as object), platform: 'win32', cpu: { percent: 42, cores: 16 }, memory: { total: 100, available: 32 }, disk: { free: 13, total: 100, where: 'projects' } } }
+    if (req.cmd === 'tasks-media') {
+      const media = r.body as { files: { rel: string }[] }
+      return { ...r, body: { ...media, files: media.files.map((f) => ({ ...f, facts: FILMS[f.rel]?.facts })) } }
+    }
     if (req.cmd === 'accounts-usage') return { ...r, body: { accounts: port === PORT + 1 ? USAGE : [] } }
     if (req.cmd === 'sessions-facts') return { ...r, body: { ...(r.body as object), ...all.get(String(req.args.id))?.facts } }
     return r

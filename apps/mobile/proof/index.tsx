@@ -18,12 +18,13 @@ const startOf = async (): Promise<Start | null> => {
 function Proof(): ReactNode {
   const [lines, setLines] = useState<string[]>([])
   const [tour, setTour] = useState<ReactNode>(null)
+  const [film, setFilm] = useState<ReactNode>(null)
   useEffect(() => {
     const show = (l: string): void => setLines((ls) => [...ls, l])
     void startOf()
       .then((start) => {
         if (!start) return show('Start it with: node proof/drive.mjs')
-        if (start.part !== 'tour') return prove(start, show)
+        if (start.part !== 'tour') return prove(start, show, setFilm)
         // The app itself, which starts as it is loaded
         const { Tour } = require('./tour') as typeof import('./tour')
         setTour(<Tour {...start} />)
@@ -33,6 +34,7 @@ function Proof(): ReactNode {
   return (
     tour ?? (
       <ScrollView style={{ flex: 1, backgroundColor: '#fff' }} contentContainerStyle={{ padding: 24, paddingTop: 64 }}>
+        {film}
         {lines.map((l, i) => <Text key={i}>{l}</Text>)}
       </ScrollView>
     )

@@ -1,4 +1,6 @@
-import { NativeModule, requireNativeModule } from 'expo'
+import { NativeModule, requireNativeModule, requireNativeView } from 'expo'
+import type { Ref } from 'react'
+import type { NativeSyntheticEvent, StyleProp, ViewStyle } from 'react-native'
 
 export type NetworkKind = 'wifi' | 'mobile' | 'vpn' | 'other' | 'none'
 
@@ -8,6 +10,8 @@ type Told = {
   /** `first`: only what there is, at the start, and no change of it. */
   network(e: { kind: NetworkKind; first?: boolean }): void
   denied(): void
+  /** A film is read here, or its reader stands here for want of it. */
+  need(e: { id: string; offset: number; length: number }): void
 }
 
 declare class AsteraLinkModule extends NativeModule<Told> {
@@ -41,6 +45,38 @@ declare class AsteraLinkModule extends NativeModule<Told> {
    *  of it. Before Android 13 that list cannot be kept from it. */
   cover(on: boolean): void
   uncover(): void
+  /** Room in the cache for a file of which nothing is there yet: its path. Rejects with the code `NO_ROOM`. What an app that
+   *  was stopped left there is gone when it starts. */
+  filmOpen(id: string, size: number, name: string): Promise<string>
+  /** False for bytes that are not what they were sent as. Rejects where they could not be written. */
+  filmPut(id: string, offset: number, base64: string, sha256: string): Promise<boolean>
+  /** A picture of a film's beginning, once what it takes is here: a `data:` address, or null where there is none. */
+  filmFirst(id: string): Promise<string | null>
+  /** True once nothing of it is left. */
+  filmClose(id: string): Promise<boolean>
 }
 
 export default requireNativeModule<AsteraLinkModule>('AsteraLink')
+
+export interface FilmPlayer {
+  seek(ms: number): Promise<void>
+}
+/** Plays an open film, fitted into itself. */
+export interface FilmViewProps {
+  ref?: Ref<FilmPlayer>
+  film: string
+  playing: boolean
+  /** Where it begins, in ms. */
+  at: number
+  style?: StyleProp<ViewStyle>
+  onReady?(e: NativeSyntheticEvent<{ durationMs: number; width: number; height: number }>): void
+  onAt?(e: NativeSyntheticEvent<{ ms: number }>): void
+  /** It stands still for want of bytes, or goes on. */
+  onWait?(e: NativeSyntheticEvent<{ on: boolean }>): void
+  /** The phone stopped it: a call came, or the earphones were pulled out. */
+  onStop?(e: NativeSyntheticEvent<object>): void
+  onEnd?(e: NativeSyntheticEvent<object>): void
+  /** `format`: this phone cannot play it. */
+  onFail?(e: NativeSyntheticEvent<{ why: 'format' | 'broken' }>): void
+}
+export const FilmView = requireNativeView<FilmViewProps>('AsteraLink')

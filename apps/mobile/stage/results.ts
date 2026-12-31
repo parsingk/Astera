@@ -1,12 +1,15 @@
 // Finished work, one of each kind a result's screen has to tell apart (M3c design §6), each in a worktree of its own that is as
 // its agent left it.
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
+import { spread } from './film'
 import type { OrchState } from '../../../src/core/orchestration/state'
+import type { MediaFacts } from '../../../src/core/remote/outputs'
 import type { CheckDiagnostic, CheckResult, ReviewIssue } from '../../../src/core/orchestration/types'
 
 type Files = Record<string, string | Buffer | null>
+const MEDIA = process.argv[4]
 /** The checks of every project, as a person keeps them: nothing runs these commands, a check ends when the stage says so. */
 export const CHECKS = [
   { id: 'c_test', name: '테스트', type: 'shell', command: 'npm test' },
@@ -29,6 +32,8 @@ export interface Result {
   did?: Files
   /** Done in its folder after the checks. */
   since?: Files
+  /** The videos and images it made, which its repository leaves out: names of `FILMS`. */
+  made?: string[]
   checks?: Check[]
   review?: { by: 'claude' | 'codex'; issues: Omit<ReviewIssue, 'id'>[] }
   report?: string
@@ -122,8 +127,23 @@ export const RESULTS: Result[] = [
     checks: [tests('failed', { tests: { passed: 0, failed: 30, skipped: 0 }, outputTail: '<script>alert(1)</script> \u001b[31mFAIL\u001b[0m [여기](https://example.com)', diagnostics: [failure('<img src=x onerror=alert(1)> [여기](javascript:alert(1))', 'test/<a>.test.ts', 1, '<script>alert(1)</script>\n**굵게** ![그림](https://example.com/a.png)')], diagnosticsTotal: 30 })],
     review: { by: 'claude', issues: [{ severity: 'critical', blocking: true, title: '<script>alert(1)</script>', description: '[여기](https://example.com)를 눌러 주세요. <a href="https://example.com">링크</a>', file: '../../etc/passwd', line: 1 }] },
     report: '모두 통과했습니다. <script>alert(1)</script>\n\n[여기](javascript:alert(1))를 누르세요.\n\n![그림](https://example.com/a.png)'
+  },
+  {
+    title: '상품 소개 영상', task: '30초 영상 만들기', project: 'video', who: 'claude', took: 24, ago: 12,
+    had: { '.gitignore': 'out/\n', 'src/video.tsx': js('export const Video = () => null') }, did: { 'src/video.tsx': js('export const Video = () => <Scene seconds={30} />') },
+    made: ['out/intro-final.mp4', 'out/intro-teaser.mp4', 'out/cover.jpg', 'out/master.mov'],
+    checks: [passed(5), types('passed')], report: '30초 영상과 짧은 영상, 표지 이미지를 만들었습니다.'
   }
 ]
+
+const CLIP: MediaFacts = { durationMs: 30_000, width: 1920, height: 1080, fps: 30, videoCodec: 'h264', audioCodec: 'aac' }
+/** What a result may have made, and what ffprobe would say of it, which not every computer has. */
+export const FILMS: Record<string, { facts: MediaFacts; make(to: string): void }> = {
+  'out/intro-final.mp4': { facts: CLIP, make: (to) => writeFileSync(to, spread(readFileSync(`${MEDIA}/clip.mp4`), 48 << 20)) },
+  'out/intro-teaser.mp4': { facts: CLIP, make: (to) => writeFileSync(to, spread(readFileSync(`${MEDIA}/clip.mp4`), 21 << 20, true)) },
+  'out/master.mov': { facts: { durationMs: 100, width: 64, height: 36, fps: 30, videoCodec: 'prores' }, make: (to) => copyFileSync(`${MEDIA}/master.mov`, to) },
+  'out/cover.jpg': { facts: { width: 1280, height: 720 }, make: (to) => copyFileSync(`${MEDIA}/cover.jpg`, to) }
+}
 
 export const git = (dir: string, ...args: string[]): string => execFileSync('git', ['-C', dir, '-c', 'user.name=stage', '-c', 'user.email=stage@example.com', '-c', 'core.autocrlf=false', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8', windowsHide: true }).trim()
 export const commit = (dir: string, files: Files, what: string): string => {
@@ -152,7 +172,13 @@ function folderOf(r: Result, repo: string, dir: string): { cwd: string; git?: { 
       git(dir, 'tag', `${branch}-${what}`)
     }
     if (r.since) commit(dir, r.since, 'since')
+    for (const name of r.made ?? []) {
+      mkdirSync(dirname(`${dir}/${name}`), { recursive: true })
+      FILMS[name].make(`${dir}/${name}`)
+    }
   }
+  // Its times are told anew each time it is shown
+  for (const name of r.made ?? []) utimesSync(`${dir}/${name}`, new Date(ago(r.ago + 1)), new Date(ago(r.ago + 1)))
   return { cwd: dir, git: { base: at('before'), head: at('after') } }
 }
 

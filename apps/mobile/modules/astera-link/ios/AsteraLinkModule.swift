@@ -14,10 +14,12 @@ public class AsteraLinkModule: Module {
   private let cover = Cover()
   private let store = Store()
   private let network = NetworkWatch()
+  private var films: [String: Film] = [:]
+  private let filmFolder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("films")
 
   public func definition() -> ModuleDefinition {
     Name("AsteraLink")
-    Events("line", "end", "network", "denied")
+    Events("line", "end", "network", "denied", "need")
 
     OnCreate {
       self.network.start { [weak self] kind, first in self?.sendEvent("network", ["kind": kind, "first": first]) }
@@ -25,12 +27,16 @@ public class AsteraLinkModule: Module {
         let name = UIDevice.current.name
         self.queue.async { self.name = name }
       }
+      // Of an app that was stopped while it had them open
+      try? FileManager.default.removeItem(at: self.filmFolder)
     }
     OnDestroy {
       self.network.stop()
       self.queue.sync {
         self.links.values.forEach { $0.close() }
         self.links = [:]
+        self.films.values.forEach { _ = $0.close() }
+        self.films = [:]
       }
       DispatchQueue.main.async {
         self.stay.end()
@@ -115,9 +121,47 @@ public class AsteraLinkModule: Module {
     }
     Function("cover") { (on: Bool) -> Void in DispatchQueue.main.async { self.cover.set(on) } }
     Function("uncover") { () -> Void in DispatchQueue.main.async { self.cover.lift() } }
+
+    AsyncFunction("filmOpen") { (id: String, size: Double, name: String, promise: Promise) in
+      do {
+        try FileManager.default.createDirectory(at: self.filmFolder, withIntermediateDirectories: true)
+        let room = try self.filmFolder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage ?? 0
+        if Double(room) < size + AsteraLinkModule.spare { return promise.reject("NO_ROOM", "\(Int64(size)) bytes do not fit") }
+        let ending = URL(fileURLWithPath: name).pathExtension.filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
+        let file = self.filmFolder.appendingPathComponent(ending.isEmpty ? id : "\(id).\(ending)")
+        let film = try Film(file: file, size: Int64(size)) { [weak self] offset, length in
+          self?.sendEvent("need", ["id": id, "offset": Double(offset), "length": length])
+        }
+        self.queue.sync { self.films[id] = film }
+        promise.resolve(file.path)
+      } catch {
+        promise.reject("FILM", "\(error)")
+      }
+    }
+    AsyncFunction("filmPut") { (id: String, offset: Double, base64: String, sha256: String) -> Bool in
+      try self.film(id)?.put(Int64(offset), base64, sha256) ?? true
+    }
+    AsyncFunction("filmFirst") { (id: String, promise: Promise) in
+      guard let film = self.film(id) else { return promise.resolve(nil) }
+      film.first { promise.resolve($0) }
+    }
+    AsyncFunction("filmClose") { (id: String) -> Bool in
+      self.queue.sync { self.films.removeValue(forKey: id) }?.close() ?? true
+    }
+    View(FilmView.self) {
+      Events("onReady", "onAt", "onWait", "onStop", "onEnd", "onFail")
+      Prop("film") { (view: FilmView, id: String) in view.show(self.film(id)) }
+      Prop("playing") { (view: FilmView, on: Bool) in view.playing = on }
+      Prop("at") { (view: FilmView, ms: Double) in view.begins = ms }
+      AsyncFunction("seek") { (view: FilmView, ms: Double) in view.seek(ms) }
+    }
   }
 
+  /// What is left to the phone beside a film.
+  private static let spare = 200.0 * 1024 * 1024
+
   private func link(_ id: String) -> Link? { queue.sync { links[id] } }
+  private func film(_ id: String) -> Film? { queue.sync { films[id] } }
 
   private func drop(_ id: String) {
     links[id] = nil

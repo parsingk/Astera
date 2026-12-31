@@ -28,7 +28,7 @@ export async function start(folder, port = PORT) {
       }
     }]
   })
-  const child = spawn(process.execPath, [outfile, folder, String(port)], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true })
+  const child = spawn(process.execPath, [outfile, folder, String(port), join(HERE, 'media')], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true })
   const ended = new Promise((r) => child.once('exit', r))
   await new Promise((ready, fail) => {
     child.stdout.on('data', (d) => String(d).includes('ready') && ready())

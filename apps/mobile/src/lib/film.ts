@@ -6,7 +6,7 @@ import type { OutputPiece, Said } from '../../../../packages/mobile-client/src'
 /** One question. A larger one is an answer past a million bytes, which the phone's engine is slow to take in. */
 export const PIECE = 524_288
 export const AT_ONCE = 2
-/** How far ahead of the player is read. */
+/** How far ahead of a player is read. */
 export const AHEAD = 8 << 20
 const AGAIN_MS = 5_000
 
@@ -32,6 +32,8 @@ export function createFilm(o: {
   /** False for bytes that are not what they were sent as; rejects where there is no room for them. */
   put(offset: number, base64: string, sha256: string): Promise<boolean>
   after(ms: number, run: () => void): () => void
+  /** How far ahead of a reader is read. */
+  ahead?: number
   onState(s: FilmState): void
 }): Film {
   const count = Math.ceil(o.size / PIECE)
@@ -67,7 +69,7 @@ export function createFilm(o: {
       const i = open(p.from, p.to)
       if (i !== undefined) return i
     }
-    return places[0] && open(places[0].to, places[0].to + AHEAD / PIECE)
+    return places[0] && open(places[0].to, places[0].to + (o.ahead ?? AHEAD) / PIECE)
   }
   const isIt = (p: OutputPiece): boolean =>
     !p.changing && p.size === o.size && (version === null || (p.identity === version.identity && p.mtimeMs === version.mtimeMs))
