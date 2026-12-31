@@ -25,7 +25,8 @@ export type DownloadResult = { ok: true; size: number } | { ok: false; reason: '
 
 export const partPathOf = (dest: string): string => `${dest}.astera-part`
 
-const OFFLINE_CODES = new Set(['RUNTIME_OFFLINE', 'REMOTE_TIMEOUT'])
+// This computer's own Host is a link too, to the computer a Task of its Runs was given to (main/host/hostRoute.ts)
+const OFFLINE_CODES = new Set(['RUNTIME_OFFLINE', 'REMOTE_TIMEOUT', 'HOST_NOT_RUNNING', 'HOST_LOST', 'TIMEOUT'])
 const CHANGED_CODES = new Set(['FILE_REPLACED', 'FILE_SHRANK'])
 
 type Piece = { identity: string; size: number; mtimeMs?: number; changing?: boolean; offset: number; base64: string; sha256: string }
