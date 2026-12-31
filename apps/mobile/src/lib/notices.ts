@@ -25,8 +25,10 @@ export const choicesOf = (prefs: Prefs, state: NoticeState): Choices => {
   return { asks, ends, replies, quiet: quiet.on ? { from: quiet.from, to: quiet.to } : null }
 }
 /** Whether Android is to keep the app at work off the screen. */
-export const holds = ({ prefs, state, computers }: { prefs: Prefs; state: NoticeState; computers: number }): boolean =>
-  computers > 0 && isOn(prefs, state) && prefs.hold && (prefs.asks || prefs.ends || prefs.replies)
+/** There is somebody to tell, of something. */
+const wanted = ({ prefs, state, computers }: { prefs: Prefs; state: NoticeState; computers: number }): boolean =>
+  computers > 0 && isOn(prefs, state) && (prefs.asks || prefs.ends || prefs.replies)
+export const holds = (o: Parameters<typeof wanted>[0]): boolean => wanted(o) && o.prefs.hold
 /** The notice that is up as long as it does. */
 export function lasting(computers: ReadonlyArray<{ name: string; there: boolean }>, t: Say): { title: string; text: string } {
   const there = computers.filter((c) => c.there)
@@ -104,6 +106,8 @@ export interface TellingFrom {
     noticeKeys(): string[]
     /** Only Android's has it. */
     hold?(lasting: { title: string; text: string; link: string } | null): boolean
+    /** Only an iPhone's: whether iOS is to start the app now and then. */
+    look?(on: boolean): void
   }
   cards: Cards
   now(): number
@@ -122,6 +126,7 @@ export function createTelling(o: TellingFrom): { tell(): void } {
   /** Those that may be up. One the person put away is among them until it is taken back, which does nothing. */
   let up: Set<string> | null = null
   let held: string | undefined
+  let looks: boolean | undefined
   let telling = false
   let again = false
 
@@ -162,8 +167,10 @@ export function createTelling(o: TellingFrom): { tell(): void } {
     for (const key of over) up.delete(key)
     cards.keep(stands)
 
+    const who = { prefs, state, computers: computers.length }
+    if (phone.look && looks !== wanted(who)) phone.look((looks = wanted(who)))
     if (!phone.hold) return
-    const want = holds({ prefs, state, computers: computers.length }) ? { ...lasting(computers, sayIn(o.language())), link: 'astera://settings' } : null
+    const want = holds(who) ? { ...lasting(computers, sayIn(o.language())), link: 'astera://settings' } : null
     const text = JSON.stringify(want)
     // It may only begin while the app is on the screen, and is tried again until it could
     if (text !== held && (phone.hold(want) || want === null)) held = text
@@ -181,6 +188,38 @@ export function createTelling(o: TellingFrom): { tell(): void } {
       } finally {
         telling = false
       }
+    }
+  }
+}
+
+/** iOS gives half a minute, of which the app takes some to start. */
+const LOOK_MS = 20_000
+/** What an iPhone's app does when it was started with nobody there (ios/Wake.swift). */
+export function createLooking(o: {
+  /** The one that is not over yet. */
+  looking(): string | null
+  /** Which computers there are is known, and what the person wants of them. */
+  ready: Promise<void>
+  visit(ms: number): Promise<void>
+  tell(): void
+  /** What was told of is written down: the app stands still right after. */
+  kept(): Promise<void>
+  looked(id: string): void
+}): () => Promise<void> {
+  let last: string | null = null
+  return async () => {
+    const id = o.looking()
+    if (id === null || id === last) return
+    last = id
+    try {
+      await o.ready
+      await o.visit(LOOK_MS)
+      o.tell()
+      await o.kept()
+    } catch {
+      // The next one looks again
+    } finally {
+      o.looked(id)
     }
   }
 }

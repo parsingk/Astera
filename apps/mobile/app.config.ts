@@ -30,7 +30,8 @@ const config: ExpoConfig = {
   ios: {
     bundleIdentifier: 'run.astera.app',
     supportsTablet: false,
-    infoPlist: { CFBundleAllowMixedLocalizations: true, NSLocalNetworkUsageDescription: ASKS.en.NSLocalNetworkUsageDescription, NSFaceIDUsageDescription: ASKS.en.NSFaceIDUsageDescription, NSPhotoLibraryAddUsageDescription: ASKS.en.NSPhotoLibraryAddUsageDescription }
+    // `fetch`: iOS starts the app now and then to look for what is new (modules/astera-link/ios/Wake.swift)
+    infoPlist: { CFBundleAllowMixedLocalizations: true, UIBackgroundModes: ['fetch'], BGTaskSchedulerPermittedIdentifiers: ['run.astera.app.look'], NSLocalNetworkUsageDescription: ASKS.en.NSLocalNetworkUsageDescription, NSFaceIDUsageDescription: ASKS.en.NSFaceIDUsageDescription, NSPhotoLibraryAddUsageDescription: ASKS.en.NSPhotoLibraryAddUsageDescription }
   },
   locales: { en: { ios: ASKS.en }, ko: { ios: ASKS.ko }, ja: { ios: ASKS.ja }, es: { ios: ASKS.es } },
   plugins: [

@@ -22,20 +22,25 @@ public class AsteraLinkModule: Module {
 
   public func definition() -> ModuleDefinition {
     Name("AsteraLink")
-    Events("line", "end", "network", "denied", "need")
+    Events("line", "end", "network", "denied", "need", "look", "settings")
 
     OnCreate {
       self.network.start { [weak self] kind, first in self?.sendEvent("network", ["kind": kind, "first": first]) }
       DispatchQueue.main.async {
         let name = UIDevice.current.name
         self.queue.async { self.name = name }
+        self.lookAtSettings()
       }
+      Wake.shared.hear { [weak self] in self?.sendEvent("look") }
+      Notices.shared.hear { [weak self] in self?.sendEvent("settings") }
       // Of an app that was stopped while it had them open
       try? FileManager.default.removeItem(at: self.filmFolder)
       try? FileManager.default.removeItem(at: self.saveFolder)
     }
     OnDestroy {
       self.network.stop()
+      Wake.shared.hear(nil)
+      Notices.shared.hear(nil)
       self.queue.sync {
         self.links.values.forEach { $0.close() }
         self.links = [:]
@@ -55,7 +60,10 @@ public class AsteraLinkModule: Module {
       DispatchQueue.main.async { if self.queue.sync(execute: { !self.links.isEmpty }) { self.stay.begin() } }
     }
     OnAppEntersForeground {
-      DispatchQueue.main.async { self.stay.end() }
+      DispatchQueue.main.async {
+        self.stay.end()
+        self.lookAtSettings()
+      }
     }
 
     AsyncFunction("connect") { (id: String, address: String, port: Int, pin: String, promise: Promise) in
@@ -187,6 +195,19 @@ public class AsteraLinkModule: Module {
       self.queue.sync { self.saves.removeValue(forKey: id) }?.drop()
       self.awake()
     }
+
+    Function("noticeState") { () -> String in Notices.shared.state() }
+    AsyncFunction("noticeAsk") { (promise: Promise) in Notices.shared.ask { promise.resolve($0) } }
+    Function("noticeSettings") { () -> Void in Notices.shared.settings() }
+    Function("noticeShow") { (n: Notice) -> Void in Notices.shared.show(n) }
+    Function("noticeDrop") { (keys: [String]) -> Void in Notices.shared.drop(keys) }
+    Function("noticeKeys") { () -> [String] in Notices.shared.keys() }
+
+    Function("look") { (on: Bool) -> Void in Wake.shared.want(on) }
+    Function("looking") { () -> String? in Wake.shared.looking() }
+    Function("looked") { (id: String) -> Void in Wake.shared.done(id) }
+    Function("wakes") { () -> String in Wake.shared.wakes() }
+
     View(FilmView.self) {
       Events("onReady", "onAt", "onWait", "onStop", "onEnd", "onFail")
       Prop("film") { (view: FilmView, id: String) in view.show(self.film(id)) }
@@ -198,6 +219,12 @@ public class AsteraLinkModule: Module {
 
   /// What is left to the phone beside a film.
   private static let spare = 200.0 * 1024 * 1024
+
+  /// The person changes these outside the app.
+  @MainActor private func lookAtSettings() {
+    Notices.shared.look()
+    Wake.shared.read { [weak self] in self?.sendEvent("settings") }
+  }
 
   private func link(_ id: String) -> Link? { queue.sync { links[id] } }
   private func film(_ id: String) -> Film? { queue.sync { films[id] } }

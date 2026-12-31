@@ -1,10 +1,9 @@
 // What the person is told of, and when: in the settings, and asked once after the first computer.
 import { useState, type ReactNode } from 'react'
 import { Linking, Platform, Pressable, View } from 'react-native'
-import Link from '../../modules/astera-link'
 import { prefs, usePrefs } from '../client'
 import { quietSaid } from '../lib/wheel'
-import { turnOn, useNoticeState } from '../notices'
+import { turnOn, useNoticeState, useWakes } from '../notices'
 import { Button } from './Button'
 import { useLook } from './Look'
 import { Quiet } from './Quiet'
@@ -17,6 +16,7 @@ export function Notices(): ReactNode {
   const { c, t, language } = useLook()
   const { notices, asks, ends, replies, content, quiet, hold } = usePrefs()
   const state = useNoticeState()
+  const asleep = !useWakes()
   const [open, setOpen] = useState(false)
   if (!notices || state !== 'on')
     return (
@@ -31,8 +31,6 @@ export function Notices(): ReactNode {
         </View>
       </Part>
     )
-  // The phone wakes the app: read with each drawing, for it is set in the phone's own settings
-  const asleep = !isAndroid && Link.wakes() === 'off'
   return (
     <Part title={t('tab.activity')}>
       <Group inset={58}>

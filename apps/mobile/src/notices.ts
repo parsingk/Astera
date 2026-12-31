@@ -8,7 +8,7 @@ import Link from '../modules/astera-link'
 import { after, client, isReady, lock, onStart, prefs, stateOf } from './client'
 import { isGone } from './lib/computer'
 import { isComing } from './lib/link'
-import { createCards, createTelling, subjectSeen, type Card, type Looked, type NoticeState } from './lib/notices'
+import { createCards, createLooking, createTelling, subjectSeen, type Card, type Looked, type NoticeState } from './lib/notices'
 import type { Asking } from './ui/Ask'
 import { languageOf, sayIn, type Language } from './words'
 
@@ -27,7 +27,7 @@ const telling = createTelling({
     noticeShow: (n) => Link.noticeShow(n),
     noticeDrop: (keys) => Link.noticeDrop(keys),
     noticeKeys: () => Link.noticeKeys(),
-    ...(isAndroid ? { hold: (l) => Link.hold(l) } : {})
+    ...(isAndroid ? { hold: (l) => Link.hold(l) } : { look: (on) => Link.look(on) })
   },
   cards, now: Date.now, prefs: prefs.now, language,
   onScreen: () => AppState.currentState !== 'background' && lock.is() !== 'locked',
@@ -59,14 +59,32 @@ prefs.on(tell)
 lock.on(tell)
 AppState.addEventListener('change', tell)
 
-export const useNoticeState = (): NoticeState =>
-  useSyncExternalStore(
-    (cb) => {
-      const s = AppState.addEventListener('change', cb)
-      return () => s.remove()
-    },
-    () => Link.noticeState()
-  )
+/** The person changes what the phone lets the app do outside of it. Android's is there with the app; an iPhone says so after. */
+function onPhone(cb: () => void): () => void {
+  const heard = [AppState.addEventListener('change', cb), ...(isAndroid ? [] : [Link.addListener('settings', cb)])]
+  return () => heard.forEach((h) => h.remove())
+}
+if (!isAndroid) {
+  Link.addListener('settings', tell)
+  const look = createLooking({
+    looking: () => Link.looking(),
+    ready: new Promise<void>((ready) => {
+      const at = (): void => void (isReady() && ready())
+      onStart(at)
+      at()
+    }),
+    visit: client.visit, tell,
+    kept: () => new Promise((then) => after(300, then)),
+    looked: (id) => Link.looked(id)
+  })
+  // Of the one the app was started for it was told before anybody listened
+  Link.addListener('look', () => void look())
+  void look()
+}
+
+export const useNoticeState = (): NoticeState => useSyncExternalStore(onPhone, () => Link.noticeState())
+/** An iPhone's: whether it starts the app now and then. */
+export const useWakes = (): boolean => useSyncExternalStore(onPhone, () => isAndroid || Link.wakes() === 'on')
 /** Asks the phone where it still lets an app ask, else leads to its settings: whoever comes back from there with them on wanted
  *  that here. */
 export async function turnOn(): Promise<void> {

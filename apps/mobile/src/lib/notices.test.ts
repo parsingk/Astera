@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ActivityRow, News, Notice, NoticeKind } from '../../../../packages/mobile-client/src'
 import type { Notice as Shown } from '../../modules/astera-link'
 import { CATALOGS, sayIn, type Language } from '../words'
-import { choicesOf, createCards, createTelling, holds, lasting, noticeLink, noticeSaid, subjectSeen } from './notices'
+import { choicesOf, createCards, createLooking, createTelling, holds, lasting, noticeLink, noticeSaid, subjectSeen } from './notices'
 import { NONE, type Prefs } from './prefs'
 
 const NOW = new Date(2026, 11, 31, 14, 9).getTime()
@@ -63,7 +63,7 @@ describe('what is looked at', () => {
 
 describe('telling', () => {
   const nothing = (): News => ({ show: [], stay: new Set(), quiet: false })
-  const make = (o: { up?: string[] } = {}) => {
+  const make = (o: { up?: string[]; iphone?: true } = {}) => {
     const did: string[] = []
     const shown: Shown[] = []
     const timers: Array<{ run: () => void }> = []
@@ -87,10 +87,14 @@ describe('telling', () => {
         noticeShow: (n) => void (did.push(`show ${n.key}`), shown.push(n)),
         noticeDrop: (keys) => void did.push(`drop ${keys.join()}`),
         noticeKeys: () => o.up ?? [],
-        hold: (l) => {
-          did.push(`hold ${l && l.title}`)
-          return at.may
-        }
+        ...(o.iphone
+          ? { look: (on: boolean) => void did.push(`look ${on}`) }
+          : {
+              hold: (l: { title: string } | null) => {
+                did.push(`hold ${l && l.title}`)
+                return at.may
+              }
+            })
       },
       cards, now: () => NOW, prefs: () => at.prefs, language: () => 'ko',
       onScreen: () => at.screen,
@@ -175,6 +179,18 @@ describe('telling', () => {
     m.telling.tell()
     expect(m.did).toEqual(['hold PC와 연결 중', 'hold PC에 연결되지 않았습니다', 'hold PC와 연결 중', 'hold PC와 연결 중', 'hold null'])
   })
+  it('has an iPhone look now and then while anything is to be told, whatever Android\'s switch says', () => {
+    const m = make({ iphone: true })
+    m.at.prefs = { ...ON, hold: false }
+    m.telling.tell()
+    m.telling.tell()
+    m.at.state = 'off'
+    m.telling.tell()
+    m.at.state = 'on'
+    m.at.computers = []
+    m.telling.tell()
+    expect(m.did).toEqual(['look true', 'look false'])
+  })
   it('ends what an earlier start began, where it is not to be held', () => {
     const m = make()
     m.at.computers = []
@@ -189,6 +205,49 @@ describe('telling', () => {
     Object.defineProperty(c, 'news', { get: () => (deep++ < 5 && m.telling.tell(), { ...nothing(), show: deep === 1 ? [asks] : [], stay: new Set([SUBJECT]) }), enumerable: true })
     m.telling.tell()
     expect(m.shown).toHaveLength(1)
+  })
+})
+
+describe('an iPhone that was woken', () => {
+  const make = () => {
+    const did: string[] = []
+    const at = { id: 'l1' as string | null, visit: () => Promise.resolve() }
+    let ready = (): void => {}
+    const look = createLooking({
+      looking: () => at.id,
+      ready: new Promise<void>((r) => (ready = r)),
+      visit: (ms) => (did.push(`visit ${ms}`), at.visit()),
+      tell: () => void did.push('tell'),
+      kept: () => (did.push('kept'), Promise.resolve()),
+      looked: (id) => void did.push(`looked ${id}`)
+    })
+    return { did, at, look, ready: () => ready() }
+  }
+  it('looks once it knows whom to ask, tells, and says when it is done', async () => {
+    const m = make()
+    const over = Promise.all([m.look(), m.look()])
+    await Promise.resolve()
+    expect(m.did).toEqual([])
+    m.ready()
+    await over
+    expect(m.did).toEqual(['visit 20000', 'tell', 'kept', 'looked l1'])
+  })
+  it('does nothing where it was not woken', async () => {
+    const m = make()
+    m.at.id = null
+    m.ready()
+    await m.look()
+    expect(m.did).toEqual([])
+  })
+  it('is done where looking failed too, and looks again when it is woken again', async () => {
+    const m = make()
+    m.ready()
+    m.at.visit = () => Promise.reject(new Error('no'))
+    await m.look()
+    m.at.id = 'l2'
+    m.at.visit = () => Promise.resolve()
+    await m.look()
+    expect(m.did).toEqual(['visit 20000', 'looked l1', 'visit 20000', 'tell', 'kept', 'looked l2'])
   })
 })
 

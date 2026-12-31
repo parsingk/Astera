@@ -16,6 +16,10 @@ type Told = {
   held(e: { on: boolean }): void
   /** A quarter of an hour is over, for an app that is held: a phone at rest runs no timer. */
   tick(): void
+  /** iOS started the app to look. */
+  look(): void
+  /** What the person lets the app do on an iPhone is not what it was. */
+  settings(): void
 }
 
 export type NoticeKind = 'asks' | 'ends' | 'replies'
@@ -96,7 +100,13 @@ declare class AsteraLinkModule extends NativeModule<Told> {
    *  begin now, which it may while the app is on the screen. It begins again by itself after the phone was off. */
   hold(lasting: { title: string; text: string; link: string } | null): boolean
   holding(): boolean
-  /** Whether an iPhone starts the app now and then while it is closed (Background App Refresh). Only an iPhone's has it. */
+  /** An iPhone's: iOS is asked to start the app now and then while it is closed, for half a minute, or no more. */
+  look(on: boolean): void
+  /** The one it was started for and has not said the end of. */
+  looking(): string | null
+  /** The app may be stopped from here on, once what it showed is up. */
+  looked(id: string): void
+  /** An iPhone's: whether the person lets iOS do that (Background App Refresh). */
   wakes(): 'on' | 'off'
 }
 
