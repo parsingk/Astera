@@ -5,7 +5,7 @@
 // is left as it is. `--hold`: instead of all that, notices and the app off the screen, on Android. An emulator is put to sleep
 // and started again for it, and a person's phone is not.
 import { createHash, createPublicKey, verify } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -13,6 +13,7 @@ import { createServer } from 'node:tls'
 import { parseArgs } from 'node:util'
 import { start as startStage } from '../stage/index.mjs'
 import { android, iphone } from './devices.mjs'
+import { opaque } from './opaque.mjs'
 
 const { values: o } = parseArgs({ options: { app: { type: 'string' }, device: { type: 'string' }, adb: { type: 'string' }, shots: { type: 'string' }, keep: { type: 'boolean' }, hold: { type: 'boolean' } } })
 /** No case takes as long without a word. */
@@ -170,7 +171,9 @@ const DOES = {
     return phone.look !== undefined
   },
   async shot({ name }) {
-    phone.shot(join(o.shots, `${name}.png`))
+    const file = join(o.shots, `${name}.png`)
+    phone.shot(file)
+    if (name.startsWith('store-')) writeFileSync(file, opaque(readFileSync(file)))
     return true
   }
 }
