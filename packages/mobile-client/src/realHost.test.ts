@@ -179,14 +179,19 @@ describe('two computers', () => {
     const p = phone()
     await pair(p, c)
     p.node.at.held = true
-    p.node.at.show(false)
     const sent: string[] = []
+    let resting = false
     p.node.at.cut = (way, f) => {
-      if (way === 'out') sent.push(String(f.cmd ?? `${f.t} ${f.on}`))
+      if (way !== 'out') return false
+      sent.push(String(f.cmd ?? `${f.t} ${f.on}`))
+      if (f.cmd === 'events-poll') resting = (f.args as { types?: string }).types !== undefined
       return false
     }
+    p.node.at.show(false)
     await until(() => expect(sent).toContain('phone-rest true'))
-    await until(() => expect(sent.at(-1)).toBe('events-poll'))
+    // A question asked before the screen went off is let finish: this ends it, and the next is one of a phone at rest
+    await c.h.ok('jobs-create', { objective: 'another', cwd: c.mine })
+    await until(() => expect([sent.at(-1), resting]).toEqual(['events-poll', true]))
     sent.length = 0
     const from = Date.now()
     await c.h.ok('gate-create', { task, question: 'Go on?' })
