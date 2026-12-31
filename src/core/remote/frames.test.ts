@@ -120,6 +120,11 @@ describe('the phone frames', () => {
     expect(parseControllerFrame(unsaid)).toEqual(unsaid)
     expect(parseControllerFrame({ t: 'phone-proof', signature: 'MEUC' })).toEqual({ t: 'phone-proof', signature: 'MEUC', client: {} })
   })
+  it('one that goes to rest says so to the Gateway alone', () => {
+    expect(parseControllerFrame({ t: 'phone-rest', on: true, for: 1 })).toEqual({ t: 'phone-rest', on: true })
+    expect(parseControllerFrame({ t: 'phone-rest' })).toHaveProperty('error')
+    expect(parseLinkFrame({ t: 'phone-rest', on: true, conn: 'c1' }, 'gateway')).toHaveProperty('error')
+  })
   it.each([
     ['no offer', { ...pair, offer: '' }],
     ['a long offer', { ...pair, offer: 'x'.repeat(65) }],

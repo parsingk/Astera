@@ -25,6 +25,12 @@ export type PhoneFrame =
   | { t: 'phone-pair'; offer: string; key: string; name: string; platform?: 'ios' | 'android'; signature: string; protocol: ProtocolRange }
   | { t: 'phone-hello'; device: string; protocol: ProtocolRange }
   | { t: 'phone-proof'; signature: string; client: { version?: string } }
+/** A signed-in phone goes off the screen and stays connected, or comes back (Mobile M4 design §4): the Gateway pings one at
+ *  rest seldom and waits longer for it. Not the Host's to know. */
+export interface PhoneRest {
+  t: 'phone-rest'
+  on: boolean
+}
 
 /** Why a phone was refused, or its connection closed. `PHONE_OFF` is the switch, not an end of the pairing: the phone keeps
  *  its key and tries again. `PHONE_GRANT_CHANGED` too: it signs in again and learns the new one. `PHONE_FAILED` at a sign-in:
@@ -65,6 +71,7 @@ export type PhoneServerFrame =
 /** Controller to Gateway. */
 export type ControllerFrame =
   | PhoneFrame
+  | PhoneRest
   | { t: 'auth'; token: string; client: ClientInfo }
   | { t: 'redeem'; code: string; name: string; client: ClientInfo }
   | { t: 'call'; id: string; cmd: string; args: Record<string, unknown>; request?: string; retry?: true }
@@ -369,6 +376,8 @@ export function parseControllerFrame(v: unknown): ControllerFrame | Fail {
     case 'phone-hello':
     case 'phone-proof':
       return phone(v)
+    case 'phone-rest':
+      return typeof v.on === 'boolean' ? { t: 'phone-rest', on: v.on } : fail('phone-rest says on or off')
     default:
       return fail(`unknown frame type ${JSON.stringify(String(v.t)).slice(0, 40)}`)
   }

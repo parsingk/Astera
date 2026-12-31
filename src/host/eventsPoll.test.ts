@@ -78,6 +78,19 @@ describe('events-poll', () => {
     expect((await answer).body).toMatchObject({ events: [{ id: `ev_${A}_1`, type: 'run.completed' }], gap: false })
   })
 
+  it('waits longer for a reader who may: up to four minutes for a phone', async () => {
+    vi.useFakeTimers()
+    const r = ring()
+    const phone = { waitMax: 240_000 }
+    expect((await pollEvents(r, { waitMs: 240_001 }, phone)).status).toBe(400)
+    let answered = false
+    const answer = pollEvents(r, { after: r.tail(), waitMs: 240_000 }, phone).then((x) => ((answered = true), x))
+    await vi.advanceTimersByTimeAsync(239_000)
+    expect(answered).toBe(false)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect((await answer).body).toMatchObject({ events: [], gap: false })
+  })
+
   it('keeps waiting past events its types skip, and answers empty at the window with the cursor moved', async () => {
     vi.useFakeTimers()
     const r = ring()

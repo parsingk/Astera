@@ -21,10 +21,11 @@ const bad = (error: string): Reply => ({ status: 400, body: { error } })
 const wholeIn = (v: unknown, min: number, max: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max
 
 /** For a reader who may hear only some of the log (a paired phone): `only` passes over the rest, and `bare` leaves out what
- *  the event carries. */
+ *  the event carries. `waitMax`: how long this reader may have it wait, where that is longer. */
 export interface PollFor {
   only?: (e: AsteraEvent) => boolean
   bare?: boolean
+  waitMax?: number
 }
 
 const without = ({ payload: _payload, ...e }: AsteraEvent): Omit<AsteraEvent, 'payload'> => e
@@ -32,7 +33,7 @@ const without = ({ payload: _payload, ...e }: AsteraEvent): Omit<AsteraEvent, 'p
 export async function pollEvents(
   log: Pick<HostEventLog, 'read' | 'tail' | 'next'> | null | undefined,
   args: Record<string, unknown>,
-  { only, bare }: PollFor = {},
+  { only, bare, waitMax = FOLLOW_WINDOW_MAX_MS }: PollFor = {},
   nowMs: () => number = Date.now
 ): Promise<Reply> {
   if (!log) return { status: 501, body: { error: 'this Host keeps no public event log; update the Astera app' } }
@@ -46,7 +47,7 @@ export async function pollEvents(
     if (unknown.length > 0) return bad(`unknown event type: ${unknown.join(', ')} (one of ${EVENT_TYPES.join(', ')})`)
   }
   if (args.limit !== undefined && !wholeIn(args.limit, 1, EVENTS_PAGE_MAX)) return bad(`limit must be an integer from 1 to ${EVENTS_PAGE_MAX}`)
-  if (args.waitMs !== undefined && !wholeIn(args.waitMs, 0, FOLLOW_WINDOW_MAX_MS)) return bad(`waitMs must be an integer from 0 to ${FOLLOW_WINDOW_MAX_MS}`)
+  if (args.waitMs !== undefined && !wholeIn(args.waitMs, 0, waitMax)) return bad(`waitMs must be an integer from 0 to ${waitMax}`)
   const limit = (args.limit as number | undefined) ?? EVENTS_PAGE_DEFAULT
   const deadline = nowMs() + ((args.waitMs as number | undefined) ?? 0)
   let after = args.after as string | undefined

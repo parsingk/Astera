@@ -15,7 +15,7 @@ const open = (join?: Platform['join']) => {
   const wire = fakeWire()
   const got: PhoneIn[] = []
   const ends: End[] = []
-  const conn = openConn({ wire, platform: { after: clock.after, ...(join ? { join } : {}) }, onFrame: (f) => got.push(f), onEnd: (e) => ends.push(e) })
+  const conn = openConn({ wire, platform: { after: clock.after, now: clock.now, ...(join ? { join } : {}) }, onFrame: (f) => got.push(f), onEnd: (e) => ends.push(e) })
   return { clock, wire, got, ends, conn }
 }
 const result = (id: string, body: unknown = {}) => ({ t: 'result', id, status: 200, body })
@@ -82,6 +82,35 @@ describe('one connection', () => {
     expect(c.ends).toEqual([{ why: 'silent' }])
     expect(c.wire.closed).toBe(true)
     expect(c.clock.waiting()).toBe(0)
+  })
+
+  it('at rest ends when nothing was heard for ten minutes, and says whether it was heard while no timer ran', async () => {
+    const c = open()
+    c.conn.rest(true)
+    expect(c.wire.sent).toEqual([{ t: 'phone-rest', on: true }])
+    await c.clock.pass(599_000)
+    expect(c.ends).toEqual([])
+    c.wire.gives({ t: 'ping' })
+    expect(c.conn.quiet()).toBe(false)
+    c.clock.sleep(600_001)
+    expect(c.conn.quiet()).toBe(true)
+    await c.clock.pass(600_000)
+    expect(c.ends).toEqual([{ why: 'silent' }])
+  })
+
+  it('that wakes asks whether anybody is there, and has five seconds for the first word', async () => {
+    const c = open()
+    c.conn.rest(true)
+    c.conn.rest(false)
+    expect(c.wire.sent.slice(1)).toEqual([{ t: 'phone-rest', on: false }, { t: 'ping' }])
+    await c.clock.pass(4_000)
+    c.wire.gives({ t: 'pong' })
+    await c.clock.pass(44_000)
+    expect(c.ends).toEqual([])
+    c.conn.rest(true)
+    c.conn.rest(false)
+    await c.clock.pass(5_000)
+    expect(c.ends).toEqual([{ why: 'silent' }])
   })
 
   it('says why the computer closed it, once', async () => {

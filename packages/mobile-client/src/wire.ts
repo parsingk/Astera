@@ -15,6 +15,10 @@ export type End = { why: 'closed'; code: string } | { why: 'lost' } | { why: 'si
 
 /** The computer pings every 15 seconds; three of them unheard is a connection that is gone, as it has it too. */
 export const SILENCE_MS = 45_000
+/** At rest it pings every four minutes, and lets a phone go after ten. */
+const REST_SILENCE_MS = 600_000
+/** For the first word after a rest: what was a connection may be gone since. */
+const WAKE_MS = 5_000
 
 export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const str = (v: unknown): v is string => typeof v === 'string'
@@ -80,16 +84,22 @@ export function reach(platform: Pick<Platform, 'connect' | 'after'>, at: { addre
 
 export interface Conn {
   send(f: ControllerFrame): void
+  /** The phone goes off the screen and stays connected, or comes back. */
+  rest(on: boolean): void
+  /** Whether nothing was heard for too long, by the clock: while a phone sleeps no timer says so. */
+  quiet(): boolean
   /** Closes it from here: nothing of it is heard after, its end included. */
   close(): void
 }
 
-export function openConn(o: { wire: Wire; platform: Pick<Platform, 'after' | 'join'>; onFrame(f: PhoneIn): void; onEnd(e: End): void }): Conn {
+export function openConn(o: { wire: Wire; platform: Pick<Platform, 'after' | 'now' | 'join'>; onFrame(f: PhoneIn): void; onEnd(e: End): void }): Conn {
   const joiner = createJoiner(undefined, o.platform.join)
   /** What came, in its order: while an answer is put together, all that came behind it waits. */
   const came: Array<() => void> = []
   let joining = false
   let open = true
+  let silence = SILENCE_MS
+  let heardAt = 0
   let stopSilence = (): void => {}
   const close = (): void => {
     open = false
@@ -101,9 +111,13 @@ export function openConn(o: { wire: Wire; platform: Pick<Platform, 'after' | 'jo
     close()
     o.onEnd(e)
   }
-  const heard = (): void => {
+  const listen = (ms: number): void => {
     stopSilence()
-    stopSilence = o.platform.after(SILENCE_MS, () => end({ why: 'silent' }))
+    stopSilence = o.platform.after(ms, () => end({ why: 'silent' }))
+  }
+  const heard = (): void => {
+    heardAt = o.platform.now()
+    listen(silence)
   }
   const put = (text: string): void => {
     try {
@@ -153,6 +167,14 @@ export function openConn(o: { wire: Wire; platform: Pick<Platform, 'after' | 'jo
     send: (f) => {
       if (open) put(JSON.stringify(f))
     },
+    rest: (on) => {
+      if (!open) return
+      silence = on ? REST_SILENCE_MS : SILENCE_MS
+      listen(on ? silence : WAKE_MS)
+      put(JSON.stringify({ t: 'phone-rest', on }))
+      if (!on) put('{"t":"ping"}')
+    },
+    quiet: () => o.platform.now() - heardAt > silence,
     close
   }
 }

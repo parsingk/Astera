@@ -35,6 +35,9 @@ export interface GatewayLimits {
   phoneProofMs: number
   pingMs: number
   silenceMs: number
+  /** The same two for a phone at rest (Mobile M4 design §4): each ping wakes it. */
+  restPingMs: number
+  restSilenceMs: number
   queuePerConn: number
   queueTotal: number
   /** Results waiting for one connection, and for all of them, in their pieces (security audit SEC-1). */
@@ -58,6 +61,8 @@ export const GATEWAY_LIMITS: GatewayLimits = {
   phoneProofMs: 30_000,
   pingMs: 15_000,
   silenceMs: 45_000,
+  restPingMs: 240_000,
+  restSilenceMs: 600_000,
   queuePerConn: 8 << 20,
   queueTotal: 64 << 20,
   // The largest reply (64 MiB) as base64 pieces, with room; all connections together, two of those.
@@ -97,6 +102,10 @@ interface Conn {
   /** The last three before `ready` are a phone's: it asked to pair or said who it is, waits for the person, was given its
    *  challenge, and signed it. */
   state: 'new' | 'authing' | 'redeeming' | 'asking' | 'waiting' | 'proving' | 'checking' | 'ready' | 'closing'
+  /** A phone, once it is signed in, and whether it is at rest. */
+  phone: boolean
+  rest: boolean
+  beat?: ReturnType<typeof setInterval>
   inFlight: Set<string>
   /** In-flight calls that carried a request id (final review I-2). */
   requested: Set<string>
@@ -258,6 +267,25 @@ export async function startGateway(o: {
     refuse(c, 'RUNTIME_BUSY', `at most ${lim.connections} controllers at once`)
     return true
   }
+  /** Asks whether the controller is still there, again and again, as often as it is to be asked now. */
+  const keepBeat = (c: Conn): void => {
+    clearInterval(c.beat)
+    const silence = c.rest ? lim.restSilenceMs : lim.silenceMs
+    c.movedAt = now()
+    c.beat = setInterval(() => {
+      if (now() - c.heard > silence) return refuse(c, 'REMOTE_TIMEOUT', 'the controller stopped answering')
+      // A controller that pings but reads nothing (final review I-1): its output has not moved for silenceMs with
+      // something waiting, and it goes, as one that stops answering does.
+      const wrote = c.sock.bytesWritten
+      if (wrote !== c.wrote || c.out.queued() + c.out.replyQueued() === 0) {
+        c.wrote = wrote
+        c.movedAt = now()
+      } else if (now() - c.movedAt > silence) return void c.sock.destroy()
+      // One that waits for the person says nothing by itself, and is asked too: a phone that went away is found
+      if (c.state === 'ready' || c.state === 'waiting') sendTo(c, { t: 'ping' })
+    }, c.rest ? lim.restPingMs : lim.pingMs)
+    c.beat.unref()
+  }
   const onControllerFrame = (c: Conn, v: unknown): void => {
     c.heard = now()
     const f = parseControllerFrame(v)
@@ -289,6 +317,10 @@ export async function startGateway(o: {
     if (c.state === 'proving' && f.t === 'phone-proof') {
       awaitHost(c, 'checking')
       return toHost({ ...f, conn: c.id })
+    }
+    if (f.t === 'phone-rest' && c.phone && c.state === 'ready') {
+      c.rest = f.on
+      return keepBeat(c)
     }
     if (f.t === 'subscribe' || f.t === 'unsubscribe') {
       if (c.state !== 'ready') return refuse(c, 'RUNTIME_AUTH_FAILED', 'authenticate before subscribing')
@@ -346,6 +378,7 @@ export async function startGateway(o: {
         else if (f.then === 'ready' && c.state === 'checking') {
           if (full(c)) return
           c.state = 'ready'
+          c.phone = true
         } else return
         return sendTo(c, f.frame)
       case 'chunk':
@@ -419,6 +452,8 @@ export async function startGateway(o: {
       id: `c${++seq}`,
       sock,
       state: 'new',
+      phone: false,
+      rest: false,
       inFlight: new Set(),
       requested: new Set(),
       heard: now(),
@@ -459,20 +494,7 @@ export async function startGateway(o: {
         if (c.state === 'new') refuse(c, 'REMOTE_TIMEOUT', 'no auth or redeem frame arrived in time')
       }, lim.firstFrameMs).unref()
     )
-    const beat = setInterval(() => {
-      if (now() - c.heard > lim.silenceMs) return refuse(c, 'REMOTE_TIMEOUT', 'the controller stopped answering')
-      // A controller that pings but reads nothing (final review I-1): its output has not moved for silenceMs with
-      // something waiting, and it goes, as one that stops answering does.
-      const wrote = sock.bytesWritten
-      if (wrote !== c.wrote || c.out.queued() + c.out.replyQueued() === 0) {
-        c.wrote = wrote
-        c.movedAt = now()
-      } else if (now() - c.movedAt > lim.silenceMs) return void sock.destroy()
-      // One that waits for the person says nothing by itself, and is asked too: a phone that went away is found
-      if (c.state === 'ready' || c.state === 'waiting') sendTo(c, { t: 'ping' })
-    }, lim.pingMs)
-    beat.unref()
-    c.timers.push(beat)
+    keepBeat(c)
     sock.on(
       'data',
       createLineReader({
@@ -485,6 +507,7 @@ export async function startGateway(o: {
     )
     sock.once('close', () => {
       for (const t of c.timers) clearTimeout(t)
+      clearInterval(c.beat)
       c.out.destroy()
       conns.delete(c.id)
       if (c.announced) toHost({ t: 'conn-closed', conn: c.id })

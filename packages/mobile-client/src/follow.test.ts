@@ -92,6 +92,26 @@ describe('following a computer', () => {
     expect(f.tails()).toHaveLength(4)
   })
 
+  it('at rest waits four minutes at a time, and reads everything once it wakes', async () => {
+    const f = make()
+    f.follow.rest(true)
+    expect(f.asked.all).toEqual([])
+    f.follow.start()
+    await f.tails()[0].give(page('c1'))
+    expect(f.polls()[0]).toMatchObject({ args: { waitMs: 240_000 }, ms: 260_000 })
+    f.follow.rest(false)
+    expect(f.tails()).toHaveLength(2)
+    // What the long wait still brings is nobody's
+    await f.polls()[0].give(page('c2', [event('job.updated')]))
+    await f.tails()[1].give(page('c3'))
+    expect(f.did).toEqual(['all', 'all'])
+    expect(f.polls().at(-1)).toMatchObject({ args: { after: 'c3', waitMs: 25_000 } })
+    f.follow.stop()
+    f.follow.rest(true)
+    f.follow.rest(false)
+    expect(f.tails()).toHaveLength(2)
+  })
+
   it('stops with the connection and starts again with the next', async () => {
     const f = make()
     f.follow.start()

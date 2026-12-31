@@ -204,6 +204,70 @@ describe('coming back', () => {
     expect(l.at()).toEqual({ at: 'waiting', why: 'lost', until: l.p.clock.now() + 1_000 })
   })
 
+  it('at rest says so at each sign-in, and once it wakes no more', async () => {
+    const l = make()
+    l.link.rest(true)
+    l.link.start()
+    await settled()
+    await signIn(l.p.wire())
+    expect(l.p.wire().of('phone-rest')).toEqual([{ t: 'phone-rest', on: true }])
+    l.link.again()
+    await settled()
+    await signIn(l.p.wire())
+    expect(l.p.wire().of('phone-rest')).toEqual([{ t: 'phone-rest', on: true }])
+    l.link.rest(false)
+    expect(l.p.wire().of('phone-rest').at(-1)).toEqual({ t: 'phone-rest', on: false })
+    l.link.again()
+    await settled()
+    await signIn(l.p.wire())
+    expect(l.p.wire().of('phone-rest')).toEqual([])
+  })
+
+  it('at rest waits up to a quarter of an hour between two tries, and once it wakes tries at once and as before', async () => {
+    const l = make()
+    l.link.rest(true)
+    l.link.start()
+    await settled()
+    const waits: number[] = []
+    const lose = async () => {
+      l.p.wire().drops()
+      const s = l.at()
+      if (s.at !== 'waiting') throw new Error(s.at)
+      waits.push((s.until - l.p.clock.now()) / 1000)
+      await l.p.clock.pass(s.until - l.p.clock.now())
+    }
+    for (let i = 0; i < 12; i++) await lose()
+    expect(waits).toEqual([1, 2, 4, 8, 15, 30, 60, 120, 240, 480, 720, 720])
+    l.p.wire().drops()
+    const tries = l.p.wires.length
+    l.link.rest(false)
+    await settled()
+    expect(l.p.wires).toHaveLength(tries + 1)
+    waits.length = 0
+    for (let i = 0; i < 7; i++) await lose()
+    expect(waits).toEqual([1, 2, 4, 8, 15, 30, 30])
+  })
+
+  it('looked at, leaves a connection that died in its sleep, tries at once where it waits, and else does nothing', async () => {
+    const l = await live()
+    l.link.rest(true)
+    l.link.check()
+    await settled()
+    expect(l.p.wires).toHaveLength(1)
+    l.p.clock.sleep(600_001)
+    l.link.check()
+    await settled()
+    expect(l.p.wires).toHaveLength(2)
+    l.p.wire().drops()
+    l.link.check()
+    await settled()
+    expect(l.p.wires).toHaveLength(3)
+    l.link.stop()
+    l.link.check()
+    await settled()
+    expect(l.p.wires).toHaveLength(3)
+  })
+
   it('is not brought back by another network while it is off, or once it is not paired', async () => {
     const off = make()
     off.link.again()

@@ -19,6 +19,8 @@ export type LinkState =
   | { at: 'ended'; why: 'not-paired' | 'phone-older' | 'computer-older' | 'other-computer' }
 
 const WAITS_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000]
+/** Off the screen it goes on from there: the last is a quarter of an hour at the most. */
+const REST_WAITS_MS = [...WAITS_MS, 60_000, 120_000, 240_000, 480_000, 720_000]
 /** A connection that held this long was a good one, and the waits start over: one that is lost on the way every minute, as in
  *  a train, is not made to wait longer each time. */
 const HELD_MS = 10_000
@@ -32,6 +34,10 @@ export interface Link {
   now(): void
   /** Leaves the connection it has, or waits for, for a new one: the phone is on another network. */
   again(): void
+  /** Off the screen, and connected still: seldom pinged, and a try is made less and less often. Back on it, one is made at once. */
+  rest(on: boolean): void
+  /** Looks by the clock at what the timers would have said: they stand still while the phone sleeps. */
+  check(): void
   state(): LinkState
   /** Whether it went: only while it is live. */
   send(f: ControllerFrame): boolean
@@ -55,6 +61,7 @@ export function createLink(o: {
   let conn: Conn | null = null
   let tries = 0
   let liveAt = 0
+  let resting = false
   /** The try going on: what an earlier one still brings is not heard. */
   let turn = 0
   let stopTimer = (): void => {}
@@ -73,7 +80,8 @@ export function createLink(o: {
   const wait = (why: Extract<LinkState, { at: 'waiting' }>['why']): void => {
     if (state.at === 'live' && platform.now() - liveAt >= HELD_MS) tries = 0
     drop()
-    const ms = Math.round(WAITS_MS[Math.min(tries++, WAITS_MS.length - 1)] * (0.75 + chance() / 2))
+    const waits = resting ? REST_WAITS_MS : WAITS_MS
+    const ms = Math.round(waits[Math.min(tries++, waits.length - 1)] * (0.75 + chance() / 2))
     stopTimer = platform.after(ms, () => void connect())
     enter({ at: 'waiting', why, until: platform.now() + ms })
   }
@@ -131,6 +139,7 @@ export function createLink(o: {
       stopTimer()
       addresses = [address, ...addresses.filter((a) => a !== address)]
       liveAt = platform.now()
+      if (resting) conn?.rest(true)
       o.onAddress(address)
       const { t: _t, ...ready } = f
       enter({ at: 'live', ready })
@@ -141,6 +150,15 @@ export function createLink(o: {
     conn.send({ t: 'phone-hello', device: computer.device, protocol: PHONE_PROTOCOL })
   }
 
+  const now = (): void => {
+    if (state.at === 'waiting' || (state.at === 'ended' && state.why !== 'not-paired')) void connect()
+  }
+  const again = (): void => {
+    if (state.at === 'off' || (state.at === 'ended' && state.why === 'not-paired')) return
+    tries = 0
+    void connect()
+  }
+
   return {
     start: () => {
       if (state.at === 'off') void connect()
@@ -149,13 +167,17 @@ export function createLink(o: {
       drop()
       if (state.at !== 'off') enter({ at: 'off' })
     },
-    now: () => {
-      if (state.at === 'waiting' || (state.at === 'ended' && state.why !== 'not-paired')) void connect()
+    now,
+    again,
+    rest: (on) => {
+      if (resting === on) return
+      resting = on
+      if (state.at === 'live') conn?.rest(on)
+      else if (state.at === 'waiting' && !on) again()
     },
-    again: () => {
-      if (state.at === 'off' || (state.at === 'ended' && state.why === 'not-paired')) return
-      tries = 0
-      void connect()
+    check: () => {
+      if (state.at === 'waiting') now()
+      else if (state.at === 'live' && conn?.quiet()) again()
     },
     state: () => state,
     send: (f) => {

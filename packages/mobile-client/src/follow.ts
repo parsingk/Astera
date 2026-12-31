@@ -17,8 +17,10 @@ export type Kind = 'jobs' | 'questions' | 'sessions'
 
 /** The computer answers sooner when something happens. */
 const WAIT_MS = 25_000
-/** Its wait, and an answer's own time over it. */
-const POLL_MS = 45_000
+/** Off the screen each question wakes the phone, so it is one in four minutes. */
+const REST_WAIT_MS = 240_000
+/** An answer's own time over the wait. */
+const OVER_MS = 20_000
 const AGAIN_MS = 5_000
 /** An answer with nothing in it, given sooner than this, is followed by a rest of as long. */
 const REST_MS = 1_000
@@ -63,13 +65,21 @@ export function createFollow(o: {
   /** Everything is to be read, from here on: the place in the events is taken. */
   onAll(): void
   onHeard(e: Heard[]): void
-}): { start(): void; stop(): void } {
+}): {
+  start(): void
+  stop(): void
+  /** Waits longer at a time from the next question on; turned off, everything is read again. */
+  rest(on: boolean): void
+} {
+  let running = false
+  let resting = false
   let turn = 0
   let stopTimer = (): void => {}
   /** The place was lost, and no answer was good since: the next time is not at once. */
   let lost = false
 
   const stop = (): void => {
+    running = false
     turn++
     stopTimer()
   }
@@ -95,7 +105,8 @@ export function createFollow(o: {
   const poll = async (after: string): Promise<void> => {
     const mine = turn
     const asked = o.platform.now()
-    const r = await o.calls.call('events-poll', { after, waitMs: WAIT_MS }, { ms: POLL_MS })
+    const waitMs = resting ? REST_WAIT_MS : WAIT_MS
+    const r = await o.calls.call('events-poll', { after, waitMs }, { ms: waitMs + OVER_MS })
     if (mine !== turn || (r.ok === null && r.why !== 'late')) return
     // It does not know the place: another boot's, or one its log let go of
     if (r.ok === false && r.status === 400) return lose()
@@ -110,12 +121,20 @@ export function createFollow(o: {
     else void poll(page.cursor)
   }
 
+  const start = (): void => {
+    stop()
+    running = true
+    lost = false
+    void take()
+  }
+
   return {
-    start: () => {
-      stop()
-      lost = false
-      void take()
-    },
-    stop
+    start,
+    stop,
+    rest: (on) => {
+      if (resting === on) return
+      resting = on
+      if (running && !on) start()
+    }
   }
 }

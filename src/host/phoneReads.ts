@@ -34,6 +34,9 @@ import { EVENT_RETAIN_EVENTS, type HostEventLog } from './eventLog'
 import { pollEvents } from './eventsPoll'
 import type { SinceChecks } from './sinceChecks'
 
+/** A phone off the screen is woken by each answer, so it may wait longer than a computer does. */
+const PHONE_WAIT_MAX_MS = 240_000
+
 type Reply = { status: number; body: unknown }
 type Args = Record<string, unknown>
 /** A principal whose grant is there: what orch.ts hands over. */
@@ -200,7 +203,7 @@ export function createPhoneReads(h: PhoneReadsHost): PhoneReads {
         return { status: 200, body: { ...chosen(o, ['at', 'startedAt', 'platform', 'cpu', 'memory', 'disk']), version: h.version } }
       }
       case 'events-poll':
-        return pollEvents(h.events, args, { only: (e) => phoneHears(h.state(), e, grant), bare: true })
+        return pollEvents(h.events, args, { only: (e) => phoneHears(h.state(), e, grant), bare: true, waitMax: PHONE_WAIT_MAX_MS })
       case 'activity-list': {
         const { limit = ACTIVITY_LIMIT } = args
         if (!Number.isInteger(limit) || (limit as number) < 1 || (limit as number) > ACTIVITY_LIMIT_MAX) return coded(400, 'INVALID_ARGUMENT', `activity-list needs limit: 1 to ${ACTIVITY_LIMIT_MAX}`)

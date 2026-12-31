@@ -8,7 +8,7 @@ import { connectRuntime, type RuntimeLink } from '../../core/remote/client'
 import { sha256Base64url } from '../../host/controllers'
 import { chunksOf } from '../../core/remote/chunks'
 import { callOn, dial, makePhone } from '../../host/phoneTestClient'
-import { bindCode, isLoopbackPeer, startGateway, type GatewayHandle, type GatewayLimits } from './gateway'
+import { bindCode, GATEWAY_LIMITS, isLoopbackPeer, startGateway, type GatewayHandle, type GatewayLimits } from './gateway'
 
 const identity = (() => {
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
@@ -628,8 +628,8 @@ describe('a phone at the Gateway', () => {
     if (f.t === 'phone-proof') reply({ t: 'phone', conn: f.conn, then: 'ready', frame: ready })
     if (f.t === 'call') reply({ t: 'result', conn: f.conn, id: f.id, status: 200, body: { cmd: f.cmd } })
   }
-  const signIn = async (port: number) => {
-    const c = await dial({ port, pin: identity.spkiSha256 })
+  const signIn = async (port: number, over: { answerPings?: boolean } = {}) => {
+    const c = await dial({ port, pin: identity.spkiSha256, ...over })
     c.send(HELLO_P)
     await c.next('phone-challenge')
     c.send({ t: 'phone-proof', signature: 'MEUC' })
@@ -693,6 +693,43 @@ describe('a phone at the Gateway', () => {
     c.send(HELLO_P)
     await c.next('phone-challenge')
     expect((await c.next('error'))?.code).toBe('REMOTE_TIMEOUT')
+  })
+  it('pings a phone at rest every four minutes and keeps it for ten, and one that wakes as before', async () => {
+    expect([GATEWAY_LIMITS.restPingMs, GATEWAY_LIMITS.restSilenceMs]).toEqual([240_000, 600_000])
+    const g = await start({ pingMs: 30, silenceMs: 100, restPingMs: 150, restSilenceMs: 60_000 }, lets)
+    const { c } = await signIn(g.gw.port, { answerPings: false })
+    c.send({ t: 'phone-rest', on: true })
+    await callOn(c, 'jobs-list')
+    const pings = (): number => c.frames.filter((f) => f.t === 'ping').length
+    const before = pings()
+    await new Promise((r) => setTimeout(r, 500))
+    expect(pings() - before).toBeGreaterThanOrEqual(2)
+    expect(pings() - before).toBeLessThanOrEqual(4)
+    expect(c.frames.some((f) => f.t === 'error')).toBe(false)
+    c.send({ t: 'phone-rest', on: false })
+    expect((await c.next('error'))?.code).toBe('REMOTE_TIMEOUT')
+    expect(g.seen.some((f) => f.t === 'phone-rest')).toBe(false)
+  })
+  it('lets a phone at rest go that has not been heard for too long', async () => {
+    const g = await start({ pingMs: 30, silenceMs: 60_000, restPingMs: 30, restSilenceMs: 100 }, lets)
+    const { c } = await signIn(g.gw.port, { answerPings: false })
+    c.send({ t: 'phone-rest', on: true })
+    expect((await c.next('error'))?.code).toBe('REMOTE_TIMEOUT')
+  })
+  it('takes rest from a phone that is signed in, and from nobody else', async () => {
+    const g = await start({}, (f, reply) => (f.t === 'auth' ? reply({ t: 'authed', conn: f.conn, ok: true, hello: HELLO }) : f.t !== 'phone-proof' && lets(f, reply)))
+    const tries: Array<{ first: unknown; answer: string }> = [
+      { first: { t: 'auth', token: 'good-token', client: {} }, answer: 'hello' },
+      { first: HELLO_P, answer: 'phone-challenge' }
+    ]
+    for (const t of tries) {
+      const c = await dial({ port: g.gw.port, pin: identity.spkiSha256 })
+      c.send(t.first)
+      await c.next(t.answer)
+      c.send({ t: 'phone-rest', on: true })
+      expect((await c.next('error'))?.code, t.answer).toBe('REMOTE_BAD_FRAME')
+      await c.closed
+    }
   })
   it('says why the Host refused, and closes with it', async () => {
     const g = await start({}, (f, reply) => f.t === 'phone-hello' && reply({ t: 'phone', conn: f.conn, then: 'close', frame: { t: 'phone-refused', code: 'PHONE_PROTOCOL', protocol: { min: 1, max: 1 } } }))
