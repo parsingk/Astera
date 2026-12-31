@@ -342,7 +342,9 @@ export async function prove({ part, ...at }: Start, show: (line: string) => void
     const f = await film('out/intro-final.mp4')
     f.show({ playing: true })
     await f.is('playing', () => f.said.at > 1000)
-    same([f.said.ready, f.asked.some((o) => o > f.row.size / 2)], [[30_000, 1920, 1080], false])
+    // Its length to the second, as the screen has it: a phone may count the sound's last frame too
+    const [ms, ...dots] = f.said.ready ?? []
+    same([Math.round(ms / 1000), ...dots, f.asked.some((o) => o > f.row.size / 2)], [30, 1920, 1080, false])
     f.close()
     return f.mb()
   })
