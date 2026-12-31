@@ -20,7 +20,7 @@ WHAT IS DIFFERENT WITH A REAL PC
 - Notifications and the settings for them appear after pairing with a real PC. They are made on the device from what the PC reports; no push service is used.
 - The local network permission is used only to reach the paired PC.
 - The background task looks now and then for a question that waits on the paired PC.
-The attached video shows pairing with a PC and using the app after it.
+The attached video, taken on an iPhone, shows pairing with a PC and using the app after it.
 
 AI CONTENT
 The app does not generate content or call an AI service itself. It shows the work of agents the user installed and signed in to on their own PC. "Contact us" in the settings is where a problem can be reported.
@@ -48,7 +48,7 @@ No sign-in is needed. On the first screen, tap "Look around without a PC". This 
 
 ## Foreground service: connectedDevice (Google Play)
 
-Use: **Continuous data transfer to an external device**. The video is the one of pairing and use.
+Use: **Continuous data transfer to an external device**. The video shows pairing, the app being left, a question arriving as a notification, and the answer.
 
 ```text
 The user pairs the app with their own PC by scanning a QR code. The service keeps the direct, encrypted network connection to that PC while the app is not on the screen, so that the user is told at once when an AI coding agent on the PC asks a question or finishes its work.
