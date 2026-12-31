@@ -127,7 +127,7 @@ async function countOrphanEntries(
  *  so a repo whose last worktree is gone left an empty directory behind for good. rmdir is not recursive:
  *  a surviving sibling worktree turns this into a silent no-op. The registry root itself is left alone,
  *  since it can be a path the user chose for other things too. */
-async function pruneEmptyRepoDir(worktreePath: string, root: string): Promise<void> {
+export async function pruneEmptyRepoDir(worktreePath: string, root: string): Promise<void> {
   const parent = path.dirname(path.resolve(worktreePath))
   if (isSamePath(parent, root) || !isPathWithin(root, parent)) return
   await fs.rmdir(parent).catch(() => {}) // ENOTEMPTY / ENOENT / EACCES all mean "leave it"

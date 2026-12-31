@@ -3457,6 +3457,7 @@ export const ja: Catalog = {
   'jobs.run.deleteHide': '履歴一覧から隠す',
   'jobs.run.deleteWorktrees': 'ワークツリーフォルダーを削除（{count} 個）',
   'jobs.run.deleteWorktreesHint': 'マージせずに削除すると、マージされていないコミットも一緒に失われます',
+  'jobs.run.deleteWorktreesIgnored': '動画など.gitignoreに含まれるファイルはマージされず、フォルダーと一緒に削除されます',
   'jobs.run.delete': '作業を削除',
   'jobs.run.deleteBody': '「{objective}」を削除します。Task {tasks} 件とイベント {events} 件も一緒に消え、元に戻せません。\n\nまだマージされていないワークツリーとブランチは削除しません。マージ済みのものはマージ時にすでに削除されており、残ったものはファイルエクスプローラーのワークツリーパネルから削除できます。',
   'jobs.run.deleteStopsWorkers': '実行中のワーカー {workers} 個を停止します。ワークツリーにあり、まだプロジェクトフォルダーへマージされていない作業は失われます。',

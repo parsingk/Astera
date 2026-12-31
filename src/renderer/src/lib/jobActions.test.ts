@@ -20,7 +20,7 @@ const door = (reply: { status: number; body: unknown } = { status: 200, body: {}
 
 /** A ui whose dialogs answer as told and that records what it was asked and what it showed. */
 const ui = (o: { confirm?: boolean; checked?: string[] | null; hide?: boolean } = {}) => {
-  const asked: Array<{ title: string; body: string; choices?: Array<{ id: string }>; notice?: { title: string } }> = []
+  const asked: Array<{ title: string; body: string; choices?: Array<{ id: string; hint?: string }>; notice?: { title: string } }> = []
   const errors: string[] = []
   const hidden: string[] = []
   const u: ActionUi = {
@@ -53,6 +53,8 @@ describe('Job actions through a door (remote runtime design Phase 7)', () => {
       ['run-delete', { id: 'r1', merge: true, removeWorktrees: true }]
     ])
     expect(u.asked[0].notice).toBeUndefined()
+    // A render the project ignores is in no commit: neither the merge nor the branch has it
+    expect(u.asked[0].choices?.at(-1)?.hint).toBe('jobs.run.deleteWorktreesHint\njobs.run.deleteWorktreesIgnored')
   })
   it('the delete says how many kept files go with it and how large, and nothing where there are none or it was not told', async () => {
     const said = async (r: { status: number; body: unknown } | 'throws'): Promise<string | undefined> => {

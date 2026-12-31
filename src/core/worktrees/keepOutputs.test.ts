@@ -3,8 +3,9 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { findOutputs } from '../files/outputs'
 import { gitSync, makeRepo, tempDir } from './testRepo'
-import { KEPT_NOTE, dropKept, keepOutputs, keptDirOf, keptNoteOf, keptOf, sweepKept } from './keepOutputs'
+import { KEPT_NOTE, dropKept, goneOf, keepOutputs, keptDirOf, keptNoteOf, keptOf, sweepKept } from './keepOutputs'
 
 const SLOW_IO = { timeout: 60_000 }
 let root: string, folder: string, base: string, since: number
@@ -112,6 +113,16 @@ describe('keepOutputs', SLOW_IO, () => {
     await keep()
     expect(await kept()).toContain('out/intro.mp4')
   })
+  it('fails where the folder may not be looked through: it is not to be removed for that', async () => {
+    await put('out/intro.mp4', 'a film')
+    await expect(keep({ look: async () => null })).rejects.toThrow('UNREACHABLE')
+    expect(await fs.readFile(at('out/intro.mp4'), 'utf8')).toBe('a film')
+  })
+  it('says that a look did not go all the way', async () => {
+    await put('out/intro.mp4', 'a film')
+    const look: typeof findOutputs = async (a) => ({ ...(await findOutputs(a))!, cut: true })
+    expect(await keep({ look })).toEqual({ kept: 1, left: 0, cut: true })
+  })
   it('has nothing to keep of a folder that is gone', async () => {
     await fs.rm(folder, { recursive: true, force: true })
     expect(await keep()).toEqual({ kept: 0, left: 0 })
@@ -131,6 +142,27 @@ describe('what was kept, later', SLOW_IO, () => {
     expect(await keptOf([folder])).toEqual({ files: 0, bytes: 0 })
     expect(await there(folder)).toBe(true)
   })
+  it('takes the repository’s folder too once nothing is in it, and never the root', async () => {
+    await put('out/a.mp4')
+    await keep()
+    await fs.rm(folder, { recursive: true, force: true })
+    await dropKept([folder], root)
+    expect(await there(path.dirname(folder))).toBe(false)
+    expect(await there(root)).toBe(true)
+    // Right under the root, whose own folder that is
+    const bare = path.join(root, 'bare')
+    await fs.mkdir(path.join(bare, 'out'), { recursive: true })
+    await fs.writeFile(path.join(bare, 'out', 'b.mp4'), 'b')
+    await keepOutputs(bare, { since })
+    await fs.rm(bare, { recursive: true, force: true })
+    await dropKept([bare], root)
+    expect(await there(keptDirOf(bare))).toBe(false)
+    expect(await there(root)).toBe(true)
+  })
+  it('tells the folders that are gone from those still there', async () => {
+    const gone = path.join(path.dirname(folder), 'gone')
+    expect(await goneOf([folder, gone])).toEqual([gone])
+  })
   it('never removes a folder without its note, or with the note of another', async () => {
     const dir = keptDirOf(folder)
     await fs.mkdir(dir, { recursive: true })
@@ -147,8 +179,9 @@ describe('what was kept, later', SLOW_IO, () => {
     expect(await sweepKept(root, () => true, at + 1)).toBe(0)
     expect(await sweepKept(root, () => false, at)).toBe(0)
     expect(await there(keptDirOf(folder))).toBe(true)
+    await fs.rm(folder, { recursive: true, force: true })
     expect(await sweepKept(root, () => false, at + 1)).toBe(1)
-    expect(await there(keptDirOf(folder))).toBe(false)
+    expect(await there(path.dirname(folder))).toBe(false)
     expect(await sweepKept(path.join(root, 'nowhere'), () => false, at + 1)).toBe(0)
   })
 })

@@ -637,8 +637,9 @@ export async function reapWorktree(worktreePath: string, ctx: ReapContext, onBra
     if (busy !== null) throw new Error(`IN_USE: ${busy}`)
     // A render the project ignores is in no commit, and `force` below removes it with the folder
     const first = ctx.dispatches().filter((d) => d.cwd !== undefined && d.startedAt !== undefined && isSamePath(d.cwd, worktreePath)).sort((a, b) => Date.parse(a.startedAt!) - Date.parse(b.startedAt!))[0]
-    const { kept, left } = await keepOutputs(worktreePath, { since: Date.parse(first?.startedAt ?? entry.createdAt), base: first?.git?.base })
+    const { kept, left, cut } = await keepOutputs(worktreePath, { since: Date.parse(first?.startedAt ?? entry.createdAt), base: first?.git?.base })
     if (kept > 0) ctx.log(`kept ${kept} result file(s) of ${worktreePath} in ${keptDirOf(worktreePath)}${left > 0 ? `, and ${left} more went with the folder` : ''}`)
+    if (cut) ctx.log(`${worktreePath} is too large to be looked through whole: a result file deep in it may have gone with it`)
     const removed = await removeWorktree({
       id: entry.id,
       force: true,

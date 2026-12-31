@@ -93,7 +93,8 @@ export async function deleteRun(door: OrchDoor, snapshot: OrchSnapshot | null, r
             { id: 'merge', label: ui.t('jobs.run.deleteMerge'), hint: ui.t('jobs.run.deleteMergeHint', { count: wt.length }) },
             ...(ui.hide ? [{ id: 'hide', label: ui.t('jobs.run.deleteHide') }] : []),
             // Removing without merging loses the unmerged commits then: said always, at the moment of choosing.
-            { id: 'worktrees', label: ui.t('jobs.run.deleteWorktrees', { count: wt.length }), hint: ui.t('jobs.run.deleteWorktreesHint') }
+            // So is a render the project ignores, which neither the merge nor a branch has.
+            { id: 'worktrees', label: ui.t('jobs.run.deleteWorktrees', { count: wt.length }), hint: `${ui.t('jobs.run.deleteWorktreesHint')}\n${ui.t('jobs.run.deleteWorktreesIgnored')}` }
           ]
         }
       : {})

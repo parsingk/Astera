@@ -3421,6 +3421,7 @@ export const en: Record<keyof typeof ko, string> = {
   'jobs.run.deleteHide': 'Hide from the history list',
   'jobs.run.deleteWorktrees': 'Delete the worktree folders ({count})',
   'jobs.run.deleteWorktreesHint': 'Deleting without merging takes the unmerged commits with it',
+  'jobs.run.deleteWorktreesIgnored': 'Files in .gitignore, such as rendered videos, are never merged and are deleted with the folder',
   'jobs.run.delete': 'Delete job',
   'jobs.run.deleteBody': 'Deleting "{objective}": {tasks} Task(s) and {events} event(s) go with it, and it cannot be undone.\n\nWorktrees and branches that have not been merged yet are left alone. Merged ones were already removed at merge time, and what remains can be deleted from the worktree panel in the file explorer.',
   'jobs.run.deleteStopsWorkers': 'Stops {workers} running worker(s). Work sitting in a worktree that has not been merged into the project folder goes with them.',

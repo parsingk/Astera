@@ -3637,6 +3637,7 @@ export const ko = {
   'jobs.run.deleteHide': '히스토리 목록에서 감추기',
   'jobs.run.deleteWorktrees': '워크트리 폴더 삭제 ({count}개)',
   'jobs.run.deleteWorktreesHint': '병합하지 않고 지우면 합치지 않은 커밋이 함께 사라집니다',
+  'jobs.run.deleteWorktreesIgnored': '영상처럼 .gitignore에 든 파일은 병합해도 합쳐지지 않고 폴더와 함께 지워집니다',
   'jobs.run.delete': '작업 지우기',
   'jobs.run.deleteBody': '"{objective}" 를 지웁니다. Task {tasks}개와 이벤트 {events}개가 함께 사라지고 되돌릴 수 없습니다.\n\n아직 합쳐지지 않은 워크트리와 브랜치는 지우지 않습니다. 합친 것은 병합할 때 이미 지워졌고 남은 것은 파일 탐색기의 워크트리 패널에서 지울 수 있습니다.',
   'jobs.run.deleteStopsWorkers': '도는 워커 {workers}개를 정지시킵니다. 워크트리에 있고 아직 프로젝트 폴더로 병합되지 않은 작업은 함께 사라집니다.',

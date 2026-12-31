@@ -108,7 +108,7 @@ import { parseJournalOps } from '../core/continuity/journalOps'
 import { foldersLetGo } from '../core/orchestration/taskOutputs'
 import { createFilesPort } from '../core/files/filesPort'
 import { createResultFiles } from '../core/files/resultFiles'
-import { dropKept } from '../core/worktrees/keepOutputs'
+import { dropKept, goneOf, keptDirOf, keptNoteOf } from '../core/worktrees/keepOutputs'
 import { createServerGit } from './serverGit'
 import { createFileIndex } from '../core/files/fileIndex'
 import { LocalHistoryStore } from '../core/localHistory/store'
@@ -619,7 +619,7 @@ export function createHostOrch(a: {
    *  `worktree-*` names, answered on this side of the request-receipt line because none of them goes
    *  through `handleCommand` (R1: the app is their only caller). Absent exactly when there is no
    *  spawner (R5): with no spawner nothing built here ever reaches `worktrees`, so the four answer 501. */
-  worktrees?: Pick<HostWorktrees, 'call'> & Partial<Pick<HostWorktrees, 'isRegistered' | 'list'>>
+  worktrees?: Pick<HostWorktrees, 'call'> & Partial<Pick<HostWorktrees, 'isRegistered' | 'list' | 'root'>>
   /** The next fire time of a scheduled Job's armed template (the driving's loop), for `jobs-view`. Absent: none. */
   nextFireOf?(runId: string): number | null
   /** Paired remote controllers (src/host/controllers.ts, remote runtime design §3.3). Absent: this Host pairs nobody,
@@ -944,10 +944,18 @@ export function createHostOrch(a: {
   }
 
   /** What was kept of the folders no attempt names any more goes with the record that named them (Mobile M3d design §2.3),
-   *  whatever deleted it: a person, a reset, or the thirty days. What cannot be removed now, the sweep takes. */
+   *  whatever deleted it: a person, a reset, or the thirty days. What cannot be removed now, the sweep takes, and what was
+   *  moved out of a folder that then could not be removed: the person was told that folder is still there. */
   const dropLetGo = (prev: OrchState, next: OrchState): void => {
     const folders = foldersLetGo(prev, next)
-    if (folders.length > 0) void dropKept(folders).catch((err) => a.log(`kept result files — could not remove them all: ${String(err)}`))
+    if (folders.length === 0) return
+    const drop = async (): Promise<void> => {
+      const gone = await goneOf(folders)
+      await dropKept(gone, a.worktrees?.root?.())
+      for (const f of folders.filter((x) => !gone.includes(x)))
+        if (await keptNoteOf(f)) a.log(`kept result files — left ${keptDirOf(f)}: its work folder is still there`)
+    }
+    void drop().catch((err) => a.log(`kept result files — could not remove them all: ${String(err)}`))
   }
 
   /** E1 §3: a Run this commit finished, caught as an edge (runRecord.ts), is handed to How It Works so

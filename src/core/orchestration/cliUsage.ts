@@ -1153,7 +1153,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'runs-delete': {
     summary: 'delete a job or run and its clean folders',
     detail:
-      'A job id deletes the job with all its runs; a run id deletes that run. Its worktree folders are removed with it, except a folder with uncommitted changes or one that could not be checked, which stays and is listed in worktreesKept. A branch whose commits were never merged is kept and listed in branchesKept. Refused (409) while a worker of it is open: stop it first. With --merge a failed merge deletes nothing. Refused (5) from inside an agent session.',
+      'A job id deletes the job with all its runs; a run id deletes that run. Its worktree folders are removed with it, except a folder with uncommitted changes or one that could not be checked, which stays and is listed in worktreesKept. Files .gitignore names, a rendered video among them, are in no commit and go with the folder: copy what you want to keep first, or give --keep-folders. A branch whose commits were never merged is kept and listed in branchesKept. Refused (409) while a worker of it is open: stop it first. With --merge a failed merge deletes nothing. Refused (5) from inside an agent session.',
     flags: [
       ID('<jobId|runId>', 'the job or run to delete'),
       { name: 'merge', about: 'merge its work into the project first, and delete nothing if that fails' },

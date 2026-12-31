@@ -3478,6 +3478,7 @@ export const es: Catalog = {
   'jobs.run.deleteHide': 'Ocultar de la lista de historial',
   'jobs.run.deleteWorktrees': 'Eliminar las carpetas de worktree ({count})',
   'jobs.run.deleteWorktreesHint': 'Eliminar sin fusionar se lleva también los commits no fusionados',
+  'jobs.run.deleteWorktreesIgnored': 'Los archivos incluidos en .gitignore, como los videos, no se fusionan y se eliminan con la carpeta',
   'jobs.run.delete': 'Eliminar trabajo',
   'jobs.run.deleteBody': 'Se eliminará "{objective}" junto con {tasks} Task(s) y {events} evento(s), y no se puede deshacer.\n\nLos worktrees y las ramas que aún no se han fusionado no se eliminan. Los fusionados ya se eliminaron al fusionarse, y lo que queda puede borrarse desde el panel de worktrees del explorador de archivos.',
   'jobs.run.deleteStopsWorkers': 'Detiene {workers} trabajador(es) en ejecución. El trabajo que esté en un worktree y aún no se haya fusionado en la carpeta del proyecto se perderá.',
