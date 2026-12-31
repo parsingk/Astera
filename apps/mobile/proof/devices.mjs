@@ -1,10 +1,14 @@
 // The phones the proof runs on, each with the same few things to do to it (drive.mjs).
 import { execFileSync, spawn } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 const APP = 'run.astera.app'
 const PIN = '1234'
+const SAVED = ['/sdcard/Movies/Astera', '/sdcard/Pictures/Astera']
 const run = (file, args, over) => execFileSync(file, args, { encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'pipe'], ...over })
 /** Not waited for: the app connects while it starts, and drive.mjs has to answer it. */
 const go = (file, args) => {
@@ -33,6 +37,10 @@ export function android({ device, adb: file = 'adb' }) {
   let installed = false
   let secured = false
   const ports = new Set()
+  /** Files in the folders the app saves to, one still being written among them. */
+  const kept = () => adb('shell', `find ${SAVED.join(' ')} -type f 2>/dev/null; true`).split(/\r?\n/).filter(Boolean)
+  let before = []
+  const saved = () => kept().filter((f) => !before.includes(f))
   const asked = async () => {
     for (let i = 0; i < 60 && !/mCurrentFocus=.*(BiometricPrompt|ConfirmDeviceCredential|ConfirmLock)/.test(adb('shell', 'dumpsys', 'window')); i++) await sleep(250)
     await sleep(700)
@@ -42,6 +50,7 @@ export function android({ device, adb: file = 'adb' }) {
     install(app) {
       // With the computers it is paired with, whose keys nothing brings back
       if (persons && adb('shell', 'pm', 'list', 'packages', APP).split(/\s+/).includes(`package:${APP}`)) throw new Error(`${APP} is on this phone already: remove it there first`)
+      before = kept()
       installed = true
       quietly(() => adb('uninstall', APP))
       adb('install', app)
@@ -60,6 +69,7 @@ export function android({ device, adb: file = 'adb' }) {
     home,
     /** What a connection left open would hold on to. */
     held: () => ({ n: adb('shell', `ps -T -p $(pidof ${APP}) -o CMD`).split('\n').filter((l) => l.includes('astera-link')).length, of: 'threads' }),
+    saved: () => saved().map((f) => adb('shell', 'sha256sum', `'${f}'`).slice(0, 64)),
     network: !persons
       ? async (on) => {
           for (const what of ['wifi', 'data']) adb('shell', 'svc', what, on ? 'enable' : 'disable')
@@ -100,7 +110,12 @@ export function android({ device, adb: file = 'adb' }) {
     shot: (to) => writeFileSync(to, run(file, ['-s', device, 'exec-out', 'screencap', '-p'], { encoding: 'buffer' })),
     said: () => adb('logcat', '-d', '-t', '400').split('\n').filter((l) => /ReactNativeJS|AndroidRuntime|FATAL|astera/i.test(l)).slice(-40).join('\n'),
     leave() {
-      if (installed) quietly(() => adb('uninstall', APP))
+      if (installed) {
+        quietly(() => adb('uninstall', APP))
+        // What an app saved outlives it
+        for (const f of saved()) quietly(() => adb('shell', 'rm', `'${f}'`))
+        if (before.length === 0) adb('shell', `rmdir ${SAVED.join(' ')} 2>/dev/null; true`)
+      }
       if (secured) quietly(() => adb('shell', 'locksettings', 'clear', '--old', PIN))
       for (const port of ports) quietly(() => adb('reverse', '--remove', `tcp:${port}`))
     }
@@ -111,12 +126,19 @@ export function android({ device, adb: file = 'adb' }) {
 export function iphone({ device }) {
   const sim = (...a) => run('xcrun', ['simctl', ...a])
   let pid = ''
+  const library = join(homedir(), 'Library', 'Developer', 'CoreSimulator', 'Devices', device, 'data', 'Media', 'DCIM')
+  const kept = () => (existsSync(library) ? readdirSync(library, { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && !f.name.startsWith('.')).map((f) => join(f.parentPath, f.name)) : [])
+  let before = []
   return {
     os: 'ios',
     install(app) {
+      before = kept()
       quietly(() => sim('uninstall', device, APP))
       sim('install', device, app)
+      // Nobody is there to answer when it asks
+      sim('privacy', device, 'grant', 'photos-add', APP)
     },
+    saved: () => kept().filter((f) => !before.includes(f)).map((f) => createHash('sha256').update(readFileSync(f)).digest('hex')),
     reach() {},
     // An address would have the system ask whether to open the app
     start: (told) => void go('xcrun', ['simctl', 'launch', device, APP, ...(told ? ['-proof', told] : [])]).then((said) => (pid = /: (\d+)/.exec(said)?.[1] ?? pid)),

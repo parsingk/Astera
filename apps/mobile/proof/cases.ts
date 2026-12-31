@@ -4,6 +4,7 @@ import { createMobileClient, diffRead, filesRead, outputRead, outputPiece, sessi
 import Link, { FilmView, type FilmPlayer, type FilmViewProps } from '../modules/astera-link'
 import { openFilm, type OpenFilm } from '../src/film'
 import { PIECE, type FilmState } from '../src/lib/film'
+import { createSave, type SaveState } from '../src/lib/save'
 import { createPlatform } from '../src/platform'
 
 const HOST = '127.0.0.1'
@@ -399,6 +400,61 @@ export async function prove({ part, ...at }: Start, show: (line: string) => void
     for (const end = Date.now() + LONGEST_MS; !f.said.fail && Date.now() < end; await pause(50));
     f.close()
     same([f.said.fail, f.said.ready], ['format', undefined])
+  })
+  /** Saves one of the stage's to the phone, and once some of it is there does this. */
+  const save = async (name: string, during?: (s: { cancel(): void; retry(): void; now(): SaveState }) => Promise<void> | void): Promise<SaveState> => {
+    const id = await taskOf('상품 소개 영상')
+    const { files } = await read('tasks-media', { id }, taskOutputs)
+    const { size } = files.find((f) => f.rel === name)!
+    const s = createSave({
+      phone: { start: (...a) => Link.saveStart(...a), put: (...a) => Link.savePut(...a), end: (x) => Link.saveEnd(x), drop: (x) => Link.saveDrop(x) },
+      newId: () => Link.newId(), after: platform.after
+    })
+    const is = async (ok: (now: SaveState) => boolean): Promise<void> => {
+      for (const end = Date.now() + 2 * LONGEST_MS; !ok(s.now()); await pause(20)) if (Date.now() > end) throw new Error(JSON.stringify(s.now()))
+    }
+    s.start({ runtimeId: 'pc', key: name, name, size, read: (a) => client.computers()[0].read('tasks-media-chunk', { id, file: name, ...a }, outputPiece) })
+    await is((now) => now.at !== 'saving' || now.bytes > 0)
+    await during?.({ ...s, retry: () => s.retry('pc') })
+    await is((now) => now.at !== 'saving')
+    return s.now()
+  }
+  const saved = (): Promise<string[]> => done({ do: 'saved' })
+  await held('a video and an image are saved to the phone as the computer has them', async () => {
+    const before = await saved()
+    const from = Date.now()
+    same((await save('out/intro-final.mp4')).at, 'saved')
+    const took = Date.now() - from
+    same((await save('out/cover.jpg')).at, 'saved')
+    const now = await saved()
+    const want = [await stage('made', { file: 'out/intro-final.mp4' }), await stage('made', { file: 'out/cover.jpg' })]
+    same(now.filter((x) => !before.includes(x)).sort(), want.map((x) => x.sha256).sort())
+    return `48 MB in ${took} ms`
+  })
+  await held('called off, it leaves nothing', async () => {
+    const before = await saved()
+    same((await save('out/intro-teaser.mp4', (s) => s.cancel())).at, 'none')
+    await pause(300)
+    same(await saved(), before)
+  })
+  await held('the connection goes while it is saved: it waits, and goes on', async () => {
+    const before = await saved()
+    let had = 0
+    const { at } = await save('out/intro-teaser.mp4', async (s) => {
+      await stage('unplug')
+      for (const end = Date.now() + LONGEST_MS; Date.now() < end; await pause(50)) {
+        const now = s.now()
+        if (now.at !== 'saving') break
+        had = now.bytes
+        if (now.waits) break
+      }
+      await stage('plug')
+      await live()
+      s.retry()
+    })
+    same(at, 'saved')
+    same((await saved()).filter((x) => !before.includes(x)), [(await stage('made', { file: 'out/intro-teaser.mp4' })).sha256])
+    return `${(had / 1e6).toFixed(1)} MB were here`
   })
   await held('checks are run again, to their end', async () => {
     const id = await taskOf('로그인 오류 수정')

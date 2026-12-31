@@ -54,6 +54,14 @@ declare class AsteraLinkModule extends NativeModule<Told> {
   filmFirst(id: string): Promise<string | null>
   /** True once nothing of it is left. */
   filmClose(id: string): Promise<boolean>
+  /** Room among the person's own videos or pictures, where nobody sees it before `saveEnd`; the phone stays awake until then.
+   *  Rejects with the code `NO_ROOM`, or `NOT_ALLOWED` where an iPhone's person does not let the app add to them. */
+  saveStart(id: string, name: string, mime: string, size: number): Promise<void>
+  /** As `filmPut`. */
+  savePut(id: string, offset: number, base64: string, sha256: string): Promise<boolean>
+  /** Rejects with the code `FORMAT` where an iPhone's library takes none of its kind; it is still to be dropped then. */
+  saveEnd(id: string): Promise<void>
+  saveDrop(id: string): Promise<void>
 }
 
 export default requireNativeModule<AsteraLinkModule>('AsteraLink')

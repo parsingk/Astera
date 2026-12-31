@@ -67,6 +67,8 @@ const DOES = {
   },
   count: () => secured,
   held: () => phone.held(),
+  /** What was saved to the phone in this run: the SHA-256 of each. */
+  saved: () => phone.saved(),
   network: ({ on }) => phone.network(on),
   secure: async ({ on }) => (await phone.secure?.(on)) ?? false,
   enter: () => phone.enter(),

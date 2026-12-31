@@ -19,7 +19,7 @@ export function Screen({ back = true, title, sub, end: right, foot, side = 24, r
       <ScrollView keyboardShouldPersistTaps="handled" refreshControl={refreshControl} contentContainerStyle={{ flexGrow: 1, paddingHorizontal: side, paddingTop: 8, paddingBottom: foot === undefined ? end : 16, gap: 26 }}>
         {children}
       </ScrollView>
-      {foot !== undefined && <View style={{ paddingHorizontal: side, paddingTop: 10, paddingBottom: end, gap: 10 }}>{foot}</View>}
+      {foot !== undefined && foot !== false && <View style={{ paddingHorizontal: side, paddingTop: 10, paddingBottom: end, gap: 10 }}>{foot}</View>}
     </KeyboardAvoidingView>
   )
 }

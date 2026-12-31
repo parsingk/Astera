@@ -1,12 +1,15 @@
 // What the proof does to a phone (devices.mjs), with an adb that only writes down what it is told.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const told = vi.hoisted(() => ({ lines: [], packages: '' }))
+const told = vi.hoisted(() => ({ lines: [], packages: '', files: [] }))
+const LOOK = 'shell find /sdcard/Movies/Astera /sdcard/Pictures/Astera -type f 2>/dev/null; true'
+const TIDY = 'shell rmdir /sdcard/Movies/Astera /sdcard/Pictures/Astera 2>/dev/null; true'
 vi.mock('node:child_process', () => ({
   spawn: () => {},
   execFileSync: (_file, args) => {
     const line = args.slice(2).join(' ')
     told.lines.push(line)
+    if (line.startsWith('shell find')) return told.files.map((f) => `${f}\r\n`).join('')
     return line.startsWith('shell pm list packages') ? told.packages : ''
   }
 }))
@@ -15,6 +18,7 @@ const { android } = await import('./devices.mjs')
 beforeEach(() => {
   told.lines = []
   told.packages = ''
+  told.files = []
 })
 
 describe('an Android phone under the proof', () => {
@@ -34,7 +38,17 @@ describe('an Android phone under the proof', () => {
     phone.reach(47_951)
     told.lines = []
     phone.leave()
-    expect(told.lines).toEqual(['uninstall run.astera.app', 'reverse --remove tcp:47951'])
+    expect(told.lines).toEqual(['uninstall run.astera.app', LOOK, TIDY, 'reverse --remove tcp:47951'])
+  })
+
+  it('keeps what a person saved before, and loses what the proof did', () => {
+    told.files = ['/sdcard/Movies/Astera/mine.mp4']
+    const phone = android({ device: 'R5CN30' })
+    phone.install('proof.apk')
+    told.files.push('/sdcard/Movies/Astera/intro final.mp4')
+    told.lines = []
+    phone.leave()
+    expect(told.lines).toEqual(['uninstall run.astera.app', LOOK, "shell rm '/sdcard/Movies/Astera/intro final.mp4'"])
   })
 
   it('has the app of the run before replaced where it is an emulator', () => {
@@ -50,10 +64,10 @@ describe('an Android phone under the proof', () => {
     phone.secure(true)
     told.lines = []
     phone.leave()
-    expect(told.lines).toEqual(['uninstall run.astera.app', 'shell locksettings clear --old 1234'])
+    expect(told.lines).toEqual(['uninstall run.astera.app', LOOK, TIDY, 'shell locksettings clear --old 1234'])
     phone.secure(false)
     told.lines = []
     phone.leave()
-    expect(told.lines).toEqual(['uninstall run.astera.app'])
+    expect(told.lines).toEqual(['uninstall run.astera.app', LOOK, TIDY])
   })
 })

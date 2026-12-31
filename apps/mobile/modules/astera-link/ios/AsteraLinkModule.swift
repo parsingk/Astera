@@ -1,4 +1,5 @@
 import ExpoModulesCore
+import Photos
 import UIKit
 
 /// What the client's Platform needs of an iPhone (Mobile M3a design §4). `src/platform.ts` is the other half, and the Kotlin
@@ -16,6 +17,8 @@ public class AsteraLinkModule: Module {
   private let network = NetworkWatch()
   private var films: [String: Film] = [:]
   private let filmFolder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("films")
+  private var saves: [String: Save] = [:]
+  private let saveFolder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("saves")
 
   public func definition() -> ModuleDefinition {
     Name("AsteraLink")
@@ -29,6 +32,7 @@ public class AsteraLinkModule: Module {
       }
       // Of an app that was stopped while it had them open
       try? FileManager.default.removeItem(at: self.filmFolder)
+      try? FileManager.default.removeItem(at: self.saveFolder)
     }
     OnDestroy {
       self.network.stop()
@@ -37,6 +41,8 @@ public class AsteraLinkModule: Module {
         self.links = [:]
         self.films.values.forEach { _ = $0.close() }
         self.films = [:]
+        self.saves.values.forEach { $0.drop() }
+        self.saves = [:]
       }
       DispatchQueue.main.async {
         self.stay.end()
@@ -125,8 +131,7 @@ public class AsteraLinkModule: Module {
     AsyncFunction("filmOpen") { (id: String, size: Double, name: String, promise: Promise) in
       do {
         try FileManager.default.createDirectory(at: self.filmFolder, withIntermediateDirectories: true)
-        let room = try self.filmFolder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage ?? 0
-        if Double(room) < size + AsteraLinkModule.spare { return promise.reject("NO_ROOM", "\(Int64(size)) bytes do not fit") }
+        if try !AsteraLinkModule.fits(size) { return promise.reject("NO_ROOM", "\(Int64(size)) bytes do not fit") }
         let ending = URL(fileURLWithPath: name).pathExtension.filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
         let file = self.filmFolder.appendingPathComponent(ending.isEmpty ? id : "\(id).\(ending)")
         let film = try Film(file: file, size: Int64(size)) { [weak self] offset, length in
@@ -148,6 +153,40 @@ public class AsteraLinkModule: Module {
     AsyncFunction("filmClose") { (id: String) -> Bool in
       self.queue.sync { self.films.removeValue(forKey: id) }?.close() ?? true
     }
+
+    AsyncFunction("saveStart") { (id: String, name: String, mime: String, size: Double, promise: Promise) in
+      Save.allowed { ok in
+        guard ok else { return promise.reject("NOT_ALLOWED", "the person does not let the app add to their pictures") }
+        do {
+          if try !AsteraLinkModule.fits(size) { return promise.reject("NO_ROOM", "\(Int64(size)) bytes do not fit") }
+          let save = try Save(folder: self.saveFolder, id: id, name: name, mime: mime)
+          self.queue.sync { self.saves[id] = save }
+          self.awake()
+          promise.resolve(nil)
+        } catch {
+          promise.reject("SAVE", "\(error)")
+        }
+      }
+    }
+    AsyncFunction("savePut") { (id: String, offset: Double, base64: String, sha256: String) -> Bool in
+      try self.save(id)?.put(Int64(offset), base64, sha256) ?? true
+    }
+    AsyncFunction("saveEnd") { (id: String, promise: Promise) in
+      guard let save = self.save(id) else { return promise.resolve(nil) }
+      save.end { error in
+        if let error {
+          let format = (error as? PHPhotosError)?.code == .invalidResource
+          return promise.reject(format ? "FORMAT" : "SAVE", "\(error)")
+        }
+        self.queue.sync { self.saves[id] = nil }
+        self.awake()
+        promise.resolve(nil)
+      }
+    }
+    AsyncFunction("saveDrop") { (id: String) in
+      self.queue.sync { self.saves.removeValue(forKey: id) }?.drop()
+      self.awake()
+    }
     View(FilmView.self) {
       Events("onReady", "onAt", "onWait", "onStop", "onEnd", "onFail")
       Prop("film") { (view: FilmView, id: String) in view.show(self.film(id)) }
@@ -162,6 +201,18 @@ public class AsteraLinkModule: Module {
 
   private func link(_ id: String) -> Link? { queue.sync { links[id] } }
   private func film(_ id: String) -> Film? { queue.sync { films[id] } }
+  private func save(_ id: String) -> Save? { queue.sync { saves[id] } }
+
+  private static func fits(_ size: Double) throws -> Bool {
+    let home = URL(fileURLWithPath: NSHomeDirectory())
+    let room = try home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage ?? 0
+    return Double(room) >= size + spare
+  }
+
+  /// A phone nobody touches goes dark in half a minute, and the app is off the screen then.
+  private func awake() {
+    DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = self.queue.sync { !self.saves.isEmpty } }
+  }
 
   private func drop(_ id: String) {
     links[id] = nil

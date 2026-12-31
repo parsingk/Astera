@@ -15,11 +15,12 @@ export interface Source {
   args: Record<string, unknown>
 }
 
-const open = (runtimeId: string, { name, size, cmd, args }: Source, more: Pick<Parameters<typeof openFilm>[0], 'ahead' | 'onState'>): Promise<OpenFilm> =>
-  openFilm({
-    name, size, after, ...more,
-    read: (a) => client.computers().find((c) => c.runtimeId === runtimeId)?.read(cmd, { ...args, ...a }, outputPiece) ?? Promise.resolve({ problem: { say: 'not-reached' } })
-  })
+type Wants = Parameters<typeof openFilm>[0]
+export const readerOf = (runtimeId: string, { cmd, args }: Source): Wants['read'] => (a) =>
+  client.computers().find((c) => c.runtimeId === runtimeId)?.read(cmd, { ...args, ...a }, outputPiece) ?? Promise.resolve({ problem: { say: 'not-reached' } })
+
+const open = (runtimeId: string, of: Source, more: Pick<Wants, 'ahead' | 'onState'>): Promise<OpenFilm> =>
+  openFilm({ name: of.name, size: of.size, after, ...more, read: readerOf(runtimeId, of) })
 
 export interface Opened {
   film: OpenFilm | null

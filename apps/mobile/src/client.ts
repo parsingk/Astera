@@ -14,6 +14,7 @@ import { createLock } from './lib/lock'
 import { createPairing } from './lib/pairing'
 import { createPrefs, type Prefs } from './lib/prefs'
 import { isOver } from './lib/result'
+import { createSave } from './lib/save'
 import { createStarts, starters, type Starter, type Starting } from './lib/start'
 import { createToast } from './lib/toast'
 import { createPlatform } from './platform'
@@ -39,23 +40,45 @@ export const answers = createAnswers({ run })
 export const starting = createStarts({ run })
 export const toast = createToast()
 export const drafts = createDrafts()
+/** The file that is saved to this phone, whatever screen is up. */
+export const saves = createSave({
+  phone: {
+    start: (...a) => Link.saveStart(...a),
+    put: (...a) => Link.savePut(...a),
+    end: (id) => Link.saveEnd(id),
+    drop: (id) => Link.saveDrop(id)
+  },
+  newId: () => Link.newId(),
+  after
+})
+AppState.addEventListener('change', (to) => saves.onScreen(to !== 'background'))
 /** What is written for a session that is not there yet is kept as one to it. */
 export const NEW = 'new'
 starting.onEnd((runtimeId, s, end) => {
   if (s.what === 'session' && end.at === 'done') drafts.set(runtimeId, NEW, '')
 })
 const followed = new Map<string, () => void>()
+const there = new Set<string>()
 client.on(() => {
   const here = new Map(client.computers().filter((c) => !isGone(c)).map((c) => [c.runtimeId, c]))
-  for (const [id, c] of here) if (!followed.has(id)) followed.set(id, c.onSettled((change, end) => sends.settled(id, change, end)))
+  for (const [id, c] of here) {
+    if (!followed.has(id)) followed.set(id, c.onSettled((change, end) => sends.settled(id, change, end)))
+    if (c.state.at !== 'live') there.delete(id)
+    else if (!there.has(id)) {
+      there.add(id)
+      saves.retry(id)
+    }
+  }
   for (const [id, stop] of followed) {
     if (here.has(id)) continue
     stop()
     followed.delete(id)
+    there.delete(id)
     sends.forget(id)
     answers.forget(id)
     drafts.forget(id)
     starting.forget(id)
+    saves.forget(id)
   }
 })
 export const useSends = (runtimeId: string, id: string): readonly Sent[] => useSyncExternalStore(sends.on, () => sends.of(runtimeId, id))
@@ -70,16 +93,18 @@ export const shownAs = (runtimeId: string, key: string): 'sheet' | 'card' | null
   const at = shown.get(`${runtimeId} ${key}`) ?? []
   return at.includes('sheet') ? 'sheet' : (at[0] ?? null)
 }
+/** Until what it gives is called. */
+export function shows(runtimeId: string, key: string, as: 'sheet' | 'card'): () => void {
+  const at = `${runtimeId} ${key}`
+  shown.set(at, [...(shown.get(at) ?? []), as])
+  return () => {
+    const left = shown.get(at)!
+    left.splice(left.indexOf(as), 1)
+    if (left.length === 0) shown.delete(at)
+  }
+}
 export function useShown(runtimeId: string, key: string, as: 'sheet' | 'card'): void {
-  useEffect(() => {
-    const at = `${runtimeId} ${key}`
-    shown.set(at, [...(shown.get(at) ?? []), as])
-    return () => {
-      const left = shown.get(at)!
-      left.splice(left.indexOf(as), 1)
-      if (left.length === 0) shown.delete(at)
-    }
-  }, [runtimeId, key, as])
+  useEffect(() => shows(runtimeId, key, as), [runtimeId, key, as])
 }
 
 /** What the system draws for this app (the keyboard, a question of its own) goes by the choice too. */

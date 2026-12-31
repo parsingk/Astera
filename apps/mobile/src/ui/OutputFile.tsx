@@ -5,6 +5,7 @@ import { useWindowDimensions, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { ComputerView, OutputRow, Said } from '../../../../packages/mobile-client/src'
 import { dotsOf, factLines, sizeOf, stopSaid, tooLarge, type Stopped, type StopSaid } from '../lib/outputs'
+import { farSaid } from '../lib/save'
 import { at } from '../lib/time'
 import { plain } from '../lib/words'
 import { Bar } from './Bar'
@@ -18,6 +19,7 @@ import { Picture } from './Picture'
 import { FullPlayer, Player, usePlaying } from './Player'
 import { Missing } from './Result'
 import { Group, Part } from './Row'
+import { SaveFoot } from './SaveFoot'
 import { Screen } from './Screen'
 import { Text } from './Text'
 
@@ -78,12 +80,13 @@ function Video({ computer, f, source, title, project, onAgain }: Of): ReactNode 
   const p = usePlaying(open, f, setFailed)
   const why = failed ?? whyOf(open)
   const facts = factLines(f, p.found, t)
+  const stop = why && stopSaid(why, f, t)
   return (
     <View style={{ flex: 1 }}>
       <Stack.Screen options={{ navigationBarHidden: p.full && !why, gestureEnabled: !p.full }} />
-      <Screen title={title} sub={project} side={16}>
+      <Screen title={title} sub={project} side={16} foot={(!stop || stop.save) && <SaveFoot computer={computer} f={f} source={source} onAgain={onAgain} />}>
         <Waits computer={computer} open={open} />
-        {why ? <Stop said={stopSaid(why, f, t)} onAgain={onAgain} /> : <Player p={p} />}
+        {stop ? <Stop said={stop} onAgain={onAgain} /> : <Player p={p} />}
         {facts.length > 0 && (
           <Part title={t('film.facts')}>
             <Group inset={16}>
@@ -126,6 +129,7 @@ function Still({ computer, f, source, title, onAgain }: Of): ReactNode {
   const [failed, setFailed] = useState<Stopped | null>(tooLarge(f) ? 'large' : f.size === 0 ? 'format' : null)
   const open = useFilm(computer, failed ? null : source, true)
   const why = failed ?? whyOf(open)
+  const stop = why && stopSaid(why, f, t)
   const bytes = open.state?.at === 'reading' ? open.state.bytes : 0
   const name = plain(f.rel.slice(f.rel.lastIndexOf('/') + 1))
   return (
@@ -134,21 +138,26 @@ function Still({ computer, f, source, title, onAgain }: Of): ReactNode {
       <View style={{ paddingHorizontal: 16 }}>
         <Waits computer={computer} open={open} />
       </View>
-      {why ? (
+      {stop ? (
         <View style={{ flex: 1, justifyContent: 'center', paddingHorizontal: 16 }}>
-          <Stop said={stopSaid(why, f, t)} onAgain={onAgain} />
+          <Stop said={stop} onAgain={onAgain} />
         </View>
       ) : open.film && bytes === f.size ? (
         <Picture uri={`file://${open.film.path}`} label={name} known={f.facts} onFail={() => setFailed('format')} />
       ) : (
         <View accessible accessibilityLabel={t('image.reading')} style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14 }}>
           <Ring size={32} still={open.state?.at === 'waiting'} />
-          <Text as="sub">{`${sizeOf(bytes)} / ${sizeOf(f.size)}`}</Text>
+          <Text as="sub">{farSaid(bytes, f.size)}</Text>
         </View>
       )}
       <View accessible style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', columnGap: 14, paddingHorizontal: 16, paddingTop: 12 }}>
         {[dotsOf(f.facts), sizeOf(f.size), at(new Date(f.mtimeMs).toISOString(), now, language, t)].filter(Boolean).map((x) => <Text key={x} as="sub">{x}</Text>)}
       </View>
+      {(!stop || stop.save) && (
+        <View style={{ paddingHorizontal: 16, paddingTop: 14, gap: 10 }}>
+          <SaveFoot computer={computer} f={f} source={source} onAgain={onAgain} />
+        </View>
+      )}
     </View>
   )
 }

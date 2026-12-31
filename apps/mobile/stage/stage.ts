@@ -1,7 +1,8 @@
 // Two computers for looking at the app and for its proof: real Gateways over made-up Jobs and sessions, so that no agent runs
 // and no name of this PC is on a picture. `index.mjs` starts it with a folder and a port, and tells it what to do on that
 // port of 127.0.0.1; the computers are at the two after it.
-import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import { startTestHost, type TestHost, type TestSessions } from '../../../src/host/placements/testHost'
 import { loadOrCreateIdentity } from '../../../src/core/remote/identity'
@@ -238,6 +239,8 @@ const COMMANDS: Record<string, (c: Computer, q: Record<string, string>) => unkno
   lose: (c, q) => void (c.lose = q.what),
   // The files of a result from now on: offline | older | many | left, and a piece of one: slow | away | changed | gone
   media: (c, q) => void (c.media = q.are),
+  /** One of `FILMS`, as it is on this computer. */
+  made: (c, q) => ({ sha256: createHash('sha256').update(readFileSync(`${c.h.state().projects.find((p) => p.id === c.projects.video)!.path}/${q.file}`)).digest('hex') }),
   // The checks that run now end, one after another, each with the next of `codes`
   checked: async (c, q) => {
     for (const code of q.codes.split(',')) {

@@ -1,12 +1,14 @@
-// What came of an answer whose card or sheet is gone: at the bottom, and over the conversation at the top, where nothing is
-// written.
+// What came of a press whose card, sheet or screen is gone: at the bottom, and at the top over a conversation and a file, which
+// have what is pressed there.
 import { usePathname } from 'expo-router'
 import { useEffect, useSyncExternalStore, type ReactNode } from 'react'
-import { Pressable, View } from 'react-native'
+import { Platform, Pressable, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { answers, NEW, shownAs, starting, toast } from '../client'
+import { answers, NEW, saves, shownAs, starting, toast } from '../client'
 import { answerSaid } from '../lib/ask'
+import { saveSaid } from '../lib/save'
 import { startSaid } from '../lib/start'
+import { plain } from '../lib/words'
 import { Icon } from './Icon'
 import { useLook } from './Look'
 import { Text } from './Text'
@@ -17,7 +19,7 @@ const TABS = 64
 export function Toast(): ReactNode {
   const { c, t } = useLook()
   const edge = useSafeAreaInsets()
-  const high = usePathname().startsWith('/talk')
+  const high = /^\/(talk|output-file)/.test(usePathname())
   const said = useSyncExternalStore(toast.on, toast.now)
   useEffect(
     () =>
@@ -35,6 +37,17 @@ export function Toast(): ReactNode {
         // Its sheet says what it can be tried again after, and goes to what began
         if (shownAs(runtimeId, NEW) !== null && end.at !== 'lost' && (end.at !== 'done' || place)) return
         toast.say(startSaid(end, s.what, t) ?? { title: t(s.what === 'job' ? 'start.did.job' : 'start.did'), good: true })
+      }),
+    [t]
+  )
+  useEffect(
+    () =>
+      saves.on(() => {
+        const s = saves.now()
+        // Its own screen says it
+        if ((s.at !== 'saved' && s.at !== 'failed') || shownAs(s.runtimeId, s.key) !== null) return
+        toast.say({ title: s.at === 'saved' ? t(Platform.OS === 'ios' ? 'save.done.ios' : 'save.done') : saveSaid(s.why, s.size, t).title, sub: plain(s.name), good: s.at === 'saved' })
+        saves.seen(s.runtimeId, s.key)
       }),
     [t]
   )

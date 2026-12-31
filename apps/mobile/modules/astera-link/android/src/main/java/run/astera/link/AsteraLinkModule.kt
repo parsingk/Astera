@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.view.WindowManager
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
@@ -24,6 +25,7 @@ class AsteraLinkModule : Module() {
   private val clock = Handler(Looper.getMainLooper())
   private var cover: Cover? = null
   private val films = ConcurrentHashMap<String, Film>()
+  private val saves = ConcurrentHashMap<String, Save>()
   private val filmFolder by lazy { File(context.cacheDir, "films") }
 
   override fun definition() = ModuleDefinition {
@@ -35,6 +37,7 @@ class AsteraLinkModule : Module() {
       cover = Cover(context.applicationContext as Application).also { clock.post(it::start) }
       // Of an app that was stopped while it had them open
       filmFolder.deleteRecursively()
+      Save.forget(context)
     }
     OnDestroy {
       network?.stop()
@@ -44,6 +47,8 @@ class AsteraLinkModule : Module() {
       links.clear()
       films.values.forEach { it.close() }
       films.clear()
+      saves.values.forEach { it.drop() }
+      saves.clear()
     }
 
     // On a thread of its own: an address nobody answers at holds it for seconds, and the module's one queue with it
@@ -118,6 +123,21 @@ class AsteraLinkModule : Module() {
     // On a thread of its own: it waits for bytes that come through this module
     AsyncFunction("filmFirst") { id: String, promise: Promise -> Thread({ promise.resolve(films[id]?.first()) }, "astera-film-first").start() }
     AsyncFunction("filmClose") { id: String -> films.remove(id)?.close() ?: true }
+
+    AsyncFunction("saveStart") { id: String, name: String, mime: String, size: Double ->
+      saves[id] = Save(context, name, mime, size.toLong())
+      awake()
+    }
+    AsyncFunction("savePut") { id: String, offset: Double, base64: String, sha256: String -> saves[id]?.put(offset.toLong(), base64, sha256) ?: true }
+    AsyncFunction("saveEnd") { id: String ->
+      saves[id]?.end()
+      saves.remove(id)
+      awake()
+    }
+    AsyncFunction("saveDrop") { id: String ->
+      saves.remove(id)?.drop()
+      awake()
+    }
     View(FilmView::class) {
       Events("onReady", "onAt", "onWait", "onStop", "onEnd", "onFail")
       Prop("film") { view: FilmView, id: String -> view.show(films[id]) }
@@ -125,6 +145,14 @@ class AsteraLinkModule : Module() {
       Prop("at") { view: FilmView, ms: Double -> view.begins = ms.toLong() }
       AsyncFunction("seek") { view: FilmView, ms: Double -> view.seek(ms.toLong()) }
       OnViewDestroys { view: FilmView -> view.leave() }
+    }
+  }
+
+  /** A phone nobody touches goes dark in half a minute, and the app is off the screen then. */
+  private fun awake() {
+    clock.post {
+      val window = appContext.currentActivity?.window ?: return@post
+      if (saves.isEmpty()) window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
   }
 
