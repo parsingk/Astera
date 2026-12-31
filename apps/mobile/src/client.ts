@@ -10,7 +10,7 @@ import { createAnswers, type Answered } from './lib/ask'
 import { createSends, type Sent } from './lib/changes'
 import { chosenOf, isGone } from './lib/computer'
 import { createDrafts } from './lib/drafts'
-import { isOver as isExampleOver, realOnes } from './lib/example'
+import { leaveExample, realOnes } from './lib/example'
 import { createHeld } from './lib/held'
 import { isComing, steady, type Net } from './lib/link'
 import { createLock } from './lib/lock'
@@ -58,13 +58,7 @@ const speak = (): void => {
 }
 prefs.on(speak)
 AppState.addEventListener('change', speak)
-let leaving = false
-/** The example goes with the first real computer. One that could not go now does at the next start. */
-client.on(() => {
-  if (leaving || !isExampleOver(client.computers())) return
-  leaving = true
-  client.remove(EXAMPLE).then(() => void (leaving = false), () => {})
-})
+leaveExample(client)
 
 /** What the person sent and is writing. */
 const run = (runtimeId: string, cmd: string, args: Record<string, unknown>) => client.computers().find((c) => c.runtimeId === runtimeId)?.run(cmd, args) ?? null
