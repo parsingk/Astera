@@ -147,3 +147,39 @@ describe('chunk', SLOW_IO, () => {
     expect(await chunk('a.mp4', { offset: 1, since: { identity: `${now.dev}:${now.ino}`, size: 3 } })).toBe('FILE_REPLACED')
   })
 })
+
+describe('a file by the name someone wrote', SLOW_IO, () => {
+  const named = async (name: string, over: { cwd?: string; hidden?: (rel: string) => boolean } = {}, from = files): Promise<string | null> =>
+    (await from.named(folder, over.cwd ?? folder, name, over.hidden))?.rel ?? null
+
+  it('is the one it says from the folder it was written in, and otherwise the newest that ends so', async () => {
+    await put('intro.mp4', 1)
+    await put('video/out/intro.mp4', 3)
+    await put('old/out/intro.mp4', 2)
+    await put('video/out/reintro.mp4', 4)
+    expect(await named('intro.mp4')).toBe('intro.mp4')
+    expect(await named('out/intro.mp4')).toBe('video/out/intro.mp4')
+    expect(await named('intro.mp4', { cwd: path.join(folder, 'old') })).toBe('video/out/intro.mp4')
+    expect(await named('../intro.mp4', { cwd: path.join(folder, 'old') })).toBe('intro.mp4')
+    expect(await named(path.join(folder, 'old', 'out', 'intro.mp4'))).toBe('old/out/intro.mp4')
+  })
+  it('is none that is not there, is no video or image, lies outside, or is not to be seen', async () => {
+    await put('out/intro.mp4')
+    await put('notes.ts')
+    await fs.writeFile(path.join(folder, '..', 'beside.mp4'), 'beside')
+    for (const name of ['none.mp4', 'notes.ts', '../beside.mp4', path.join(folder, '..', 'beside.mp4'), path.join(folder, 'none', 'intro.mp4'), '.', '']) expect(await named(name), name).toBeNull()
+    for (const name of ['out/intro.mp4', 'intro.mp4']) expect(await named(name, { hidden: (rel) => rel.startsWith('out/') }), name).toBeNull()
+  })
+  it('comes with its facts, and is read by the piece', async () => {
+    await put('out/intro.mp4', 1, 'a film')
+    const facts = { durationMs: 30_000 }
+    expect(await createResultFiles({ probe: async () => facts }).named(folder, folder, 'intro.mp4')).toMatchObject({ rel: 'out/intro.mp4', kind: 'video', size: 6, facts })
+    const r = await files.piece(folder, 'out/intro.mp4', { offset: 2, length: 100 })
+    expect('refused' in r ? r.refused.code : Buffer.from(r.base64, 'base64').toString()).toBe('film')
+    await put('notes.ts')
+    for (const [rel, code] of [['notes.ts', 'NOT_MEDIA'], ['none.mp4', 'FILE_NOT_FOUND']]) {
+      const no = await files.piece(folder, rel, { offset: 0, length: 100 })
+      expect('refused' in no && no.refused.code, rel).toBe(code)
+    }
+  })
+})

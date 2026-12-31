@@ -55,6 +55,9 @@ export const PHONE_COMMANDS: Readonly<Record<string, PhoneCommand>> = {
   'tasks-media-chunk': { action: 'see', content: true, args: ['id', 'revision', 'file', 'offset', 'length', 'since', 'bytes'] },
   'sessions-conversation': { action: 'see', content: true, args: ['id', 'before'], target: 'session' },
   'sessions-models': { action: 'see', content: true, args: ['id'], target: 'session' },
+  // A video or an image its conversation names, found from the folder it works in (host/phoneReads.ts)
+  'sessions-media': { action: 'see', content: true, args: ['id', 'file'], target: 'session' },
+  'sessions-media-chunk': { action: 'see', content: true, args: ['id', 'file', 'offset', 'length', 'since', 'bytes'], target: 'session' },
   // Pictures and videos only, by their names (host/phoneReads.ts): a phone reads no other file
   'files-image': { action: 'see', content: true, args: ['root', 'path'] },
   'files-chunk': { action: 'see', content: true, args: ['root', 'path', 'offset', 'length', 'since', 'bytes'] },

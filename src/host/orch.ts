@@ -1923,6 +1923,7 @@ export function createHostOrch(a: {
     turn: async (s) => (await a.remoteSessions?.turn(s)) ?? { status: 'unknown', prompt: 'unknown' },
     sinceChecks: createSinceChecks({ read: async (folder) => (await a.changes?.state?.(folder)) ?? null, now: Date.now, log: a.log }),
     rollOf: (s) => (isAgentTerminalId(s.id) ? a.agentLimitResume?.stateOf(s.id) : a.rolling?.stateOf(s.id)) ?? null,
+    files: resultFiles,
     media: (args, state, principal) => serverRun('media-probe', args, principal, state),
     overview: (principal) => a.overview?.({ rows: false, checks: false, caller: { clientId: principal.clientId, permission: principal.permission } }) ?? null,
     events: a.events ?? null,

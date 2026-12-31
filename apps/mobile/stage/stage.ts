@@ -96,7 +96,8 @@ async function computer(name: string, port: number, folders: Record<string, stri
       if (me.media === 'older') return { status: 501, body: { error: 'build-box needs a newer Astera', code: 'NOT_OFFERED', on: 'build-box' } }
       return { ...r, body: { ...media, files, ...(me.media === 'many' ? { total: 34 } : me.media === 'left' ? { left: 3 } : {}) } }
     }
-    if (req.cmd === 'tasks-media-chunk') {
+    if (req.cmd === 'sessions-media' && r.status === 200) return { ...r, body: { ...(r.body as object), facts: FILMS[(r.body as { rel: string }).rel]?.facts } }
+    if (req.cmd === 'tasks-media-chunk' || req.cmd === 'sessions-media-chunk') {
       if (me.media === 'slow') await new Promise((r) => setTimeout(r, 1_500))
       if (me.media === 'away') return AWAY
       if (me.media === 'changed') return { status: 409, body: { error: 'the file is another one now', code: 'FILE_REPLACED' } }
@@ -198,6 +199,11 @@ const COMMANDS: Record<string, (c: Computer, q: Record<string, string>) => unkno
   scene: async (c, q) => {
     const made: Scene = scene(q.name, c.projects, (id) => c.h.state().projects.find((p) => p.id === id)!.path)
     const pathOf = (id: string): string => c.h.state().projects.find((p) => p.id === id)!.path
+    if (q.name === 'all') {
+      const made = pathOf(c.projects.video)
+      mkdirSync(`${made}/out`, { recursive: true })
+      for (const [rel, f] of Object.entries(FILMS)) if (!existsSync(`${made}/${rel}`)) f.make(`${made}/${rel}`)
+    }
     if (q.name === 'all') addResults({ ...made.state, projects: [] }, RESULTS, c.projects, pathOf, `${c.dir}/../results`)
     // Its events come from commands alone: the lists are read again by the pull, or within a minute
     Object.assign(c.h.state(), made.state)

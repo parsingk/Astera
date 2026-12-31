@@ -183,6 +183,8 @@ const READS: Record<string, ((s: Side) => Record<string, unknown>) | null> = {
   'tasks-media': (s) => ({ id: s.task }),
   'tasks-media-chunk': (s) => ({ id: s.task, file: 'clip.mp4', offset: 0, length: 100 }),
   'sessions-conversation': (s) => ({ id: s.worker }),
+  'sessions-media': (s) => ({ id: s.coordinator, file: 'clip.mp4' }),
+  'sessions-media-chunk': (s) => ({ id: s.coordinator, file: 'clip.mp4', offset: 0, length: 100 }),
   'files-image': (s) => ({ root: s.project, path: 'shot.png' }),
   'files-chunk': (s) => ({ root: s.project, path: 'clip.mp4', offset: 0, length: 100 }),
   'media-probe': (s) => ({ root: s.project, path: 'clip.mp4' })
@@ -517,6 +519,43 @@ describe('what a phone’s reads say', () => {
       const no = await ask('tasks-media-chunk', { id: MINE.task, file, offset: 0, length: 100 })
       expect([file, no.status >= 400], JSON.stringify(no.body)).toEqual([file, true])
     }
+  })
+  describe('a video or an image that a conversation names', () => {
+    const tree = (): string => path.join(dir, 'trees', 'a')
+    const media = (file: unknown, id = 'term_plain_a', grant = all): Promise<{ status: number; body: unknown }> => ask('sessions-media', { id, file }, grant)
+    const text = async (file: string, id = 'term_plain_a'): Promise<string> => {
+      const r = await ask('sessions-media-chunk', { id, file, offset: 0, length: 100 })
+      return r.status === 200 ? Buffer.from((r.body as { base64: string }).base64, 'base64').toString() : (r.body as { code: string }).code
+    }
+    beforeEach(async () => {
+      for (const [at, body] of [[path.join(tree(), 'out'), `${CONTENT} of the tree`], [path.join(roots.mine, 'trees', SECRET), SECRET]]) {
+        await fs.mkdir(at, { recursive: true })
+        await fs.writeFile(path.join(at, 'intro.mp4'), body)
+      }
+    })
+
+    it('is found from the folder the session works in, and read by the name that is answered', async () => {
+      const r = await media('intro.mp4', 'term_tree_a')
+      expect(r).toMatchObject({ status: 200, body: { file: 'out/intro.mp4', rel: 'out/intro.mp4', kind: 'video', size: 21 } })
+      expect(JSON.stringify(r.body)).not.toContain(JSON.stringify(dir).slice(1, -1))
+      expect(await text('out/intro.mp4', 'term_tree_a')).toBe(`${CONTENT} of the tree`)
+    })
+    it('may be in another folder of its project', async () => {
+      const r = await media(path.join(tree(), 'out', 'intro.mp4'))
+      expect(r).toMatchObject({ status: 200, body: { rel: 'out/intro.mp4' } })
+      expect(await text((r.body as { file: string }).file)).toBe(`${CONTENT} of the tree`)
+    })
+    it('is never one of another project, nor another kind of file', async () => {
+      const words = (r: { body: unknown }, file: string): string => (r.body as { error: string }).error.replace(JSON.stringify(file), 'it')
+      const gone = words(await media('none.mp4'), 'none.mp4')
+      for (const file of ['intro.mp4', `trees/${SECRET}/intro.mp4`, `${SECRET}-inner/clip.mp4`, `../${SECRET}/clip.mp4`, path.join(roots.theirs, 'clip.mp4'), path.join(dir, 'none.mp4')]) {
+        const r = await media(file)
+        expect([file, r.status, words(r, file)]).toEqual([file, 404, gone])
+        expect(await text(file), file).toBe('FILE_NOT_FOUND')
+      }
+      for (const file of ['notes.ts', '.env', undefined, '', 7, `${'a'.repeat(5_000)}.mp4`]) expect((await media(file)).status, String(file).slice(0, 20)).toBe(400)
+      expect(await text('notes.ts')).toBe('NOT_MEDIA')
+    })
   })
   it('of a project that is gone, nothing; of the state it never sees, nothing', async () => {
     expect(ids(await ask('jobs-list', {}, { ...all, projects: ['prj_gone'] }))).toEqual([])

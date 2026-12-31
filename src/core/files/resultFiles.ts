@@ -1,5 +1,7 @@
 // The videos and images a Task made, on the machine it ran on (Mobile M3d design §3): looked for each time they are asked
-// about, in its attempt's folder and where they were kept when that folder was removed. Nothing is written down.
+// about, in its attempt's folder and where they were kept when that folder was removed. Nothing is written down. And those a
+// conversation names, which are read the same way.
+import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { heldIn } from '../git/held'
 import { OUTPUTS_SHOWN, compareOutputs, type MediaFacts, type OutputFile } from '../remote/outputs'
@@ -9,7 +11,7 @@ import { mediaKindOf } from './media'
 import { OUTPUT_SINCE_SLACK_MS, findOutputs, projectReadRules } from './outputs'
 import { readChunk, type ChunkAnswer } from './remoteChunk'
 import { answering, notFound, readablePath, realRootOf, refuse, type Refused } from './remoteFiles'
-import { isSamePath } from './tree'
+import { isPathWithin, isSamePath } from './tree'
 
 /** Where a Task's files are: written in `folder` from `since` to `until`, which one under way has not. `base` is the commit
  *  its work began on. */
@@ -49,11 +51,19 @@ export interface ResultFiles {
   kept(folders: readonly string[]): Promise<{ files: number; bytes: number }>
 }
 
+/** The videos and images under a folder by the names a conversation has for them, whoever made them and whenever. */
+export interface NamedFiles {
+  /** The one `name` says in `cwd`, a folder under `root`; else the newest under `root` whose path ends with it, since an agent
+   *  often says no more than a file's last name. */
+  named(root: string, cwd: string, name: string, hidden?: (rel: string) => boolean): Promise<TaskMediaFile | null>
+  piece(root: string, rel: string, a: PieceAsked): Promise<ChunkAnswer | Refused>
+}
+
 /** How long a list waits for the lengths and sizes of what is in it: a file without them yet is listed without. */
 const FACTS_MS = 3_000
 const FACTS_KEPT = 200
 
-export function createResultFiles(d: { probe?(real: string): Promise<MediaFacts | string>; factsMs?: number } = {}): ResultFiles {
+export function createResultFiles(d: { probe?(real: string): Promise<MediaFacts | string>; factsMs?: number } = {}): ResultFiles & NamedFiles {
   const rules = projectReadRules()
   const inTime = (s: OutputSpan, mtimeMs: number): boolean =>
     mtimeMs >= s.since - OUTPUT_SINCE_SLACK_MS && (s.until === undefined || mtimeMs <= s.until + OUTPUT_SINCE_SLACK_MS)
@@ -90,6 +100,19 @@ export function createResultFiles(d: { probe?(real: string): Promise<MediaFacts 
     return { files: (all?.files ?? []).filter((f) => inTime(s, f.mtimeMs)), cut: all?.cut === true }
   }
 
+  /** The look for a list follows no link, and `hidden` goes by the name: a file through a link is none. */
+  const straight = async (dir: string, rel: string): Promise<string | Refused> => {
+    const [root, real] = await Promise.all([realRootOf(dir), readablePath(dir, rel, { credentials: false })])
+    if (typeof root !== 'string') return root
+    if (typeof real !== 'string') return real
+    return isSamePath(real, path.join(root, rel)) ? real : notFound(rel)
+  }
+  const piece = async (dir: string, rel: string, a: PieceAsked): Promise<ChunkAnswer | Refused> => {
+    if (mediaKindOf(rel) === null) return refuse(400, 'NOT_MEDIA', 'only videos and images are read here')
+    const real = await straight(dir, rel)
+    return typeof real === 'string' ? readChunk(dir, rel, a, { credentials: false }) : real
+  }
+
   return {
     list: (s, hidden) =>
       answering('', async () => {
@@ -108,21 +131,30 @@ export function createResultFiles(d: { probe?(real: string): Promise<MediaFacts 
         }
       }),
     chunk: async (s, file, a, hidden) => {
-      if (mediaKindOf(file) === null) return refuse(400, 'NOT_MEDIA', 'a Task’s results are its videos and images')
-      const from = async (dir: string): Promise<ChunkAnswer | Refused> => {
-        const [root, real] = await Promise.all([realRootOf(dir), readablePath(dir, file, { credentials: false })])
-        if (typeof root !== 'string') return root
-        if (typeof real !== 'string') return real
-        // The look for a list follows no link, and `hidden` goes by the name
-        return isSamePath(real, path.join(root, file)) ? readChunk(dir, file, a, { credentials: false }) : notFound(file)
-      }
-      const here = hidden?.(file) ? notFound(file) : await from(s.folder)
-      const got = 'refused' in here && here.refused.status === 404 ? await from(keptDirOf(s.folder)) : here
+      const here = hidden?.(file) ? notFound(file) : await piece(s.folder, file, a)
+      const got = 'refused' in here && here.refused.status === 404 ? await piece(keptDirOf(s.folder), file, a) : here
       if ('refused' in got) return got.refused.code === 'ROOT_NOT_FOUND' ? notFound(file) : got
       if (inTime(s, got.mtimeMs)) return got
       // One being read was written again since, by work that is not this Task's
       return a.since ? refuse(409, 'FILE_REPLACED', 'the file was written again: open it again') : notFound(file)
     },
-    kept: keptOf
+    kept: keptOf,
+    named: async (root, cwd, name, hidden) => {
+      const kind = mediaKindOf(name)
+      if (kind === null) return null
+      const said = path.resolve(cwd, name)
+      const rel = path.relative(root, said).split(path.sep).join('/')
+      if (isPathWithin(root, said) && !hidden?.(rel)) {
+        const real = await straight(root, rel).catch(() => null)
+        const st = typeof real === 'string' ? await fs.stat(real).catch(() => null) : null
+        if (st?.isFile()) return (await withFacts([{ rel, kind, size: st.size, mtimeMs: st.mtimeMs, dir: root }]))[0]
+      }
+      const end = path.posix.normalize(name.split(path.sep).join('/'))
+      if (path.isAbsolute(name) || end.startsWith('../')) return null
+      const all = await findOutputs({ root, cwd: root, since: 0, realOf: (at) => rules.realOf(root, at), closed: rules.closed })
+      const [newest] = (all?.files ?? []).filter((f) => `/${f.rel}`.endsWith(`/${end}`) && !hidden?.(f.rel)).sort((a, b) => b.mtimeMs - a.mtimeMs)
+      return newest ? (await withFacts([{ ...newest, dir: root }]))[0] : null
+    },
+    piece
   }
 }

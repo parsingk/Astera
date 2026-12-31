@@ -14,6 +14,8 @@ const HEADINGS = [[20, 28], [18, 27], [16, 25]] as const
 const SHORT = 24
 
 const Term = createContext(false)
+/** Opens a video or an image by the name a text has for it. Where nothing does, it is text. */
+export const OnFile = createContext<((name: string) => void) | null>(null)
 
 export const Markdown = memo(function Markdown({ text, term = false }: { text: string; term?: boolean }): ReactNode {
   const of = useMemo(() => blocks(text), [text])
@@ -72,30 +74,37 @@ function Line({ of, heading, cell = false, style }: { of: readonly Inline[]; hea
   )
 }
 
-function Pieces({ of, cell }: { of: readonly Inline[]; cell: boolean }): ReactNode {
+function Pieces({ of, cell, link = false }: { of: readonly Inline[]; cell: boolean; /** Inside one, which code has the colour of. */ link?: boolean }): ReactNode {
   const { c } = useLook()
   const term = use(Term)
+  const onFile = use(OnFile)
   return of.map((x, i) => {
     switch (x.kind) {
       case 'text':
         return Platform.OS === 'android' ? inside(x.text, i > 0, i < of.length - 1) : x.text
       case 'break':
         return '\n'
-      case 'code':
-        if (term) return <Native key={i} style={{ color: c.strong }}>{x.text}</Native>
+      case 'code': {
+        const color = link ? c.accent : c.strong
+        if (term) return <Native key={i} style={{ color }}>{x.text}</Native>
         // A ground of its own is drawn below the line it stands in, which shows beside the other cells
-        if (cell || x.text.length > SHORT) return <Native key={i} style={{ fontFamily: MONO, fontSize: 14, color: c.strong }}>{x.text}</Native>
+        if (cell || x.text.length > SHORT) return <Native key={i} style={{ fontFamily: MONO, fontSize: 14, color }}>{x.text}</Native>
         return (
           <View key={i} style={{ paddingHorizontal: 6, borderRadius: 6, backgroundColor: c.fill, transform: [{ translateY: 6 }] }}>
-            <Native style={{ fontFamily: MONO, fontSize: 14, lineHeight: 22, color: c.strong }}>{x.text}</Native>
+            <Native style={{ fontFamily: MONO, fontSize: 14, lineHeight: 22, color, textDecorationLine: link ? 'underline' : 'none' }}>{x.text}</Native>
           </View>
         )
+      }
       case 'link':
+      case 'file': {
+        if (x.kind === 'file' && !onFile) return <Pieces key={i} of={x.of} cell={cell} />
+        const open = x.kind === 'file' ? () => onFile!(x.to) : () => void Linking.openURL(x.to).catch(() => {})
         return (
-          <Native key={i} accessibilityRole="link" onPress={() => void Linking.openURL(x.to).catch(() => {})} style={{ color: c.accent, textDecorationLine: 'underline' }}>
-            <Pieces of={x.of} cell={cell} />
+          <Native key={i} accessibilityRole="link" onPress={open} style={{ color: c.accent, textDecorationLine: 'underline' }}>
+            <Pieces of={x.of} cell={cell} link />
           </Native>
         )
+      }
       default:
         return (
           <Native key={i} style={x.kind === 'strong' ? { fontWeight: '700', color: c.strong } : x.kind === 'em' ? { fontStyle: 'italic' } : { textDecorationLine: 'line-through', color: c.dim }}>

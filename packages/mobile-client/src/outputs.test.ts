@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { outputPiece, taskOutputs } from './outputs'
+import { namedOutput, outputPiece, taskOutputs } from './outputs'
 
 const film = { rel: 'out/intro.mp4', kind: 'video', size: 48, mtimeMs: 7 }
 
@@ -22,5 +22,13 @@ describe('the videos and images of a Task', () => {
     expect(outputPiece({ ...piece, more: 1 })).toEqual({ ...piece, changing: false })
     expect(outputPiece({ ...piece, changing: true })).toMatchObject({ changing: true })
     for (const k of Object.keys(piece)) expect(outputPiece({ ...piece, [k]: null }), k).toBeNull()
+  })
+})
+
+describe('the answer of sessions-media', () => {
+  it('is the file, and what it is asked for by', () => {
+    const body = { file: '../a/out/intro.mp4', rel: 'out/intro.mp4', kind: 'video', size: 6, mtimeMs: 9, facts: { durationMs: 30_000 } }
+    expect(namedOutput(body)).toEqual({ file: '../a/out/intro.mp4', row: { rel: 'out/intro.mp4', kind: 'video', size: 6, mtimeMs: 9, facts: { durationMs: 30_000 }, kept: false } })
+    for (const no of [null, {}, { ...body, file: 1 }, { ...body, kind: 'pdf' }, { ...body, size: null }]) expect(namedOutput(no)).toBeNull()
   })
 })

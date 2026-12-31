@@ -1,6 +1,6 @@
 // What was said in one session, the newest at the bottom, and what it waits for or is at below that.
-import { useLocalSearchParams } from 'expo-router'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useLocalSearchParams, useRouter } from 'expo-router'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { FlatList, KeyboardAvoidingView, Pressable, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { ChangeEnd, ComputerView, SessionRow, Talk as Said } from '../../../../../../packages/mobile-client/src'
@@ -21,6 +21,7 @@ import { Icon, Ring, type IconName } from '../../../ui/Icon'
 import { LinkNote, useNotice } from '../../../ui/LinkNote'
 import { Dark, useLook } from '../../../ui/Look'
 import { ModelChip, useModel } from '../../../ui/Models'
+import { OnFile } from '../../../ui/Markdown'
 import { useNow } from '../../../ui/now'
 import { Revoked } from '../../../ui/Revoked'
 import { Badge } from '../../../ui/Row'
@@ -68,6 +69,9 @@ function TalkOf({ computer, id, job }: { computer: ComputerView; id: string; job
     works && <Work key="works" since={works.since} still={still} />
   ].filter((x) => x !== null)
   const keyboard = useKeyboard()
+  const router = useRouter()
+  const { runtimeId } = computer
+  const openFile = useCallback((file: string) => router.push({ pathname: '/talk-file/[computer]/[id]', params: { computer: runtimeId, id, file } }), [router, runtimeId, id])
   const stop = <Stop computer={computer} id={id} off={still} />
   const model = useModel(computer, id, !namesOnly && row?.kind === 'chat' && row.alive)
   // An agent that takes one prompt at a time takes no other model either while it works on one
@@ -92,15 +96,17 @@ function TalkOf({ computer, id, job }: { computer: ComputerView; id: string; job
         </View>
       )}
       {talk && (show === 'talk' || (show === 'nothing' && rows.length > 0)) ? (
-        terminal ? (
-          <Dark>
-            <View style={{ flex: 1, marginHorizontal: 12, marginTop: 4, borderRadius: 18, overflow: 'hidden', backgroundColor: TERMINAL }}>
-              <Rows talk={talk} older={older} below={rows} term />
-            </View>
-          </Dark>
-        ) : (
-          <Rows talk={talk} older={older} below={rows} />
-        )
+        <OnFile value={openFile}>
+          {terminal ? (
+            <Dark>
+              <View style={{ flex: 1, marginHorizontal: 12, marginTop: 4, borderRadius: 18, overflow: 'hidden', backgroundColor: TERMINAL }}>
+                <Rows talk={talk} older={older} below={rows} term />
+              </View>
+            </Dark>
+          ) : (
+            <Rows talk={talk} older={older} below={rows} />
+          )}
+        </OnFile>
       ) : (
         <Nothing show={show} alive={row?.alive === true} terminal={terminal} still={still} />
       )}

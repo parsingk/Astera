@@ -72,6 +72,12 @@ const LOGS: Said[] = [
 ]
 const MIGRATE: Said[] = [{ me: '개발 DB에 결제 테이블을 옮겨 줘' }, { ai: [read('migrations/014_payment.sql'), '옮길 테이블은 세 개입니다. 먼저 개발 DB에서 실행해 보겠습니다.', run('npm run migrate -- --env dev')] }]
 const VIDEO: Said[] = [{ me: '상품 소개 영상을 30초로 만들어 줘' }, { ai: ['장면 네 개로 나눴습니다. 음악을 정하면 바로 이어서 만들겠습니다.'] }]
+const FILMED: Said[] = [
+  { me: '소개 영상을 렌더해 줘' },
+  { ai: [run('npm run render', 'ok'), '영상을 다 만들었습니다.\n\n- 완성본: `out/intro-final.mp4`\n- 짧은 영상: [intro-teaser.mp4](out/intro-teaser.mp4)\n\n표지는 out/cover.jpg에 저장했습니다. 편집용 원본은 `master.mov`입니다.'] },
+  { me: '다른 표지도 있어?' },
+  { ai: ['`cover-2.jpg`는 아직 만들지 않았습니다.'] }
+]
 const LONG: Said[] = Array.from({ length: 500 }, (_, i): Said[] => [
   { me: `${i + 1}번째 부탁입니다. 이 부분도 확인해 주세요.` },
   { ai: [read(`src/part${i}.ts`), run(`npm test -- part${i}`, 'ok'), `${i + 1}번째 답입니다. **part${i}**에서 고칠 곳을 ${(i % 4) + 1}개 찾았습니다.\n\n${'- 확인한 항목입니다\n'.repeat((i % 4) + 1)}`] }
@@ -98,8 +104,9 @@ export function talks(name: string, dir: string, projects: Record<string, string
     { id: 's_company', kind: 'terminal', title: '배포 문서 정리', from: 5 * MIN, project: 'shop', state: 'working', agent: { id: 'company', name: '사내 에이전트' } },
     { id: 's_new', kind: 'chat', title: null, from: MIN, project: 'shop' }
   ]
+  const films: Base[] = (['chat', 'terminal'] as const).map((kind) => ({ id: `s_films_${kind}`, kind, title: '소개 영상 렌더', said: FILMED, from: 30 * MIN, project: 'video' }))
   const many: Base[] = Array.from({ length: 300 }, (_, i) => ({ ...all[i % all.length], id: `m_${i}`, title: `${all[i % all.length].title ?? '세션'} ${i + 1}`, said: undefined }))
-  return (name === 'none' ? [] : name === 'many' ? many : name === 'few' ? all.slice(3, 5) : all).map((b): Talk => {
+  return (name === 'none' ? [] : name === 'many' ? many : name === 'few' ? all.slice(3, 5) : name === 'all' ? [...all, ...films] : all).map((b): Talk => {
     const file = b.said && `${dir}/${b.id}.jsonl`
     if (file) {
       const to = b.to ?? (b.state === 'working' ? 0.2 * MIN : b.from - 2 * MIN)

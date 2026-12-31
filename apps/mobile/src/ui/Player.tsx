@@ -121,6 +121,7 @@ export function Player({ p }: { p: Playing }): ReactNode {
         accessibilityRole="button"
         accessibilityLabel={t(p.playing ? 'film.pause' : 'film.play')}
         accessibilityState={{ busy: comes(p) }}
+        accessibilityValue={comes(p) ? { text: t('film.reading') } : undefined}
         onPress={p.toggle}
         style={{ borderRadius: 18, overflow: 'hidden', backgroundColor: '#000000', aspectRatio: p.shape, alignItems: 'center', justifyContent: 'center' }}
       >

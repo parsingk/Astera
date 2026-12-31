@@ -11,8 +11,10 @@ import { phoneHears, phoneReadDeps, phoneSessionRow, phoneTargetIn, phoneWorld }
 import { isFolder } from '../core/files/isFolder'
 import { mediaKindOf } from '../core/files/media'
 import { notFound, readablePath } from '../core/files/remoteFiles'
+import type { NamedFiles } from '../core/files/resultFiles'
+import { isPathWithin } from '../core/files/tree'
 import { attemptsOf, resultStatusOf } from '../core/orchestration/collabResult'
-import { handleCommand, sessionAliveOf, type HostSession, type OrchServerDeps } from '../core/orchestration/command'
+import { handleCommand, pieceOf, sessionAliveOf, type HostSession, type OrchServerDeps } from '../core/orchestration/command'
 import { findProjectByKey, jobInProject } from '../core/orchestration/projects'
 import { sessionProjectId } from '../core/orchestration/sessionProject'
 import { askedFor } from '../core/orchestration/exec/permissionText'
@@ -52,6 +54,8 @@ export interface PhoneReadsHost {
   turn(s: HostSession): Promise<TurnSaid>
   rollOf(s: HostSession): RollStateEvent | null
   sinceChecks: SinceChecks
+  /** The files a conversation names. */
+  files: NamedFiles
   /** `media-probe` over the state given (runs/serverCommands.ts). */
   media(args: Args, state: OrchState, principal: PhonePrincipal): Promise<Reply>
   overview(principal: PhonePrincipal): Promise<RuntimeOverview> | null
@@ -63,6 +67,8 @@ export interface PhoneReadsHost {
 
 /** Reads of the whole record: the state sent anywhere else leaves out a check's output and a Run's report. */
 const WHOLE: ReadonlySet<string> = new Set(['tasks-check-output', 'runs-report'])
+/** The longest name of a file that is looked for. */
+const NAME_MAX = 4096
 const FILES: ReadonlySet<string> = new Set(['files-image', 'files-chunk', 'media-probe'])
 /** The changes that answer with a whole record, and the read of it. A question's is answered by phones that read texts only. */
 const RECORD_READS: Readonly<Record<string, string>> = { 'runs-resume': 'runs-get', 'jobs-run': 'runs-get' }
@@ -121,6 +127,38 @@ export function createPhoneReads(h: PhoneReadsHost): PhoneReads {
     return sessionProjectId(h.state(), { id: '', cwd }, h.worktrees()) !== id
   }
 
+  /** A video or an image by the name a session's conversation has for it: from the folder it works in, in any folder of its
+   *  project. `sessions-media` answers what to ask for it by, `file`, which names no folder above the project's. */
+  const sessionMedia = async (cmd: string, args: Args): Promise<Reply> => {
+    const { file } = args
+    if (typeof file !== 'string' || file.length > NAME_MAX || mediaKindOf(file) === null) return coded(400, 'NOT_MEDIA', `${cmd} needs file: the name of a video or an image`)
+    const none = (): Reply => coded(404, 'FILE_NOT_FOUND', `there is no ${JSON.stringify(file)} in the project of this session`)
+    const s = await h.session(String(args.id))
+    const trees = h.worktrees()
+    const projectAt = (dir: string): string | undefined => sessionProjectId(h.state(), { id: '', cwd: dir }, trees)
+    const project = h.state().projects.find((p) => p.id === (s && sessionProjectId(h.state(), s, trees)))
+    if (!s || !project) return none()
+    /** The folder of the project a file lies in: its own, or a worktree of it. Judged by the name, before anything is read. */
+    const rootOf = (at: string): string | undefined =>
+      projectAt(path.dirname(at)) === project.id ? [project.path, ...trees.map((w) => w.path)].filter((r) => isPathWithin(r, at)).sort((a, b) => b.length - a.length)[0] : undefined
+    const cwd = s.cwd ?? project.path
+    const at = path.resolve(cwd, file)
+    if (cmd === 'sessions-media-chunk') {
+      const root = rootOf(at)
+      const piece = pieceOf(args)
+      if ('status' in piece) return piece
+      const r = root === undefined ? none() : await h.files.piece(root, path.relative(root, at).split(path.sep).join('/'), piece)
+      if ('status' in r) return r
+      if (!('refused' in r)) return { status: 200, body: r }
+      return r.refused.status === 404 ? none() : coded(r.refused.status, r.refused.code, r.refused.message)
+    }
+    const root = rootOf(at) ?? rootOf(path.join(cwd, 'x'))
+    const found = root === undefined ? null : await h.files.named(root, cwd, file, (rel) => rootOf(path.join(root, rel)) !== root)
+    if (!found) return none()
+    const { dir, ...f } = found
+    return { status: 200, body: { ...f, file: path.relative(cwd, path.join(dir!, f.rel)).split(path.sep).join('/') } }
+  }
+
   const answer = async (cmd: string, args: Args, principal: PhonePrincipal): Promise<Reply> => {
     const grant = principal.phone
     const world = (): OrchState => phoneWorld(h.state(), grant)
@@ -149,6 +187,9 @@ export function createPhoneReads(h: PhoneReadsHost): PhoneReads {
       case 'sessions-conversation':
       case 'sessions-models':
         return h.sessions(cmd, args, principal)
+      case 'sessions-media':
+      case 'sessions-media-chunk':
+        return sessionMedia(cmd, args)
       case 'media-probe':
         return h.media(args, world(), principal)
       case 'runtime-overview': {

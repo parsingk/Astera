@@ -2,7 +2,7 @@
 import Constants from 'expo-constants'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Appearance, AppState, Platform } from 'react-native'
-import { agentRows, createMobileClient, diffRead, filesRead, jobDetail, loadOf, sessionModels, taskOutputs, taskResult, usageRows, type AgentRow, type ComputerView, type DiffRead, type FileRow, type FilesRead, type JobDetail, type LinkState, type Load, type PairStep, type Said, type SessionModels, type Talk, type TaskOutputs, type TaskResult, type UsageRow, type View } from '../../../packages/mobile-client/src'
+import { agentRows, createMobileClient, diffRead, filesRead, jobDetail, loadOf, namedOutput, sessionModels, taskOutputs, taskResult, usageRows, type AgentRow, type ComputerView, type DiffRead, type FileRow, type FilesRead, type JobDetail, type LinkState, type Load, type PairStep, type Said, type SessionModels, type Talk, type TaskOutputs, type TaskResult, type UsageRow, type View } from '../../../packages/mobile-client/src'
 import Link, { type NetworkKind } from '../modules/astera-link'
 import { createAnswers, type Answered } from './lib/ask'
 import { createSends, type Sent } from './lib/changes'
@@ -349,6 +349,10 @@ export function useFiles(c: ComputerView, id: string, r: TaskResult | null): { g
 export function useOutputs(c: ComputerView, id: string, r: TaskResult | null): { got: Got<TaskOutputs> | null; again(): void } {
   const { got, last, again } = useRead(c, 'tasks-media', r && { id }, taskOutputs, r ? momentOf(r) : '')
   return { got: got ?? last, again }
+}
+/** A video or an image a session's conversation names, as it is when it is asked for. */
+export function useNamed(c: ComputerView, id: string, file: string): { got: Got<NonNullable<ReturnType<typeof namedOutput>>> | null; again(): void } {
+  return useRead(c, 'sessions-media', { id, file }, namedOutput)
 }
 /** What changed in one of them. */
 export function useDiff(c: ComputerView, id: string, r: TaskResult, file: FileRow): { got: Got<DiffRead> | null; again(): void } {
