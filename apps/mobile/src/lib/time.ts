@@ -24,6 +24,14 @@ const day = (then: number, now: number, language: Language, t: Say): string => {
   return new Intl.DateTimeFormat(language, { month: language === 'ko' ? 'long' : 'short', day: 'numeric', ...(year === today.getFullYear() ? {} : { year: 'numeric' }) }).format(d)
 }
 
+/** The day something was on, as the name over all that was on it. */
+export function dayOf(iso: string, now: number, language: Language, t: Say): string {
+  const ms = past(iso, now)
+  if (ms === null) return ''
+  const name = now - ms >= midnight(now).getTime() ? t('time.today') : day(now - ms, now, language, t)
+  return name.slice(0, 1).toLocaleUpperCase(language) + name.slice(1)
+}
+
 /** How long something has gone on. */
 export function elapsed(iso: string, now: number, t: Say): string {
   const ms = past(iso, now)

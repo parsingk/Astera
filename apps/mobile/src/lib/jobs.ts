@@ -50,7 +50,7 @@ export const nameOf = (title: string, t: Say): string => plain(title) || t('job.
 /** Claude and Codex are said by their kind, every other agent by the name it was given. */
 export const agentName = (agent: string): string => (agent === 'claude' ? 'Claude' : agent === 'codex' ? 'Codex' : plain(agent))
 
-const askSaid = (w: Pick<JobRow, 'needs' | 'ask' | 'choices'>, t: Say): Pick<Line, 'mark' | 'said' | 'code' | 'more'> => {
+export const askSaid = (w: Pick<JobRow, 'needs' | 'ask' | 'choices'>, t: Say): Pick<Line, 'mark' | 'said' | 'code' | 'more'> => {
   if (w.needs === 'permission') return { mark: 'ask', said: t('job.asks.permission'), ...(w.ask ? { code: plain(w.ask) } : {}) }
   if (w.needs === 'input') return { mark: 'ask', said: t('job.asks.input') }
   return { mark: 'ask', said: (w.ask && plain(w.ask)) || t('job.asks.answer'), ...(w.choices ? { more: t('job.choices', { n: w.choices }) } : {}) }

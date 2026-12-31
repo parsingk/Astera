@@ -12,6 +12,7 @@ import { agentOf } from '../../../lib/sessions'
 import { leftOf, lowOf, showOf, talkRows, workingSince, type Low, type Show } from '../../../lib/talk'
 import { elapsed } from '../../../lib/time'
 import { plain } from '../../../lib/words'
+import { useSeeing } from '../../../notices'
 import { AskCard } from '../../../ui/Ask'
 import { Bar } from '../../../ui/Bar'
 import { Cannot } from '../../../ui/Cannot'
@@ -43,6 +44,7 @@ function TalkOf({ computer, id, job }: { computer: ComputerView; id: string; job
   const note = useNotice(computer)
   const { namesOnly } = computer.grant
   const { view, older } = useTalk(computer, id, !namesOnly)
+  useSeeing(computer.runtimeId, 'session', id)
   const row = computer.sessions.value?.find((s) => s.id === id)
   const show = showOf({ state, namesOnly, row, view })
   const terminal = row?.kind === 'terminal'

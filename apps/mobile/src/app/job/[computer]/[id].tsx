@@ -11,6 +11,7 @@ import { opens } from '../../../lib/result'
 import { ago } from '../../../lib/time'
 import { activity, type ToolsSaid } from '../../../lib/talk'
 import { plain } from '../../../lib/words'
+import { useSeeing } from '../../../notices'
 import { AskSheet, type Asking } from '../../../ui/Ask'
 import { Avatar } from '../../../ui/Avatar'
 import { Down } from '../../../ui/Down'
@@ -41,6 +42,7 @@ function JobOf({ computer, id }: { computer: ComputerView; id: string }): ReactN
   const { c, t, language } = useLook()
   const now = useNow()
   const read = useJob(computer, id)
+  useSeeing(computer.runtimeId, 'job', id)
   const pull = useRefresh(computer, read)
   const note = useNotice(computer)
   // Its row, until it was read and where it cannot be

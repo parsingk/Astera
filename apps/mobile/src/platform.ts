@@ -1,10 +1,15 @@
 // The client's Platform on a phone (Mobile M3a design §4): its socket, keys, records and network are the native module's.
-import { AppState } from 'react-native'
+import { AppState, Platform as Phone } from 'react-native'
 import type { Platform } from '../../../packages/mobile-client/src'
 import Link from '../modules/astera-link'
 
 /** The native module knows a connection by its number alone, whichever platform asked for it. */
 let connections = 0
+
+const told = (what: 'held' | 'tick', cb: () => void): (() => void) => {
+  const s = Link.addListener(what, cb)
+  return () => s.remove()
+}
 
 export function createPlatform(): Platform {
   return {
@@ -53,6 +58,7 @@ export function createPlatform(): Platform {
         return () => s.remove()
       }
     },
+    ...(Phone.OS === 'android' ? { hold: { is: () => Link.holding(), on: (cb: () => void) => told('held', cb), onTick: (cb: () => void) => told('tick', cb) } } : {}),
     network: {
       on: (cb) => {
         // With no network at all there is nothing to connect over yet: the one that comes is told of

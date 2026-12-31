@@ -159,6 +159,9 @@ export function load(): void {
     }, () => now('unread'))
 }
 load()
+/** Which computers there are is known. */
+export const isReady = (): boolean => start === 'ready'
+export const onStart = (cb: () => void): void => void starts.add(cb)
 
 export const useStart = (): Start =>
   useSyncExternalStore((cb) => {
