@@ -7,6 +7,10 @@ export const ko = {
   'start.unread': '저장된 내용을 읽지 못했습니다',
 
   'welcome.connect': 'PC와 연결하기',
+  'welcome.look': 'PC 없이 둘러보기',
+  'welcome.failed': '예시를 열지 못했습니다',
+  'example.note': '예시 화면입니다',
+  'example.on': '둘러보는 중',
 
   'scan.title': 'PC의 QR 코드를 비춰 주세요',
   'scan.where': 'PC의 설정 › 모바일 › 모바일 기기 추가에서 볼 수 있습니다.\nPC와 같은 Wi-Fi나 VPN에 연결해 주세요.',
@@ -139,6 +143,7 @@ export const ko = {
   'remove.untold': 'PC에서도 해제해 주세요',
   'remove.untold.sub': 'PC가 응답하지 않아 이 기기에서만 지웠습니다. PC의 설정 › 모바일에서 이 기기의 연결을 해제해 주세요.',
   'remove.failed': '지우지 못했습니다. 다시 시도해 주세요.',
+  'remove.example': '예시를 지우고 첫 화면으로 돌아갑니다.',
 
   'diagnose.at': '{time}에 확인',
   'diagnose.ok': '연결이 정상입니다',

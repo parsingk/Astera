@@ -1,26 +1,22 @@
 // The app tells its person of what is new (lib/notices.ts), on the screen and off it. It is there before the first screen is:
 // Android may start the app with none.
-import { getLocales } from 'expo-localization'
 import { useFocusEffect } from 'expo-router'
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import { AppState, Platform } from 'react-native'
 import Link from '../modules/astera-link'
-import { after, client, isReady, lock, onStart, prefs, stateOf } from './client'
+import { after, client, isReady, language, lock, onStart, prefs, stateOf } from './client'
 import { isGone } from './lib/computer'
+import { realOnes } from './lib/example'
 import { isComing } from './lib/link'
 import { createCards, createLooking, createTelling, subjectSeen, type Card, type Looked, type NoticeState } from './lib/notices'
 import type { Asking } from './ui/Ask'
-import { languageOf, sayIn, type Language } from './words'
+import { sayIn, type Language } from './words'
 
 const isAndroid = Platform.OS === 'android'
 export const cards = createCards(after)
 /** What the screens show, the one on top last. */
 const looked: Looked[] = []
 
-const language = (): Language => {
-  const { language: chosen } = prefs.now()
-  return chosen === 'system' ? languageOf(getLocales().map((l) => l.languageCode)) : chosen
-}
 const telling = createTelling({
   phone: {
     noticeState: () => Link.noticeState(),
@@ -36,7 +32,7 @@ const telling = createTelling({
     return at ? { runtimeId: at.runtimeId, subject: subjectSeen(at, client.computers().find((c) => c.runtimeId === at.runtimeId)?.activity.value ?? []) } : null
   },
   computers: () =>
-    client.computers().filter((c) => !isGone(c)).map((c) => {
+    realOnes(client.computers()).filter((c) => !isGone(c)).map((c) => {
       const s = stateOf(c)
       return { runtimeId: c.runtimeId, name: c.name, there: s.at === 'live' || isComing(s), news: c.news }
     })

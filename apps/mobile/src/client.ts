@@ -1,13 +1,16 @@
 // The one client of the app, and how a screen follows it.
 import Constants from 'expo-constants'
+import { getLocales } from 'expo-localization'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Appearance, AppState, Platform } from 'react-native'
 import { agentRows, createMobileClient, diffRead, filesRead, jobDetail, loadOf, namedOutput, sessionModels, taskOutputs, taskResult, usageRows, type AgentRow, type ComputerView, type DiffRead, type FileRow, type FilesRead, type JobDetail, type LinkState, type Load, type PairStep, type Said, type SessionModels, type Talk, type TaskOutputs, type TaskResult, type UsageRow, type View } from '../../../packages/mobile-client/src'
 import Link, { type NetworkKind } from '../modules/astera-link'
+import { createExample, EXAMPLE, EXAMPLE_CODE, withExample } from './example'
 import { createAnswers, type Answered } from './lib/ask'
 import { createSends, type Sent } from './lib/changes'
 import { chosenOf, isGone } from './lib/computer'
 import { createDrafts } from './lib/drafts'
+import { isOver as isExampleOver, realOnes } from './lib/example'
 import { createHeld } from './lib/held'
 import { isComing, steady, type Net } from './lib/link'
 import { createLock } from './lib/lock'
@@ -18,11 +21,18 @@ import { createSave } from './lib/save'
 import { createStarts, starters, type Starter, type Starting } from './lib/start'
 import { createToast } from './lib/toast'
 import { createPlatform } from './platform'
+import { languageOf, type Language } from './words'
 
 const platform = createPlatform()
 export const { after } = platform
-export const client = createMobileClient({ platform, version: Constants.expoConfig?.version ?? '', os: Platform.OS === 'ios' ? 'ios' : 'android' })
 export const prefs = createPrefs({ get: (k) => Link.read(k), set: (k, v) => Link.write(k, v) })
+/** What the app speaks, for whoever is no screen. */
+export const language = (): Language => {
+  const { language: chosen } = prefs.now()
+  return chosen === 'system' ? languageOf(getLocales().map((l) => l.languageCode)) : chosen
+}
+const example = createExample({ language, now: platform.now, after })
+export const client = createMobileClient({ platform: withExample(platform, example), version: Constants.expoConfig?.version ?? '', os: Platform.OS === 'ios' ? 'ios' : 'android' })
 export const pairing = createPairing(
   (text, name, step) =>
     client.pair(text, name, (s) => {
@@ -32,6 +42,29 @@ export const pairing = createPairing(
     }),
   () => Link.phoneName()
 )
+
+/** Looks around without a PC. False where this phone could not keep the example. */
+export const lookAround = async (): Promise<boolean> => {
+  const end = await client.pair(EXAMPLE_CODE, EXAMPLE, (s) => {
+    if (s.at === 'paired') prefs.set({ computer: EXAMPLE })
+  }).done
+  return end.at === 'paired'
+}
+let spoken: Language | null = null
+const speak = (): void => {
+  if (spoken === language()) return
+  spoken = language()
+  example.tell()
+}
+prefs.on(speak)
+AppState.addEventListener('change', speak)
+let leaving = false
+/** The example goes with the first real computer. One that could not go now does at the next start. */
+client.on(() => {
+  if (leaving || !isExampleOver(client.computers())) return
+  leaving = true
+  client.remove(EXAMPLE).then(() => void (leaving = false), () => {})
+})
 
 /** What the person sent and is writing. */
 const run = (runtimeId: string, cmd: string, args: Record<string, unknown>) => client.computers().find((c) => c.runtimeId === runtimeId)?.run(cmd, args) ?? null
@@ -115,7 +148,7 @@ const dress = (): void => {
 prefs.on(dress)
 
 /** Where there is no computer there is nothing to lock. */
-const guarded = (): boolean => prefs.now().lock && client.computers().length > 0
+const guarded = (): boolean => prefs.now().lock && realOnes(client.computers()).length > 0
 export const lock = createLock({ lockable: () => Link.lockable(), now: Date.now, on: guarded })
 export const useLocked = (): boolean => useSyncExternalStore(lock.on, lock.is) === 'locked'
 /** One that comes back locked is locked still: only this tells that it came. */

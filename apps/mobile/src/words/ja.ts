@@ -9,6 +9,10 @@ export const ja: Record<Key, string> = {
   'start.unread': '保存した内容を読み取れませんでした',
 
   'welcome.connect': 'PCと接続する',
+  'welcome.look': 'PCなしで試す',
+  'welcome.failed': 'サンプルを開けませんでした',
+  'example.note': 'サンプル画面です',
+  'example.on': 'お試し中',
 
   'scan.title': 'PCのQRコードを読み取ってください',
   'scan.where': 'PCの設定 › スマートフォン › スマートフォンを追加 に表示されます。\nPCと同じ Wi-Fi か VPN に接続してください。',
@@ -141,6 +145,7 @@ export const ja: Record<Key, string> = {
   'remove.untold': 'PCでも解除してください',
   'remove.untold.sub': 'PCが応答しないため、このスマートフォンからのみ削除しました。PCの設定 › スマートフォンで、このスマートフォンの接続を解除してください。',
   'remove.failed': '削除できませんでした。もう一度お試しください。',
+  'remove.example': 'サンプルを削除して最初の画面に戻ります。',
 
   'diagnose.at': '{time}に確認',
   'diagnose.ok': '接続は正常です',

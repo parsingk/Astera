@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { ComputerView } from '../../../../../packages/mobile-client/src'
 import Link from '../../../modules/astera-link'
 import { client, lock, prefs, stateOf, useChosen, useNet, usePrefs } from '../../client'
+import { isExample } from '../../example'
 import { maySaid } from '../../lib/computer'
 import { verdict } from '../../lib/diagnose'
 import { switchLock } from '../../lib/lock'
@@ -46,6 +47,7 @@ function SettingsOf({ computer }: { computer: ComputerView }): ReactNode {
   const close = (): void => setOpen(null)
   const { grant, projects, state } = computer
   const params = { computer: computer.runtimeId }
+  const example = isExample(computer)
   const app = Constants.expoConfig?.version ?? ''
   return (
     <View style={{ flex: 1, paddingTop: edge.top }}>
@@ -55,9 +57,9 @@ function SettingsOf({ computer }: { computer: ComputerView }): ReactNode {
         <Group inset={58}>
           <Setting icon="lock" title={t('settings.access')} value={maySaid(grant, t)} onPress={() => router.push({ pathname: '/access', params })} />
           <Setting icon="files" title={t('settings.projects')} value={t('settings.projects.n', { n: projects.value?.length ?? grant.projects.length })} onPress={() => router.push({ pathname: '/access', params })} />
-          <Setting icon="link" title={t('settings.diagnose')} value={t(STANDS[verdict(stateOf(computer), net).is])} onPress={() => router.push({ pathname: '/diagnose', params })} />
+          {!example && <Setting icon="link" title={t('settings.diagnose')} value={t(STANDS[verdict(stateOf(computer), net).is])} onPress={() => router.push({ pathname: '/diagnose', params })} />}
         </Group>
-        <Notices />
+        {!example && <Notices />}
         <Part title={t('settings.app')}>
           <Group inset={58}>
             <Switch icon="phone" title={t('settings.lock')} sub={lockable ? undefined : t('settings.lock.none')} on={locks} disabled={!lockable} onPress={() => void switchLock(!locks, { lock, ask, set: (on) => prefs.set({ lock: on }) })} />
@@ -65,7 +67,7 @@ function SettingsOf({ computer }: { computer: ComputerView }): ReactNode {
             <Setting icon="globe" title={t('settings.language')} value={t(LANGUAGE_WORDS[language])} onPress={() => setOpen('language')} />
             <Setting icon="file" title={t('settings.forget')} onPress={() => setOpen('forget')} />
           </Group>
-          <Text as="small" style={{ paddingHorizontal: 4 }}>{state.at === 'live' ? t('settings.versions', { app, computer: state.ready.version }) : t('settings.version', { app })}</Text>
+          <Text as="small" style={{ paddingHorizontal: 4 }}>{state.at === 'live' && !example ? t('settings.versions', { app, computer: state.ready.version }) : t('settings.version', { app })}</Text>
         </Part>
       </ScrollView>
       {open === 'theme' && <Choices title={t('settings.theme')} all={THEMES} chosen={theme} say={(v) => t(THEME_WORDS[v])} onChoose={(v) => prefs.set({ theme: v })} onClose={close} />}

@@ -4,6 +4,7 @@ import { useCallback, useState, type ReactNode } from 'react'
 import { Pressable, View } from 'react-native'
 import type { ComputerView, View as Read } from '../../../../packages/mobile-client/src'
 import { stateOf } from '../client'
+import { isExample } from '../example'
 import { headLine } from '../lib/link'
 import { plain } from '../lib/words'
 import { IconButton } from './Button'
@@ -18,7 +19,7 @@ export function Head({ computer, list, now, start }: { computer: ComputerView; l
   const [open, setOpen] = useState(false)
   const close = useCallback(() => setOpen(false), [])
   const may = start === true && computer.may('sessions-create') === null
-  const { is, said } = headLine(stateOf(computer), list, now, language, t)
+  const { is, said } = isExample(computer) ? { is: 'example' as const, said: t('example.on') } : headLine(stateOf(computer), list, now, language, t)
   return (
     <View style={{ minHeight: 56, paddingLeft: 16, paddingRight: 14, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
       <Pressable
@@ -33,7 +34,7 @@ export function Head({ computer, list, now, start }: { computer: ComputerView; l
           <Icon name="down" size={16} colour="dim" width={2.2} />
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          {is === 'on' ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: c.good }} /> : is === 'off' ? <Icon name="off" size={14} colour="warn" width={2.2} /> : <Ring size={12} width={3} colour="dim" />}
+          {is === 'example' ? <Icon name="eye" size={14} colour="dim" width={2} /> : is === 'on' ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: c.good }} /> : is === 'off' ? <Icon name="off" size={14} colour="warn" width={2.2} /> : <Ring size={12} width={3} colour="dim" />}
           <Text as="small" colour={is === 'off' ? 'warn' : 'dim'} numberOfLines={1} style={{ flexShrink: 1 }}>{said}</Text>
         </View>
       </Pressable>

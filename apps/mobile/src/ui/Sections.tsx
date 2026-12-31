@@ -3,6 +3,8 @@ import type { ReactElement, ReactNode } from 'react'
 import { SectionList, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { ComputerView, View as Read } from '../../../../packages/mobile-client/src'
+import { isExample } from '../example'
+import { ExampleNote } from './ExampleNote'
 import { Head } from './Head'
 import { CardPart } from './LineRow'
 import { LinkNote, useNotice } from './LinkNote'
@@ -53,7 +55,7 @@ export function Sections<T extends { id: string }>({ computer, list, now, title,
               <Text as="page" style={{ flex: 1 }}>{title}</Text>
               {end}
             </View>
-            <LinkNote computer={computer} />
+            {isExample(computer) ? <ExampleNote /> : <LinkNote computer={computer} />}
             {list.value === null && note === null && <Skeleton label={t('jobs.reading')} />}
           </View>
         }

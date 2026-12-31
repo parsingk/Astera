@@ -9,6 +9,10 @@ export const en: Record<Key, string> = {
   'start.unread': 'What was saved could not be read',
 
   'welcome.connect': 'Connect to a PC',
+  'welcome.look': 'Look around without a PC',
+  'welcome.failed': 'Couldn’t open the example',
+  'example.note': 'This is an example',
+  'example.on': 'Looking around',
 
   'scan.title': 'Scan the QR code on your PC',
   'scan.where': 'It is under Settings › Phones › Add a phone.\nUse the same Wi-Fi or VPN as the PC.',
@@ -141,6 +145,7 @@ export const en: Record<Key, string> = {
   'remove.untold': 'Remove it on the PC too',
   'remove.untold.sub': 'The PC did not answer, so it was removed on this phone only. Remove this phone in Settings › Phones on the PC.',
   'remove.failed': 'It could not be removed. Try again.',
+  'remove.example': 'This removes the example and goes back to the first screen.',
 
   'diagnose.at': 'Checked at {time}',
   'diagnose.ok': 'The connection works',

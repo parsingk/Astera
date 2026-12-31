@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { Pressable, View } from 'react-native'
 import type { ComputerView } from '../../../../packages/mobile-client/src'
 import { prefs, stateOf, useChosen, useComputers, useFares, useNetwork } from '../client'
+import { isExample } from '../example'
 import { goingOn, isGone, maySaid, systemOf, usageBars, wayOf } from '../lib/computer'
 import { headLine } from '../lib/link'
 import { plain } from '../lib/words'
@@ -43,14 +44,15 @@ export default function Computers(): ReactNode {
 }
 
 /** How its connection stands, in a word or two and a colour. */
-function useStands(computer: ComputerView, now: number): { is: 'on' | 'coming' | 'off'; said: string } {
+function useStands(computer: ComputerView, now: number): { is: 'on' | 'coming' | 'off' | 'example'; said: string } {
   const { t, language } = useLook()
+  if (isExample(computer)) return { is: 'example', said: t('example.on') }
   return isGone(computer) ? { is: 'off', said: t('computers.gone') } : headLine(stateOf(computer), computer.jobs, now, language, t)
 }
 const useWay = (computer: ComputerView): string | null => {
   const { t } = useLook()
   const net = useNetwork()
-  return computer.state.at === 'live' ? wayOf(computer.addresses[0], net, t) : null
+  return computer.state.at === 'live' && !isExample(computer) ? wayOf(computer.addresses[0], net, t) : null
 }
 
 function Chosen({ computer, now }: { computer: ComputerView; now: number }): ReactNode {
@@ -64,7 +66,7 @@ function Chosen({ computer, now }: { computer: ComputerView; now: number }): Rea
     ...(way === null ? [] : [[t('computer.way'), way] as const]),
     [t('computer.may'), maySaid(computer.grant, t)],
     ...(computer.jobs.value === null ? [] : [[t('computer.going'), t('computer.jobs', { n: goingOn(computer.jobs.value, now) })] as const]),
-    ...(state.at === 'live' ? [['Astera', systemOf(state.ready)] as const] : [])
+    ...(state.at === 'live' && !isExample(computer) ? [['Astera', systemOf(state.ready)] as const] : [])
   ]
   const loads = load ? ([['load.cpu', load.cpu], ['load.memory', load.memory], ['load.disk', load.disk]] as const).flatMap(([k, v]) => (v === null ? [] : [[k, v] as const])) : []
   return (

@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react'
 import { Alert, View } from 'react-native'
 import type { ComputerView } from '../../../../packages/mobile-client/src'
 import { client, useComputer } from '../client'
+import { isExample } from '../example'
 import { isGone } from '../lib/computer'
 import { plain } from '../lib/words'
 import { Button } from '../ui/Button'
@@ -49,7 +50,7 @@ function AccessTo({ computer }: { computer: ComputerView }): ReactNode {
           </Group>
         )}
         {projects?.length === 0 && <Text colour="dim" style={{ paddingHorizontal: 4 }}>{t('access.noProjects')}</Text>}
-        <Text as="small" style={{ paddingHorizontal: 4 }}>{t('connected.change')}</Text>
+        {!isExample(computer) && <Text as="small" style={{ paddingHorizontal: 4 }}>{t('connected.change')}</Text>}
       </Part>
       {asks && <Remove computer={computer} name={name} onClose={() => setAsks(false)} />}
     </Screen>
@@ -61,11 +62,12 @@ function Remove({ computer, name, onClose }: { computer: ComputerView; name: str
   const [at, setAt] = useState<'asks' | 'goes' | 'failed'>('asks')
   // As it was when the person was asked
   const [live] = useState(computer.state.at === 'live')
+  const example = isExample(computer)
   const remove = (): void => {
     setAt('goes')
     client.remove(computer.runtimeId).then(
       // That it is away was said before
-      ({ told }) => void (live && !told && Alert.alert(t('remove.untold'), t('remove.untold.sub'))),
+      ({ told }) => void (live && !told && !example && Alert.alert(t('remove.untold'), t('remove.untold.sub'))),
       () => setAt('failed')
     )
   }
@@ -73,8 +75,8 @@ function Remove({ computer, name, onClose }: { computer: ComputerView; name: str
     <Sheet onClose={onClose}>
       <View style={{ gap: 10 }}>
         <Text as="sheet" style={{ fontSize: 20, lineHeight: 27 }}>{t('remove.title', { name })}</Text>
-        <Text>{t(live ? 'remove.text' : 'remove.here')}</Text>
-        {!live && <Text as="sub" colour="warn" style={{ lineHeight: 21 }}>{t('remove.away')}</Text>}
+        <Text>{t(example ? 'remove.example' : live ? 'remove.text' : 'remove.here')}</Text>
+        {!live && !example && <Text as="sub" colour="warn" style={{ lineHeight: 21 }}>{t('remove.away')}</Text>}
         {at === 'failed' && <Text colour="warn">{t('remove.failed')}</Text>}
       </View>
       <View style={{ flexDirection: 'row', gap: 10 }}>

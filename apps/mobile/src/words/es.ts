@@ -9,6 +9,10 @@ export const es: Record<Key, string> = {
   'start.unread': 'No se pudieron leer los datos guardados',
 
   'welcome.connect': 'Conectar con tu PC',
+  'welcome.look': 'Explorar sin un PC',
+  'welcome.failed': 'No se ha podido abrir el ejemplo',
+  'example.note': 'Esto es un ejemplo',
+  'example.on': 'Explorando',
 
   'scan.title': 'Escanea el código QR de tu PC',
   'scan.where': 'En tu PC, está en Configuración › Teléfonos › Añadir un teléfono.\nUsa la misma Wi-Fi o VPN que tu PC.',
@@ -141,6 +145,7 @@ export const es: Record<Key, string> = {
   'remove.untold': 'Quítalo también en tu PC',
   'remove.untold.sub': 'Tu PC no respondió, así que se quitó solo en este teléfono. Quita este teléfono en tu PC, en Configuración › Teléfonos.',
   'remove.failed': 'No se pudo quitar. Inténtalo de nuevo.',
+  'remove.example': 'Se borrará el ejemplo y volverás a la primera pantalla.',
 
   'diagnose.at': 'Comprobado: {time}',
   'diagnose.ok': 'La conexión funciona',
