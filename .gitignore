@@ -5,6 +5,12 @@
 node_modules/
 out/
 dist-installer/
+# What signs the mobile apps for the stores is kept outside of here (docs/mobile-release.md). Should one come in, it stays out of git.
+*.jks
+*.keystore
+*.p8
+*.p12
+*.mobileprovision
 packages/*/dist/
 # `npm install` in an examples folder links the SDK package there; the lock it writes names this checkout only.
 examples/*/package-lock.json

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { expect, it, vi } from 'vitest'
 import { EXAMPLE } from '../example'
-import { isOver, leaveExample, realOnes } from './example'
+import { isOver, leaveExample, realOnes, seeExample, shownOnes } from './example'
 
 const [pc, laptop, example] = ['rt_pc', 'rt_laptop', EXAMPLE].map((runtimeId) => ({ runtimeId }))
 
@@ -12,6 +12,22 @@ it('is no computer of the person', () => {
 it('is over once there is one', () => {
   expect([[], [example], [pc], [pc, laptop]].map(isOver)).toEqual([false, false, false, false])
   expect([[pc, example], [example, laptop]].map(isOver)).toEqual([true, true])
+})
+
+it('is not shown beside a real one, whether it could go or not', () => {
+  const all = [pc, example]
+  expect(shownOnes(all)).toEqual([pc])
+  const one = [example]
+  expect(shownOnes(one)).toBe(one)
+})
+it('has what the person looks at there read, and tells of nothing', () => {
+  const news = vi.fn(() => null)
+  const there = { ...example, news }
+  seeExample([pc, there] as never, { runtimeId: 'rt_pc', subject: 'job:1' })
+  seeExample([pc, there] as never, null)
+  expect(news).not.toHaveBeenCalled()
+  seeExample([there] as never, { runtimeId: EXAMPLE, subject: 'session:s_deploy' })
+  expect(news.mock.calls).toEqual([[{ choices: { asks: false, ends: false, replies: false, quiet: null }, minute: 0, seeing: 'session:s_deploy' }]])
 })
 
 const clientOf = (remove: () => Promise<unknown>) => {
@@ -49,4 +65,8 @@ it('alone locks nothing and is told of nowhere', () => {
   expect(source('client.ts')).toContain('prefs.now().lock && realOnes(client.computers()).length > 0')
   expect(source('notices.ts')).toMatch(/computers: \(\) =>\s+realOnes\(client\.computers\(\)\)/)
 })
-it('asks for no notices', () => expect(source('app/(tabs)/settings.tsx')).toContain('{!example && <Notices />}'))
+it('has no setting that would do nothing there', () => {
+  const settings = source('app/(tabs)/settings.tsx')
+  expect(settings).toContain('{!example && <Notices />}')
+  expect(settings).toMatch(/\{!example && <Switch icon="phone" title=\{t\('settings\.lock'\)\}/)
+})

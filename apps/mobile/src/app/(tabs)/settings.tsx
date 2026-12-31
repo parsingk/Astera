@@ -65,7 +65,7 @@ function SettingsOf({ computer }: { computer: ComputerView }): ReactNode {
         {!example && <Notices />}
         <Part title={t('settings.app')}>
           <Group inset={58}>
-            <Switch icon="phone" title={t('settings.lock')} sub={lockable ? undefined : t('settings.lock.none')} on={locks} disabled={!lockable} onPress={() => void switchLock(!locks, { lock, ask, set: (on) => prefs.set({ lock: on }) })} />
+            {!example && <Switch icon="phone" title={t('settings.lock')} sub={lockable ? undefined : t('settings.lock.none')} on={locks} disabled={!lockable} onPress={() => void switchLock(!locks, { lock, ask, set: (on) => prefs.set({ lock: on }) })} />}
             <Setting icon="sun" title={t('settings.theme')} value={t(THEME_WORDS[theme])} onPress={() => setOpen('theme')} />
             <Setting icon="globe" title={t('settings.language')} value={t(LANGUAGE_WORDS[language])} onPress={() => setOpen('language')} />
             <Setting icon="file" title={t('settings.forget')} onPress={() => setOpen('forget')} />

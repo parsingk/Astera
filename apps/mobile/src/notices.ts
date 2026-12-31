@@ -6,7 +6,7 @@ import { AppState, Platform } from 'react-native'
 import Link from '../modules/astera-link'
 import { after, client, isReady, language, lock, onStart, prefs, stateOf } from './client'
 import { isGone } from './lib/computer'
-import { realOnes } from './lib/example'
+import { realOnes, seeExample } from './lib/example'
 import { isComing } from './lib/link'
 import { createCards, createLooking, createTelling, subjectSeen, type Card, type Looked, type NoticeState } from './lib/notices'
 import type { Asking } from './ui/Ask'
@@ -17,6 +17,12 @@ export const cards = createCards(after)
 /** What the screens show, the one on top last. */
 const looked: Looked[] = []
 
+const onScreen = (): boolean => AppState.currentState !== 'background' && lock.is() !== 'locked'
+const seeing = (): { runtimeId: string; subject: string } | null => {
+  const at = looked.at(-1)
+  return at ? { runtimeId: at.runtimeId, subject: subjectSeen(at, client.computers().find((c) => c.runtimeId === at.runtimeId)?.activity.value ?? []) } : null
+}
+
 const telling = createTelling({
   phone: {
     noticeState: () => Link.noticeState(),
@@ -26,11 +32,7 @@ const telling = createTelling({
     ...(isAndroid ? { hold: (l) => Link.hold(l) } : { look: (on) => Link.look(on) })
   },
   cards, now: Date.now, prefs: prefs.now, language,
-  onScreen: () => AppState.currentState !== 'background' && lock.is() !== 'locked',
-  seeing: () => {
-    const at = looked.at(-1)
-    return at ? { runtimeId: at.runtimeId, subject: subjectSeen(at, client.computers().find((c) => c.runtimeId === at.runtimeId)?.activity.value ?? []) } : null
-  },
+  onScreen, seeing,
   computers: () =>
     realOnes(client.computers()).filter((c) => !isGone(c)).map((c) => {
       const s = stateOf(c)
@@ -48,6 +50,7 @@ export function tell(): void {
     Link.noticeNames({ asks: t('notices.asks'), ends: t('notices.ends'), replies: t('notices.replies'), hold: t('notices.hold') })
   }
   telling.tell()
+  if (onScreen()) seeExample(client.computers(), seeing())
 }
 onStart(tell)
 client.on(tell)

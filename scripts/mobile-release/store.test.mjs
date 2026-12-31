@@ -15,7 +15,9 @@ describe('the texts for the stores', () => {
   it.each(LANGUAGES)('are all there in %s, and fit', (l) => {
     const texts = textsOf(`docs/mobile-store/${l}.md`)
     expect(Object.fromEntries(texts.map((t) => [t.name, t.most]))).toEqual(FIELDS)
-    for (const t of texts) expect(t.text.length, `${l} ${t.name}`).toBeLessThanOrEqual(t.most)
+    // Apple counts the keywords in bytes, and takes none of two characters
+    for (const t of texts) expect(t.name === 'Keywords' ? Buffer.byteLength(t.text) : t.text.length, `${l} ${t.name}`).toBeLessThanOrEqual(t.most)
+    for (const word of texts.find((t) => t.name === 'Keywords').text.split(',')) expect(word.length, `${l} ${word}`).toBeGreaterThan(2)
   })
   it.each(LANGUAGES)('name the button of the app as %s has it', (l) => {
     const button = /'welcome\.look': '(.+)'/.exec(read(`apps/mobile/src/words/${l}.ts`))[1]
@@ -32,6 +34,7 @@ describe('the texts for the stores', () => {
     const review = read('docs/mobile-store/review.md')
     const en = read('apps/mobile/src/words/en.ts')
     for (const key of ['welcome.look', 'settings.contact', 'notices.awake']) expect(review).toContain(`"${new RegExp(`'${key}': '(.+)'`).exec(en)[1]}"`)
+    for (const key of ['settings.lock', 'settings.diagnose']) expect(review, 'what the example has not').toContain(`"${new RegExp(`'${key}': '(.+)'`).exec(en)[1]}"`)
     for (const t of textsOf('docs/mobile-store/review.md')) expect(t.text.length).toBeLessThanOrEqual(t.most)
   })
   it('are led to by the guide, with commands that are there', () => {

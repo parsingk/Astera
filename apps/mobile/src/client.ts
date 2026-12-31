@@ -5,12 +5,12 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { Appearance, AppState, Platform } from 'react-native'
 import { agentRows, createMobileClient, diffRead, filesRead, jobDetail, loadOf, namedOutput, sessionModels, taskOutputs, taskResult, usageRows, type AgentRow, type ComputerView, type DiffRead, type FileRow, type FilesRead, type JobDetail, type LinkState, type Load, type PairStep, type Said, type SessionModels, type Talk, type TaskOutputs, type TaskResult, type UsageRow, type View } from '../../../packages/mobile-client/src'
 import Link, { type NetworkKind } from '../modules/astera-link'
-import { createExample, EXAMPLE, EXAMPLE_CODE, withExample } from './example'
+import { codeOfPc, createExample, EXAMPLE, EXAMPLE_CODE, withExample } from './example'
 import { createAnswers, type Answered } from './lib/ask'
 import { createSends, type Sent } from './lib/changes'
 import { chosenOf, isGone } from './lib/computer'
 import { createDrafts } from './lib/drafts'
-import { leaveExample, realOnes } from './lib/example'
+import { leaveExample, realOnes, shownOnes } from './lib/example'
 import { createHeld } from './lib/held'
 import { isComing, steady, type Net } from './lib/link'
 import { createLock } from './lib/lock'
@@ -35,7 +35,7 @@ const example = createExample({ language, now: platform.now, after })
 export const client = createMobileClient({ platform: withExample(platform, example), version: Constants.expoConfig?.version ?? '', os: Platform.OS === 'ios' ? 'ios' : 'android' })
 export const pairing = createPairing(
   (text, name, step) =>
-    client.pair(text, name, (s) => {
+    client.pair(codeOfPc(text), name, (s) => {
       // Whoever pairs with a computer wants to see that one
       if (s.at === 'paired') prefs.set({ computer: s.computer.runtimeId })
       step(s)
@@ -50,14 +50,8 @@ export const lookAround = async (): Promise<boolean> => {
   }).done
   return end.at === 'paired'
 }
-let spoken: Language | null = null
-const speak = (): void => {
-  if (spoken === language()) return
-  spoken = language()
-  example.tell()
-}
-prefs.on(speak)
-AppState.addEventListener('change', speak)
+prefs.on(example.tell)
+AppState.addEventListener('change', example.tell)
 leaveExample(client)
 
 /** What the person sent and is writing. */
@@ -196,7 +190,7 @@ export const useStart = (): Start =>
     return () => void starts.delete(cb)
   }, () => start)
 
-export const useComputers = (): readonly ComputerView[] => useSyncExternalStore(client.on, client.computers)
+export const useComputers = (): readonly ComputerView[] => shownOnes(useSyncExternalStore(client.on, client.computers))
 export const useComputer = (runtimeId: string): ComputerView | undefined => useComputers().find((c) => c.runtimeId === runtimeId)
 export const usePrefs = (): Prefs => useSyncExternalStore(prefs.on, prefs.now)
 /** The one whose lists the tabs show. */

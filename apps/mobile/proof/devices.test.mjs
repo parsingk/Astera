@@ -5,7 +5,7 @@ const told = vi.hoisted(() => ({ lines: [], packages: '', files: [] }))
 const LOOK = 'shell find /sdcard/Movies/Astera /sdcard/Pictures/Astera -type f 2>/dev/null; true'
 const TIDY = 'shell rmdir /sdcard/Movies/Astera /sdcard/Pictures/Astera 2>/dev/null; true'
 vi.mock('node:child_process', () => ({
-  spawn: () => {},
+  spawn: () => ({ stdout: { on: () => {} }, on: (_event, then) => then() }),
   execFileSync: (_file, args) => {
     const line = args.slice(2).join(' ')
     told.lines.push(line)
@@ -55,6 +55,19 @@ describe('an Android phone under the proof', () => {
     told.packages = 'package:run.astera.app\n'
     android({ device: 'emulator-5554' }).install('proof.apk')
     expect(told.lines).toContain('install proof.apk')
+  })
+
+  it('shows its own hour again after the pictures', async () => {
+    vi.useFakeTimers()
+    const phone = android({ device: 'emulator-5554' })
+    phone.install('proof.apk')
+    const looked = phone.look({ dark: false, large: false })
+    await vi.runAllTimersAsync()
+    await looked
+    vi.useRealTimers()
+    told.lines = []
+    phone.leave()
+    expect(told.lines).toContain('shell am broadcast -a com.android.systemui.demo -e command exit')
   })
 
   it('is given a PIN only where it is an emulator, and has none after, however the proof ended', () => {

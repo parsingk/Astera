@@ -53,7 +53,7 @@ Astera es de código abierto y está disponible en español, inglés, coreano y 
 ## Keywords (App Store, 100)
 
 ```text
-IA,agente,código,programación,desarrollador,terminal,remoto,revisión,automatización,avisos
+agente,código,programación,desarrollador,terminal,remoto,revisión,automatización,avisos
 ```
 
 ## What’s new (Google Play, 500)

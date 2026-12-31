@@ -4,7 +4,7 @@ import { createMobileClient, diffRead, filesRead, jobDetail, loadOf, outputPiece
 import { fakePlatform } from '../../../../packages/mobile-client/test/fakes'
 import { PHONE_COMMANDS } from '../../../../src/core/host/phoneGate'
 import type { Language } from '../words'
-import { ANSWERS, createExample, EXAMPLE, EXAMPLE_CODE, isExample, UNANSWERED, withExample } from './index'
+import { ANSWERS, codeOfPc, createExample, EXAMPLE, EXAMPLE_CODE, isExample, UNANSWERED, withExample } from './index'
 import { SAYS, type ExampleKey } from './says'
 
 async function open(first: Language = 'ko') {
@@ -130,16 +130,32 @@ describe('what a person does there', () => {
     expect([said().slice(before), session('s_deploy').state]).toEqual([['<b>안녕</b>', SAYS.ko['reply']], 'waiting'])
     expect(pc().activity.value!.find((r) => r.session?.id === 's_deploy')?.what).toBe('replied')
   })
-  it('a session at work, one that asks, and one that was ended take no message', async () => {
+  it('one at work takes a message as on a PC, answers all it was sent, and is at work still', async () => {
+    const { p, send, talk, session } = await open()
+    const { said } = await talk('s_cancel')
+    const before = said().length
+    for (const text of ['하나', '둘']) expect((await send('sessions-send', { id: 's_cancel', text })).at).toBe('done')
+    await p.clock.pass(1_600)
+    expect([said().slice(before), session('s_cancel').state]).toEqual([['하나', '둘', SAYS.ko['reply']], 'working'])
+  })
+  it('one whose Job ends while it answers waits once it has answered', async () => {
+    const { p, send, talk, session, job } = await open()
+    const { seen } = await talk('s_logs')
+    await send('sessions-answer', { id: 's_logs', request: seen.last!.facts!.requests[0].id, proc: seen.last!.facts!.proc, answer: { kind: 'approval', decision: 'accept' } })
+    await p.clock.pass(2_500)
+    expect((await send('sessions-send', { id: 's_logs', text: '하나' })).at).toBe('done')
+    await p.clock.pass(700)
+    expect([job('job_may').outcome, session('s_logs').state]).toEqual(['completed', 'working'])
+    await p.clock.pass(1_600)
+    expect(session('s_logs').state).toBe('waiting')
+  })
+  it('one that asks, and one that was ended take no message', async () => {
     const { send } = await open()
     const why = async (id: string) => {
       const e = await send('sessions-send', { id, text: 'x' })
       return e.at === 'refused' ? [e.said.say, e.said.reason] : [e.at]
     }
-    expect(await why('s_cancel')).toEqual(['not-waiting', 'working'])
     expect(await why('s_logs')).toEqual(['not-waiting', 'prompt'])
-    expect((await send('sessions-send', { id: 's_deploy', text: '1' })).at).toBe('done')
-    expect(await why('s_deploy')).toEqual(['not-waiting', 'working'])
     expect((await send('sessions-stop', { id: 's_deploy' })).at).toBe('done')
     expect(await why('s_deploy')).toEqual(['not-waiting', 'unknown'])
     expect(await why('nobody')).toEqual(['gone', undefined])
@@ -252,6 +268,44 @@ describe('what a person does there', () => {
     p.show(true)
     await p.clock.pass(100)
     expect([pc().state.at, (await end).at, job('job_ask').outcome, client.computers().length]).toEqual(['live', 'done', 'completed', 1])
+  })
+  it('is not left for the language it speaks already', async () => {
+    const p = fakePlatform()
+    let language: Language = 'ko'
+    const example = createExample({ language: () => language, now: p.clock.now, after: p.clock.after })
+    const said: string[] = []
+    example.connect().onLine((l) => void said.push(l))
+    example.tell()
+    await p.clock.pass(10)
+    expect(said).toEqual([])
+    language = 'en'
+    example.tell()
+    await p.clock.pass(10)
+    expect(said).toHaveLength(1)
+  })
+  it('names what happens as it did at no earlier start: what was read then is kept', async () => {
+    const happened = async (now: number): Promise<string[]> => {
+      const p = fakePlatform()
+      const wire = createExample({ language: () => 'ko', now: () => now, after: p.clock.after }).connect()
+      const said: { id: string; body: { rows?: { id: string }[] } }[] = []
+      wire.onLine((l) => void said.push(JSON.parse(l)))
+      wire.send(JSON.stringify({ t: 'call', id: '1', cmd: 'sessions-send', args: { id: 's_deploy', text: 'x' } }))
+      await p.clock.pass(1_600)
+      wire.send(JSON.stringify({ t: 'call', id: '2', cmd: 'activity-list', args: {} }))
+      await p.clock.pass(10)
+      return said.find((s) => s.id === '2')!.body.rows!.map((r) => r.id)
+    }
+    const [first, second] = [await happened(1_000_000_000), await happened(1_000_060_000)]
+    expect(first[0]).not.toBe(second[0])
+    // What was there from the start is what it was
+    expect(first.slice(1)).toEqual(second.slice(1))
+  })
+  it('is no computer a code can name: that one would be taken for it', () => {
+    const real = `astera-phone:v1:192.0.2.10:47831:${'o'.repeat(22)}:${'f'.repeat(43)}:rt_0011223344556677:1-2`
+    expect(codeOfPc(real)).toBe(real)
+    expect(codeOfPc(real.replace('rt_0011223344556677', EXAMPLE))).toBe('')
+    expect(codeOfPc(EXAMPLE_CODE)).toBe('')
+    expect(codeOfPc('hello')).toBe('hello')
   })
   it('speaks another language at once, what is open too', async () => {
     const { p, pc, talk, speak, job } = await open('ko')

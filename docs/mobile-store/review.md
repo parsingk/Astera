@@ -8,16 +8,17 @@ What the two stores ask to be told, in English, to be copied into their forms ([
 Astera is a companion to the Astera app for PCs, a free and open source tool that runs AI coding agents on a developer's own computer. The mobile app connects directly to that PC over the local network or a VPN. There is no account and no server of ours, so there is no sign-in to give you.
 
 HOW TO REVIEW WITHOUT A PC
-On the first screen, tap "Look around without a PC". It opens a built-in example computer that runs inside the app and needs no network. Every screen is the one a real PC would fill, and everything can be used:
+On the first screen, tap "Look around without a PC". It opens a built-in example computer that runs inside the app and needs no network. Its screens are the ones a real PC would fill:
 1. Jobs: open the Job that asks a question and answer it. Open the finished Jobs to read a report, code changes, an image and a video.
 2. Sessions: open a conversation, send a message, answer a permission request, or start a new session.
 3. Notifications: see what happened and what is waiting for an answer.
-4. Settings: change language, appearance and app lock, read the privacy policy, and contact us.
+4. Settings: change language and appearance, read the privacy policy, and contact us.
 In the example the agents' answers are prepared texts, and a line at the top of each tab says that it is an example.
 
 WHAT IS DIFFERENT WITH A REAL PC
-- The camera reads the QR code shown by the PC app, once, to pair.
-- Notifications and the settings for them appear after pairing with a real PC. They are made on the device from what the PC reports; no push service is used.
+- The camera reads the QR code shown by the PC app, once, to pair. The version of the PC app that shows it is released together with this app.
+- "App lock", the notification settings and "Check the connection" appear after pairing with a real PC: the example keeps nothing private, sends no notifications and has no connection.
+- Notifications are made on the device from what the PC reports; no push service is used.
 - The local network permission is used only to reach the paired PC.
 - The background task looks now and then for a question that waits on the paired PC.
 The attached video, taken on an iPhone, shows pairing with a PC and using the app after it.
@@ -33,7 +34,7 @@ Hello,
 
 Our app, Astera, is a companion to a free desktop app. It connects directly to the user's own PC and has no account and no server, so we cannot provide a demo account.
 
-For review we have built a full example into the app. On the first screen, "Look around without a PC" opens an example computer inside the app, and every feature can be used with it, without a network. The same button is available to every user in the released app. We will also attach a video of pairing with a real PC.
+For review we have built a full example into the app. On the first screen, "Look around without a PC" opens an example computer inside the app, where Jobs, conversations, answers and results can be tried without a network. App lock, notifications and the connection check need a real PC. The same button is available to every user in the released app. We will also attach a video of pairing with a real PC.
 
 Guideline 2.1(a) mentions a built-in demo mode with prior approval by Apple. Is this example acceptable for review, or do you need anything else from us?
 
@@ -43,7 +44,7 @@ Thank you.
 ## App access (Google Play)
 
 ```text
-No sign-in is needed. On the first screen, tap "Look around without a PC". This opens a built-in example computer that works offline and can be used any number of times. All parts of the app can be reviewed with it: Jobs, sessions, notifications, results, images, videos and settings. Pairing with a real PC uses the camera to read a QR code shown by the free Astera desktop app; the video linked in the foreground service declaration shows it.
+No sign-in is needed. On the first screen, tap "Look around without a PC". This opens a built-in example computer that works offline and can be used any number of times. Jobs, sessions, the list of notifications, results, images, videos and settings can be reviewed with it. App lock, system notifications and the connection check appear after pairing with a real PC, which uses the camera to read a QR code shown by the free Astera desktop app. The version of the desktop app that shows it is released together with this app; the video linked in the foreground service declaration shows both.
 ```
 
 ## Foreground service: connectedDevice (Google Play)

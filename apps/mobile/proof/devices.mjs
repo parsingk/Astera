@@ -35,6 +35,7 @@ export function android({ device, adb: file = 'adb' }) {
   /** A cabled phone is a person's: what is on it is theirs, and so are its network and how it looks. */
   const persons = !device.startsWith('emulator-')
   let installed = false
+  let posed = false
   let secured = false
   const ports = new Set()
   /** Files in the folders the app saves to, one still being written among them. */
@@ -187,6 +188,7 @@ export function android({ device, adb: file = 'adb' }) {
     look: !persons
       ? async ({ dark, large }) => {
           // The hour of the pictures, and none of the system's own notices in them
+          posed = true
           adb('shell', 'settings', 'put', 'global', 'sysui_demo_allowed', '1')
           for (const is of ['enter', 'clock -e hhmm 0930', 'notifications -e visible false', 'battery -e level 100 -e plugged false', 'network -e wifi show -e level 4 -e fully true']) adb('shell', 'am', 'broadcast', '-a', 'com.android.systemui.demo', '-e', 'command', ...is.split(' '))
           // A person sets it in the settings, and comes back to the app: it asks for the size of the text then
@@ -204,6 +206,7 @@ export function android({ device, adb: file = 'adb' }) {
     ...held,
     said: () => adb('logcat', '-d', '-t', '400').split('\n').filter((l) => /ReactNativeJS|AndroidRuntime|FATAL|astera/i.test(l)).slice(-40).join('\n'),
     leave() {
+      if (posed) adb('shell', 'am', 'broadcast', '-a', 'com.android.systemui.demo', '-e', 'command', 'exit')
       if (installed) {
         quietly(() => adb('uninstall', APP))
         // What an app saved outlives it
@@ -248,6 +251,9 @@ export function iphone({ device }) {
     },
     shot: (to) => void sim('io', device, 'screenshot', to),
     said: () => sim('spawn', device, 'log', 'show', '--last', '2m', '--style', 'compact', '--predicate', 'process == "Astera"').split('\n').filter((l) => /error|fault|javascript|exception|Fatal/i.test(l)).slice(-40).join('\n'),
-    leave: () => quietly(() => sim('uninstall', device, APP))
+    leave() {
+      quietly(() => sim('uninstall', device, APP))
+      quietly(() => sim('status_bar', device, 'clear'))
+    }
   }
 }

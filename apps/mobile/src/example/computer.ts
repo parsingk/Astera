@@ -40,6 +40,7 @@ interface Pc extends Pick<Platform, 'after' | 'now'> {
   waiting: Set<() => void>
   /** What a change was answered with, by the id it was sent under. */
   receipts: Map<string, Reply>
+  /** The last number an id had. It begins at the time: a phone keeps which it has read from one start to the next. */
   made: number
 }
 
@@ -105,16 +106,16 @@ function finish(pc: Pc, job: Job, task: Task, over: Partial<Task>): void {
   job.did = didOf(pc, 'done')
   emit(pc, 'run.completed', { jobId: job.id, runId: job.run, taskId: task.id })
 }
+/** It answers what it was sent, whatever its Job has it at: `state` is of that alone. */
 function reply(pc: Pc, talk: Talk): void {
-  talk.state = 'working'
-  emit(pc, 'session.changed', { sessionId: talk.id })
   follow(pc, talk, REPLY_MS, () => {
     tell(pc, talk, 'assistant', { say: 'reply' })
-    talk.state = 'waiting'
     if (!jobOf(pc, talk)) talk.did = didOf(pc, 'replied')
     emit(pc, 'session.turn_ended', { sessionId: talk.id })
   })
+  emit(pc, 'session.changed', { sessionId: talk.id })
 }
+const isAtWork = (talk: Talk): boolean => talk.state === 'working' || talk.next !== undefined
 function calm(talk: Talk): void {
   talk.next?.stop()
   talk.next = undefined
@@ -160,7 +161,7 @@ const taskRow = (pc: Pc, j: Job, t: Task): object => {
     id: t.id,
     title: pc.say(t.title),
     status: t.status,
-    working: t.status === 'dispatched' && j.paused === undefined && (!talk || talk.state === 'working'),
+    working: t.status === 'dispatched' && j.paused === undefined && (!talk || isAtWork(talk)),
     ...(t.agent ? { agent: t.agent } : {}),
     ...(talk ? { sessionId: talk.id } : {}),
     ...(t.revision > 1 ? { attempts: t.revision } : {}),
@@ -173,7 +174,7 @@ const sessionRow = (pc: Pc, t: Talk): object => {
   const card = cardOf(pc, t)
   const last = t.turns.flatMap((x) => x.parts.flatMap((p) => ('say' in p ? [wordsOf(pc, p.say)] : []))).at(-1)
   return {
-    id: t.id, kind: 'chat', title: wordsOf(pc, t.title), projectId: t.project, provider: t.agent, alive: !t.ended, state: t.ended ? 'unknown' : t.state,
+    id: t.id, kind: 'chat', title: wordsOf(pc, t.title), projectId: t.project, provider: t.agent, alive: !t.ended, state: t.ended ? 'unknown' : isAtWork(t) ? 'working' : 'waiting',
     ...(card ? { needs: 'permission', askedAt: iso(card.at) } : {}),
     ...(last === undefined ? {} : { last: last.split('\n')[0].replace(/[`*]/g, '') }),
     lastAt: iso(t.turns.at(-1)!.at)
@@ -196,7 +197,7 @@ const notNow = (job: Job, task: Task): string | null => (job.next ? 'busy' : isD
 
 function sendable(pc: Pc, talk: Talk | undefined): Reply | null {
   if (!talk) return no(404)
-  const reason = talk.ended ? 'unknown' : talk.state === 'working' ? 'working' : cardOf(pc, talk) ? 'prompt' : null
+  const reason = talk.ended ? 'unknown' : cardOf(pc, talk) ? 'prompt' : null
   return reason && no(409, { code: 'SESSION_NOT_WAITING', reason })
 }
 
@@ -305,7 +306,7 @@ export const ANSWERS: Readonly<Record<string, Answer>> = {
     if (!talk) return no(404)
     const card = cardOf(pc, talk)
     return ok({
-      alive: !talk.ended, status: talk.state === 'working' ? 'working' : card ? 'waiting' : 'idle', prompt: card ? 'permission' : null, model: talk.model, proc: '1',
+      alive: !talk.ended, status: isAtWork(talk) ? 'working' : card ? 'waiting' : 'idle', prompt: card ? 'permission' : null, model: talk.model, proc: '1',
       requests: card ? [{ id: card.id, kind: 'approval', about: { tool: card.tool, lines: [card.command, pc.say(card.why)] }, decisions: ['accept', 'acceptForSession', 'decline'] }] : []
     })
   },
@@ -466,7 +467,7 @@ export const ANSWERS: Readonly<Record<string, Answer>> = {
     const agent = account.provider
     const model = modelsOf(agent).find((m) => m.id === a.model) ?? usual(agent)
     const prompt = String(a.prompt)
-    const talk: Talk = { id: id(pc, 's'), title: { own: prompt.split('\n')[0].slice(0, 60) }, project: project.id, agent, model: model.id, effort: null, state: 'working', turns: [] }
+    const talk: Talk = { id: id(pc, 's'), title: { own: prompt.split('\n')[0].slice(0, 60) }, project: project.id, agent, model: model.id, effort: null, state: 'waiting', turns: [] }
     tell(pc, talk, 'user', { say: { own: prompt } })
     pc.talks.unshift(talk)
     reply(pc, talk)
@@ -482,17 +483,18 @@ export const UNANSWERED: readonly string[] = [
 
 export interface Example {
   connect(): Wire
-  /** It speaks another language from now on: whoever is connected signs in again, and reads all of it anew. */
+  /** It may speak another language from now on: then whoever is connected signs in again, and reads all of it anew. */
   tell(): void
 }
 
 export function createExample(o: { language(): Language } & Pick<Platform, 'after' | 'now'>): Example {
   let pc: Pc | null = null
   const wires = new Set<(f: object) => void>()
+  let spoken: Language | null = null
   const say: Say = (key) => SAYS[o.language()][key]
   const make = (): Pc => {
     const now = o.now()
-    return { after: o.after, now: o.now, boot: `boot_${now}`, jobs: jobsAt(now), talks: talksAt(now), say, events: [], waiting: new Set(), receipts: new Map(), made: 0 }
+    return { after: o.after, now: o.now, boot: `boot_${now}`, jobs: jobsAt(now), talks: talksAt(now), say, events: [], waiting: new Set(), receipts: new Map(), made: now }
   }
 
   const answer = async (at: Pc, f: Record<string, unknown>): Promise<Reply> => {
@@ -510,6 +512,7 @@ export function createExample(o: { language(): Language } & Pick<Platform, 'afte
   return {
     connect: () => {
       const at = (pc ??= make())
+      spoken = o.language()
       let line: (l: string) => void = () => {}
       let open = true
       let stopPing = (): void => {}
@@ -542,6 +545,7 @@ export function createExample(o: { language(): Language } & Pick<Platform, 'afte
       }
     },
     tell: () => {
+      if (spoken === o.language()) return
       for (const give of wires) give({ t: 'closing', code: 'PHONE_GRANT_CHANGED' })
     }
   }
