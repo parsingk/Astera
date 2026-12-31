@@ -276,6 +276,11 @@ reply gains these fields, each present only when it applies:
 
 `run-merge` reports `notMerged` and `redone` the same way.
 
+**Videos and images outlive the folder they were made in.** A render usually goes where `.gitignore` says it may, so no
+commit has it and it is not counted as uncommitted. Before Astera removes a worktree, it moves up to twenty of the videos
+and images written there that no commit holds to `.outputs/<folder>` beside it, and a folder whose files could not be moved
+is not removed. They are deleted with the Run, or 30 days after it ended.
+
 A merge that fails is refused with the code `MERGE_FAILED`. When it stopped at a conflict, `files` names the conflicting
 files, and `computer` the other computer the commits came from, if they came from one.
 

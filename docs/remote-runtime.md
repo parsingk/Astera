@@ -270,7 +270,8 @@ astera --runtime office runs delete --id <jobId> --merge
 ```
 
 The Run's record goes with its clean folders. A folder with uncommitted changes stays (`worktreesKept`), and a branch
-whose commits were never merged stays (`branchesKept`). `--keep-folders` deletes the record only; `--merge` merges the
+whose commits were never merged stays (`branchesKept`). The videos and images Astera kept from its folders are deleted
+with it. `--keep-folders` deletes the record only; `--merge` merges the
 work into the project first and deletes nothing if that fails. A Run with a worker still open is refused: stop it first.
 A kept folder is yours to look at; once you have what you need from it, `git worktree remove` in the project removes it.
 
@@ -818,7 +819,12 @@ of it, with **Open** and **Download**. A run that failed or was stopped says its
   searched whole.
 - A link to a folder or a file is not followed, and a file the project's read rules keep from an agent is not listed.
 - Only a run started from the Run tab has the list. A command typed in a terminal, and what an agent session writes,
-  have none: open those files from the explorer or by the path they print.
+  have none: open those files from the explorer or by the path they print. A Task's have a list of their own.
+
+**What a Task made.** Choose a Task in a Run's window, and **Result files** lists the videos and images written in its
+work folder while it worked. It is there for a Run of a paired Runtime, and for a Task of a Run here that another computer
+ran. **Open** plays one as above. Astera keeps up to twenty of them when it removes the work folder, for as long as the Run
+is there and 30 days at most after it ended.
 
 **Length, size and codec.** The remote reads them with `ffprobe` when it is on the `PATH` of the account Astera runs
 as. Astera does not install it. Without it a row in the list shows the file's size on disk only, and an open tab shows
@@ -1044,7 +1050,7 @@ else until you allow it.
 
 | `--allow` | What the phone may do |
 |---|---|
-| `reply` | Send a message to a session. A Claude terminal takes one only while it waits for its next message, and a Codex terminal takes none. There, a message that starts with `!` or `/` is a command and needs `approve` too |
+| `reply` | Send a message to a session. A Claude or a Codex terminal takes one only while it waits for its next message. There, a message that starts with `!` or `/` is a command and needs `approve` too |
 | `approve` | Answer permission requests and questions. A command it allows runs at once on this computer |
 | `control` | Stop and resume a Run, stop a session or its turn |
 | `start` | Start a session in a chosen project, or a Job that is there |
