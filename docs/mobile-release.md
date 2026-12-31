@@ -10,8 +10,11 @@ Google Play와 App Store에 올릴 앱을 만들고 등록하는 순서입니다
 1. 두 스토어에 올려 내부 테스트와 TestFlight로 실제 기기에서 확인합니다.
 2. 두 스토어에 심사를 넣습니다. 승인되어도 바로 공개되지 않게, Google Play는 **관리형 게시**를 켜고 App Store는 **수동 출시**를 고릅니다.
 3. 둘 다 승인되면 PC 앱을 먼저 릴리스합니다. 이 릴리스에서 `src/core/remote/phonesReleased.ts`의 `PHONES_RELEASED`를 `true`로 바꿉니다.
-   그 전까지 배포된 PC 앱에는 모바일 설정이 보이지 않습니다. PC 앱의 릴리스 방법은 [releasing.md](releasing.md)에 있습니다.
+   그 전까지 배포된 PC 앱에는 모바일 설정이 보이지 않습니다. 심사를 기다리는 동안 PC 앱을 릴리스할 일이 있으면 `false`로 둡니다.
+   PC 앱의 릴리스 방법은 [releasing.md](releasing.md)에 있습니다.
 4. PC 앱이 공개되면 두 스토어에서 앱을 공개합니다. Google Play는 일부 사용자부터 단계적으로 늘립니다.
+5. 스토어에서 앱을 받을 수 있게 되면 README와 astera.run에 모바일 앱과 스토어 링크를 넣습니다. astera.run의 비교 페이지에는 모바일
+   클라이언트가 없다고 적혀 있으니 함께 고칩니다.
 
 ## 올릴 때마다: 버전과 번호
 
