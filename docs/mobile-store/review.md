@@ -1,0 +1,59 @@
+# For the reviewers
+
+What the two stores ask to be told, in English, to be copied into their forms ([../mobile-release.md](../mobile-release.md)).
+
+## App Review notes (App Store, 4000)
+
+```text
+Astera is a companion to the Astera app for PCs, a free and open source tool that runs AI coding agents on a developer's own computer. The mobile app connects directly to that PC over the local network or a VPN. There is no account and no server of ours, so there is no sign-in to give you.
+
+HOW TO REVIEW WITHOUT A PC
+On the first screen, tap "Look around without a PC". It opens a built-in example computer that runs inside the app and needs no network. Every screen is the one a real PC would fill, and everything can be used:
+1. Jobs: open the Job that asks a question and answer it. Open the finished Jobs to read a report, code changes, an image and a video.
+2. Sessions: open a conversation, send a message, answer a permission request, or start a new session.
+3. Notifications: see what happened and what is waiting for an answer.
+4. Settings: change language, appearance and app lock, read the privacy policy, and contact us.
+In the example the agents' answers are prepared texts, and a line at the top of each tab says that it is an example.
+
+WHAT IS DIFFERENT WITH A REAL PC
+- The camera reads the QR code shown by the PC app, once, to pair.
+- Notifications and the settings for them appear after pairing with a real PC. They are made on the device from what the PC reports; no push service is used.
+- The local network permission is used only to reach the paired PC.
+- The background task looks now and then for a question that waits on the paired PC.
+The attached video shows pairing with a PC and using the app after it.
+
+AI CONTENT
+The app does not generate content or call an AI service itself. It shows the work of agents the user installed and signed in to on their own PC. "Contact us" in the settings is where a problem can be reported.
+```
+
+## A question to App Review before the first submission
+
+```text
+Hello,
+
+Our app, Astera, is a companion to a free desktop app. It connects directly to the user's own PC and has no account and no server, so we cannot provide a demo account.
+
+For review we have built a full example into the app. On the first screen, "Look around without a PC" opens an example computer inside the app, and every feature can be used with it, without a network. The same button is available to every user in the released app. We will also attach a video of pairing with a real PC.
+
+Guideline 2.1(a) mentions a built-in demo mode with prior approval by Apple. Is this example acceptable for review, or do you need anything else from us?
+
+Thank you.
+```
+
+## App access (Google Play)
+
+```text
+No sign-in is needed. On the first screen, tap "Look around without a PC". This opens a built-in example computer that works offline and can be used any number of times. All parts of the app can be reviewed with it: Jobs, sessions, notifications, results, images, videos and settings. Pairing with a real PC uses the camera to read a QR code shown by the free Astera desktop app; the video linked in the foreground service declaration shows it.
+```
+
+## Foreground service: connectedDevice (Google Play)
+
+Use: **Continuous data transfer to an external device**. The video is the one of pairing and use.
+
+```text
+The user pairs the app with their own PC by scanning a QR code. The service keeps the direct, encrypted network connection to that PC while the app is not on the screen, so that the user is told at once when an AI coding agent on the PC asks a question or finishes its work.
+
+The user turns it on or off in Settings with "While the screen is off", and Android shows a notification for as long as it runs. It does not run when no PC is paired.
+
+If the system delayed or stopped the work, a question from the agent would reach the user late, and the work on the PC would stand still until they opened the app.
+```

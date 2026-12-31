@@ -66,6 +66,8 @@ The app makes network requests only where doing so is the feature you asked for:
 Credentials, session state, and logs stay on your machine under `%APPDATA%\astera` (Windows) or
 `~/Library/Application Support/astera` (macOS).
 
+The whole policy, for the PC app and the mobile app, is at [astera.run/privacy](https://astera.run/privacy/).
+
 ## Uninstalling
 
 On Windows, the installer registers an entry under **Settings → Apps → Installed apps**, or you can

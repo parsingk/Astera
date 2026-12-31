@@ -42,6 +42,9 @@ docs/*
 !docs/remote-runtime.md
 # What holds each promise of remote work, read by scripts/remote-checks.test.mjs.
 !docs/remote-checks.md
+# How the mobile apps are made for the two stores, and what is written there (scripts/mobile-release).
+!docs/mobile-release.md
+!docs/mobile-store/
 # Published deliberately: a design brief that outlives the branch it was written on, because the work
 # it describes is picked up in another session and often another worktree, where an ignored file does
 # not exist. It says on its face that nothing in it is decided yet.
