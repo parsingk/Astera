@@ -21,10 +21,11 @@ class HoldService : Service() {
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    val wanted = Hold.wanted(this)
     // First of all, whatever comes of it: Android ends an app that was let start one and does not show it
-    startForeground(Hold.NOTICE, Hold.notice(this, wanted ?: Hold.Lasting("Astera", "", "astera://")), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-    if (wanted == null) {
+    startForeground(Hold.NOTICE, Hold.notice(this, Hold.wanted(this) ?: Hold.Lasting("Astera", "", "astera://")), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+    Hold.shown()
+    // Read after that: whoever takes it back meanwhile leaves the end of it to this
+    if (Hold.wanted(this) == null) {
       stopSelf()
       return START_NOT_STICKY
     }
@@ -53,14 +54,19 @@ object Hold {
   const val NOTICE = 2
   const val TICK = "run.astera.link.TICK"
   private const val TICK_MS = 15 * 60_000L
-  /** Time to read a line, and to tell of it. */
-  private const val AWAKE_MS = 10_000L
+  /** Time to read a line, to ask what it is of, and to tell of it. */
+  private const val LINE_MS = 5_000L
+  /** Time to find out that nobody answers. */
+  const val TRY_MS = 10_000L
 
   @Volatile var on = false
     private set
   /** Told `held`, once it began or ended, and `tick`. */
   val heard = CopyOnWriteArraySet<(String) -> Unit>()
   private var lock: PowerManager.WakeLock? = null
+  private var until = 0L
+  /** Android was asked to start it and has not shown it yet. Stopped before that, it would take the app with it. */
+  @Volatile private var starting = false
 
   private fun kept(context: Context) = context.getSharedPreferences("astera-hold", Context.MODE_PRIVATE)
 
@@ -74,7 +80,7 @@ object Hold {
       if (lasting == null) clear() else putString("title", lasting.title).putString("text", lasting.text).putString("link", lasting.link)
     }.commit()
     if (lasting == null) {
-      context.stopService(Intent(context, HoldService::class.java))
+      if (!starting) context.stopService(Intent(context, HoldService::class.java))
       return true
     }
     if (!on) return start(context)
@@ -85,11 +91,17 @@ object Hold {
 
   fun start(context: Context): Boolean =
     try {
+      starting = true
       context.startForegroundService(Intent(context, HoldService::class.java))
       true
     } catch (_: IllegalStateException) {
+      starting = false
       false
     }
+
+  fun shown() {
+    starting = false
+  }
 
   fun notice(context: Context, lasting: Lasting): Notification =
     Notification.Builder(context, Notices.HOLD)
@@ -116,19 +128,21 @@ object Hold {
   }
 
   fun tick(context: Context) {
-    awake(context)
+    awake(context, TRY_MS)
     alarm(context)
     heard.forEach { it("tick") }
   }
 
   /** A phone at rest goes back to sleep as soon as nothing keeps it: what came is read and told first. */
   @Synchronized
-  fun awake(context: Context) {
+  fun awake(context: Context, ms: Long = LINE_MS) {
     val held = lock ?: context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "astera:line").also {
       it.setReferenceCounted(false)
       lock = it
     }
-    held.acquire(AWAKE_MS)
+    val now = SystemClock.elapsedRealtime()
+    until = maxOf(until, now + ms)
+    held.acquire(until - now)
   }
 
   private fun ticking(context: Context) =

@@ -32,6 +32,12 @@ describe('activityRows', () => {
     expect(rows(events).map((r) => r.job ?? r.session)).toMatchObject([{ id: 'j2' }, { id: 's1' }, { id: 'j1' }])
     expect(rows(events, { limit: 2 })).toHaveLength(2)
   })
+  it('leaves out no question that still waits for what happened after it', () => {
+    const asked = asks('g')
+    const events = [asked, ofJob('run.failed', { jobId: 'j2', runId: 'r2' }), ends('s1')]
+    expect(rows(events, { limit: 2 }).map((r) => r.what)).toEqual(['replied', 'asks'])
+    expect(rows(events, { limit: 2, gate: () => ({ status: 'resolved', resolution: 'x' }) }).map((r) => r.what)).toEqual(['replied', 'failed'])
+  })
   it('says of a question that it is open, was answered, or is over with no answer', () => {
     expect(told([asks('g')])).toEqual([['asks', 'open']])
     expect(told([asks('g')], { gate: () => ({ status: 'resolved', resolution: 'the first' }) })).toEqual([['asks', 'answered']])

@@ -155,6 +155,10 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
   let marksWrites: Promise<unknown> = Promise.resolve()
   /** The row a session had as it was written to, by the change: the reply may be here before the change's own answer. */
   const befores = new Map<string, string | null>()
+  /** The sessions written to before it was known what had happened there. */
+  const early = new Set<string>()
+  /** The projects this phone may see since these rows were read. */
+  let opened: { projects: Set<string>; since: ActivityRow[] | null } | null = null
 
   const changed = (): void => {
     view = null
@@ -169,7 +173,14 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
     runtimeId, calls, platform,
     onChange: () => {
       const rows = views.activity().value
-      if (rows) mark(takenIn(rows, marks))
+      if (rows) {
+        const of = opened && rows !== opened.since ? opened.projects : undefined
+        if (of) opened = null
+        let m = takenIn(rows, marks, of)
+        for (const session of early) m = wroteTo(m, session, rowOf(session))
+        early.clear()
+        mark(m)
+      }
       changed()
     }
   })
@@ -204,8 +215,9 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
     befores.delete(c.id)
     const session = c.cmd === 'sessions-send' ? c.target : c.cmd === 'sessions-create' && e.at === 'done' && isRecord(e.body) ? e.body.id : undefined
     if (e.at === 'done' && typeof session === 'string') {
-      const rows = views.activity().value ?? []
-      if (mark(takenIn(rows, wroteTo(marks ?? takenIn(rows, null), session, before)))) changed()
+      const rows = views.activity().value
+      if (!rows) early.add(session)
+      else if (mark(takenIn(rows, wroteTo(marks ?? takenIn(rows, null), session, before)))) changed()
     }
     const of = c.cmd.slice(0, c.cmd.indexOf('s-'))
     heard([{ type: `${of}.changed`, ...(of === 'session' ? { sessionId: c.target } : of === 'task' ? { taskId: c.target } : {}) }])
@@ -233,6 +245,8 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
     if (s.at === 'live') {
       ready = s.ready
       const { displayName: name, grant } = s.ready
+      const more = grant.projects.filter((p) => !record.grant.projects.includes(p))
+      if (more.length > 0) opened = { projects: new Set([...(opened?.projects ?? []), ...more]), since: views.activity().value }
       if (name !== record.name || JSON.stringify(grant) !== JSON.stringify(record.grant)) keep({ name, grant })
       changes.live()
       follow.start()
@@ -263,7 +277,7 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
     },
     seen: (ids: readonly string[] | 'all') => {
       const rows = views.activity().value ?? []
-      if (marks && mark(readOf(marks, ids === 'all' ? rows.map((r) => r.id) : ids))) changed()
+      if (marks && mark(readOf(marks, ids === 'all' ? rows.map((r) => r.id) : ids, rows))) changed()
     },
     news: (n: { choices: Choices; minute: number; seeing: string | null }): News | null => {
       const { value, problem } = views.activity()

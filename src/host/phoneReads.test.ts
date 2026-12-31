@@ -609,6 +609,8 @@ describe('what a phone’s reads say', () => {
   })
   it('of a project that is gone, nothing; of the state it never sees, nothing', async () => {
     expect(ids(await ask('jobs-list', {}, { ...all, projects: ['prj_gone'] }))).toEqual([])
-    for (const cmd of ['state-get', 'files-read', 'agents-inspect', 'runtime-logs']) expect((await ask(cmd)).status, cmd).toBe(403)
+    for (const cmd of ['state-get', 'files-read', 'runtime-logs']) expect((await ask(cmd)).status, cmd).toBe(403)
+    // One that nobody decided about for phones is not there for them
+    expect(await ask('agents-inspect')).toEqual({ status: 501, body: { error: 'this Host does not answer agents-inspect; update the Astera app' } })
   })
 })

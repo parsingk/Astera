@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { EVENT_TYPES } from '../../client/src/fields'
 import { askedCalls } from '../test/asked'
 import { fakeClock, settled } from '../test/fakes'
-import { createFollow, kindsOf, type Heard } from './follow'
+import { createFollow, kindsOf, REST_TYPES, type Heard } from './follow'
 
 const make = () => {
   const clock = fakeClock()
@@ -110,6 +110,47 @@ describe('following a computer', () => {
     f.follow.rest(true)
     f.follow.rest(false)
     expect(f.tails()).toHaveLength(2)
+  })
+
+  it('at rest asks for what a person may be told of alone, and hears where a wait brought nothing', async () => {
+    expect(REST_TYPES).toEqual(EVENT_TYPES.filter((t) => kindsOf(t).includes('activity')))
+    const f = make()
+    f.follow.rest(true)
+    f.follow.start()
+    await f.tails()[0].give(page('c1'))
+    expect(f.polls()[0].args).toEqual({ after: 'c1', waitMs: 240_000, types: REST_TYPES.join(',') })
+    await f.clock.pass(240_000)
+    await f.polls()[0].give(page('c2'))
+    expect(f.did).toEqual(['all', []])
+    // One that answers with nothing at once has not waited
+    await f.polls()[1].give(page('c2'))
+    expect(f.did).toHaveLength(2)
+    f.follow.rest(false)
+    await f.tails()[1].give(page('c3'))
+    expect(f.polls().at(-1)!.args).toEqual({ after: 'c3', waitMs: 25_000 })
+    await f.clock.pass(25_000)
+    await f.polls().at(-1)!.give(page('c3'))
+    expect(f.did).toEqual(['all', [], 'all'])
+  })
+
+  it('at rest asks a computer that does not know all of those for everything', async () => {
+    const f = make()
+    f.follow.rest(true)
+    f.follow.start()
+    await f.tails()[0].give(page('c1'))
+    await f.polls()[0].refuse(400, { error: 'unknown event type' })
+    expect([f.tails().length, f.polls()[1].args]).toEqual([1, { after: 'c1', waitMs: 240_000 }])
+    await f.polls()[1].give(page('c2', [event('run.completed')]))
+    expect(f.polls()[2].args).toEqual({ after: 'c2', waitMs: 240_000 })
+    // It was the place that it did not know
+    const g = make()
+    g.follow.rest(true)
+    g.follow.start()
+    await g.tails()[0].give(page('c1'))
+    await g.polls()[0].refuse(400)
+    await g.polls()[1].refuse(400)
+    await g.tails()[1].give(page('c9'))
+    expect(g.polls()[2].args).toMatchObject({ after: 'c9', types: REST_TYPES.join(',') })
   })
 
   it('stops with the connection and starts again with the next', async () => {

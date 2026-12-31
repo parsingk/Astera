@@ -22,7 +22,7 @@ const phone = (choices: Partial<Choices> = {}) => {
       return { shown: r.show.map((n) => `${n.kind} ${n.subject}`), stay: [...r.stay], quiet: r.quiet }
     },
     writes: (session: string, rows: ActivityRow[]) => void (marks = wroteTo(of(rows), session, rows.find((r) => subjectOf(r) === `session:${session}`)?.id ?? null)),
-    reads: (ids: string[]) => void (marks = readOf(marks!, ids)),
+    reads: (ids: string[], rows: ActivityRow[] = []) => void (marks = readOf(marks!, ids, rows)),
     marks: () => marks!,
     list: (rows: ActivityRow[]) => [listed(rows, of(rows)).map((r) => r.id), [...unread(rows, of(rows))]]
   }
@@ -165,12 +165,32 @@ describe('what is new to this phone', () => {
     expect([told.length, read.length, Object.keys(wrote).length]).toEqual([200, 200, 200])
     expect([told.includes('e299'), read.includes('e299'), 's299' in wrote, told.includes('e99')]).toEqual([true, true, true, false])
   })
+  it('never lets go of one that the list still has', () => {
+    const p = phone()
+    p.look([])
+    const old = row('e_old', 'asks', 'job:old')
+    expect(p.look([old]).shown).toEqual(['asks job:old'])
+    p.reads(['e_old'])
+    for (let i = 0; i < 300; i++) expect(p.look([row(`e${i}`, 'done', 'job:a'), old]).shown, `e${i}`).toEqual(['ends job:a'])
+    for (let i = 0; i < 300; i++) p.reads([`e${i}`], [old])
+    const { told, read } = p.marks()
+    expect([told.length, told.includes('e_old'), read.length, read.includes('e_old')]).toEqual([200, true, 200, true])
+  })
+  it('of a project it may see from now on, what was there before is not told of, and is read', () => {
+    const inside = (id: string, on: string, projectId: string): ActivityRow => {
+      const r = row(id, 'done', on)
+      return { ...r, ...(r.job ? { job: { ...r.job, projectId } } : { session: { ...r.session!, projectId } }) }
+    }
+    const rows = [inside('e3', 'job:a', 'p2'), inside('e2', 'session:s', 'p2'), inside('e1', 'job:b', 'p1')]
+    const m = takenIn(rows, { ...takenIn([], null) }, new Set(['p2']))
+    expect([m.told, m.read]).toEqual([['e3', 'e2'], ['e3', 'e2']])
+  })
   it('is the same object while nothing of it changed', () => {
     const rows = [row('e1', 'done', 'job:a')]
     const first = takenIn(rows, null)
     expect(takenIn(rows, first)).toBe(first)
     expect(judge({ rows, marks: first, choices: ALL, now: NOW, minute: NOON, seeing: null }).marks).toBe(first)
-    expect(readOf(first, ['e1'])).toBe(first)
+    expect(readOf(first, ['e1'], rows)).toBe(first)
     expect(NO_MARKS).toEqual({ told: [], read: [], wrote: {} })
   })
 })

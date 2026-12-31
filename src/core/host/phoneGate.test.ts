@@ -32,8 +32,11 @@ describe('phoneRefusal', () => {
     expect(code(phoneRefusal('sessions-models', { id: 's' }, { ...seeOnly, namesOnly: true }))).toEqual([403, 'NAMES_ONLY'])
     expect(phoneRefusal('runs-diff', { id: 'r', file: 'f' }, seeOnly)).toBeNull()
   })
-  it('refuses a command that is not in the table, and a name that every object has', () => {
-    for (const c of ['files-read', 'subscribe', 'constructor', '__proto__', 'toString', '']) expect(code(phoneRefusal(c, {}, all)), c).toEqual([403, 'PHONE_NOT_ALLOWED'])
+  it('refuses a command that is closed to it', () => {
+    for (const c of PHONE_CLOSED) expect(code(phoneRefusal(c, {}, all)), c).toEqual([403, 'PHONE_NOT_ALLOWED'])
+  })
+  it('says of a command nobody here knows that this Astera has it not, and of a name that every object has', () => {
+    for (const c of ['activity-later', 'constructor', '__proto__', 'toString', '']) expect(code(phoneRefusal(c, {}, all)), c).toEqual([501, undefined])
   })
   it('refuses an argument its row does not name, and says which', () => {
     const r = phoneRefusal('sessions-create', { project: 'p1', cwd: 'D:/elsewhere' }, all)

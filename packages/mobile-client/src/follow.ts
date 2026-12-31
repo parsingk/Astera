@@ -14,6 +14,13 @@ export interface Heard {
   sessionId?: string
 }
 export type Kind = 'jobs' | 'questions' | 'sessions' | 'activity'
+/** Off the screen: those that change what happened, by the names the computer has for them. Any other would wake the phone for
+ *  nothing. */
+export const REST_TYPES: readonly string[] = [
+  'run.started', 'run.paused', 'run.resumed', 'run.completed', 'run.failed',
+  'question.created', 'question.answered',
+  'session.input_needed', 'session.turn_ended', 'session.limit_waiting', 'session.account_switched'
+]
 
 /** The computer answers sooner when something happens. */
 const WAIT_MS = 25_000
@@ -64,6 +71,7 @@ export function createFollow(o: {
   platform: Pick<Platform, 'after' | 'now'>
   /** Everything is to be read, from here on: the place in the events is taken. */
   onAll(): void
+  /** At rest with nothing in it as well, where a whole wait brought nothing. */
   onHeard(e: Heard[]): void
 }): {
   start(): void
@@ -77,6 +85,8 @@ export function createFollow(o: {
   let stopTimer = (): void => {}
   /** The place was lost, and no answer was good since: the next time is not at once. */
   let lost = false
+  /** This computer does not know all of `REST_TYPES`. */
+  let older = false
 
   const stop = (): void => {
     running = false
@@ -102,29 +112,32 @@ export function createFollow(o: {
     if (mine === turn) void poll(page.cursor)
   }
 
-  const poll = async (after: string): Promise<void> => {
+  const poll = async (after: string, plain = older): Promise<void> => {
     const mine = turn
     const asked = o.platform.now()
     const waitMs = resting ? REST_WAIT_MS : WAIT_MS
-    const r = await o.calls.call('events-poll', { after, waitMs }, { ms: waitMs + OVER_MS })
+    const chosen = resting && !plain
+    const r = await o.calls.call('events-poll', { after, waitMs, ...(chosen ? { types: REST_TYPES.join(',') } : {}) }, { ms: waitMs + OVER_MS })
     if (mine !== turn || (r.ok === null && r.why !== 'late')) return
-    // It does not know the place: another boot's, or one its log let go of
-    if (r.ok === false && r.status === 400) return lose()
+    // It does not know the place, another boot's or one its log let go of, or one of the names
+    if (r.ok === false && r.status === 400) return chosen ? void poll(after, true) : lose()
     const page = r.ok ? pageOf(r.body) : null
     if (!page) return later(AGAIN_MS, () => void take())
     if (page.gap) return lose()
     lost = false
+    older = plain
     const heard = page.events.map(heardOf).filter((e) => e !== null)
-    if (heard.length > 0) o.onHeard(heard)
+    const early = heard.length === 0 && o.platform.now() - asked < REST_MS
+    if (heard.length > 0 || (resting && !early)) o.onHeard(heard)
     if (mine !== turn) return
-    if (heard.length === 0 && o.platform.now() - asked < REST_MS) later(REST_MS, () => void poll(page.cursor))
+    if (early) later(REST_MS, () => void poll(page.cursor))
     else void poll(page.cursor)
   }
 
   const start = (): void => {
     stop()
     running = true
-    lost = false
+    lost = older = false
     void take()
   }
 

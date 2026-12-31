@@ -401,7 +401,12 @@ export function createViews(o: { runtimeId: string; calls: Pick<Calls, 'call'>; 
     },
     heard: (events) => {
       const kinds = new Set<Kind>(events.flatMap((e) => kindsOf(e.type)))
-      if (resting) return void (kinds.has('activity') && lists.activity.ask())
+      if (resting) {
+        // No event tells of a prompt that was answered at the computer itself: it is looked at after each wait
+        const waits = events.length === 0 && lists.activity.view().value?.some((r) => r.what === 'asks' && r.stands === 'open')
+        if (waits || kinds.has('activity')) lists.activity.ask()
+        return
+      }
       for (const k of kinds) lists[k].ask()
       for (const w of watched) if (events.some((e) => w.hears(e))) w.reader.ask()
     },

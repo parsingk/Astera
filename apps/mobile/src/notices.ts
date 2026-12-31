@@ -58,6 +58,8 @@ client.on(tell)
 prefs.on(tell)
 lock.on(tell)
 AppState.addEventListener('change', tell)
+// Switched off in the phone's settings meanwhile, notices are no reason to go on
+if (isAndroid) Link.addListener('tick', tell)
 
 /** The person changes what the phone lets the app do outside of it. Android's is there with the app; an iPhone says so after. */
 function onPhone(cb: () => void): () => void {

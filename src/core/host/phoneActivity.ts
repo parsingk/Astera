@@ -88,5 +88,8 @@ export function activityRows(o: ActivityFrom): ActivityRow[] {
     rows.set(key, { id: e.id, at: e.occurredAt, what, stands, ...(job ? { job } : { session: own }) })
   }
   const order = new Map(o.events.map((e, i) => [e.id, i]))
-  return [...rows.values()].sort((a, b) => order.get(b.id)! - order.get(a.id)!).slice(0, o.limit)
+  const all = [...rows.values()].sort((a, b) => order.get(b.id)! - order.get(a.id)!)
+  // One that waits for the person is not left out for what happened after it
+  const kept = new Set([...new Set([...all.filter((r) => r.what === 'asks' && r.stands === 'open'), ...all])].slice(0, o.limit))
+  return all.filter((r) => kept.has(r))
 }

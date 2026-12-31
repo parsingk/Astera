@@ -85,8 +85,17 @@ export const PHONE_COMMANDS: Readonly<Record<string, PhoneCommand>> = {
 }
 
 /** What a paired computer may send and a phone may not, so that a command added for computers is decided for phones too
- *  (phoneGate.test.ts asks). It opens and closes nothing: only the table above does. */
+ *  (phoneGate.test.ts asks), with what is for whoever sits at this computer. It opens and closes nothing: only the table
+ *  above does. A phone that asks for what is in neither has an app newer than this Astera, and is told that. */
 export const PHONE_CLOSED: readonly string[] = [
+  // The list of phones itself (phoneAdmin.ts)
+  'phones-status',
+  'phones-offer',
+  'phones-offer-wait',
+  'phones-offer-cancel',
+  'phones-answer',
+  'phones-set',
+  'phones-revoke',
   // Answered in another shape: one project's name is in the list, and accounts carry folders (`accounts-usage` instead)
   'projects-get',
   'accounts-list',
@@ -203,12 +212,16 @@ export const PHONE_CLOSED: readonly string[] = [
   'terminals-close'
 ]
 
-export type PhoneRefused = { status: 400 | 403; body: { error: string; code: 'INVALID_ARGUMENT' | 'PHONE_NOT_ALLOWED' | 'NAMES_ONLY' } }
+export type PhoneRefused =
+  | { status: 400 | 403; body: { error: string; code: 'INVALID_ARGUMENT' | 'PHONE_NOT_ALLOWED' | 'NAMES_ONLY' } }
+  /** An app newer than this Astera asks for it. */
+  | { status: 501; body: { error: string; code?: undefined } }
 
 /** Why this phone may not send this, or null. Which project its target is in is asked after (phoneScope.ts). */
 export function phoneRefusal(cmd: string, args: Record<string, unknown>, grant: PhoneGrant): PhoneRefused | null {
   const refused = (error: string, code: 'PHONE_NOT_ALLOWED' | 'NAMES_ONLY'): PhoneRefused => ({ status: 403, body: { error, code } })
-  if (!Object.hasOwn(PHONE_COMMANDS, cmd)) return refused(`${cmd} is not available to a phone`, 'PHONE_NOT_ALLOWED')
+  if (PHONE_CLOSED.includes(cmd)) return refused(`${cmd} is not available to a phone`, 'PHONE_NOT_ALLOWED')
+  if (!Object.hasOwn(PHONE_COMMANDS, cmd)) return { status: 501, body: { error: `this Host does not answer ${cmd}; update the Astera app` } }
   const row = PHONE_COMMANDS[cmd]
   if (row.action !== 'see' && row.action !== 'leave' && !grant.actions.includes(row.action)) return refused(`${cmd} is not switched on for this phone`, 'PHONE_NOT_ALLOWED')
   // Nobody answers what they cannot read, so an answer is closed with the content it is to

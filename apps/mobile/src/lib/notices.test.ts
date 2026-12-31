@@ -126,6 +126,32 @@ describe('telling', () => {
     m.timers[0].run()
     expect(m.cards.now()).toBeNull()
   })
+  it('on the screen is one card for all that is new: what is asked, else the newest', () => {
+    const m = make()
+    const done = (id: string) => notice('ends', row('done', job(), { id }))
+    m.at.screen = true
+    m.at.computers.push({ ...m.at.computers[0], runtimeId: 'b' })
+    m.news({ show: [done('e3'), asks, done('e2')], stay: new Set([SUBJECT]) })
+    m.news({ show: [done('f1')], stay: new Set([SUBJECT]) }, 1)
+    m.telling.tell()
+    expect(m.cards.now()).toMatchObject({ runtimeId: 'a', row: { id: 'e1' } })
+    m.news({ show: [done('e5'), done('e4')], stay: new Set([SUBJECT]) })
+    m.telling.tell()
+    expect(m.cards.now()).toMatchObject({ runtimeId: 'a', row: { id: 'e5' } })
+  })
+  it('that said what the work is goes once the person does not want it to', () => {
+    const m = make()
+    m.at.prefs = { ...ON, content: true }
+    m.news({ show: [asks], stay: new Set([SUBJECT]) })
+    m.telling.tell()
+    m.news({ stay: new Set([SUBJECT]) })
+    m.telling.tell()
+    expect(m.did.filter((d) => d.startsWith('drop'))).toEqual([])
+    m.at.prefs = ON
+    m.telling.tell()
+    m.telling.tell()
+    expect(m.did.filter((d) => d.startsWith('drop'))).toEqual([`drop a ${SUBJECT}`])
+  })
   it('in the quiet hours is nothing outside the app', () => {
     const m = make()
     m.news({ show: [asks], stay: new Set([SUBJECT]), quiet: true })

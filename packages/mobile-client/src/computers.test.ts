@@ -868,6 +868,35 @@ describe('what happened on a computer', () => {
     expect(shown(c.at('a'))).toEqual(['e1'])
   })
 
+  it('of a computer written to before its first look is of before, and the reply is new', async () => {
+    const c = await make([computer('a')])
+    await signIn(c.wire('a'))
+    await give(c.wire('a'), 'events-poll', { events: [], cursor: 'c1', gap: false })
+    const sent = c.at('a').run('sessions-send', { id: 's1', text: 'go on' })
+    await settled()
+    await give(c.wire('a'), 'sessions-send', { ok: true })
+    await sent.end
+    await settled()
+    await give(c.wire('a'), 'activity-list', { rows: [happened('e2'), replied('e1')] })
+    expect([shown(c.at('a')), [...c.at('a').unread], c.at('a').activity.value?.map((r) => r.id)]).toEqual([[], [], ['e2']])
+    await hears(c.wire('a'), [replied('e3'), happened('e2')])
+    expect(shown(c.at('a'))).toEqual(['e3'])
+  })
+
+  it('of a project this phone was let see since is of before', async () => {
+    const c = await live()
+    await hears(c.wire('a'), [happened('e1')])
+    expect(shown(c.at('a'))).toEqual(['e1'])
+    c.wire('a').gives({ t: 'closing', code: 'PHONE_GRANT_CHANGED' })
+    await settled()
+    await signIn(c.wire('a'), { grant: { ...grant, projects: ['p1', 'p2'] } })
+    const others = [happened('e3', { job: { ...job('j3', 'x'), projectId: 'p2' } }), happened('e2', { job: job('j2', 'y') }), happened('e1')]
+    await fill(c.wire('a'), { activity: others })
+    expect([shown(c.at('a')), [...c.at('a').unread]]).toEqual([['e2'], ['e2', 'e1']])
+    await hears(c.wire('a'), [happened('e4', { job: { ...job('j4', 'z'), projectId: 'p2' } }), ...others])
+    expect(shown(c.at('a'))).toEqual(['e4'])
+  })
+
   it('is told of again after a start where the store kept nothing, and nothing worse', async () => {
     const c = await live()
     c.p.store.fails = true
@@ -951,6 +980,25 @@ describe('off the screen, where the phone holds the app', () => {
     expect(c.at('a').news(CHOICES)?.show.map((n) => n.row.id)).toEqual(['e1'])
     await give(w, 'events-poll', { events: [{ type: 'job.updated' }], cursor: 'c4', gap: false })
     expect(w.of('call').slice(before).map((f) => f.cmd)).toEqual(['activity-list', 'events-poll', 'events-poll'])
+  })
+
+  it('what is asked is looked at again after each wait: one that was answered at the computer has no event', async () => {
+    const c = await away()
+    const w = c.wire('a')
+    const asks = { ...happened('e1'), what: 'asks' }
+    await give(w, 'activity-list', { rows: [asks] })
+    expect(c.at('a').news(CHOICES)?.stay).toEqual(new Set(['job:j1']))
+    const read = () => w.of('call').filter((f) => f.cmd === 'activity-list').length
+    const before = read()
+    await give(w, 'events-poll', { events: [{ type: 'session.input_needed' }], cursor: 'c2', gap: false })
+    await give(w, 'activity-list', { rows: [asks] })
+    await c.p.clock.pass(240_000)
+    await give(w, 'events-poll', { events: [], cursor: 'c3', gap: false })
+    await give(w, 'activity-list', { rows: [{ ...asks, stands: 'answered' }] })
+    expect([read() - before, c.at('a').news(CHOICES)?.stay]).toEqual([2, new Set()])
+    await c.p.clock.pass(240_000)
+    await give(w, 'events-poll', { events: [], cursor: 'c4', gap: false })
+    expect(read() - before).toBe(2)
   })
 
   it('it lets go when it is not held any more, and is back at rest when it is again', async () => {

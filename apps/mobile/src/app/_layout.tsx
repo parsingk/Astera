@@ -1,7 +1,7 @@
 import { Stack } from 'expo-router/stack'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { StatusBar, View } from 'react-native'
-import { load, useLocked, useStart } from '../client'
+import { load, lock, useLocked, useStart } from '../client'
 import { Button } from '../ui/Button'
 import { Lock } from '../ui/Lock'
 import { LookProvider, useLook } from '../ui/Look'
@@ -14,6 +14,8 @@ import { Toast } from '../ui/Toast'
 export const unstable_settings = { anchor: 'index' }
 
 export default function Root(): ReactNode {
+  // Android closes the window of an app that is left and may keep it at work: a new one shows nothing before the lock is asked
+  useState(() => lock.back())
   return (
     <LookProvider>
       <Screens />

@@ -68,9 +68,9 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate {
   /// Once the system has all that were shown.
   func shown(_ then: @escaping () -> Void) { going.notify(queue: queue, execute: then) }
 
-  /// The app says it itself while it is on the screen (src/ui/News.tsx).
+  /// The app says it itself while a person sees it (src/ui/News.tsx), and asks for no notice then: this one is over its lock.
   func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
-    done([])
+    done([.banner, .list, .sound])
   }
 
   /// Opened as a link of the app's own: the way there is the same whether the app was at work or is only starting.

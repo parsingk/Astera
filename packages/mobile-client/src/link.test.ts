@@ -268,6 +268,30 @@ describe('coming back', () => {
     expect(l.p.wires).toHaveLength(3)
   })
 
+  it('looked at, leaves a try that slept through its own time, and no other', async () => {
+    const l = await live()
+    l.link.rest(true)
+    l.p.wire().drops()
+    l.link.check()
+    await settled()
+    expect([l.at().at, l.p.wires.length]).toEqual(['signing-in', 2])
+    l.link.check()
+    await settled()
+    expect(l.p.wires).toHaveLength(2)
+    l.p.clock.sleep(60_000)
+    l.link.check()
+    await settled()
+    expect(l.p.wires).toHaveLength(3)
+    // One that ended waits for the person
+    l.p.wire().gives({ t: 'phone-refused', code: 'PHONE_PROTOCOL', protocol: { min: 99, max: 99 } })
+    await settled()
+    expect(l.at().at).toBe('ended')
+    l.p.clock.sleep(60_000)
+    l.link.check()
+    await settled()
+    expect(l.p.wires).toHaveLength(3)
+  })
+
   it('is not brought back by another network while it is off, or once it is not paired', async () => {
     const off = make()
     off.link.again()

@@ -90,6 +90,7 @@ class AsteraLinkModule : Module() {
         }
       )
       links[id] = link
+      if (Hold.on) Hold.awake(context, Hold.TRY_MS)
       Thread({
         try {
           link.open(address, port, pin)

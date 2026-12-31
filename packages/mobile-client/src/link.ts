@@ -4,7 +4,7 @@ import type { ControllerFrame } from '../../../src/core/remote/frames'
 import { PHONE_PROTOCOL, phoneAuthText, type ProtocolRange } from '../../../src/core/remote/phoneText'
 import { olderSide, type Computer } from './pair'
 import type { Platform } from './platform'
-import { openConn, reach, type Conn, type PhoneIn } from './wire'
+import { openConn, passed, reach, REACH_MS, type Conn, type PhoneIn } from './wire'
 
 /** What the computer says of itself and of this phone at a sign-in. */
 export type Ready = Omit<Extract<PhoneIn, { t: 'phone-ready' }>, 't'>
@@ -61,6 +61,7 @@ export function createLink(o: {
   let conn: Conn | null = null
   let tries = 0
   let liveAt = 0
+  let triedAt = 0
   let resting = false
   /** The try going on: what an earlier one still brings is not heard. */
   let turn = 0
@@ -111,6 +112,7 @@ export function createLink(o: {
   const connect = async (): Promise<void> => {
     drop()
     const mine = turn
+    triedAt = platform.now()
     enter({ at: 'connecting' })
     let others = 0
     for (const address of addresses) {
@@ -178,6 +180,7 @@ export function createLink(o: {
     check: () => {
       if (state.at === 'waiting') now()
       else if (state.at === 'live' && conn?.quiet()) again()
+      else if ((state.at === 'connecting' || state.at === 'signing-in') && passed(platform.now() - triedAt, addresses.length * REACH_MS + SIGN_IN_MS)) again()
     },
     state: () => state,
     send: (f) => {

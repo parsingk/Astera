@@ -82,6 +82,9 @@ export function reach(platform: Pick<Platform, 'connect' | 'after'>, at: { addre
   })
 }
 
+/** Whether it is longer ago than `ms`. Behind a clock that was set back it could have been any time. */
+export const passed = (ago: number, ms: number): boolean => ago > ms || ago < 0
+
 export interface Conn {
   send(f: ControllerFrame): void
   /** The phone goes off the screen and stays connected, or comes back. */
@@ -174,7 +177,7 @@ export function openConn(o: { wire: Wire; platform: Pick<Platform, 'after' | 'no
       put(JSON.stringify({ t: 'phone-rest', on }))
       if (!on) put('{"t":"ping"}')
     },
-    quiet: () => o.platform.now() - heardAt > silence,
+    quiet: () => passed(o.platform.now() - heardAt, silence),
     close
   }
 }

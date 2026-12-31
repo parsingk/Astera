@@ -24,10 +24,10 @@ export const choicesOf = (prefs: Prefs, state: NoticeState): Choices => {
   const { asks, ends, replies, quiet } = prefs
   return { asks, ends, replies, quiet: quiet.on ? { from: quiet.from, to: quiet.to } : null }
 }
-/** Whether Android is to keep the app at work off the screen. */
 /** There is somebody to tell, of something. */
 const wanted = ({ prefs, state, computers }: { prefs: Prefs; state: NoticeState; computers: number }): boolean =>
   computers > 0 && isOn(prefs, state) && (prefs.asks || prefs.ends || prefs.replies)
+/** Whether Android is to keep the app at work off the screen. */
 export const holds = (o: Parameters<typeof wanted>[0]): boolean => wanted(o) && o.prefs.hold
 /** The notice that is up as long as it does. */
 export function lasting(computers: ReadonlyArray<{ name: string; there: boolean }>, t: Say): { title: string; text: string } {
@@ -127,20 +127,17 @@ export function createTelling(o: TellingFrom): { tell(): void } {
   let up: Set<string> | null = null
   let held: string | undefined
   let looks: boolean | undefined
+  /** Those that are up may say what the work is. */
+  let content = false
   let telling = false
   let again = false
 
-  const say = (runtimeId: string, news: News, on: boolean): void => {
+  const say = (runtimeId: string, news: News): void => {
+    if (news.quiet) return
     const [now, language] = [o.now(), o.language()]
     const t = sayIn(language)
     for (const n of news.show) {
       const key = `${runtimeId} ${n.subject}`
-      if (on) {
-        cards.put({ key, runtimeId, row: n.row })
-        continue
-      }
-      if (news.quiet) continue
-      const { content } = o.prefs()
       phone.noticeShow({ key, channel: n.kind, ...noticeSaid(n, content, now, language, t), link: noticeLink(runtimeId, n), at: Date.parse(n.row.at), plain: !content })
       up!.add(key)
     }
@@ -151,13 +148,23 @@ export function createTelling(o: TellingFrom): { tell(): void } {
     const asked = { choices: choicesOf(prefs, state), minute: date.getHours() * 60 + date.getMinutes() }
     const seeing = on ? o.seeing() : null
     up ??= new Set(phone.noticeKeys())
+    if (content && !prefs.content && up.size > 0) {
+      phone.noticeDrop([...up])
+      up.clear()
+    }
+    content = prefs.content
     /** What each may have up; null where nothing is known of it yet. */
     const stay = new Map<string, ReadonlySet<string> | null>()
+    const fresh: Array<Notice & { runtimeId: string }> = []
     for (const c of computers) {
       const news = c.news({ ...asked, seeing: seeing?.runtimeId === c.runtimeId ? seeing.subject : null })
       stay.set(c.runtimeId, news && news.stay)
-      if (news) say(c.runtimeId, news, on)
+      if (news && on) fresh.push(...news.show.map((n) => ({ ...n, runtimeId: c.runtimeId })))
+      else if (news) say(c.runtimeId, news)
     }
+    // There is one card, and what is asked is not to be hidden behind what is only over
+    const first = fresh.find((n) => n.kind === 'asks') ?? fresh[0]
+    if (first) cards.put({ key: `${first.runtimeId} ${first.subject}`, runtimeId: first.runtimeId, row: first.row })
     const stands = (key: string): boolean => {
       const [runtimeId, subject] = [key.slice(0, key.indexOf(' ')), key.slice(key.indexOf(' ') + 1)]
       return stay.has(runtimeId) && (stay.get(runtimeId)?.has(subject) ?? true)

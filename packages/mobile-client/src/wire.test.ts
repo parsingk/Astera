@@ -94,6 +94,11 @@ describe('one connection', () => {
     expect(c.conn.quiet()).toBe(false)
     c.clock.sleep(600_001)
     expect(c.conn.quiet()).toBe(true)
+    // A clock that was set back says nothing of how long it was
+    c.wire.gives({ t: 'ping' })
+    c.clock.sleep(-1)
+    expect(c.conn.quiet()).toBe(true)
+    c.clock.sleep(600_002)
     await c.clock.pass(600_000)
     expect(c.ends).toEqual([{ why: 'silent' }])
   })
