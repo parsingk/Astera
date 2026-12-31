@@ -55,7 +55,8 @@ async function tour(at: Start): Promise<void> {
       const its = (): string | undefined => client.computers()[0]?.sessions.value?.map((s) => s.title).join()
       const before = its()
       await until('the example in another language', () => client.computers()[0]?.state.at === 'live' && its() && (language === 'ko' || its() !== before))
-      const store = (name: string): Promise<void> => picture(`store-${language}-${name}`)
+      // A list that has just come shows for a moment how long it is, at its side
+      const store = (name: string): Promise<void> => pause(1500).then(() => picture(`store-${language}-${name}`))
       const at = async (to: Href, name: string): Promise<void> => {
         router.push(to)
         await store(name)
