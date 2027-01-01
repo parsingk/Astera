@@ -59,6 +59,11 @@ export function ask(command, args) {
   const r = spawnSync(command, args, { encoding: 'utf8', maxBuffer: 1 << 26 })
   return r.status === 0 ? r.stdout.trim() : null
 }
+/** All a command says, on either of its outputs: xcodebuild writes its help as an error. */
+export function said(command, args) {
+  const r = spawnSync(command, args, { encoding: 'utf8', maxBuffer: 1 << 26 })
+  return `${r.stdout ?? ''}${r.stderr ?? ''}`
+}
 
 /** The Xcode of this Mac, or why the app cannot be built here. */
 export function toolsHere() {
