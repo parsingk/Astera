@@ -103,8 +103,12 @@ const DOES = {
   enter: () => phone.enter(),
   giveUp: () => phone.giveUp(),
   stage: ({ command, q }) => stage.say(command, q),
-  async home({ seconds }) {
+  home() {
     phone.home()
+    return true
+  },
+  /** Said by an app that is off the screen: whether it is connected so much later, when it is shown again. */
+  async gone({ seconds }) {
     await sleep(seconds * 1000)
     const connected = (await stage.say('phones')).some((p) => p.connected)
     phone.start()
