@@ -9,7 +9,7 @@ Astera Mobile
 ## Subtitle (App Store, 30)
 
 ```text
-PCのAIコーディングエージェントを確認
+PCのAIコーディングエージェントをモバイルで
 ```
 
 ## Short description (Google Play, 80)

@@ -1,7 +1,7 @@
 // What a session or a Task asks, where this phone can answer it: over a list as a sheet, and in a conversation in the place of
 // the composer. A command may be allowed only once its end was on the screen.
 import { useRouter } from 'expo-router'
-import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react'
 import { Pressable, ScrollView, Text as Native, TextInput, useWindowDimensions, View } from 'react-native'
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg'
 import type { Asks, ComputerView } from '../../../../packages/mobile-client/src'
@@ -56,6 +56,11 @@ function Approve({ ask, off, small, onGive }: Part<Approval> & { small?: boolean
     Object.assign(at.current, o)
     if (isSeen(at.current)) setSeen(true)
   }
+  // An iPhone has been seen to say neither size of the first one it draws, which then could not be allowed
+  useLayoutEffect(() => {
+    box.current?.getNativeScrollRef()?.measure((_x, _y, _width, shown) => look({ shown }))
+    box.current?.getInnerViewRef()?.measure((_x, _y, _width, whole) => look({ whole }))
+  }, [])
   const more = (): void => {
     if (!open) setOpen(true)
     else box.current?.scrollTo({ y: at.current.y + at.current.shown * 0.85 })

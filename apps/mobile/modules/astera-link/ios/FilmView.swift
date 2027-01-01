@@ -149,9 +149,15 @@ final class FilmView: ExpoView {
     // Its sound may be known where its pictures are not
     if size.width == 0 { return fails("format") }
     ready = true
+    paced()
     onReady(["durationMs": FilmView.ms(item.duration), "width": Int(size.width), "height": Int(size.height)])
     if begins > 0 { seek(begins) }
     if playing { go() }
+  }
+
+  private func paced() {
+    guard let item = player?.currentItem, item.duration.isNumeric else { return }
+    film?.plays(waits ? nil : item.duration.seconds)
   }
 
   /// A call or pulled out earphones stop it, and no one else tells of that.
@@ -160,6 +166,7 @@ final class FilmView: ExpoView {
     let on = playing && p.timeControlStatus == .waitingToPlayAtSpecifiedRate
     if on != waits {
       waits = on
+      paced()
       onWait(["on": on])
     }
     if playing && goesOn && !ended && p.timeControlStatus == .paused {

@@ -9,7 +9,7 @@ Astera Mobile
 ## Subtitle (App Store, 30)
 
 ```text
-Sigue a tus agentes de código
+Tus agentes de IA, en el móvil
 ```
 
 ## Short description (Google Play, 80)

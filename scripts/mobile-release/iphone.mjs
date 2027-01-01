@@ -13,7 +13,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { cleanEnv } from '../mac-check/ci.mjs'
-import { ask, createSteps, install, toolsHere } from '../mac-check/mobile.mjs'
+import { ask, createSteps, install, said, toolsHere } from '../mac-check/mobile.mjs'
 import { exportOptions, nameOf, refusal, teamOf, unknownIn, without } from './release.mjs'
 
 const root = realpathSync(join(dirname(fileURLToPath(import.meta.url)), '../..'))
@@ -34,7 +34,7 @@ async function main(args) {
   if (changed) refuse(changed)
   const options = exportOptions(team)
   // Before the long part: Apple has renamed these before
-  const unknown = unknownIn(ask('xcodebuild', ['-help']) ?? '', options.keys)
+  const unknown = unknownIn(said('xcodebuild', ['-help']), options.keys)
   if (unknown.length > 0) refuse(`이 Xcode(${xcode})가 모르는 이름이 있습니다: ${unknown.join(', ')}. xcodebuild -help를 보고 release.mjs를 고쳐야 합니다.`)
 
   const commit = ask('git', ['-C', root, 'rev-parse', 'HEAD'])

@@ -37,9 +37,9 @@ export async function prove({ part, ...at }: Start, show: (line: string) => void
     let look = (): void => {}
     wire.onEnd(() => (ends++, look()))
     wire.onLine((l) => (lines.push(l), look()))
-    const when = <T>(what: string, read: () => T | undefined): Promise<T> =>
+    const when = <T>(what: string, read: () => T | undefined, ms = LONGEST_MS): Promise<T> =>
       new Promise((give, fail) => {
-        const late = setTimeout(() => fail(new Error(`waited for ${what}: ${lines.length} lines, ${ends} ends`)), LONGEST_MS)
+        const late = setTimeout(() => fail(new Error(`waited for ${what}: ${lines.length} lines, ${ends} ends`)), ms)
         look = () => {
           const v = read()
           if (v === undefined) return
@@ -49,7 +49,7 @@ export async function prove({ part, ...at }: Start, show: (line: string) => void
         }
         look()
       })
-    return { lines, ends: () => ends, next: () => when('a line', () => lines.shift()), when }
+    return { lines, ends: () => ends, next: (ms?: number) => when('a line', () => lines.shift(), ms), when }
   }
   /** Asks the computer's side for one kind of connection. */
   const ask = async (want: object): Promise<{ wire: Wire } & ReturnType<typeof reader>> => {
@@ -70,9 +70,9 @@ export async function prove({ part, ...at }: Start, show: (line: string) => void
     show(line)
     desk.wire.send(JSON.stringify({ do: 'say', text: line }))
   }
-  const done = async (does: object): Promise<any> => {
+  const done = async (does: object, ms?: number): Promise<any> => {
     desk.wire.send(JSON.stringify(does))
-    return JSON.parse(await desk.next())
+    return JSON.parse(await desk.next(ms))
   }
   const held = async (name: string, run: () => Promise<string | void>): Promise<void> => {
     const from = Date.now()
@@ -380,9 +380,14 @@ export async function prove({ part, ...at }: Start, show: (line: string) => void
     f.show({ playing: true, at: 10_000 })
     await f.is('playing from there', () => f.said.at > 10_200)
     await stage('unplug')
-    await f.is('waiting', () => f.waiting() && f.said.waits.at(-1) === true)
-    const stood = f.said.at
-    await stage('plug')
+    let stood = 0
+    try {
+      await f.is('waiting', () => f.waiting() && f.said.waits.at(-1) === true)
+      stood = f.said.at
+    } finally {
+      // Away for good, it would fail every case after this one
+      await stage('plug')
+    }
     await live()
     f.open.retry()
     await f.is('going on', () => f.said.at > stood + 1000 && f.said.waits.at(-1) === false)
@@ -537,7 +542,8 @@ export async function prove({ part, ...at }: Start, show: (line: string) => void
       return told.join(', ')
     })
   await held('off screen its connection is closed, and it is back at once when shown', async () => {
-    same(await done({ do: 'home', seconds: 26 }), false)
+    // The clock goes on while the app is off the screen, and what is late by it is the first to run after
+    same(await done({ do: 'home', seconds: 26 }, 26_000 + LONGEST_MS), false)
     const from = Date.now()
     await live(5000)
     return `live ${Date.now() - from} ms after`

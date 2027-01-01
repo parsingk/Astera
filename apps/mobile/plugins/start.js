@@ -10,7 +10,7 @@ const withStart = (source) => {
 extension AppDelegate {
   @objc func ${START}() {
     guard let factory = reactNativeFactory else { return }
-    factory.rootViewFactory.initializeReactHost(withLaunchOptions: nil, bundleConfiguration: factory.bundleConfiguration, devMenuConfiguration: RCTDevMenuConfiguration.default())
+    factory.rootViewFactory.initializeReactHost(launchOptions: nil, bundleConfiguration: factory.bundleConfiguration, devMenuConfiguration: RCTDevMenuConfiguration.default())
   }
 }
 `

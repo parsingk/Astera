@@ -4,6 +4,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { said } from '../mac-check/mobile.mjs'
 import { exportOptions, isSigned, nameOf, refusal, teamOf, unknownIn, without } from './release.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
@@ -47,6 +48,11 @@ describe('the upload of the iPhone app', () => {
     expect(unknownIn(help.replace('app-store-connect', 'app-store'), keys)).toEqual(['app-store-connect'])
     expect(unknownIn(help.replace('\tteamID : String', ''), keys)).toEqual(['teamID'])
     expect(unknownIn('', keys)).toEqual([...keys, 'app-store-connect', 'upload'])
+  })
+  it('reads a help that is written as an error, as xcodebuild writes its own', () => {
+    expect(said(process.execPath, ['-e', 'console.log("out"); console.error("err")'])).toBe('out\nerr\n')
+    expect(said('no-such-command', [])).toBe('')
+    expect(read('scripts/mobile-release/iphone.mjs')).toContain("unknownIn(said('xcodebuild', ['-help']), options.keys)")
   })
   it('says nobody’s team', () => expect(without(`team ${TEAM}, again ${TEAM}`, TEAM)).toBe('team ••••••••••, again ••••••••••'))
 })
