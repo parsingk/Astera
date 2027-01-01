@@ -23,6 +23,9 @@ WHAT IS DIFFERENT WITH A REAL PC
 - The background task looks now and then for a question that waits on the paired PC.
 The attached video, taken on an iPhone, shows pairing with a PC and using the app after it.
 
+NOT A REMOTE DESKTOP
+The app does not show the PC's screen and does not control its mouse or keyboard. Its own screens show the progress, messages and results that the Astera app on the PC reports, and send the user's answers back. It connects only to a PC the user has paired by approving it on that PC. A VPN is optional, for a user who is away from the PC's network.
+
 AI CONTENT
 The app does not generate content or call an AI service itself. It shows the work of agents the user installed and signed in to on their own PC. "Contact us" in the settings is where a problem can be reported.
 ```
