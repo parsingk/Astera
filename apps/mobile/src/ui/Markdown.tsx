@@ -66,7 +66,7 @@ function Line({ of, heading, cell = false, style }: { of: readonly Inline[]; hea
       accessibilityRole={heading ? 'header' : undefined}
       accessibilityLabel={spoken(of)}
       lineBreakStrategyIOS="hangul-word"
-      style={[{ fontSize: 16, lineHeight: 26, color: c.text }, term && { fontFamily: MONO }, style, term && { fontSize: 13, lineHeight: 21 }]}
+      style={[{ fontSize: 16, lineHeight: 26, color: c.text }, Platform.OS === 'ios' && { overflow: 'visible' }, term && { fontFamily: MONO }, style, term && { fontSize: 13, lineHeight: 21 }]}
     >
       <Pieces of={of} cell={cell} />
     </Native>
@@ -77,6 +77,7 @@ function Pieces({ of, cell, link = false }: { of: readonly Inline[]; cell: boole
   const { c } = useLook()
   const term = use(Term)
   const onFile = use(OnFile)
+  const { fontScale } = useWindowDimensions()
   return of.map((x, i) => {
     switch (x.kind) {
       case 'text':
@@ -88,9 +89,13 @@ function Pieces({ of, cell, link = false }: { of: readonly Inline[]; cell: boole
         if (term) return <Native key={i} style={{ color }}>{x.text}</Native>
         // A ground of its own is drawn below the line it stands in, which shows beside the other cells
         if (!isChip(x.text, { cell, link, term })) return <Native key={i} style={{ fontFamily: MONO, fontSize: 14, color }}>{x.text}</Native>
+        const chip = { paddingHorizontal: 6, borderRadius: 6, backgroundColor: c.fill }
+        const text = <Native style={{ fontFamily: MONO, fontSize: 14, lineHeight: 22, color }}>{x.text}</Native>
+        if (Platform.OS === 'android') return <View key={i} style={{ ...chip, transform: [{ translateY: 6 }] }}>{text}</View>
+        // An iPhone lets down the whole line for what stands higher in it than its letters. The ground reaches past the line, which is why a Line cuts nothing off
         return (
-          <View key={i} style={{ paddingHorizontal: 6, borderRadius: 6, backgroundColor: c.fill, transform: [{ translateY: 6 }] }}>
-            <Native style={{ fontFamily: MONO, fontSize: 14, lineHeight: 22, color }}>{x.text}</Native>
+          <View key={i} style={{ height: 18 * fontScale, transform: [{ translateY: 3 }] }}>
+            <View style={{ ...chip, marginVertical: -2 * fontScale }}>{text}</View>
           </View>
         )
       }
