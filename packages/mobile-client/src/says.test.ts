@@ -17,6 +17,7 @@ describe('what a refusal means', () => {
     [409, { error: 'it was merged', reason: 'merged' }, { say: 'not-now', why: 'merged' }],
     [409, { error: 'no checks', reason: 'no-checks' }, { say: 'not-now', why: 'no-checks' }],
     [409, { error: 'x', reason: 'something new' }, { say: 'unknown' }],
+    [400, { error: 'CWD_MISSING: /work/demo does not exist', code: 'CWD_MISSING' }, { say: 'not-now', why: 'folder-gone' }],
     [404, { code: 'NOT_FOUND' }, { say: 'gone' }],
     [404, {}, { say: 'gone' }],
     [501, { code: 'NOT_OFFERED' }, { say: 'older-astera' }],

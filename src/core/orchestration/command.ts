@@ -8778,7 +8778,10 @@ export async function handleCommand(
           }))
         )
       } catch (e) {
-        return bad(`could not start the session: ${e instanceof Error ? e.message : String(e)}`)
+        const message = e instanceof Error ? e.message : String(e)
+        const error = `could not start the session: ${message}`
+        // As an agent's session answers it: a phone says it in words of its own, and reads the code alone
+        return message.startsWith('CWD_MISSING') ? { status: 400, body: { error, code: 'CWD_MISSING' } } : bad(error)
       }
     }
     /**

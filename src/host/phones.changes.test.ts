@@ -28,6 +28,8 @@ let turns: Array<SessionTurn | null>
 let typed: SessionTurn | null
 let cards: Array<{ id: string; kind: 'approval'; about: { tool: string; lines: string[] }; decisions: string[] }>
 let created: Array<Record<string, unknown>>
+/** Whether a new session finds no folder to start in. */
+let folderGone: boolean
 let sessions: HostSession[]
 /** Whether this Host runs the checks. */
 let drives: boolean
@@ -56,6 +58,7 @@ beforeEach(async () => {
   did = []
   drives = false
   created = []
+  folderGone = false
   turns = [waiting]
   typed = waiting
   cards = []
@@ -92,7 +95,10 @@ beforeEach(async () => {
     log: () => {},
     chats,
     drive: { owns: () => drives, checks: { recheck: async (a: { taskId: string }) => (did.push(`recheck ${a.taskId}`), { ok: true }) } } as never,
-    createSession: async (o: Record<string, unknown>) => (created.push(o), did.push('create'), { id: 'term_new' }) as never,
+    createSession: async (o: Record<string, unknown>) => {
+      if (folderGone) throw new Error(`CWD_MISSING: ${String(o.cwd)} does not exist`)
+      return (created.push(o), did.push('create'), { id: 'term_new' }) as never
+    },
     sessions: {
       listSessions: async () => sessions,
       sessionById,
@@ -367,6 +373,11 @@ describe('a session a phone starts', () => {
   it('is a chat in the project’s folder, a person’s', async () => {
     expect(await ask('sessions-create', { ...start, title: 'From the phone' })).toMatchObject({ status: 200, body: { id: 'term_new' } })
     expect(created).toEqual([{ kind: 'chat', accountId: 'acc_1', cwd: roots.mine, title: 'From the phone', prompt: start.prompt, rollAccountIds: [], unattended: 'hold' }])
+  })
+  it('is told where the folder of the project is gone', async () => {
+    folderGone = true
+    const r = await ask('sessions-create', start)
+    expect([r.status, code(r)]).toEqual([400, 'CWD_MISSING'])
   })
   it('starts on the model it names', async () => {
     await ask('sessions-create', { ...start, model: 'opus', effort: 'low' })

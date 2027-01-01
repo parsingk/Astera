@@ -24,7 +24,7 @@ export interface Said {
     /** Somebody answered it before, or it is not asked any more. */
     | 'answered-before'
     | 'gone'
-    /** The work cannot be sent back, or checked again, as it stands: `why`. */
+    /** The work cannot be sent back, or checked again, or a session started, as it stands: `why`. */
     | 'not-now'
     /** The file is not the one that was being read any more. */
     | 'changed'
@@ -62,6 +62,8 @@ export function said(r: { status: number; body: Record<string, unknown> }): Said
   }
   if (r.status === 409 && reason === 'not-open') return { say: 'answered-before' }
   if (r.status === 409 && WHYS.includes(reason)) return { say: 'not-now', why: reason as Said['why'] }
+  // What a session was to start in: a project stays registered when its folder is deleted
+  if (code === 'CWD_MISSING') return { say: 'not-now', why: 'folder-gone' }
   if (r.status === 404) return { say: 'gone' }
   const other = typeof on === 'string' ? { on } : {}
   if (r.status === 501) return { say: 'older-astera', ...other }
