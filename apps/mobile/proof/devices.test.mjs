@@ -1,7 +1,7 @@
 // What the proof does to a phone (devices.mjs), with an adb that only writes down what it is told.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const told = vi.hoisted(() => ({ lines: [], packages: '', files: [] }))
+const told = vi.hoisted(() => ({ lines: [], packages: '', files: [], notices: '' }))
 const LOOK = 'shell find /sdcard/Movies/Astera /sdcard/Pictures/Astera -type f 2>/dev/null; true'
 const TIDY = 'shell rmdir /sdcard/Movies/Astera /sdcard/Pictures/Astera 2>/dev/null; true'
 vi.mock('node:child_process', () => ({
@@ -10,6 +10,7 @@ vi.mock('node:child_process', () => ({
     const line = args.slice(2).join(' ')
     told.lines.push(line)
     if (line.startsWith('shell find')) return told.files.map((f) => `${f}\r\n`).join('')
+    if (line === 'shell cmd notification list') return told.notices
     return line.startsWith('shell pm list packages') ? told.packages : ''
   }
 }))
@@ -19,6 +20,7 @@ beforeEach(() => {
   told.lines = []
   told.packages = ''
   told.files = []
+  told.notices = ''
 })
 
 describe('an Android phone under the proof', () => {
@@ -55,6 +57,19 @@ describe('an Android phone under the proof', () => {
     told.packages = 'package:run.astera.app\n'
     android({ device: 'emulator-5554' }).install('proof.apk')
     expect(told.lines).toContain('install proof.apk')
+  })
+
+  it('puts off what the system has to say while the pictures are taken, for its signs would be in them', async () => {
+    vi.useFakeTimers()
+    told.notices = '0|com.android.systemui|5566|Tutorial|10194\r\n0|android|2345|Lock==|1000\r\n'
+    const looked = android({ device: 'emulator-5554' }).look({ dark: true, large: false })
+    await vi.runAllTimersAsync()
+    await looked
+    vi.useRealTimers()
+    expect(told.lines.filter((l) => l.includes('snooze'))).toEqual([
+      "shell cmd notification snooze --for 3600000 '0|com.android.systemui|5566|Tutorial|10194'",
+      "shell cmd notification snooze --for 3600000 '0|android|2345|Lock==|1000'"
+    ])
   })
 
   it('shows its own hour again after the pictures', async () => {

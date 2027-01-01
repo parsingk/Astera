@@ -191,6 +191,8 @@ export function android({ device, adb: file = 'adb' }) {
           posed = true
           adb('shell', 'settings', 'put', 'global', 'sysui_demo_allowed', '1')
           for (const is of ['enter', 'clock -e hhmm 0930', 'notifications -e visible false', 'battery -e level 100 -e plugged false', 'network -e wifi show -e level 4 -e fully true']) adb('shell', 'am', 'broadcast', '-a', 'com.android.systemui.demo', '-e', 'command', ...is.split(' '))
+          // Android 16 shows the signs of those that are up all the same: they come again after the pictures
+          for (const key of adb('shell', 'cmd', 'notification', 'list').split(/\r?\n/).filter((l) => /^-?\d+\|/.test(l))) adb('shell', 'cmd', 'notification', 'snooze', '--for', '3600000', `'${key}'`)
           // A person sets it in the settings, and comes back to the app: it asks for the size of the text then
           home()
           adb('shell', 'settings', 'put', 'system', 'font_scale', large ? '2.0' : '1.0')
