@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronDown, Smartphone } from 'lucide-react'
 import type { PhoneGrant } from '../../../core/remote/phoneGrant'
-import type { PhoneRow } from '../../../core/remote/phoneStatus'
+import type { PhoneProject, PhoneRow } from '../../../core/remote/phoneStatus'
 import type { PhonesApi } from '../../../core/types'
 import { useI18n } from '../i18n/I18nProvider'
 import { confirmModal } from '../lib/confirm'
@@ -34,7 +34,7 @@ export function PhoneCard({
   onRemove
 }: {
   phone: PhoneRow
-  projects: ReadonlyArray<{ id: string; name: string }>
+  projects: readonly PhoneProject[]
   open: boolean
   now: number
   onOpen(): void

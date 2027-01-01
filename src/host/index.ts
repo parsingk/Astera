@@ -55,7 +55,7 @@ import { readMcpAccess } from '../core/settings/mcpAccess'
 import { hostCompletionChecks } from './completionChecks'
 import { PLUGIN_STOP_CAP_MS, createPluginRuntime } from './plugins/runtime'
 import { existsSync, promises as fsp, readFileSync, realpathSync, rmSync } from 'node:fs'
-import { defaultCwdProbe, defaultProbe, findOnPath, setProbeLog } from '../core/sessions/pathProbe'
+import { defaultCwdProbe, defaultGateProbe, defaultProbe, findOnPath, setProbeLog } from '../core/sessions/pathProbe'
 import { lookupTools } from '../core/runtime/toolLookup'
 import { usePiAdapter } from '../core/acp/piAdapter'
 import { defaultSpawnChecks } from '../core/sessions/manager'
@@ -191,7 +191,7 @@ import { RateLimitFetcher } from '../core/usage/rateLimitFetcher'
 import { createAccountsUsage } from './accountsUsage'
 import { createAccountModels } from './accountModels'
 import { listClaudeModels, listCodexModels } from '../core/models/discover'
-import { createPhoneAdmin } from './phoneAdmin'
+import { createPhoneAdmin, projectRows } from './phoneAdmin'
 import { createPhoneRegistry, phoneRecordsFile } from './phones'
 import { providerOf } from '../core/providers/meta'
 import { readAgentPermissionMode } from '../core/settings/agentPermissionMode'
@@ -2253,7 +2253,7 @@ async function main(): Promise<void> {
       self: () => remoteIdentity,
       projects: async () => {
         await orch.ready()
-        return orch.state().projects.map((p) => ({ id: p.id, name: p.name }))
+        return projectRows(orch.state().projects, defaultGateProbe)
       },
       close: (conns, code) => gateway.link()?.closeConns(conns, code),
       log: (m) => log.write(m)

@@ -1048,6 +1048,9 @@ phone that is not used for 30 days is unpaired.
 A phone sees the projects you choose and no others: their Jobs, Runs, sessions, changes and results. It may do nothing
 else until you allow it.
 
+You choose among the projects you have opened in Astera on this computer, whether or not they have a Job. One whose folder
+is gone is marked in Settings: nothing can be started in it, so it can only be taken away from a phone.
+
 | `--allow` | What the phone may do |
 |---|---|
 | `reply` | Send a message to a session. A Claude or a Codex terminal takes one only while it waits for its next message. There, a message that starts with `!` or `/` is a command and needs `approve` too |

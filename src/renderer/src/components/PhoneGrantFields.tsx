@@ -3,6 +3,7 @@
 import { Check, EyeOff, MessageSquare, Pause, Plus, type LucideIcon } from 'lucide-react'
 import type { MessageKey } from '../../../core/i18n'
 import { PHONE_ACTIONS, type PhoneAction } from '../../../core/remote/phoneGrant'
+import type { PhoneProject } from '../../../core/remote/phoneStatus'
 import { useI18n } from '../i18n/I18nProvider'
 
 const ACTIONS: Record<PhoneAction, { icon: LucideIcon; label: MessageKey; hint?: MessageKey }> = {
@@ -54,7 +55,7 @@ export function PhoneProjects({
   keepOne = false,
   onChange
 }: {
-  projects: ReadonlyArray<{ id: string; name: string }>
+  projects: readonly PhoneProject[]
   chosen: string[]
   /** A paired phone sees at least one: to see none it is removed. */
   keepOne?: boolean
@@ -70,8 +71,9 @@ export function PhoneProjects({
         const kept = on && last
         return (
           <label key={p.id} className="phone-project" title={kept ? t('settings.phones.see.last') : p.name}>
-            <input type="checkbox" checked={on} disabled={kept} onChange={(e) => onChange(e.target.checked ? [...chosen, p.id] : chosen.filter((id) => id !== p.id))} />
+            <input type="checkbox" checked={on} disabled={kept || (p.gone === true && !on)} onChange={(e) => onChange(e.target.checked ? [...chosen, p.id] : chosen.filter((id) => id !== p.id))} />
             <span>{p.name}</span>
+            {p.gone && <span className="settings-hint">{t('settings.phones.see.gone')}</span>}
           </label>
         )
       })}

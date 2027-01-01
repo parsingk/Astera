@@ -113,6 +113,7 @@ describe('starting', () => {
     expect(said({ at: 'done', body: {} })).toBeNull()
     expect(said({ at: 'not-landed' })).toEqual({ title: '시작하지 못했습니다', sub: '잠시 뒤에 다시 시도해 주세요.', good: false })
     expect(said({ at: 'refused', said: { say: 'unknown' }, body: {} })!.sub).toBe('PC에서 확인해 주세요.')
+    expect(said({ at: 'refused', said: { say: 'not-now', why: 'folder-gone' }, body: {} })!.sub).toBe('작업 폴더가 없습니다')
     // An account, a project or a Job that went meanwhile
     expect(said({ at: 'refused', said: { say: 'gone' }, body: {} })!.sub).toBe('PC에서 확인해 주세요.')
     expect(said({ at: 'refused', said: { say: 'gone' }, body: {} }, 'job')!.sub).toBe('이 Job을 찾을 수 없습니다')
