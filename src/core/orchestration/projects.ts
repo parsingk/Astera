@@ -84,8 +84,8 @@ export function jobInProject(s: OrchState, job: Pick<Job, 'projectId' | 'cwd'>, 
 /**
  * The project for this path, registering it if this is the first time it has been seen.
  *
- * **Idempotent, and that is the whole contract.** The caller is `orch.list`, which runs every time
- * the Jobs sidebar is shown; it must be free to call this on every list without growing the array.
+ * **Idempotent, and that is the whole contract.** The app calls it every time a project is opened
+ * and every time the Jobs sidebar is shown (main/openProjects.ts); neither may grow the array.
  * The match is `isSamePath`, so the same repository spelled `D:\Work\Proj` and `d:/work/proj`
  * registers once.
  *

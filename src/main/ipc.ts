@@ -248,8 +248,8 @@ import { isPermissionMode, isUnattendedPermission } from '../core/chat/types'
 import { performRepair, repairOnce, repairTargetFor, type RepairDeps } from '../core/orchestration/exec/repair'
 import { snapshotFor, jobsForProject, outcomeOf } from '../core/orchestration/view'
 import { archivedProfilesOfJob } from '../core/orchestration/archivedProfiles'
+import { createOpenProjects } from './openProjects'
 import { createOrchPush } from './orchPush'
-import { ensureProject } from '../core/orchestration/projects'
 import { resolveRunId } from '../core/orchestration/state'
 import { runRecordInputOf } from '../core/orchestration/runRecord'
 import type { CliInstallStatus, PreviewJoinAnswer, WorktreeInfo } from '../core/types'
@@ -1738,6 +1738,14 @@ export function registerIpc(
       localNeedsPersonOf({ attention, prompted })
     )
   }
+  const openProjects = createOpenProjects({
+    allowed: (p) => assertAllowedPath(p),
+    repoOf: (p) => repoPathOf(core.worktrees.list(), p),
+    state: () => orch?.deps.getState() ?? null,
+    save: async (state) => orch?.deps.setState(state),
+    now: () => new Date().toISOString(),
+    log: orchLog
+  })
   // The push is a notification hung off the awaited setState (below). It folds later in the tick, so a fold that
   // throws (it reads fields the store does not validate on load) can no longer reject a write already persisted;
   // orchPush logs it rather than swallowing it, because a fold that throws is a real defect and has to be findable.
@@ -4327,6 +4335,8 @@ export function registerIpc(
     )
     const cliPath = await writeShuttle({ dir, execPath: process.execPath, entryPath, link: sessionLink, hfShims: true })
     orch = { deps, cliPath, skillsPath, profileDir }
+    // What a person opened while this was on its way here
+    await openProjects.started()
     core.chat.setOrchEnv(orchEnvOf)
     // Nobody is waiting on the Host any more, so the Jobs view goes back to meaning what it says.
     // Before `pushOrchState` below, which is what redraws it.
@@ -5275,6 +5285,7 @@ export function registerIpc(
   // renderer only asks for with a project open cannot carry it (ruling F41). `orch.hostGate` answers
   // it instead, and is answered whether or not anything here has ever run.
   ipcMain.handle('orch.hostGate', () => orchHostGate)
+  ipcMain.handle('orch.opened', (_e, projectPath: string) => openProjects.opened(projectPath))
   const orchLocalList = async (projectPath: string): Promise<OrchSnapshot> => {
     const request = ++orchRequest
     // The guard runs on the path as sent — it decides what the renderer is allowed to name, and the
@@ -5287,18 +5298,8 @@ export function registerIpc(
     // renderer because the registry is main's (core.worktrees), and applied to orchProject as well
     // so the push path folds for the same project this reply did.
     const project = repoPathOf(core.worktrees.list(), projectPath)
-    // **여기가 프로젝트가 등록되는 자리다.** 이 핸들러는 사람이 프로젝트를 열 때마다 불리고, 그
-    // 경로는 방금 저장소로 되돌려졌다 — 앱이 "프로젝트" 라고 부르는 값 그 자체다. 따로 등록 화면을
-    // 두지 않는 이유가 이것이다: 사람에게 이미 한 일을 다시 시키지 않는다.
-    //
-    // **읽기 핸들러가 쓰기를 한다.** 그래도 되는 것은 ensureProject 가 이미 있는 프로젝트에는
-    // 같은 state 를 그대로 돌려주기 때문이다 — 그래서 저장은 저장소마다 딱 한 번이고, 그 뒤로는
-    // 이 줄이 배열 조회 하나로 끝난다.
-    if (orch) {
-      const before = orch.deps.getState()
-      const { state } = ensureProject(before, { path: project, now: new Date().toISOString() })
-      if (state !== before) await orch.deps.setState(state)
-    }
+    // Registered here too: the window tells of it (`orch.opened`) in a call of its own, which may come after this one
+    await openProjects.opened(projectPath)
     // The archived profiles as they are now, so a project opened after an archive made elsewhere shows it at once
     await archivedProfiles.refresh()
     const snapshot: OrchSnapshot = orch

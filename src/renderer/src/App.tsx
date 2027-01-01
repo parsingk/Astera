@@ -4406,6 +4406,10 @@ export default function App(): React.JSX.Element {
 
   /** 사이드바와 실행 구성이 '어느 프로젝트인가'로 읽는 값 — 활성 탭이 이기고, 없으면 마지막 기억. */
   const currentProject = activeTabRoot ?? stickyRoot
+  // Registers it, whatever view is open: a phone is offered the registered projects, and a person may never use Jobs
+  useEffect(() => {
+    if (currentProject) void window.api.orch.opened(currentProject).catch(() => {})
+  }, [currentProject])
 
   /** 탐색기에 고정한 폴더(탭을 바꿔도 이 폴더를 보여준다). null 이면 탐색기는 지금 탭의 프로젝트를 따라간다.
    *  탐색기와 거기서 시작한 동작만 explorerRoot 를 읽는다 — 실행 구성·Jobs·터미널·Git 패널은 currentProject 그대로다.

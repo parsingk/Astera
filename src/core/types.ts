@@ -2688,6 +2688,8 @@ export interface OrchApi {
   /** `runtimeId` (remote runtime design §2.7, D1.1): a paired Runtime instead of this machine's Host, `'local'` or
    *  absent for this one. The same on `runDetail`, `completion` and `command`. */
   list(projectPath: string, runtimeId?: string): Promise<OrchSnapshot>
+  /** A person opened this project of this machine, which registers it: with the Jobs view closed `list` is never called. */
+  opened(projectPath: string): Promise<void>
   /** Why the Jobs sidebar has nothing to draw, when the Host is the reason — null in the ordinary
    *  case. **Its own call rather than a field on `list`** (ruling F41): `list` names a project and is
    *  only ever made with one open, while this is one fact about the app's Host — and the window with
