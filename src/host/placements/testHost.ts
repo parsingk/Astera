@@ -255,7 +255,7 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
   const phones = identity ? createPhoneRegistry({ fingerprint: () => identity.spkiSha256, records: phoneRecordsFile(store) }) : null
   await phones?.load()
   /** Who may reach it, as Settings has it, and what a phone is told of where. The Gateway itself is at 127.0.0.1. */
-  const lets: { phones: boolean; computers: boolean; listen: string; gateway?: GatewayState; /** As one that started again says it. */ boot?: string; /** When its next events are of. */ at?: string } = { phones: true, computers: true, listen: '192.168.0.10' }
+  const lets: { phones: boolean; computers: boolean; /** Where phones connect, as the settings would say. */ listen: string[]; gateway?: GatewayState; /** As one that started again says it. */ boot?: string; /** When its next events are of. */ at?: string } = { phones: true, computers: true, listen: ['192.168.0.10'] }
   let link: GatewayLinkHandle | null = null
   const links = o.remotes ? createRemoteLinks({ profileDir, version: '9.9.9', open: (a) => openRemoteLink({ ...a, reconnectForMs: 200 }) }) : null
 
@@ -366,7 +366,8 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
           phoneAdmin: createPhoneAdmin({
             phones,
             on: () => lets.phones,
-            gateway: () => lets.gateway ?? { state: 'ready', listen: lets.listen, port: port!, fingerprint: identity.spkiSha256 },
+            gateway: () => lets.gateway ?? { state: 'ready', listen: lets.listen[0], port: port!, fingerprint: identity.spkiSha256 },
+            at: () => lets.listen,
             self: () => ({ runtimeId, displayName: o.name, spkiSha256: identity.spkiSha256 }),
             projects: async () => {
               await orchOf().ready()
@@ -411,7 +412,8 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
     const [toHost, fromHost] = [new PassThrough(), new PassThrough()]
     link = attachGatewayLink({
       linkGen: 1, input: toHost, output: fromHost, controllers: controllers!, orch, log,
-      phones: { registry: phones!, on: () => lets.phones },
+      // Where a phone of the tests does reach it: it goes to no address of somebody's network
+      phones: { registry: phones!, on: () => lets.phones, listen: () => ['127.0.0.1'] },
       computersOn: () => lets.computers,
       hello: () => ({
         runtimeId, displayName: o.name, asteraVersion: o.version ?? '9.9.9', hostProtocol: 4, gatewayProtocol: 1, bootId: lets.boot ?? bootId, platform: process.platform,
@@ -473,7 +475,7 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
     qr: (): { id: string; text: string } => {
       const made = phones!.offer()
       if ('error' in made) throw new Error(made.error)
-      return { id: made.id, text: formatPhoneOffer({ address: '127.0.0.1', port: port!, offer: made.offer, fingerprint: identity!.spkiSha256, runtimeId, protocol: PHONE_PROTOCOL }) }
+      return { id: made.id, text: formatPhoneOffer({ addresses: ['127.0.0.1'], port: port!, offer: made.offer, fingerprint: identity!.spkiSha256, runtimeId, protocol: PHONE_PROTOCOL }) }
     },
     closeConns: (conns: Array<{ linkGen: number; conn: string }>, code?: string) => link?.closeConns(conns, code),
     state: () => orch.state(),

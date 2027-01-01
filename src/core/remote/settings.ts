@@ -14,8 +14,9 @@ export interface RemoteSettings {
    *  does not open this computer to other computers. In the file only while it is true. */
   phones?: boolean
   /** Where phones connect, apart from `listen`, which is the computers': a computer reached over SSH alone does not open
-   *  itself to other computers for a phone's sake. Kept while the switch is off, for the next time. */
-  phonesListen?: string
+   *  itself to other computers for a phone's sake. More than one, so a phone finds it at home and away. Kept while the switch
+   *  is off, for the next time. */
+  phonesListen?: string[]
   /** Where other computers connect. */
   listen: string
   port: number
@@ -39,10 +40,12 @@ export const phonesOpen = (s: RemoteSettings): boolean => s.phones === true && s
 /** Whether anybody may: the Gateway runs, and the Host stays up for them. */
 export const remoteOpen = (s: RemoteSettings): boolean => computersOpen(s) || phonesOpen(s)
 
-/** Only `true` is a mark. A hand-edited "yes" or 1 is not: a mark nobody wrote must not close a Runtime, or open one. */
+/** Only `true` is a mark. A hand-edited "yes" or 1 is not: a mark nobody wrote must not close a Runtime, or open one. The
+ *  phones' address was one text before there could be more. */
 const marked = (s: RemoteSettings): RemoteSettings => {
   const { shutDown, phones, ...rest } = s
-  return { ...rest, ...(phones === true ? { phones: true } : {}), ...(shutDown === true ? { shutDown: true } : {}) }
+  const at: unknown = rest.phonesListen
+  return { ...rest, ...(typeof at === 'string' ? { phonesListen: [at] } : {}), ...(phones === true ? { phones: true } : {}), ...(shutDown === true ? { shutDown: true } : {}) }
 }
 
 /** Off by default, and loopback when on until a private address is chosen (§4.3); the port is DC-10's. */
@@ -56,10 +59,12 @@ export class RemoteSettingsUnreadable extends Error {
   readonly file = FILE
 }
 
+const isAddresses = (v: unknown): boolean => Array.isArray(v) && v.length > 0 && v.every((a) => typeof a === 'string' && a.trim() !== '')
+
 const problem = (s: RemoteSettings): string | null => {
   if (typeof s.enabled !== 'boolean') return 'enabled must be true or false'
   if (typeof s.listen !== 'string' || s.listen.trim() === '') return 'listen must be an address'
-  if (s.phonesListen !== undefined && (typeof s.phonesListen !== 'string' || s.phonesListen.trim() === '')) return 'phonesListen must be an address'
+  if (s.phonesListen !== undefined && !isAddresses(s.phonesListen)) return 'phonesListen must be addresses'
   if (!Number.isInteger(s.port) || s.port < 1 || s.port > 65535) return 'port must be a whole number from 1 to 65535'
   return null
 }

@@ -146,12 +146,13 @@ async function turnOn(args: Record<string, unknown>, d: PhonesDeps, ask: Ask): P
   const s = await d.readSettings()
   if (s.shutDown === true) return failure('CONFLICT', 'this Runtime was shut down; `astera runtime start` turns it on again')
   if (args.listen !== undefined) {
-    if (typeof args.listen !== 'string' || args.listen === '' || isLocalListen(args.listen) || args.listen === '0.0.0.0' || args.listen === '::')
-      return failure('INVALID_ARGUMENTS', `--listen needs one address of this computer that a phone can reach${here.length > 0 ? `: ${here.join(', ')}` : ''}`)
-    patch.phonesListen = args.listen
+    const listen = typeof args.listen === 'string' ? [...new Set(wordsOf(args.listen))] : []
+    if (listen.length === 0 || listen.some((a) => isLocalListen(a) || a === '0.0.0.0' || a === '::'))
+      return failure('INVALID_ARGUMENTS', `--listen needs an address of this computer that a phone can reach, or several with commas between${here.length > 0 ? `: ${here.join(',')}` : ''}`)
+    patch.phonesListen = listen
   } else {
     const listen = listenForPhones(s, here)
-    if (listen === null) return failure('CONFLICT', 'this computer has no address a phone can reach; connect it to the phone’s Wi-Fi, or to Tailscale on both, and run this again')
+    if (listen.length === 0) return failure('CONFLICT', 'this computer has no address a phone can reach; connect it to the phone’s Wi-Fi, or to Tailscale on both, and run this again')
     patch.phonesListen = listen
   }
   // A Host from before phones would open nothing for them and never say so

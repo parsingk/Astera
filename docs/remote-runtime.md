@@ -1021,11 +1021,17 @@ still change.
 A phone connects straight to the computer that does the work, over the same private network and the same port as a
 controller. There is no Astera server between them, so away from home the phone needs a VPN or Tailscale.
 
-It has a switch and an address of its own. Letting phones in lets no computer in: other computers still cannot connect
+It has a switch and addresses of its own. Letting phones in lets no computer in: other computers still cannot connect
 unless Remote is on too, and then only at their own address, which stays as it was. A phone cannot reach `127.0.0.1`, so
-phones get one of the computer's private addresses (Wi-Fi, LAN or Tailscale). When one address is gone, because a laptop
-is on another network, the others are served all the same, `127.0.0.1` for computers paired over SSH among them, and
-Astera tries that one again.
+phones get the computer's private addresses (Wi-Fi, LAN or Tailscale). When one address is gone, because a laptop is on
+another network, the others are served all the same, `127.0.0.1` for computers paired over SSH among them, and Astera
+tries that one again.
+
+Choose two of them, the one at home and Tailscale's, and a phone finds the computer in both places. The first time phones
+are let in, Astera takes the first private address and Tailscale's when there is one; change them in Settings or with
+`astera phones on --listen 192.168.0.10,100.64.0.5`. The QR code names them all, and a phone learns them again at every
+sign-in, so one you add later needs no new QR code. The phone goes first to the address that worked last, and tries the
+next beside it when that one says nothing for a moment.
 
 ```text
 astera phones on

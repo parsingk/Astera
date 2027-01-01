@@ -31,6 +31,12 @@ export function createPhonesControl(d: ThisMachineDeps) {
     return refused(r.status === 501 ? 'VERSION_MISMATCH' : isId(body.code) ? body.code : 'FAILED', isId(body.error) ? body.error : `the Host answered ${r.status}`)
   }
 
+  /** Whether phones can be let in at these: one this computer has, and beside it those they had, which it may have again. */
+  const canListen = (listen: unknown, had: string[] = []): boolean => {
+    const now = here()
+    return Array.isArray(listen) && listen.some((a) => now.includes(a as string)) && listen.every((a) => now.includes(a as string) || had.includes(a as string))
+  }
+
   /** One change of the switch or the address at a time: a second click waits for the first rather than racing it. */
   let queue: Promise<unknown> = Promise.resolve()
   const inTurn = (work: () => Promise<PhonesAnswer>): Promise<PhonesAnswer> => {
@@ -48,15 +54,17 @@ export function createPhonesControl(d: ThisMachineDeps) {
   return {
     status: async (): Promise<PhonesAnswer> => {
       const [r, s] = await Promise.all([ask('phones-status'), d.readSettings()])
-      return r.ok ? { ok: true, body: { ...r.body, listen: s.phonesListen ?? '', addresses: privateIPv4s(d.interfaces()) } } : r
+      const listen = s.phonesListen ?? []
+      // `at` is the Host's to say; one that runs since before there could be several does not
+      return r.ok ? { ok: true, body: { at: listen, ...r.body, listen, addresses: privateIPv4s(d.interfaces()) } } : r
     },
     on: (listen?: unknown): Promise<PhonesAnswer> =>
       inTurn(async () => {
         const before = await d.readSettings()
         if (before.shutDown === true) return refused('PHONE_SHUT_DOWN', 'this Runtime was shut down; turn Remote on first')
-        if (listen !== undefined && !here().includes(listen as string)) return refused('PHONE_ADDRESS', 'listen on one of the addresses this computer has')
-        if (listen === undefined && listenForPhones(before, here()) === null) return refused('PHONE_NO_ADDRESS', 'this computer has no address a phone can reach')
-        const r = await run('phones-on', listen === undefined ? {} : { listen })
+        if (listen !== undefined && !canListen(listen, before.phonesListen)) return refused('PHONE_ADDRESS', 'listen on the addresses this computer has')
+        if (listen === undefined && listenForPhones(before, here()).length === 0) return refused('PHONE_NO_ADDRESS', 'this computer has no address a phone can reach')
+        const r = await run('phones-on', listen === undefined ? {} : { listen: (listen as string[]).join(',') })
         // A switch no Host took is put back, as thisMachineControl.ts does: the next Host would open what the screen said
         // had failed
         if (!r.ok && r.code === 'HOST_NOT_RUNNING') await d.writeSettings({ phones: before.phones === true, phonesListen: before.phonesListen }).catch(() => undefined)

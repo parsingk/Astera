@@ -4,7 +4,7 @@ import { fakePlatform, settled, type FakePlatform } from '../test/fakes'
 import { olderSide, startPairing, type PairStep } from './pair'
 
 const PIN = 'F'.repeat(43)
-const OFFER: PhoneOffer = { address: '192.168.0.10', port: 47_831, offer: 'O'.repeat(22), fingerprint: PIN, runtimeId: 'rt_1', protocol: { min: 1, max: 1 } }
+const OFFER: PhoneOffer = { addresses: ['192.168.0.10'], port: 47_831, offer: 'O'.repeat(22), fingerprint: PIN, runtimeId: 'rt_1', protocol: { min: 1, max: 1 } }
 const grant = { actions: ['reply'], projects: ['p1'], namesOnly: false }
 const waiting = { t: 'phone-waiting', ms: 120_000, displayName: 'studio', platform: 'win32' }
 const paired = { t: 'phone-paired', device: 'ph_1', runtimeId: 'rt_1', displayName: 'studio', grant }
@@ -85,6 +85,16 @@ describe('pairing', () => {
     odd.p.wire().gives({ ...paired, runtimeId: 'rt_2' })
     expect(await odd.pairing.done).toEqual(failed('other-computer'))
     expect([none, other, odd].map((x) => x.p.keys.size)).toEqual([0, 0, 0])
+  })
+
+  it('asks at the address that answers, and keeps them all with that one first', async () => {
+    const { p, steps, pairing } = start({ addresses: ['192.168.0.10', '100.64.0.5'] }, fakePlatform({ reach: (a) => (a === '100.64.0.5' ? 'yes' : new Promise(() => {})) }))
+    await p.clock.pass(2_000)
+    expect(p.wires.map((w) => [w.address, w.of('phone-pair').length])).toEqual([['100.64.0.5', 1]])
+    p.wire().gives(waiting)
+    p.wire().gives(paired)
+    expect(await pairing.done).toMatchObject({ at: 'paired', computer: { addresses: ['100.64.0.5', '192.168.0.10'] } })
+    expect(steps.map((s) => s.at)).toEqual(['connecting', 'confirm', 'paired'])
   })
 
   it('gives up an address that never answers after 10 seconds', async () => {

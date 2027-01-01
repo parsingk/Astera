@@ -262,8 +262,8 @@ function createUnit(kept: Kept, o: { platform: Platform; version: string; onChan
   }
   const link = createLink({
     computer: kept, version: o.version, platform, onState, onFrame: calls.frame,
-    onAddress: (a) => {
-      if (record.addresses[0] !== a) keep({ addresses: [a, ...record.addresses.filter((x) => x !== a)] })
+    onAddresses: (addresses) => {
+      if (JSON.stringify(addresses) !== JSON.stringify(record.addresses)) keep({ addresses })
     }
   })
 

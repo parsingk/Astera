@@ -68,7 +68,8 @@ describe('the Host and its overview', () => {
   // Mobile M1 design §5: phones need the Gateway, the identity and a Host that stays. What a computer used as a remote does
   // besides (holding work back, giving up on a worktree) is for computers alone
   it('serves phones by the same Gateway, and keeps the rules of a remote computer to computers', () => {
-    expect(src).toMatch(/phones: \{ registry: phones, on: remoteAccess\.phones \},\s*computersOn: remoteAccess\.computers,/)
+    expect(src).toMatch(/phones: \{ registry: phones, on: remoteAccess\.phones, listen: remoteAccess\.phonesListen \},\s*computersOn: remoteAccess\.computers,/)
+    expect(src).toMatch(/gateway: \(\) => gateway\.phonesStatus\(\),\s*at: \(\) => gateway\.phonesAt\(\),/)
     expect(src).toContain('if (s.enabled || s.phones) remoteIdentity = await loadIdentity(remoteStore)')
     expect(src).toContain('armEarlyLoad({ remoteEnabled: remoteAccess.open,')
     expect(src).toContain('remoteOpenNow = remoteAccess.computers')

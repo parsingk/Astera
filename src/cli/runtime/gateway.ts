@@ -144,8 +144,8 @@ const HAS_LOOPBACK: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost', '::
 export async function startGateway(o: {
   identity: GatewayIdentity
   listen: string
-  /** The phones' own address (core/remote/addresses.ts `gatewayAddresses`): a phone connects here, a computer does not. */
-  phones?: string
+  /** The phones' own addresses (core/remote/addresses.ts `gatewayAddresses`): a phone connects there, a computer does not. */
+  phones?: string[]
   port: number
   link: { input: Readable; output: Writable }
   limits?: Partial<GatewayLimits>
@@ -161,6 +161,7 @@ export async function startGateway(o: {
   const lim = { ...GATEWAY_LIMITS, ...o.limits }
   const now = o.now ?? Date.now
   const localPeer = o.localPeer ?? isLoopbackPeer
+  const phonesAt = o.phones ?? []
   const conns = new Map<string, Conn>()
   const redeems = new Map<string, number[]>()
   let seq = 0
@@ -293,7 +294,7 @@ export async function startGateway(o: {
     if (f.t === 'ping') return sendTo(c, { t: 'pong' })
     if (f.t === 'pong') return
     // It would be a door for computers that the person opened for phones only. Off, not unpaired, to whoever tries it
-    if (c.state === 'new' && (f.t === 'auth' || f.t === 'redeem') && o.phones !== undefined && c.sock.localAddress === o.phones)
+    if (c.state === 'new' && (f.t === 'auth' || f.t === 'redeem') && c.sock.localAddress !== undefined && phonesAt.includes(c.sock.localAddress))
       return refuse(c, 'RUNTIME_OFFLINE', 'only phones connect at this address')
     if (c.state === 'new' && f.t === 'auth') {
       c.announced = true
@@ -567,10 +568,10 @@ export async function startGateway(o: {
   // it, nor the phones' the computers'
   const sayAs = (name: 'gateway' | 'gateway-phones', address: string) => ({
     address,
-    say: (failed: BindFailure | null) => toHost(failed ? { t: `${name}-failed`, ...failed } : { t: `${name}-ready`, port, address, fingerprint: o.identity.spkiSha256 })
+    say: (failed: BindFailure | null) =>
+      toHost(failed ? { t: `${name}-failed`, ...(name === 'gateway-phones' ? { address } : {}), ...failed } : { t: `${name}-ready`, port, address, fingerprint: o.identity.spkiSha256 })
   })
-  const places: Array<{ address: string; say(failed: BindFailure | null): void }> = [sayAs('gateway', o.listen)]
-  if (o.phones !== undefined) places.push(sayAs('gateway-phones', o.phones))
+  const places: Array<{ address: string; say(failed: BindFailure | null): void }> = [sayAs('gateway', o.listen), ...phonesAt.map((a) => sayAs('gateway-phones', a))]
   if (!HAS_LOOPBACK.has(o.listen))
     places.push({
       address: '127.0.0.1',
@@ -616,7 +617,7 @@ export async function startGateway(o: {
 }
 
 /**
- * The hidden `astera runtime gateway --listen <addr> --port <n> [--phones <addr>]` the Host spawns (design §2.3). It reads the
+ * The hidden `astera runtime gateway --listen <addr> --port <n> [--phones <addr,…>]` the Host spawns (design §2.3). It reads the
  * identity, never makes one (`astera runtime start` does), serves until its stdin ends or it is told to stop, and
  * answers through the link only: its stdout is the link, so nothing else may be printed there.
  */
@@ -632,7 +633,7 @@ export async function runRuntimeGateway(o: {
     return i >= 0 ? o.argv[i + 1] : undefined
   }
   const listen = flag('--listen') ?? '127.0.0.1'
-  const phones = flag('--phones')
+  const phones = flag('--phones')?.split(',')
   const port = Number(flag('--port') ?? '47831')
   if (!Number.isInteger(port) || port < 0 || port > 65535 || listen === '') return 2
   const failed = (code: string, message: string): number => {

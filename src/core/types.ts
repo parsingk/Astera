@@ -3095,10 +3095,10 @@ export type PhonesAnswer<T = Record<string, unknown>> = { ok: true; body: T } | 
 export interface PhonesApi {
   /** Whether this Astera names phones at all (core/remote/phonesReleased.ts). */
   shown(): Promise<boolean>
-  /** `listen`: where phones connect, empty before they ever were let in. `addresses`: the ones a phone could reach. */
-  status(): Promise<PhonesAnswer<PhonesStatus & { listen: string; addresses: Array<{ address: string; iface: string }> }>>
+  /** `listen`: where phones connect, none before they ever were let in. `addresses`: the ones a phone could reach. */
+  status(): Promise<PhonesAnswer<PhonesStatus & { listen: string[]; addresses: Array<{ address: string; iface: string }> }>>
   /** Lets phones connect, at `listen` when it is given. */
-  on(listen?: string): Promise<PhonesAnswer>
+  on(listen?: string[]): Promise<PhonesAnswer>
   off(): Promise<PhonesAnswer>
   /** A new QR code. `text` is what it holds: shown to the person and kept nowhere. */
   offer(): Promise<PhonesAnswer<{ id: string; text: string; expiresAt: string }>>

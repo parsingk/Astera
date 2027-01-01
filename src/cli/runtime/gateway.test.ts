@@ -774,7 +774,7 @@ describe('a phone at the Gateway', () => {
 describe('the addresses a Gateway listens at', () => {
   // 192.0.2.1 is TEST-NET-1 (RFC 5737): never an address of this machine
   const NOT_HERE = '192.0.2.1'
-  const at = async (listen: string, more: { port?: number; phones?: string; limits?: Partial<GatewayLimits> } = {}) => {
+  const at = async (listen: string, more: { port?: number; phones?: string[]; limits?: Partial<GatewayLimits> } = {}) => {
     const said: string[] = []
     const frames: Array<Record<string, unknown>> = []
     const toHost = new PassThrough()
@@ -828,16 +828,17 @@ describe('the addresses a Gateway listens at', () => {
     expect(frames).toEqual([{ t: 'gateway-failed', code: 'BIND_ADDRESS', message: expect.any(String) }])
     expect(await reaches('127.0.0.1', gw.port)).toBe(true)
   })
-  it('listens for phones at their address too, and says how that went', async () => {
-    const { gw, frames } = await at('127.0.0.1', { phones: NOT_HERE })
+  it('listens for phones at their addresses too, and says of each how that went', async () => {
+    const { gw, frames } = await at('127.0.0.1', { phones: [NOT_HERE, '192.0.2.2'] })
     expect(frames).toEqual([
       { t: 'gateway-ready', port: gw.port, address: '127.0.0.1', fingerprint: identity.spkiSha256 },
-      { t: 'gateway-phones-failed', code: 'BIND_ADDRESS', message: expect.any(String) }
+      { t: 'gateway-phones-failed', address: NOT_HERE, code: 'BIND_ADDRESS', message: expect.any(String) },
+      { t: 'gateway-phones-failed', address: '192.0.2.2', code: 'BIND_ADDRESS', message: expect.any(String) }
     ])
   })
-  elsewhere('answers a phone at the phones’ address, and no computer', async () => {
-    const { gw, frames } = await at('127.0.0.1', { phones: '127.0.0.2' })
-    expect(frames).toContainEqual({ t: 'gateway-phones-ready', port: gw.port, address: '127.0.0.2', fingerprint: identity.spkiSha256 })
+  elsewhere('answers a phone at each of the phones’ addresses, and no computer', async () => {
+    const { gw, frames } = await at('127.0.0.1', { phones: ['127.0.0.2', '127.0.0.3'] })
+    for (const address of ['127.0.0.2', '127.0.0.3']) expect(frames).toContainEqual({ t: 'gateway-phones-ready', port: gw.port, address, fingerprint: identity.spkiSha256 })
     const said = async (host: string, m: unknown): Promise<unknown> => {
       const c = await dial({ host, port: gw.port, pin: identity.spkiSha256 })
       c.send(m)
@@ -847,6 +848,7 @@ describe('the addresses a Gateway listens at', () => {
     }
     for (const m of [{ t: 'auth', token: 'good-token', client: {} }, { t: 'redeem', code: 'ABC', name: 'pc', client: {} }]) {
       expect(await said('127.0.0.2', m), m.t).toBe('RUNTIME_OFFLINE')
+      expect(await said('127.0.0.3', m), m.t).toBe('RUNTIME_OFFLINE')
       expect(await said('127.0.0.1', m), m.t).toBe('asked')
     }
     expect(await said('127.0.0.2', { t: 'phone-hello', device: 'ph_1', protocol: { min: 1, max: 1 } })).toBe('asked')

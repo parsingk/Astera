@@ -269,9 +269,9 @@ describe('humanFor', () => {
 
   // Mobile M1 design §5: the port is open for phones, which "off" alone would hide
   it('runtime-status says that phones are let in, with Remote off or on', () => {
-    const at = { listen: '127.0.0.1', phonesListen: '192.168.0.10', port: 47831, host: 'running', phones: true, checks: [] }
-    expect(humanFor('runtime-status', { enabled: false, ...at })?.split('\n')).toEqual(['remote: off for computers; phones connect at 192.168.0.10:47831', 'host: running'])
-    expect(humanFor('runtime-status', { enabled: true, ...at })?.split('\n')[0]).toBe('remote: on, listening on 127.0.0.1:47831; phones connect at 192.168.0.10:47831')
+    const at = { listen: '127.0.0.1', phonesListen: ['192.168.0.10', '100.64.0.5'], port: 47831, host: 'running', phones: true, checks: [] }
+    expect(humanFor('runtime-status', { enabled: false, ...at })?.split('\n')).toEqual(['remote: off for computers; phones connect at 192.168.0.10:47831, 100.64.0.5:47831', 'host: running'])
+    expect(humanFor('runtime-status', { enabled: true, ...at })?.split('\n')[0]).toBe('remote: on, listening on 127.0.0.1:47831; phones connect at 192.168.0.10:47831, 100.64.0.5:47831')
   })
 
   it('runtime-status from an older body with no checks keeps the envelope', () => {
@@ -1642,7 +1642,7 @@ describe('phones', () => {
   const phone = { id: 'ph_1', name: 'Pixel 9', connected: true, lastSeenAt: null, endsAt: '2027-01-28T00:00:00.000Z', grant: { actions: ['reply', 'control'], projects: ['p1', 'gone'], namesOnly: true } }
   const projects = [{ id: 'p1', name: 'astera' }, { id: 'p2', name: 'web' }]
   it('on says where', () => {
-    expect(humanFor('phones-on', { phones: true, enabled: false, listen: '192.168.0.10', port: 47831 })).toBe('phones: on, listening on 192.168.0.10:47831\npair one: astera phones pair')
+    expect(humanFor('phones-on', { phones: true, enabled: false, listen: ['192.168.0.10'], port: 47831 })).toBe('phones: on, listening on 192.168.0.10:47831\npair one: astera phones pair')
   })
   it('off says that computers still connect, and where', () => {
     expect(humanFor('phones-off', { phones: false, enabled: false, listen: '192.168.0.10', port: 47831, host: 'running' })).toBe('phones: off')
@@ -1655,9 +1655,11 @@ describe('phones', () => {
     expect(text).toMatch(/p1 +astera\np2 +web/)
   })
   it('status has a line for each phone, and the one that asks', () => {
-    const base = { on: true, gateway: { state: 'ready' }, listen: '192.168.0.10', port: 47831, host: 'running', name: 'desk', projects, unsaved: [], offer: null }
+    const base = { on: true, gateway: { state: 'ready' }, listen: ['192.168.0.10'], at: ['192.168.0.10'], port: 47831, host: 'running', name: 'desk', projects, unsaved: [], offer: null }
     expect(humanFor('phones-status', { on: false, listen: '127.0.0.1', port: 47831, host: 'not running' })).toBe('phones: off\nhost: not running')
     expect(humanFor('phones-status', { ...base, phones: [] })).toBe('phones: on, listening on 192.168.0.10:47831\nhost: running, gateway ready\nnone paired')
+    // A laptop away from home: a phone finds it at the other address only
+    expect(humanFor('phones-status', { ...base, listen: ['192.168.0.10', '100.64.0.5'], at: ['100.64.0.5'], phones: [] })?.split('\n')[0]).toBe('phones: on, listening on 192.168.0.10:47831 (not now), 100.64.0.5:47831')
     const text = humanFor('phones-status', { ...base, phones: [phone], offer: { id: 'o', state: 'asked', name: 'Thief', digits: '000111' } })
     expect(text).toContain('asks to pair now: Thief, 000 111')
     expect(text).toMatch(/ph_1 +Pixel 9 +connected +sees, reply, control \(names only\) +astera, gone/)

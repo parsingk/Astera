@@ -19,10 +19,10 @@ const make = (o: { p?: FakePlatform; computer?: Computer; chance?: () => number 
   p.keys.add('k')
   const states: LinkState[] = []
   const frames: PhoneIn[] = []
-  const worked: string[] = []
+  const worked: string[][] = []
   const link = createLink({
     computer: o.computer ?? computer(), version: '1.0.0', platform: p.platform, chance: o.chance ?? (() => 0.5),
-    onState: (s) => states.push(s), onFrame: (f) => frames.push(f), onAddress: (a) => worked.push(a)
+    onState: (s) => states.push(s), onFrame: (f) => frames.push(f), onAddresses: (a) => worked.push(a)
   })
   const at = () => link.state()
   return { p, link, states, frames, worked, at }
@@ -55,7 +55,7 @@ describe('signing in', () => {
     expect(w.sent[1]).toEqual({ t: 'phone-proof', signature: `signed_${phoneAuthText({ fingerprint: PIN, device: 'ph_1', nonce: NONCE }).split('\n').filter(Boolean).at(-1)}`, client: { version: '1.0.0' } })
     const { t: _t, ...rest } = ready()
     expect(l.at()).toEqual({ at: 'live', ready: rest })
-    expect(l.worked).toEqual(['a'])
+    expect(l.worked).toEqual([['a']])
     expect(l.link.send({ t: 'ping' })).toBe(true)
     w.gives({ t: 'result', id: 'k1', status: 200, body: {} })
     expect(l.frames).toEqual([{ t: 'result', id: 'k1', status: 200, body: {} }])
@@ -341,7 +341,7 @@ describe('a computer with more than one address', () => {
     await settled()
     expect(p.did.filter((d) => d.startsWith('connect'))).toEqual(['connect a', 'connect c', 'connect b'])
     await signIn(p.wire())
-    expect(l.worked).toEqual(['b'])
+    expect(l.worked).toEqual([['b', 'a', 'c']])
     p.did.length = 0
     p.wire().drops()
     await p.clock.pass(1_000)
@@ -369,21 +369,89 @@ describe('a computer with more than one address', () => {
   })
 })
 
-describe('an address that never answers', () => {
-  it('is given up after 10 seconds, and what comes of it later is closed', async () => {
-    let late!: () => void
-    const p = fakePlatform({ reach: (a) => (a === 'a' ? new Promise((r) => (late = () => r('yes'))) : 'yes') })
-    const l = make({ p, computer: computer({ addresses: ['a', 'b'] }) })
+describe('an address that does not answer', () => {
+  const slow = () => {
+    const answer: Record<string, (r: 'yes' | 'no' | 'other') => void> = {}
+    const p = fakePlatform({ reach: (a) => new Promise((r) => (answer[a] = r)) })
+    const tried = (): string[] => p.did.filter((d) => d.startsWith('connect')).map((d) => d.slice(8))
+    return { p, answer, tried }
+  }
+  it('has the next tried beside it, and what comes of it after that one is closed', async () => {
+    const { p, answer, tried } = slow()
+    const l = make({ p, computer: computer({ addresses: ['a', 'b', 'c'] }) })
     l.link.start()
-    await p.clock.pass(9_999)
-    expect(p.wires).toEqual([])
+    await p.clock.pass(1_499)
+    expect(tried()).toEqual(['a'])
     await p.clock.pass(1)
-    expect(p.wires.map((w) => w.address)).toEqual(['b'])
-    late()
+    expect(tried()).toEqual(['a', 'b'])
+    answer.b('yes')
     await settled()
+    answer.a('yes')
+    await p.clock.pass(5_000)
     expect(p.wires.map((w) => [w.address, w.closed])).toEqual([['b', false], ['a', true]])
+    // Nobody is asked any more once one is there
+    expect(tried()).toEqual(['a', 'b'])
     await signIn(p.wires[0])
     expect(l.at().at).toBe('live')
+  })
+  it('is still the one when it answers after all, before the next does', async () => {
+    const { p, answer } = slow()
+    const l = make({ p, computer: computer({ addresses: ['a', 'b'] }) })
+    l.link.start()
+    await p.clock.pass(3_000)
+    answer.a('yes')
+    await settled()
+    answer.b('yes')
+    await settled()
+    expect(p.wires.map((w) => [w.address, w.closed])).toEqual([['a', false], ['b', true]])
+    await signIn(p.wires[0])
+    expect(l.at().at).toBe('live')
+  })
+  it('is given up 10 seconds after it was tried, and then there is none', async () => {
+    const { p } = slow()
+    const l = make({ p, computer: computer({ addresses: ['a', 'b'] }) })
+    l.link.start()
+    await p.clock.pass(11_499)
+    expect(l.at().at).toBe('connecting')
+    await p.clock.pass(1)
+    expect(l.at()).toMatchObject({ at: 'waiting', why: 'unreachable' })
+  })
+  it('has no other tried once the connecting was stopped', async () => {
+    const { p, answer, tried } = slow()
+    const l = make({ p, computer: computer({ addresses: ['a', 'b'] }) })
+    l.link.start()
+    await settled()
+    l.link.stop()
+    answer.a('no')
+    await p.clock.pass(20_000)
+    expect(tried()).toEqual(['a'])
+  })
+})
+
+describe('the addresses the computer says it has', () => {
+  it('are the ones tried from then on, the one that worked first', async () => {
+    let there = 'a'
+    const p = fakePlatform({ reach: (a) => (a === there ? 'yes' : 'no') })
+    const l = make({ p, computer: computer({ addresses: ['old', 'a'] }) })
+    l.link.start()
+    await settled()
+    await signIn(p.wire(), { addresses: ['vpn', 'a', 'lan'] })
+    expect(l.worked).toEqual([['a', 'vpn', 'lan']])
+    there = 'lan'
+    p.did.length = 0
+    p.wire().drops()
+    await p.clock.pass(1_000)
+    expect(p.did.filter((d) => d.startsWith('connect'))).toEqual(['connect a', 'connect vpn', 'connect lan'])
+  })
+  it('change nothing where an Astera from before says none, or what it says are none', async () => {
+    for (const addresses of [undefined, [], 'a', [7], [{}]]) {
+      const l = make({ computer: computer({ addresses: ['a', 'b'] }) })
+      l.link.start()
+      await settled()
+      await signIn(l.p.wire(), { addresses })
+      expect(l.at().at).toBe('live')
+      expect(l.worked).toEqual([['a', 'b']])
+    }
   })
 })
 

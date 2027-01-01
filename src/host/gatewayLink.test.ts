@@ -22,7 +22,7 @@ const HELLO = {
 
 type Seen = { cmd: string; args: Record<string, unknown>; sessionId: string; from?: OrchCaller; request?: string; retry?: true }
 
-const setup = async (o: { hardCap?: number; output?: Writable; orch?: (c: Seen) => Promise<{ status: number; body: unknown }>; ptys?: PtyRegistry; streamPerKey?: number; controllers?: ReturnType<typeof createControllerRegistry>; replyMax?: number; releaseGraceMs?: number; phones?: PhoneRegistry; on?: { phones: boolean; computers: boolean } } = {}) => {
+const setup = async (o: { hardCap?: number; output?: Writable; orch?: (c: Seen) => Promise<{ status: number; body: unknown }>; ptys?: PtyRegistry; streamPerKey?: number; controllers?: ReturnType<typeof createControllerRegistry>; replyMax?: number; releaseGraceMs?: number; phones?: PhoneRegistry; listen?: string[]; on?: { phones: boolean; computers: boolean } } = {}) => {
   const input = new PassThrough()
   const output = o.output ?? new PassThrough()
   const frames: Array<Record<string, unknown>> = []
@@ -53,7 +53,7 @@ const setup = async (o: { hardCap?: number; output?: Writable; orch?: (c: Seen) 
     ...(o.streamPerKey ? { streamPerKey: o.streamPerKey } : {}),
     ...(o.replyMax ? { replyMax: o.replyMax } : {}),
     ...(o.releaseGraceMs !== undefined ? { releaseGraceMs: o.releaseGraceMs } : {}),
-    ...(o.phones ? { phones: { registry: o.phones, on: () => o.on?.phones ?? true } } : {}),
+    ...(o.phones ? { phones: { registry: o.phones, on: () => o.on?.phones ?? true, listen: () => o.listen ?? ['192.168.0.10', '100.64.0.5'] } } : {}),
     ...(o.on ? { computersOn: () => o.on!.computers } : {})
   })
   const send = (m: unknown): void => void input.write(`${JSON.stringify(m)}\n`)
@@ -692,7 +692,9 @@ describe('phones on the link', () => {
       t: 'phone', conn: 'c1', then: 'ready',
       frame: {
         t: 'phone-ready', protocol: 1, runtimeId: 'rt', displayName: 'd', version: '9.9.9', bootId: 'b', platform: 'win32', serverTime: expect.any(String),
-        device: { id, name: 'Pixel' }, grant: { actions: ['reply'], projects: ['p1'], namesOnly: false }
+        device: { id, name: 'Pixel' }, grant: { actions: ['reply'], projects: ['p1'], namesOnly: false },
+        // Where else it finds this computer: one added since it was paired needs no new QR code
+        addresses: ['192.168.0.10', '100.64.0.5']
       }
     })
     s.send({ t: 'call', conn: 'c1', id: '1', cmd: 'jobs-list', args: {}, request: 'r1' })

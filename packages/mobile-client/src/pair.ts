@@ -4,7 +4,7 @@
 import type { PhoneGrant } from '../../../src/core/remote/phoneGrant'
 import { digitsOfHash, parsePhoneOffer, PHONE_PROTOCOL, phoneCodeText, phonePairText, pickProtocol, type PhoneOffer, type ProtocolRange } from '../../../src/core/remote/phoneText'
 import type { Platform } from './platform'
-import { openConn, reach, type Conn, type PhoneIn } from './wire'
+import { openConn, reachAny, type Conn, type PhoneIn } from './wire'
 
 /** A computer this phone is paired with, as it is kept. */
 export interface Computer {
@@ -65,8 +65,9 @@ export function startPairing(o: { text: string; name: string; os: 'ios' | 'andro
     const digits = digitsOfHash(await platform.sha256(phoneCodeText(parts)))
     // Called off meanwhile: the key it made after that goes too
     if (over) return platform.keys.drop(keyId)
-    const wire = await reach(platform, { address: offer.address, port: offer.port, pin: offer.fingerprint })
-    if (typeof wire === 'string') return fail(wire)
+    const r = await reachAny(platform, { addresses: offer.addresses, port: offer.port, pin: offer.fingerprint }, () => !over)
+    if (typeof r === 'string') return fail(r)
+    const { wire, address } = r
     if (over) return wire.close()
     const onFrame = (f: PhoneIn): void => {
       if (f.t === 'phone-waiting') return o.onStep({ at: 'confirm', digits, until: platform.now() + f.ms, name: f.displayName, platform: f.platform })
@@ -76,7 +77,7 @@ export function startPairing(o: { text: string; name: string; os: 'ios' | 'andro
       finish({
         at: 'paired',
         computer: {
-          runtimeId: f.runtimeId, name: f.displayName, device: f.device, pin: offer.fingerprint, port: offer.port, addresses: [offer.address],
+          runtimeId: f.runtimeId, name: f.displayName, device: f.device, pin: offer.fingerprint, port: offer.port, addresses: [address, ...offer.addresses.filter((a) => a !== address)],
           keyId, grant: f.grant, pairedAt: platform.now()
         }
       })

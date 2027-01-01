@@ -18,7 +18,8 @@ export function pickProtocol(a: ProtocolRange, b: ProtocolRange): number | null 
 
 /** What the QR code says. It carries the one-time offer, so it is never logged. */
 export interface PhoneOffer {
-  address: string
+  /** Where the computer can be reached: one at home, say, and one over a VPN. */
+  addresses: string[]
   port: number
   /** 16 random bytes, base64url. */
   offer: string
@@ -29,21 +30,21 @@ export interface PhoneOffer {
 }
 
 const OFFER_TEXT =
-  /^astera-phone:v1:(?:\[([0-9A-Fa-f:.]+)\]|([^:[\]\s]+)):(\d{1,5}):([A-Za-z0-9_-]{22}):([A-Za-z0-9_-]{43}):([A-Za-z0-9_-]{1,64}):(\d{1,4})-(\d{1,4})$/
+  /^astera-phone:v1:((?:\[[0-9A-Fa-f:.]+\]|[^:[\]\s,]+)(?:,(?:\[[0-9A-Fa-f:.]+\]|[^:[\]\s,]+))*):(\d{1,5}):([A-Za-z0-9_-]{22}):([A-Za-z0-9_-]{43}):([A-Za-z0-9_-]{1,64}):(\d{1,4})-(\d{1,4})$/
 
 export function formatPhoneOffer(o: PhoneOffer): string {
-  const address = o.address.includes(':') ? `[${o.address}]` : o.address
-  return `astera-phone:v1:${address}:${o.port}:${o.offer}:${o.fingerprint}:${o.runtimeId}:${o.protocol.min}-${o.protocol.max}`
+  const at = o.addresses.map((a) => (a.includes(':') ? `[${a}]` : a)).join(',')
+  return `astera-phone:v1:${at}:${o.port}:${o.offer}:${o.fingerprint}:${o.runtimeId}:${o.protocol.min}-${o.protocol.max}`
 }
 
 export function parsePhoneOffer(text: string): PhoneOffer | { error: string } {
   const m = OFFER_TEXT.exec(text.trim())
   if (!m) return { error: 'not a phone pairing code of Astera (it starts with astera-phone:v1:)' }
-  const port = Number(m[3])
-  const protocol = { min: Number(m[7]), max: Number(m[8]) }
+  const port = Number(m[2])
+  const protocol = { min: Number(m[6]), max: Number(m[7]) }
   if (port < 1 || port > 65535) return { error: 'the port in the pairing code is not 1 to 65535' }
   if (protocol.min < 1 || protocol.max < protocol.min) return { error: 'the versions in the pairing code are not a range' }
-  return { address: m[1] ?? m[2], port, offer: m[4], fingerprint: m[5], runtimeId: m[6], protocol }
+  return { addresses: m[1].split(',').map((a) => a.replace(/^\[|\]$/g, '')), port, offer: m[3], fingerprint: m[4], runtimeId: m[5], protocol }
 }
 
 /** One field to a line, after the line that says what the text is for: no signature of one purpose is one of another, and a

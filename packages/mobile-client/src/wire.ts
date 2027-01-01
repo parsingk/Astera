@@ -7,8 +7,14 @@ import type { ProtocolRange } from '../../../src/core/remote/phoneText'
 import { createJoiner } from './bytes'
 import type { Platform, Wire } from './platform'
 
+type ReadyFrame = Extract<PhoneServerFrame, { t: 'phone-ready' }>
 /** What the computer sends that somebody here waits for. */
-export type PhoneIn = Extract<ServerFrame, { t: 'result' | 'error' | 'closing' }> | (Exclude<PhoneServerFrame, { t: 'phone-refused' }> | { t: 'phone-refused'; code: string; protocol?: ProtocolRange })
+export type PhoneIn =
+  | Extract<ServerFrame, { t: 'result' | 'error' | 'closing' }>
+  | Exclude<PhoneServerFrame, { t: 'phone-refused' | 'phone-ready' }>
+  /** An Astera from before there could be more than one address says none. */
+  | (Omit<ReadyFrame, 'addresses'> & Partial<Pick<ReadyFrame, 'addresses'>>)
+  | { t: 'phone-refused'; code: string; protocol?: ProtocolRange }
 
 /** How a connection ended: the computer said why, it went, or nothing was heard for too long. */
 export type End = { why: 'closed'; code: string } | { why: 'lost' } | { why: 'silent' }
@@ -54,7 +60,8 @@ export function readFrame(v: unknown): PhoneIn | null {
       if (!str(v.runtimeId) || !str(v.displayName) || !str(v.version) || !str(v.bootId) || !str(v.platform) || !str(v.serverTime)) return null
       return {
         t: 'phone-ready', protocol: v.protocol, runtimeId: v.runtimeId, displayName: v.displayName, version: v.version, bootId: v.bootId,
-        platform: v.platform, serverTime: v.serverTime, device: { id: d.id, name: d.name }, grant
+        platform: v.platform, serverTime: v.serverTime, device: { id: d.id, name: d.name }, grant,
+        ...(Array.isArray(v.addresses) && v.addresses.length > 0 && v.addresses.every(str) ? { addresses: v.addresses } : {})
       }
     }
     default:
@@ -79,6 +86,47 @@ export function reach(platform: Pick<Platform, 'connect' | 'after'>, at: { addre
       (wire) => (open ? end(wire) : wire.close()),
       (e: unknown) => open && end((e as { code?: unknown } | null)?.code === 'OTHER_COMPUTER' ? 'other-computer' : 'unreachable')
     )
+  })
+}
+
+/** How long an address is waited for alone: one of a network the phone has left says nothing at all. */
+export const ALONE_MS = 1_500
+
+/** A connection to the first of a computer's addresses that answers, each tried once those before it failed or said nothing for
+ *  a moment, or why there is none. One that answers later is closed. `wanted`: whether anybody waits for it still. */
+export function reachAny(
+  platform: Pick<Platform, 'connect' | 'after'>,
+  { addresses, ...at }: { addresses: readonly string[]; port: number; pin: string },
+  wanted: () => boolean
+): Promise<{ wire: Wire; address: string } | 'other-computer' | 'unreachable'> {
+  return new Promise((give) => {
+    let open = true
+    let tried = 0
+    let others = 0
+    let failed = 0
+    let stop = (): void => {}
+    const end = (r: { wire: Wire; address: string } | 'other-computer' | 'unreachable'): void => {
+      open = false
+      stop()
+      give(r)
+    }
+    const next = (): void => {
+      stop()
+      if (!open) return
+      if (tried === addresses.length || !wanted()) {
+        if (failed === tried) end(others > 0 && others === addresses.length ? 'other-computer' : 'unreachable')
+        return
+      }
+      const address = addresses[tried++]
+      if (tried < addresses.length) stop = platform.after(ALONE_MS, next)
+      void reach(platform, { address, ...at }).then((r) => {
+        if (typeof r !== 'string') return open ? end({ wire: r, address }) : r.close()
+        failed++
+        if (r === 'other-computer') others++
+        next()
+      })
+    }
+    next()
   })
 }
 

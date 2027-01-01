@@ -21,7 +21,7 @@ See how your PC’s AI coding agents are doing, answer them and check results.
 ## Promotional text (App Store, 170)
 
 ```text
-Step away without stopping the work. When an AI coding agent on your PC asks something, answer from your phone, then look over what it made.
+When an Astera AI coding agent on your PC asks something, answer from your phone, then look over what it made.
 ```
 
 ## Description (4000)

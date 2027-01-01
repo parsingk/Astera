@@ -87,8 +87,8 @@ export function attachGatewayLink(o: {
   input: Readable
   output: Writable
   controllers: ControllerRegistry
-  /** The paired phones, and whether phones may connect now. Absent: no phone may. */
-  phones?: { registry: PhoneRegistry; on(): boolean }
+  /** The paired phones, whether phones may connect now, and at which addresses. Absent: no phone may. */
+  phones?: { registry: PhoneRegistry; on(): boolean; listen(): string[] }
   /** Whether paired computers may connect now: with only phones let in, the Gateway runs and refuses them. Absent: they may. */
   computersOn?(): boolean
   orch: Pick<OrchCall, 'call'>
@@ -311,7 +311,8 @@ export function attachGatewayLink(o: {
         const { runtimeId, displayName, asteraVersion, bootId, platform } = o.hello()
         return toPhone(f.conn, 'ready', {
           t: 'phone-ready', protocol, runtimeId, displayName, version: asteraVersion, bootId, platform,
-          serverTime: new Date().toISOString(), device: { id: phone.id, name: phone.name }, grant: phone.grant
+          serverTime: new Date().toISOString(), device: { id: phone.id, name: phone.name }, grant: phone.grant,
+          addresses: phones.listen()
         })
       }
       case 'call': {

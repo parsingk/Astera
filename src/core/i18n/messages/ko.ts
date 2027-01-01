@@ -1476,6 +1476,8 @@ export const ko = {
   'settings.phones.see.last': '프로젝트를 하나 이상 고르세요',
   'settings.phones.see.empty': '아직 프로젝트가 없습니다. 프로젝트를 먼저 추가하세요.',
   'settings.phones.see.gone': '폴더 없음',
+  'settings.phones.address.last': '주소를 하나 이상 고르세요',
+  'settings.phones.address.off': '지금 사용할 수 없음',
   'settings.phones.names': '이름과 상태만 보내기',
   'settings.phones.names.hint': '코드, 대화, 로그는 보내지 않습니다',
   'settings.phones.added': '{date}에 연결함. 30일 동안 쓰지 않으면 해제됩니다.',

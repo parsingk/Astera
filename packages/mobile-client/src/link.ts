@@ -4,7 +4,7 @@ import type { ControllerFrame } from '../../../src/core/remote/frames'
 import { PHONE_PROTOCOL, phoneAuthText, type ProtocolRange } from '../../../src/core/remote/phoneText'
 import { olderSide, type Computer } from './pair'
 import type { Platform } from './platform'
-import { openConn, passed, reach, REACH_MS, type Conn, type PhoneIn } from './wire'
+import { openConn, passed, reachAny, REACH_MS, type Conn, type PhoneIn } from './wire'
 
 /** What the computer says of itself and of this phone at a sign-in. */
 export type Ready = Omit<Extract<PhoneIn, { t: 'phone-ready' }>, 't'>
@@ -51,8 +51,8 @@ export function createLink(o: {
   chance?: () => number
   onState(s: LinkState): void
   onFrame(f: PhoneIn): void
-  /** This address worked. */
-  onAddress(address: string): void
+  /** Where the computer is, as it said at the sign-in, the address that worked first. */
+  onAddresses(addresses: string[]): void
 }): Link {
   const { computer, platform } = o
   const chance = o.chance ?? Math.random
@@ -114,15 +114,11 @@ export function createLink(o: {
     const mine = turn
     triedAt = platform.now()
     enter({ at: 'connecting' })
-    let others = 0
-    for (const address of addresses) {
-      const wire = await reach(platform, { address, port: computer.port, pin: computer.pin })
-      if (mine !== turn) return typeof wire === 'string' ? undefined : wire.close()
-      if (typeof wire !== 'string') return signIn(wire, address)
-      if (wire === 'other-computer') others++
-    }
-    if (others === addresses.length) end('other-computer')
-    else wait('unreachable')
+    const r = await reachAny(platform, { addresses, port: computer.port, pin: computer.pin }, () => mine === turn)
+    if (mine !== turn) return typeof r === 'string' ? undefined : r.wire.close()
+    if (typeof r !== 'string') signIn(r.wire, r.address)
+    else if (r === 'other-computer') end(r)
+    else wait(r)
   }
 
   const signIn = (wire: Parameters<typeof openConn>[0]['wire'], address: string): void => {
@@ -139,10 +135,10 @@ export function createLink(o: {
       if (f.t !== 'phone-ready') return
       if (f.runtimeId !== computer.runtimeId) return end('other-computer')
       stopTimer()
-      addresses = [address, ...addresses.filter((a) => a !== address)]
+      addresses = [address, ...(f.addresses ?? addresses).filter((a) => a !== address)]
       liveAt = platform.now()
       if (resting) conn?.rest(true)
-      o.onAddress(address)
+      o.onAddresses(addresses)
       const { t: _t, ...ready } = f
       enter({ at: 'live', ready })
     }

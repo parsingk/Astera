@@ -11,7 +11,7 @@ import type { PhoneRow } from '../../../core/remote/phoneStatus'
 vi.mock('../i18n/I18nProvider', () => ({ useI18n: () => ({ lang: 'ko', t: (key: MessageKey, params?: Record<string, string | number>) => say('ko', key, params) }) }))
 vi.mock('../lib/toast', () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }))
 
-const { PhoneCard, nextAnswer } = await import('./PhonesSettings')
+const { PhoneAddresses, PhoneCard, nextAnswer } = await import('./PhonesSettings')
 const { PairAsk, PairCode } = await import('./PhonePairDialog')
 const { PhoneActions, PhoneProjects } = await import('./PhoneGrantFields')
 const { qrPath } = await import('./PhoneQr')
@@ -76,6 +76,42 @@ describe('the fields of a grant', () => {
   it('the last project of a paired phone cannot be taken away', () => {
     expect(inputs(PhoneProjects({ projects: PROJECTS, chosen: ['p1', 'gone'], keepOne: true, onChange: () => {} })).map((x) => x.props.disabled)).toEqual([true, false, false])
     expect(inputs(PhoneProjects({ projects: PROJECTS, chosen: ['p1'], onChange: () => {} })).map((x) => x.props.disabled)).toEqual([false, false, false])
+  })
+})
+
+describe('the addresses phones connect at', () => {
+  const HERE = [{ address: '192.168.0.10', iface: 'en0' }, { address: '100.64.0.5', iface: 'Tailscale' }]
+  const at = (o: { chosen: string[]; at?: string[]; starting?: boolean; busy?: boolean; onChange?(a: string[]): void }) =>
+    PhoneAddresses({ here: HERE, at: o.chosen, starting: false, busy: false, onChange: () => {}, ...o })
+  const disabled = (el: ReactElement) => inputs(el).map((x) => x.props.disabled)
+  it('are boxes, and each change sends all that are then chosen', () => {
+    const sent: string[][] = []
+    const one = at({ chosen: ['192.168.0.10'], onChange: (a) => sent.push(a) })
+    for (const part of ['192.168.0.10 (en0)', '100.64.0.5 (Tailscale)']) expect(html(one)).toContain(part)
+    expect(inputs(one).map((x) => x.props.checked)).toEqual([true, false])
+    tick(inputs(one)[1], true)
+    tick(inputs(at({ chosen: ['192.168.0.10', '100.64.0.5'], onChange: (a) => sent.push(a) }))[0], false)
+    expect(sent).toEqual([['192.168.0.10', '100.64.0.5'], ['100.64.0.5']])
+  })
+  it('the last one a phone could reach cannot be taken away', () => {
+    expect(disabled(at({ chosen: ['192.168.0.10'] }))).toEqual([true, false])
+    expect(disabled(at({ chosen: ['192.168.0.10', '100.64.0.5'] }))).toEqual([false, false])
+    expect(html(at({ chosen: ['192.168.0.10'] }))).toContain('주소를 하나 이상 고르세요')
+  })
+  it('one this computer has no more is shown, says so, and goes once there is another', () => {
+    const gone = at({ chosen: ['192.168.9.9', '100.64.0.5'], at: ['100.64.0.5'] })
+    expect(html(gone)).toContain('192.168.9.9')
+    expect(html(gone).split('지금 사용할 수 없음')).toHaveLength(2)
+    expect(disabled(gone)).toEqual([false, false, true])
+    expect(disabled(at({ chosen: ['192.168.9.9'], at: [] }))).toEqual([true, false, false])
+  })
+  it('one that went with its network after it was opened says so too', () => {
+    const text = html(at({ chosen: ['192.168.0.10', '100.99.9.9'], at: ['192.168.0.10', '100.99.9.9'] }))
+    expect(text.split('지금 사용할 수 없음')).toHaveLength(2)
+  })
+  it('none is said to be missing while they are still being opened, and none is turned meanwhile', () => {
+    expect(html(at({ chosen: ['192.168.0.10'], at: [], starting: true }))).not.toContain('지금 사용할 수 없음')
+    expect(disabled(at({ chosen: ['192.168.0.10', '100.64.0.5'], busy: true }))).toEqual([true, true])
   })
 })
 

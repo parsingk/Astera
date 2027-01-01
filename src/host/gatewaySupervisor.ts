@@ -58,8 +58,10 @@ export interface GatewaySupervisor {
   reload(o?: { now?: boolean }): Promise<void>
   /** How it stands for computers: disabled while they may not connect, though it runs for phones (Mobile M1 design §5). */
   status(): GatewayState
-  /** How it stands for phones, at their address. */
+  /** How it stands for phones: ready when it listens at one of their addresses, and not before each has said how it went. */
   phonesStatus(): GatewayState
+  /** Those of their addresses it listens at, in the settings' order. */
+  phonesAt(): string[]
   /** The live generation's link, for revocation; null while none runs. */
   link(): GatewayLinkLike | null
   /** The hard-cap path (DC-2): kill the Gateway now and let the backoff start a new one. */
@@ -115,9 +117,9 @@ export function createGatewaySupervisor(d: {
     finish(code: number | null, signal: NodeJS.Signals | null, spawnError?: string): void
   }
 
-  /** How it stands at the first address, and at the phones' where that is another. */
+  /** How it stands at the first address, and at each of the phones' that is another. */
   let own: GatewayState = OFF
-  let ofPhones: GatewayState = OFF
+  let ofPhones: ReadonlyMap<string, GatewayState> = new Map()
   /** The settings `own` and `ofPhones` are about. */
   let asked: RemoteSettings | null = null
   let shown: GatewayState = OFF
@@ -130,14 +132,23 @@ export function createGatewaySupervisor(d: {
   let queue: Promise<void> = Promise.resolve()
 
   const forComputers = (): GatewayState => (asked !== null && computersOpen(asked) ? own : OFF)
-  const forPhones = (): GatewayState => {
-    if (asked === null || !phonesOpen(asked)) return OFF
-    if (asked.phonesListen === undefined) return { state: 'failed', code: 'BIND_ADDRESS', message: 'no address for phones is set; run `astera phones on`' }
-    if (gatewayAddresses(asked).phones !== undefined) return ofPhones
-    // Served at the computers' address: what became of that is what became of theirs
-    return own.state === 'disabled' ? own : { ...own, listen: asked.phonesListen }
+  /** How it stands at each of the phones' addresses, in the settings' order. */
+  const eachForPhones = (): Array<Exclude<GatewayState, { state: 'disabled' }>> => {
+    if (asked === null || !phonesOpen(asked)) return []
+    const apart = gatewayAddresses(asked).phones
+    return (asked.phonesListen ?? []).flatMap((listen) => {
+      // Served at the computers' address: what became of that is what became of theirs
+      const s = apart.includes(listen) ? (ofPhones.get(listen) ?? OFF) : own
+      return s.state === 'disabled' ? [] : [{ ...s, listen }]
+    })
   }
-  const set = (next: { own?: GatewayState; phones?: GatewayState }): void => {
+  const forPhones = (): GatewayState => {
+    if (asked !== null && phonesOpen(asked) && asked.phonesListen === undefined)
+      return { state: 'failed', code: 'BIND_ADDRESS', message: 'no address for phones is set; run `astera phones on`' }
+    const each = eachForPhones()
+    return each.find((s) => s.state === 'starting') ?? each.find((s) => s.state === 'ready') ?? each[0] ?? OFF
+  }
+  const set = (next: { own?: GatewayState; phones?: ReadonlyMap<string, GatewayState> }): void => {
     own = next.own ?? own
     ofPhones = next.phones ?? ofPhones
     const now = forComputers()
@@ -149,12 +160,12 @@ export function createGatewaySupervisor(d: {
       d.log(`remote: the Gateway state could not be pushed: ${String(e)}`)
     }
   }
-  /** The same at both addresses, each with its own. */
-  const setBoth = (at: (where: { listen: string; port: number }) => GatewayState): void => {
+  /** The same at every address, each with its own. */
+  const setAll = (at: (where: { listen: string; port: number }) => GatewayState): void => {
     if (!applied) return
     const { listen, phones } = gatewayAddresses(applied)
     const { port } = applied
-    set({ own: at({ listen, port }), phones: phones === undefined ? OFF : at({ listen: phones, port }) })
+    set({ own: at({ listen, port }), phones: new Map(phones.map((a) => [a, at({ listen: a, port })])) })
   }
   const serial = (fn: () => Promise<void>): Promise<void> => {
     const run = queue.then(fn).catch((e) => d.log(`remote: ${String(e)}`))
@@ -171,13 +182,13 @@ export function createGatewaySupervisor(d: {
   const nextNamedWait = (): number => GATEWAY_NAMED_RETRY_MS[Math.min(namedFailures++, GATEWAY_NAMED_RETRY_MS.length - 1)]
   const argsFor = (s: RemoteSettings): string[] => {
     const { listen, phones } = gatewayAddresses(s)
-    return ['runtime', 'gateway', '--listen', listen, '--port', String(s.port), ...(phones !== undefined ? ['--phones', phones] : [])]
+    return ['runtime', 'gateway', '--listen', listen, '--port', String(s.port), ...(phones.length > 0 ? ['--phones', phones.join(',')] : [])]
   }
 
   const failed = (code: string, message: string, retryMs: number): void => {
     if (!applied) return
     d.log(`remote: the Gateway failed (${code}); trying again in ${retryMs / 1000} s`)
-    setBoth((where) => ({ state: 'failed', code, message, ...where }))
+    setAll((where) => ({ state: 'failed', code, message, ...where }))
     cancelRetry?.()
     cancelRetry = setTimer(() => {
       cancelRetry = null
@@ -235,14 +246,16 @@ export function createGatewaySupervisor(d: {
           set({ own: { state: 'failed', code: f.code, message: f.message, listen, port: s.port } })
         },
         phones: (f) => {
-          if (r.ended || r.stopping || phones === undefined) return
+          const listen = f.address
+          if (r.ended || r.stopping || !phones.includes(listen)) return
+          const say = (state: GatewayState): void => set({ phones: new Map(ofPhones).set(listen, state) })
           if (f.t === 'gateway-phones-failed') {
-            d.log(`remote: the Gateway cannot listen for phones on ${phones}:${s.port} (${f.code})`)
-            return set({ phones: { state: 'failed', code: f.code, message: f.message, listen: phones, port: s.port } })
+            d.log(`remote: the Gateway cannot listen for phones on ${listen}:${s.port} (${f.code})`)
+            return say({ state: 'failed', code: f.code, message: f.message, listen, port: s.port })
           }
           r.readyAt ??= now()
-          d.log(`remote: the Gateway listens for phones on ${f.address}:${f.port} (pid ${proc.pid ?? '?'})`)
-          set({ phones: { state: 'ready', listen: phones, port: f.port, fingerprint: f.fingerprint } })
+          d.log(`remote: the Gateway listens for phones on ${listen}:${f.port} (pid ${proc.pid ?? '?'})`)
+          say({ state: 'ready', listen, port: f.port, fingerprint: f.fingerprint })
         },
         hardCap: () => {
           d.log('remote: the Gateway stopped reading its link; killing it')
@@ -287,7 +300,7 @@ export function createGatewaySupervisor(d: {
     if (!s || !d.cli) return
     cancelRetry?.()
     cancelRetry = null
-    setBoth((where) => ({ state: 'starting', ...where }))
+    setAll((where) => ({ state: 'starting', ...where }))
     let proc: GatewayChild
     try {
       proc = spawn(d.cli.exec, [d.cli.entry, ...argsFor(s)], {
@@ -341,20 +354,20 @@ export function createGatewaySupervisor(d: {
           await stopChild()
           applied = null
           asked = null
-          return set({ own: OFF, phones: OFF })
+          return set({ own: OFF, phones: new Map() })
         }
         asked = s
         if (!d.cli) {
           applied = null
           const none: GatewayState = { state: 'failed', code: 'NO_CLI_PATHS', message: 'this Host was started without the CLI paths, so it cannot start the Gateway' }
-          return set({ own: none, phones: none })
+          return set({ own: none, phones: new Map(gatewayAddresses(s).phones.map((a) => [a, none])) })
         }
         const same = applied !== null && argsFor(applied).join(' ') === argsFor(s).join(' ')
         if (same) {
           applied = s
           // A switch turned at an address both use changes only who is told of it
           set({})
-          const failing = own.state === 'failed' || ofPhones.state === 'failed'
+          const failing = own.state === 'failed' || [...ofPhones.values()].some((p) => p.state === 'failed')
           // Failed with these settings: its own tries, or the retry already set (Phase 3 minor), decide unless asked now
           if ((child || cancelRetry) && !(failing && o.now === true)) return
         }
@@ -369,6 +382,7 @@ export function createGatewaySupervisor(d: {
       }),
     status: forComputers,
     phonesStatus: forPhones,
+    phonesAt: () => eachForPhones().flatMap((s) => (s.state === 'ready' ? [s.listen] : [])),
     link: () => child?.link ?? null,
     kill: () => {
       if (child) killNow(child)
@@ -379,7 +393,7 @@ export function createGatewaySupervisor(d: {
         await stopChild()
         applied = null
         asked = null
-        set({ own: OFF, phones: OFF })
+        set({ own: OFF, phones: new Map() })
       })
     }
   }

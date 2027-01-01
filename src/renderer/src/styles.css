@@ -1812,8 +1812,7 @@ input[type="checkbox"].plugin-switch:not(.md-task input)::after { content: ''; w
 input[type="checkbox"].plugin-switch:not(.md-task input):checked::after { width: 12px; height: 12px; background: var(--accent-ink); mask: none; transform: translateX(6px); }
 /* Settings › Phones (Mobile M1 design §11, the approved mockup): one card a phone, its head a button; what it may do and
    see in two columns where there is room, which the pairing window shares */
-.phone-address > span { display: flex; flex-direction: column; }
-.settings-stack .phone-address > span:first-child { font-weight: 400; color: var(--text-dim); }
+.phone-addresses { display: flex; flex-direction: column; }
 .phone-card { border: 1px solid var(--line-soft); border-radius: var(--radius-lg); background: var(--bg); }
 button.phone-card-head { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; background: none; border: none; border-radius: var(--radius-lg); text-align: left; }
 button.phone-card-head:hover { background: var(--surface-hover); }
@@ -1827,7 +1826,7 @@ button.phone-card-head[aria-expanded="true"] { border-radius: var(--radius-lg) v
 .phone-card-head[aria-expanded="true"] .phone-card-caret { transform: rotate(180deg); }
 .phone-grant { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px 32px; }
 .phone-card .phone-grant { padding: 14px; border-top: 1px solid var(--line-soft); }
-.phone-grant h3 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--text-dim); }
+.phone-grant h3, .phone-addresses h3 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--text-dim); }
 .phone-switches { display: flex; flex-direction: column; }
 .phone-switch { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 5px 0; font-size: 13px; color: var(--text); cursor: pointer; }
 .phone-switch + .phone-switch { border-top: 1px solid var(--line-soft); }
