@@ -26,6 +26,9 @@ The attached video, taken on an iPhone, shows pairing with a PC and using the ap
 NOT A REMOTE DESKTOP
 The app does not show the PC's screen and does not control its mouse or keyboard. Its own screens show the progress, messages and results that the Astera app on the PC reports, and send the user's answers back. It connects only to a PC the user has paired by approving it on that PC. A VPN is optional, for a user who is away from the PC's network.
 
+NO VPN FUNCTIONALITY
+The app is not a VPN and has no VPN feature. It does not use the NetworkExtension framework, has no VPN entitlement, does not install or start a VPN, and does not route or inspect the traffic of the device or of other apps. It collects no information through a VPN and shares none with anyone. The word "VPN" appears in the app and its description only because a user who is away from the PC's network can reach the PC through a separate VPN app of their own. The app reads from iOS whether the current network is Wi-Fi, mobile data or a VPN, to show it on the screen and to connect again when the network changes. This is not stored or sent to anyone.
+
 AI CONTENT
 The app does not generate content or call an AI service itself. It shows the work of agents the user installed and signed in to on their own PC. "Contact us" in the settings is where a problem can be reported.
 ```
@@ -40,6 +43,29 @@ Our app, Astera Mobile, is a companion to a free desktop app. It connects direct
 For review we have built a full example into the app. On the first screen, "Look around without a PC" opens an example computer inside the app, where Jobs, conversations, answers and results can be tried without a network. App lock, notifications and the connection check need a real PC. The same button is available to every user in the released app. We will also attach a video of pairing with a real PC.
 
 Guideline 2.1(a) mentions a built-in demo mode with prior approval by Apple. Is this example acceptable for review, or do you need anything else from us?
+
+Thank you.
+```
+
+## A reply to App Review about VPN
+
+Apple's automated check asks this of an app whose texts name a VPN (2027-01-02, build 3).
+
+```text
+Hello,
+
+Astera Mobile does not have VPN features.
+
+The app does not use the NetworkExtension framework, has no Network Extensions or Personal VPN entitlement, and does not install, configure or start a VPN. It does not route, inspect or filter the traffic of the device or of other apps. It only opens an encrypted TLS connection to the user's own PC, which the user has paired by scanning a QR code.
+
+The word "VPN" appears in the app and its description because the app connects over whatever network the device is already on. A user who is away from the PC's network can reach the PC through a separate VPN app of their own choice. That VPN is not part of our app and is not provided by us. The app reads from iOS whether the current network is Wi-Fi, mobile data or a VPN, to show it on the screen and to connect again when the network changes. This is not stored or sent to anyone.
+
+Answers to your questions:
+1. What user information is the app collecting using VPN? None.
+2. For what purposes is this information collected? None, because no information is collected.
+3. Will the data be shared with any third parties? No. There is no such data, and we have no server that could receive or store it.
+
+We have added this clarification to the App Review Information section.
 
 Thank you.
 ```

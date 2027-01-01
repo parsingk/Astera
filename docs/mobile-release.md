@@ -119,6 +119,9 @@ Google의 확인을 받은 것은 아닙니다.
 **처음 심사를 넣기 전에** `review.md`의 질문을 App Review에 보냅니다. Apple의 심사 지침 2.1(a)는 로그인 계정 대신 데모 모드를 쓰려면 먼저
 Apple의 승인을 받으라고 합니다. 이 앱에는 계정이 없지만 심사자가 같은 기준을 댈 수 있어 미리 묻습니다.
 
+**Apple이 VPN 기능이 있는지 물으면** `review.md`의 A reply to App Review about VPN을 답장으로 보내고, 심사 메모에 NO VPN FUNCTIONALITY 문단을
+넣습니다. 앱에는 VPN 기능이 없습니다. 연결 안내에 VPN이라는 말이 있어 자동 검사가 묻는 것이고, 빌드를 새로 올리라는 요청은 아닙니다.
+
 ## 내부 테스트와 TestFlight에서 볼 것
 
 에뮬레이터와 시뮬레이터로는 볼 수 없는 것입니다. Android와 iPhone에서 하나씩 확인합니다.
