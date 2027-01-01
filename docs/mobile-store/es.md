@@ -40,7 +40,7 @@ Tu información se queda en tus dispositivos
 • Tu dispositivo móvil y tu PC se comunican directamente con una conexión cifrada. Nada pasa por un servidor nuestro.
 • Sin cuenta, sin anuncios y sin análisis de uso.
 • Desde tu PC decides qué puede hacer la app móvil y qué proyectos puede ver.
-• Bloquea la app con tu huella o con Face ID.
+• Bloquea la app con tu huella o con el bloqueo de pantalla.
 
 Qué necesitas
 • La última versión de Astera en tu PC (Windows, macOS o Linux), gratis en astera.run.

@@ -40,7 +40,7 @@ Your information stays on your devices
 • Your mobile device and your PC talk directly over an encrypted connection. Nothing passes through a server of ours.
 • No account, no ads, no analytics.
 • On your PC you choose what the mobile app may do and which projects it can see.
-• Lock the app with your fingerprint or Face ID.
+• Lock the app with your fingerprint or screen lock.
 
 What you need
 • The latest version of Astera on your PC (Windows, macOS or Linux), free at astera.run.
