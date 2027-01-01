@@ -72,7 +72,7 @@ App Store Connect로 보내는 것은 `--upload`를 붙였을 때뿐입니다. �
 
 ## 스토어 사진
 
-사진은 앱 안의 예시로 찍습니다. 실제 PC나 프로젝트의 이름은 나오지 않습니다. 네 언어로 일곱 장씩 `store-<언어>-<번호>-<화면>.png`라는
+사진은 앱 안의 예시를 다크 모드로 찍습니다. 실제 PC나 프로젝트의 이름은 나오지 않습니다. 네 언어로 일곱 장씩 `store-<언어>-<번호>-<화면>.png`라는
 이름으로 남습니다.
 
 - **iPhone**: Mac에서 `node scripts/mac-check/mobile.mjs --store`를 실행하면 `out/iphone/pictures`에 생깁니다. App Store가 받는 가장

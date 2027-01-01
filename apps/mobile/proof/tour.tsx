@@ -46,7 +46,7 @@ async function tour(at: Start): Promise<void> {
     await pause(500)
   }
 
-  /** The example in the app, as the stores show it (docs/mobile-release.md): in each language, without any computer. */
+  /** The example in the app, as the stores show it (docs/mobile-release.md): dark, in each language, without any computer. */
   const stores = async (): Promise<void> => {
     if (!(await lookAround())) throw new Error('the example did not open')
     const computer = EXAMPLE
@@ -81,10 +81,7 @@ async function tour(at: Start): Promise<void> {
   try {
     let looks = await done({ do: 'look', dark: true, large: false })
     await shot('welcome')
-    // Light, where a text on a small picture reads best
-    if (looks) await done({ do: 'look', dark: false, large: false })
     await stores()
-    if (looks) await done({ do: 'look', dark: true, large: false })
     await open('/manual', 'manual')
     const { text } = await done({ do: 'pair' })
     // The same code, but for a port where nobody is
