@@ -23,6 +23,9 @@ WHAT IS DIFFERENT WITH A REAL PC
 - The background task looks now and then for a question that waits on the paired PC.
 The attached video, taken on an iPhone, shows pairing with a PC and using the app after it.
 
+NOT A REMOTE DESKTOP
+The app does not show the PC's screen and does not control its mouse or keyboard. Its own screens show the progress, messages and results that the Astera app on the PC reports, and send the user's answers back. It connects only to a PC the user has paired by approving it on that PC. A VPN is optional, for a user who is away from the PC's network.
+
 AI CONTENT
 The app does not generate content or call an AI service itself. It shows the work of agents the user installed and signed in to on their own PC. "Contact us" in the settings is where a problem can be reported.
 ```
@@ -41,10 +44,10 @@ Guideline 2.1(a) mentions a built-in demo mode with prior approval by Apple. Is 
 Thank you.
 ```
 
-## App access (Google Play)
+## Sign-in details (Google Play)
 
 ```text
-No sign-in is needed. On the first screen, tap "Look around without a PC". This opens a built-in example computer that works offline and can be used any number of times. Jobs, sessions, the list of notifications, results, images, videos and settings can be reviewed with it. App lock, system notifications and the connection check appear after pairing with a real PC, which uses the camera to read a QR code shown by the free Astera desktop app. The version of the desktop app that shows it is released together with this app; the video linked in the foreground service declaration shows both.
+No sign-in is needed. On the first screen, tap "Look around without a PC". It opens a built-in example that works offline and can be used any number of times. Jobs, sessions, notifications, results, images, videos and settings can all be reviewed with it. App lock, system notifications and the connection check appear only after pairing with the user's own PC, by a QR code shown in the free Astera desktop app. The video in the foreground service declaration shows this.
 ```
 
 ## Foreground service: connectedDevice (Google Play)

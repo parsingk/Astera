@@ -72,7 +72,7 @@ App Store Connect로 보내는 것은 `--upload`를 붙였을 때뿐입니다. �
 
 ## 스토어 사진
 
-사진은 앱 안의 예시로 찍습니다. 실제 PC나 프로젝트의 이름은 나오지 않습니다. 네 언어로 일곱 장씩 `store-<언어>-<번호>-<화면>.png`라는
+사진은 앱 안의 예시를 다크 모드로 찍습니다. 실제 PC나 프로젝트의 이름은 나오지 않습니다. 네 언어로 일곱 장씩 `store-<언어>-<번호>-<화면>.png`라는
 이름으로 남습니다.
 
 - **iPhone**: Mac에서 `node scripts/mac-check/mobile.mjs --store`를 실행하면 `out/iphone/pictures`에 생깁니다. App Store가 받는 가장
@@ -95,7 +95,7 @@ Google Play에는 사진 2~8장, 아이콘(512x512), 대표 그림(1024x500)이 
 | 앱 이름, 간단한 설명, 자세한 설명 | [mobile-store](mobile-store)의 언어별 글 |
 | 카테고리 | 도구 |
 | 개인정보처리방침 | `https://astera.run/ko/privacy/`(한국어), `https://astera.run/privacy/`(그 밖) |
-| 앱 액세스 권한 | 제한 없음. 설명 칸이 있으면 `review.md`의 App access |
+| 로그인 세부정보 | 일부 기능이 제한됨. 계정 없이 `review.md`의 Sign-in details를 영어 그대로 안내로 추가 |
 | 광고 | 없음 |
 | 데이터 보안 | 수집하거나 공유하는 데이터 없음. 아래 설명 참고 |
 | 포그라운드 서비스 | `connectedDevice`. `review.md`의 Foreground service와 위의 영상 |
