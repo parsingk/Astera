@@ -5,7 +5,7 @@ What the two stores ask to be told, in English, to be copied into their forms ([
 ## App Review notes (App Store, 4000)
 
 ```text
-Astera is a companion to the Astera app for PCs, a free and open source tool that runs AI coding agents on a developer's own computer. The mobile app connects directly to that PC over the local network or a VPN. There is no account and no server of ours, so there is no sign-in to give you.
+Astera Mobile is a companion to the Astera app for PCs, a free and open source tool that runs AI coding agents on a developer's own computer. The mobile app connects directly to that PC over the local network or a VPN. There is no account and no server of ours, so there is no sign-in to give you.
 
 HOW TO REVIEW WITHOUT A PC
 On the first screen, tap "Look around without a PC". It opens a built-in example computer that runs inside the app and needs no network. Its screens are the ones a real PC would fill:
@@ -32,7 +32,7 @@ The app does not generate content or call an AI service itself. It shows the wor
 ```text
 Hello,
 
-Our app, Astera, is a companion to a free desktop app. It connects directly to the user's own PC and has no account and no server, so we cannot provide a demo account.
+Our app, Astera Mobile, is a companion to a free desktop app. It connects directly to the user's own PC and has no account and no server, so we cannot provide a demo account.
 
 For review we have built a full example into the app. On the first screen, "Look around without a PC" opens an example computer inside the app, where Jobs, conversations, answers and results can be tried without a network. App lock, notifications and the connection check need a real PC. The same button is available to every user in the released app. We will also attach a video of pairing with a real PC.
 

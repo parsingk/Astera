@@ -3,7 +3,7 @@
 ## Name (30)
 
 ```text
-Astera
+Astera Mobile
 ```
 
 ## Subtitle (App Store, 30)

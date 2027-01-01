@@ -3,6 +3,9 @@
 Google Play와 App Store에 올릴 앱을 만들고 등록하는 순서입니다. 스토어에 적을 글은 [mobile-store](mobile-store) 폴더에 언어별로
 있고, 심사자에게 전할 영어 글은 [mobile-store/review.md](mobile-store/review.md)에 있습니다.
 
+App Store에 `Astera`라는 앱이 이미 있어서 두 스토어에는 `Astera Mobile`로 등록합니다. 설치한 뒤 기기의 홈 화면에 보이는 이름은
+`Astera`입니다.
+
 서명 키, Apple 인증서, 비밀번호는 출시하는 사람만 가집니다. 저장소에 넣지 않고, 명령에 직접 적거나 세션에 알려 주지도 않습니다.
 
 ## 출시 순서
