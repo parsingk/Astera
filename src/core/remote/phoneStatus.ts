@@ -28,6 +28,13 @@ export type PhoneOfferState =
   | { state: 'paired'; phone: string }
   | { state: 'refused' | 'left' | 'expired' | 'failed' | 'gone' }
 
+/** A project a phone can be let see. `gone`: its folder is not there, so nothing can be started in it. */
+export interface PhoneProject {
+  id: string
+  name: string
+  gone?: true
+}
+
 /** The Host's answer to `phones-status`. */
 export interface PhonesStatus {
   on: boolean
@@ -36,7 +43,7 @@ export interface PhonesStatus {
   name: string | null
   offer: ({ id: string } & PhoneOfferState) | null
   phones: PhoneRow[]
-  projects: Array<{ id: string; name: string }>
+  projects: PhoneProject[]
   /** The phones changed or removed whose change is not on disk yet. */
   unsaved: string[]
 }

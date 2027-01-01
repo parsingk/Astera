@@ -1462,6 +1462,7 @@ export const es: Catalog = {
   'settings.phones.see': 'Proyectos que puede ver',
   'settings.phones.see.last': 'Elige al menos un proyecto',
   'settings.phones.see.empty': 'Aún no hay proyectos. Añade uno primero.',
+  'settings.phones.see.gone': 'Carpeta no encontrada',
   'settings.phones.names': 'Enviar solo nombres y estados',
   'settings.phones.names.hint': 'No se envían código, conversaciones ni registros',
   'settings.phones.added': 'Vinculado el {date}. Se quita tras 30 días sin uso.',

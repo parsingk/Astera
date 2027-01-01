@@ -1,9 +1,11 @@
 // The commands a person manages their phones with (Mobile M1 design §11): Settings and `astera phones` send the same ones. Who
 // may send them is the orch's to say (this computer's app, and a person's own shell); what they do is here. The text of a QR
 // code and the digits go to the caller and nowhere else: never into a log line.
+import type { Project } from '../core/orchestration/types'
+import type { Probe } from '../core/sessions/pathProbe'
 import type { GatewayState } from '../core/remote/gatewayState'
 import { grantOf, type PhoneGrant } from '../core/remote/phoneGrant'
-import type { PhoneOfferState, PhonesStatus } from '../core/remote/phoneStatus'
+import type { PhoneOfferState, PhonesStatus, PhoneProject } from '../core/remote/phoneStatus'
 import { formatPhoneOffer, PHONE_PROTOCOL } from '../core/remote/phoneText'
 import type { PhoneRegistry } from './phones'
 
@@ -18,6 +20,10 @@ type Answer = { status: number; body: unknown }
 const ok = (body: unknown): Answer => ({ status: 200, body })
 const no = (status: number, error: string, code?: string): Answer => ({ status, body: { error, ...(code ? { code } : {}) } })
 
+/** The registered projects as a person chooses among them. One on a drive that does not answer is not said to be gone. */
+export const projectRows = (projects: readonly Project[], probe: Probe): Promise<PhoneProject[]> =>
+  Promise.all(projects.map(async ({ id, name, path }) => ({ id, name, ...((await probe(path)) === 'absent' ? { gone: true as const } : {}) })))
+
 export type PhoneAdmin = (cmd: PhoneAdminCommand, args: Record<string, unknown>) => Promise<Answer>
 
 export function createPhoneAdmin(d: {
@@ -29,7 +35,7 @@ export function createPhoneAdmin(d: {
   /** This computer as a phone knows it; null before it has a key. */
   self(): { runtimeId: string; displayName: string; spkiSha256: string } | null
   /** The projects Astera has. A Host reads them when they are first needed, so this may be that moment. */
-  projects(): Promise<Array<{ id: string; name: string }>>
+  projects(): Promise<PhoneProject[]>
   close(conns: Array<{ linkGen: number; conn: string }>, code: string): void
   log(message: string): void
 }): PhoneAdmin {

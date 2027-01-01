@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Smartphone } from 'lucide-react'
 import type { PhoneAction, PhoneGrant } from '../../../core/remote/phoneGrant'
+import type { PhoneProject } from '../../../core/remote/phoneStatus'
 import { useI18n } from '../i18n/I18nProvider'
 import { backdropProps } from '../lib/backdrop'
 import { useDialogFocus } from '../lib/dialogFocus'
@@ -12,7 +13,7 @@ import { PhoneActions, PhoneProjects } from './PhoneGrantFields'
 import { PhoneQr } from './PhoneQr'
 import { digitsShown, failureText, timeLeft } from './phonesText'
 
-type Projects = ReadonlyArray<{ id: string; name: string }>
+type Projects = readonly PhoneProject[]
 
 /** The code, how to use it, and how long it lasts. */
 export function PairCode({ step, now, text, onText }: { step: Extract<PairStep, { at: 'code' }>; now: number; text: boolean; onText(): void }): React.JSX.Element {

@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import type { OrchCaller } from '../core/host/orchProtocol'
 import { parsePhoneOffer } from '../core/remote/phoneText'
-import { createPhoneAdmin, PHONE_ADMIN_COMMANDS } from './phoneAdmin'
+import { createPhoneAdmin, PHONE_ADMIN_COMMANDS, projectRows } from './phoneAdmin'
 import { createPhoneRegistry, type PhoneRecord } from './phones'
 import { callOn, makePhone, type TestPhone } from './phoneTestClient'
 import { startTestHost, until, type TestHost } from './placements/testHost'
@@ -31,6 +31,12 @@ const pair = async (h: TestHost, p: TestPhone, grant: Record<string, unknown>): 
   await asked.done
   return p.device!
 }
+
+it('a project is shown as gone where its folder is not there, and not where the folder does not answer', async () => {
+  const at = { '/here': 'present', '/gone': 'absent', '/share': 'timeout' } as const
+  const projects = Object.keys(at).map((path, i) => ({ id: `p${i}`, name: path.slice(1), path, addedAt: 'T0' }))
+  expect(await projectRows(projects, async (p) => at[p as keyof typeof at])).toEqual([{ id: 'p0', name: 'here' }, { id: 'p1', name: 'gone', gone: true }, { id: 'p2', name: 'share' }])
+})
 
 describe('managing phones', () => {
   it('is for this computer’s app and a person’s own shell', async () => {

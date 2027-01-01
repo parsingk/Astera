@@ -1837,6 +1837,7 @@ button.phone-card-head[aria-expanded="true"] { border-radius: var(--radius-lg) v
 .phone-projects { display: flex; flex-direction: column; max-height: 240px; overflow-y: auto; }
 .phone-project { display: flex; align-items: center; flex: none; gap: 9px; min-height: 30px; font-size: 13px; color: var(--text); cursor: pointer; }
 .phone-project > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phone-project > .settings-hint { flex: none; margin-left: auto; }
 .phone-projects + .phone-switches { margin-top: 10px; border-top: 1px solid var(--line-soft); }
 .phone-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--line-soft); }
 button.phone-remove { flex: none; color: var(--danger); }

@@ -1468,6 +1468,7 @@ export const en: Record<keyof typeof ko, string> = {
   'settings.phones.see': 'Projects it may see',
   'settings.phones.see.last': 'Choose at least one project',
   'settings.phones.see.empty': 'There is no project yet. Add one first.',
+  'settings.phones.see.gone': 'Folder not found',
   'settings.phones.names': 'Send names and states only',
   'settings.phones.names.hint': 'Code, conversations and logs are not sent',
   'settings.phones.added': 'Paired on {date}. Removed after 30 days without use.',

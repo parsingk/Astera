@@ -65,6 +65,14 @@ describe('the fields of a grant', () => {
     tick(boxes[0], false)
     expect(sent).toEqual([['p1', 'p2', 'gone', 'p3'], ['p2', 'gone']])
   })
+  it('a project whose folder is gone says so, and can only be taken away', () => {
+    const projects = [{ id: 'p1', name: 'shop-api' }, { id: 'p2', name: 'demo', gone: true as const }]
+    const fields = (chosen: string[]) => PhoneProjects({ projects, chosen, onChange: () => {} })
+    expect(html(fields([]))).toContain('폴더 없음')
+    expect(inputs(fields([])).map((x) => x.props.disabled)).toEqual([false, true])
+    expect(inputs(fields(['p2'])).map((x) => x.props.disabled)).toEqual([false, false])
+    expect(html(PhoneProjects({ projects: PROJECTS, chosen: [], onChange: () => {} }))).not.toContain('폴더 없음')
+  })
   it('the last project of a paired phone cannot be taken away', () => {
     expect(inputs(PhoneProjects({ projects: PROJECTS, chosen: ['p1', 'gone'], keepOne: true, onChange: () => {} })).map((x) => x.props.disabled)).toEqual([true, false, false])
     expect(inputs(PhoneProjects({ projects: PROJECTS, chosen: ['p1'], onChange: () => {} })).map((x) => x.props.disabled)).toEqual([false, false, false])
