@@ -1,15 +1,21 @@
 # 日本語
 
-## Name (30)
+## Name (Google Play, 30)
 
 ```text
 Astera
 ```
 
+## Name (App Store, 30)
+
+```text
+Astera Mobile
+```
+
 ## Subtitle (App Store, 30)
 
 ```text
-PCのAIコーディングエージェントを確認
+PCのAIコーディングエージェントをモバイルで
 ```
 
 ## Short description (Google Play, 80)

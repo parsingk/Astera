@@ -1,15 +1,21 @@
 # English
 
-## Name (30)
+## Name (Google Play, 30)
 
 ```text
 Astera
 ```
 
+## Name (App Store, 30)
+
+```text
+Astera Mobile
+```
+
 ## Subtitle (App Store, 30)
 
 ```text
-Check on your coding agents
+Your PC’s AI agents on mobile
 ```
 
 ## Short description (Google Play, 80)

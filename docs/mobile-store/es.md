@@ -1,15 +1,21 @@
 # Español
 
-## Name (30)
+## Name (Google Play, 30)
 
 ```text
 Astera
 ```
 
+## Name (App Store, 30)
+
+```text
+Astera Mobile
+```
+
 ## Subtitle (App Store, 30)
 
 ```text
-Sigue a tus agentes de código
+Tus agentes de IA, en el móvil
 ```
 
 ## Short description (Google Play, 80)

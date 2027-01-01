@@ -1,15 +1,21 @@
 # 한국어
 
-## Name (30)
+## Name (Google Play, 30)
 
 ```text
 Astera
 ```
 
+## Name (App Store, 30)
+
+```text
+Astera Mobile
+```
+
 ## Subtitle (App Store, 30)
 
 ```text
-PC의 AI 코딩 에이전트 확인과 답장
+PC의 AI 코딩 에이전트를 모바일에서
 ```
 
 ## Short description (Google Play, 80)
