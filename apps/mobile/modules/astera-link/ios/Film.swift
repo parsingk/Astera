@@ -6,6 +6,11 @@ import UniformTypeIdentifiers
 /// readers wait at. `need` is told where they are, each stretch once.
 final class Film: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
   private static let stretch: Int64 = 1 << 19
+  /// A player asks for all there is, and calls it off only tens of megabytes ahead of where it stands: a short film would be
+  /// read whole for a look at its beginning. So a reader gets a stretch in this many seconds, and after the first ones no more
+  /// than twice what it plays meanwhile.
+  private static let pace = 0.03
+  private static let first: Int64 = 8 * stretch
   private let file: URL
   private let size: Int64
   private let need: (Int64, Int) -> Void
@@ -15,7 +20,10 @@ final class Film: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
   /// What is here, in order. None touches another.
   private var here: [Range<Int64>] = []
   private var told: [Int64] = []
-  private var waiting: [AVAssetResourceLoadingRequest] = []
+  /// `at`: when it was last given any, and how much.
+  private var waiting: [(request: AVAssetResourceLoadingRequest, at: DispatchTime, had: Int64)] = []
+  private var ticks: DispatchTime?
+  private var lasts: Double?
   private var over = false
 
   init(file: URL, size: Int64, need: @escaping (Int64, Int) -> Void) throws {
@@ -40,12 +48,20 @@ final class Film: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
     return true
   }
 
+  /// How many seconds it plays for, once its player knows; nil while that one stands and waits, and gets what there is.
+  func plays(_ seconds: Double?) {
+    queue.async {
+      self.lasts = seconds
+      self.serve()
+    }
+  }
+
   func close() -> Bool {
     queue.sync {
       if !over {
         over = true
         try? disk.close()
-        waiting.forEach { $0.finishLoading(with: CancellationError()) }
+        waiting.forEach { $0.request.finishLoading(with: CancellationError()) }
         waiting = []
       }
       try? FileManager.default.removeItem(at: file)
@@ -80,34 +96,57 @@ final class Film: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
       about.contentLength = size
       about.isByteRangeAccessSupported = true
     }
-    waiting.append(request)
+    waiting.append((request, .now(), 0))
     serve()
     return true
   }
 
   func resourceLoader(_ loader: AVAssetResourceLoader, didCancel request: AVAssetResourceLoadingRequest) {
-    waiting.removeAll { $0 === request }
+    waiting.removeAll { $0.request === request }
   }
 
   /// Gives every reader what there is for it by now.
   private func serve() {
-    waiting = waiting.filter { request in
+    waiting = waiting.compactMap { request, last, before in
       guard let wants = request.dataRequest else {
         request.finishLoading()
-        return false
+        return nil
       }
+      var (last, had) = (last, before)
       let end = wants.requestsAllDataToEndOfResource ? size : min(size, wants.requestedOffset + Int64(wants.requestedLength))
       while wants.currentOffset < end {
         // It has enough: the word of it comes only after this
-        if request.isCancelled { return false }
+        if request.isCancelled { return nil }
         let at = wants.currentOffset
         tell(at, Int(min(end - at, Film.stretch)))
         let to = min(until(at), end, at + Film.stretch)
-        guard to > at, let bytes = read(at..<to) else { return true }
+        let next = last + (wants.requestsAllDataToEndOfResource ? pace(had, after: at - wants.requestedOffset) : 0)
+        if next > .now() {
+          tick(next)
+          return (request, last, had)
+        }
+        guard to > at, let bytes = read(at..<to) else { return (request, last, had) }
         wants.respond(with: bytes)
+        (last, had) = (.now(), to - at)
       }
       request.finishLoading()
-      return false
+      return nil
+    }
+  }
+
+  /// How long so much has to do for, for a reader that had `after` by then.
+  private func pace(_ had: Int64, after: Int64) -> Double {
+    let plays = after > Film.first ? (lasts ?? 0) * Double(Film.stretch) / Double(size) : 0
+    return max(Film.pace, plays / 2) * Double(had) / Double(Film.stretch)
+  }
+
+  private func tick(_ at: DispatchTime) {
+    if let ticks, ticks <= at { return }
+    ticks = at
+    queue.asyncAfter(deadline: at) { [weak self] in
+      guard let self else { return }
+      if ticks == at { ticks = nil }
+      serve()
     }
   }
 
