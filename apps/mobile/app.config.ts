@@ -11,7 +11,7 @@ const ASKS = {
 const ground = { light: '#f3f3f6', dark: '#17171a' }
 
 /** Goes up by one with each upload to a store, which takes no number twice. */
-const BUILD = 1
+const BUILD = 2
 
 const config: ExpoConfig = {
   name: 'Astera',
