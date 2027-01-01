@@ -1,5 +1,5 @@
 import { createElement, type ReactNode } from 'react'
-import { Image, Platform } from 'react-native'
+import { AppState, Image, Platform } from 'react-native'
 import { createMobileClient, diffRead, filesRead, outputRead, outputPiece, sessionModels, taskOutputs, taskResult, type ComputerView, type PairStep, type Talk, type TaskResult, type Wire } from '../../../packages/mobile-client/src'
 import Link, { FilmView, type FilmPlayer, type FilmViewProps } from '../modules/astera-link'
 import { openFilm, type OpenFilm } from '../src/film'
@@ -11,6 +11,8 @@ import { hold, notices } from './hold'
 const HOST = '127.0.0.1'
 /** Nothing here takes as long: a case that waits longer has failed. */
 const LONGEST_MS = 20_000
+/** But for another app to come up over this one, the first time on a simulator that was made for this. */
+const COVERED_MS = 60_000
 
 /** Where the computer's side is, and what this start of the app is for. */
 export interface Start {
@@ -542,8 +544,14 @@ export async function prove({ part, ...at }: Start, show: (line: string) => void
       return told.join(', ')
     })
   await held('off screen its connection is closed, and it is back at once when shown', async () => {
+    // Counted from when it is off the screen: what covers it may take as long to come up as the app stays connected
+    const gone = new Promise<void>((give) => {
+      const heard = AppState.addEventListener('change', (to) => void (to === 'background' && (heard.remove(), give())))
+    })
+    await done({ do: 'home' })
+    await Promise.race([gone, pause(COVERED_MS).then(() => Promise.reject(new Error('the app is on the screen still')))])
     // The clock goes on while the app is off the screen, and what is late by it is the first to run after
-    same(await done({ do: 'home', seconds: 26 }, 26_000 + LONGEST_MS), false)
+    same(await done({ do: 'gone', seconds: 26 }, 26_000 + LONGEST_MS), false)
     const from = Date.now()
     await live(5000)
     return `live ${Date.now() - from} ms after`

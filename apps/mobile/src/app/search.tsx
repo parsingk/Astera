@@ -1,7 +1,7 @@
 // Finding a Job or a session by its name, on every computer.
 import { useRouter } from 'expo-router'
 import { useMemo, useState, type ReactNode } from 'react'
-import { KeyboardAvoidingView, Pressable, ScrollView, SectionList, TextInput, View } from 'react-native'
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, SectionList, TextInput, View } from 'react-native'
 import type { JobRow as Job, SessionRow as Session } from '../../../../packages/mobile-client/src'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useComputers } from '../client'
@@ -54,7 +54,9 @@ export default function Search(): ReactNode {
             returnKeyType="search"
             autoCorrect={false}
             autoCapitalize="none"
-            style={{ flex: 1, minHeight: 44, paddingVertical: 0, fontSize: 16, color: c.strong }}
+            // An iPhone's field is one used before, and keeps the line height of that one where it is given none: in large text a
+            // line higher than the field, where its hint is small and cut off
+            style={[{ flex: 1, minHeight: 44, paddingVertical: 0, fontSize: 16, color: c.strong }, Platform.OS === 'ios' && { lineHeight: 20 }]}
           />
           {q !== '' && (
             <Pressable accessibilityRole="button" accessibilityLabel={t('search.clear')} onPress={() => setQ('')} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
