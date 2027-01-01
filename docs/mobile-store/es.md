@@ -21,7 +21,7 @@ Mira cómo van los agentes de código de tu PC, respóndeles y revisa el resulta
 ## Promotional text (App Store, 170)
 
 ```text
-Aléjate del PC sin parar el trabajo. Si un agente de código te pregunta algo, respóndele desde el móvil y revisa después lo que ha hecho.
+Si un agente de código con IA de Astera en tu PC te pregunta algo, respóndele desde el móvil y revisa después lo que ha hecho.
 ```
 
 ## Description (4000)
