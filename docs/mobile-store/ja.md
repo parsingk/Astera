@@ -1,12 +1,6 @@
 # 日本語
 
-## Name (Google Play, 30)
-
-```text
-Astera
-```
-
-## Name (App Store, 30)
+## Name (30)
 
 ```text
 Astera Mobile
