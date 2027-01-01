@@ -4,7 +4,12 @@ import type { NetworkInterfaceInfo } from 'node:os'
 import { isVirtualAdapter } from '../net/adapters'
 import { computersOpen, phonesOpen, type RemoteSettings } from './settings'
 
-const PRIVATE = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/
+const LAN = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/
+const TAILSCALE = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./
+
+/** Whether it is of the range Tailscale gives: a phone on the same tailnet reaches it from any network. */
+export const isTailscale = (address: string): boolean => TAILSCALE.test(address)
+const isPrivate = (address: string): boolean => LAN.test(address) || isTailscale(address)
 
 type Interfaces = Record<string, NetworkInterfaceInfo[] | undefined>
 
@@ -14,7 +19,11 @@ export function privateIPv4s(interfaces: Interfaces): Array<{ address: string; i
   const out: Array<{ address: string; iface: string }> = []
   for (const [iface, list] of Object.entries(interfaces)) {
     if (isVirtualAdapter(iface)) continue
-    for (const n of list ?? []) if (n.family === 'IPv4' && !n.internal && PRIVATE.test(n.address)) out.push({ address: n.address, iface })
+    for (const n of list ?? []) {
+      if (n.family !== 'IPv4' || n.internal || !isPrivate(n.address)) continue
+      // A Mac names the tunnel it is on, `utun4`, which tells a person nothing
+      out.push({ address: n.address, iface: isTailscale(n.address) && /^utun\d/.test(iface) ? 'Tailscale' : iface })
+    }
   }
   return out
 }
@@ -32,18 +41,19 @@ const EVERY: ReadonlySet<string> = new Set(['0.0.0.0', '::'])
 /** Whether only this computer can connect to it. */
 export const isLocalListen = (listen: string): boolean => LOCAL.test(listen)
 
-/** Where phones are to connect once they are let in (Mobile M1 design §5), or null when no phone could reach this computer:
- *  where they did before, else where computers connect when a phone can too, else the first. `here` is `privateIPv4s`, in its
- *  order. */
-export function listenForPhones(s: Pick<RemoteSettings, 'listen' | 'phonesListen'>, here: string[]): string | null {
-  if (s.phonesListen !== undefined && here.includes(s.phonesListen)) return s.phonesListen
-  return here.includes(s.listen) ? s.listen : (here[0] ?? null)
+/** Where phones are to connect once they are let in (Mobile M1 design §5), none when no phone could reach this computer: where
+ *  they did before, while one of those is here, else where computers connect when a phone can too, else the first, and at
+ *  Tailscale's address as well, for a phone that is away. `here` is `privateIPv4s`, in its order. */
+export function listenForPhones(s: Pick<RemoteSettings, 'listen' | 'phonesListen'>, here: string[]): string[] {
+  if (s.phonesListen?.some((a) => here.includes(a))) return s.phonesListen
+  const first = here.includes(s.listen) ? s.listen : here[0]
+  return here.filter((a) => a === first || isTailscale(a))
 }
 
-/** Where the Gateway listens, each address only while its switch is on. No `phones` where theirs is served already. It
+/** Where the Gateway listens, each address only while its switch is on. Of the phones', those it does not serve already. It
  *  serves 127.0.0.1 besides, whatever these are (cli/runtime/gateway.ts). */
-export function gatewayAddresses(s: RemoteSettings): { listen: string; phones?: string } {
+export function gatewayAddresses(s: RemoteSettings): { listen: string; phones: string[] } {
   const listen = computersOpen(s) ? s.listen : '127.0.0.1'
-  const phones = phonesOpen(s) ? s.phonesListen : undefined
-  return phones === undefined || phones === listen || EVERY.has(listen) ? { listen } : { listen, phones }
+  const phones = phonesOpen(s) && !EVERY.has(listen) ? (s.phonesListen ?? []) : []
+  return { listen, phones: phones.filter((a) => a !== listen) }
 }

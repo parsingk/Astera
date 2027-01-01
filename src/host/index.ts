@@ -1356,7 +1356,7 @@ async function main(): Promise<void> {
         input: child.stdout,
         output: child.stdin,
         controllers,
-        phones: { registry: phones, on: remoteAccess.phones },
+        phones: { registry: phones, on: remoteAccess.phones, listen: remoteAccess.phonesListen },
         computersOn: remoteAccess.computers,
         orch,
         hello: () => ({
@@ -2250,6 +2250,7 @@ async function main(): Promise<void> {
       phones,
       on: remoteAccess.phones,
       gateway: () => gateway.phonesStatus(),
+      at: () => gateway.phonesAt(),
       self: () => remoteIdentity,
       projects: async () => {
         await orch.ready()

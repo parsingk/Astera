@@ -335,9 +335,9 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'phones-on': {
     summary: 'let phones pair with this machine and connect to it',
     detail:
-      'Apart from `runtime start`: other computers still cannot connect unless Remote Runtime is on too. Phones have an address of their own, one of this machine’s private ones (Wi-Fi, LAN or Tailscale); where computers connect stays as it is. Makes this machine’s identity the first time, starts a Host if none runs, and waits until the Gateway listens. Refused in an agent session, as every phones command is.',
+      'Apart from `runtime start`: other computers still cannot connect unless Remote Runtime is on too. Phones have addresses of their own, among this machine’s private ones (Wi-Fi, LAN or Tailscale): with one at home and one on Tailscale, a phone finds this machine in both places. Where computers connect stays as it is. Makes this machine’s identity the first time, starts a Host if none runs, and waits until the Gateway listens. Refused in an agent session, as every phones command is.',
     flags: [
-      { name: 'listen', value: '<addr>', about: 'the private address phones connect to (default: the one they had, else the first)' },
+      { name: 'listen', value: '<addr,…>', about: 'the private addresses phones connect to (default: the ones they had, else the first and Tailscale’s)' },
       { name: 'port', value: '<n>', about: 'the TCP port (default 47831)' }
     ]
   },

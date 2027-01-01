@@ -47,7 +47,7 @@ async function computer(name: string, port: number, folders: Record<string, stri
   rmSync(`${at.profileDir}/orch`, { recursive: true, force: true })
   // Its events are named for the boot: a phone that knew those of the last one takes none of these for them
   const h = await startTestHost({ name, version: '1.6.0', events: true, bootId: randomUUID().replaceAll('-', ''), gateway: { port }, sessions, at }, cleanups)
-  h.lets.listen = '192.0.2.10'
+  h.lets.listen = ['192.0.2.10']
   const call = h.orch.call
   h.orch.call = async (req, ...rest) => {
     const lose = CHANGES.has(req.cmd) ? me.lose : undefined

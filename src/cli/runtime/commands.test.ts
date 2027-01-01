@@ -262,8 +262,8 @@ describe('astera runtime (remote runtime design §2.9)', () => {
     const m = machine({ hostUp: false })
     const tried: string[] = []
     m.deps.portTaken = async (listen, p) => (tried.push(`${listen}:${p}`), false)
-    await m.deps.writeSettings({ phones: true, phonesListen: '192.168.0.10' })
-    expect(await runRuntimeCommand('runtime-status', {}, m.deps)).toMatchObject({ ok: true, body: { enabled: false, phones: true, phonesListen: '192.168.0.10', listen: '127.0.0.1' } })
+    await m.deps.writeSettings({ phones: true, phonesListen: ['192.168.0.10'] })
+    expect(await runRuntimeCommand('runtime-status', {}, m.deps)).toMatchObject({ ok: true, body: { enabled: false, phones: true, phonesListen: ['192.168.0.10'], listen: '127.0.0.1' } })
     expect(tried).toEqual(['192.168.0.10:47831'])
     await m.deps.writeSettings({ phones: false })
     const off = await runRuntimeCommand('runtime-status', {}, m.deps)

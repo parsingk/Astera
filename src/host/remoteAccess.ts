@@ -9,6 +9,8 @@ export interface RemoteAccess {
   apply(s: RemoteSettings): void
   computers(): boolean
   phones(): boolean
+  /** Where phones connect, here or not at this moment. */
+  phonesListen(): string[]
   /** Either: the Host then stays up for them. */
   open(): boolean
 }
@@ -20,10 +22,12 @@ export function createRemoteAccess(d: {
   close(conns: Array<{ linkGen: number; conn: string }>, code: string): void
 }): RemoteAccess {
   let on = { computers: false, phones: false }
+  let phonesListen: string[] = []
   return {
     apply: (s) => {
       const was = on
       on = { computers: computersOpen(s), phones: phonesOpen(s) }
+      phonesListen = s.phonesListen ?? []
       if (was.computers && !on.computers) {
         // A code made before must not pair once Remote is on again
         d.controllers.dropPairings()
@@ -37,6 +41,7 @@ export function createRemoteAccess(d: {
     },
     computers: () => on.computers,
     phones: () => on.phones,
+    phonesListen: () => phonesListen,
     open: () => on.computers || on.phones
   }
 }

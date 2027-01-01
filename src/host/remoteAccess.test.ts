@@ -30,6 +30,13 @@ describe('createRemoteAccess', () => {
     expect([r.access.open(), r.access.computers(), r.access.phones()]).toEqual([false, false, false])
   })
 
+  it('says where phones connect as the file was last read, none before it was', async () => {
+    const r = await rig()
+    expect(r.access.phonesListen()).toEqual([])
+    r.set({ phones: true, phonesListen: ['192.168.0.10', '100.64.0.5'] })
+    expect(r.access.phonesListen()).toEqual(['192.168.0.10', '100.64.0.5'])
+  })
+
   it('turning phones off ends the QR code on the screen and leaves the computers connected', async () => {
     const r = await rig()
     r.set({ enabled: true, phones: true })

@@ -13,7 +13,6 @@ import { PhoneActions, PhoneNamesOnly, PhoneProjects } from './PhoneGrantFields'
 import { PhonePairDialog } from './PhonePairDialog'
 import { addedLine, failureText, seenLine, summaryLine } from './phonesText'
 import { addressLabel } from './remoteRuntimesText'
-import { Select } from './Select'
 
 type Answer = Awaited<ReturnType<PhonesApi['status']>>
 
@@ -77,6 +76,56 @@ export function PhoneCard({
           </div>
         </>
       )}
+    </div>
+  )
+}
+
+/** Where phones connect to this computer: its addresses, each to be chosen. With one at home and one on Tailscale a phone
+ *  finds it in both places. */
+export function PhoneAddresses({
+  here,
+  chosen,
+  at,
+  starting,
+  busy,
+  onChange
+}: {
+  /** The ones it has now. */
+  here: ReadonlyArray<{ address: string; iface: string }>
+  chosen: readonly string[]
+  /** Those of the chosen ones it listens at. */
+  at: readonly string[]
+  /** They are being opened: which it cannot listen at is not known yet. */
+  starting: boolean
+  busy: boolean
+  onChange(chosen: string[]): void
+}): React.JSX.Element {
+  const { t } = useI18n()
+  const has = (address: string): boolean => here.some((h) => h.address === address)
+  // One it has no more may come back with its network. It is shown, so that it can be taken away
+  const rows = [
+    ...chosen.filter((a) => !has(a)).map((address) => ({ address, label: address })),
+    ...here.map((h) => ({ address: h.address, label: addressLabel({ ...h, local: false }, t as never) }))
+  ]
+  return (
+    <div className="phone-addresses" role="group" aria-label={t('settings.remote.start.address')}>
+      <h3>{t('settings.remote.start.address')}</h3>
+      {rows.map(({ address, label }) => {
+        const on = chosen.includes(address)
+        const last = on && !chosen.some((a) => a !== address && has(a))
+        return (
+          <label key={address} className="phone-project" title={last ? t('settings.phones.address.last') : label}>
+            <input
+              type="checkbox"
+              checked={on}
+              disabled={busy || last}
+              onChange={(e) => onChange(rows.map((r) => r.address).filter((a) => (a === address ? e.target.checked : chosen.includes(a))))}
+            />
+            <span>{label}</span>
+            {on && !starting && !(has(address) && at.includes(address)) && <span className="settings-hint">{t('settings.phones.address.off')}</span>}
+          </label>
+        )
+      })}
     </div>
   )
 }
@@ -160,17 +209,14 @@ export function PhonesSettings(): React.JSX.Element {
           <input type="checkbox" role="switch" className="plugin-switch" checked={s.on} disabled={switching} onChange={(e) => void connect(e.target.checked ? () => window.api.phones.on() : window.api.phones.off)} />
         </label>
         {s.on && (
-          <div className="settings-row phone-address">
-            <span>{t('settings.remote.start.address')}</span>
-            <Select
-              className="settings-gen-select"
-              ariaLabel={t('settings.remote.start.address')}
-              value={s.listen}
-              onChange={(listen) => void connect(() => window.api.phones.on(listen))}
-              // An address this computer has no more is still where it listens: shown, so another can be chosen
-              items={[...(s.addresses.some((a) => a.address === s.listen) ? [] : [{ value: s.listen, label: s.listen }]), ...s.addresses.map((a) => ({ value: a.address, label: addressLabel({ ...a, local: false }, t as never) }))]}
-            />
-          </div>
+          <PhoneAddresses
+            here={s.addresses}
+            chosen={s.listen}
+            at={s.at}
+            starting={gateway.state === 'starting'}
+            busy={switching}
+            onChange={(listen) => void connect(() => window.api.phones.on(listen))}
+          />
         )}
         {s.on && gateway.state === 'failed' && <p className="settings-hint is-warning">{t('settings.remote.control.gatewayFailed', { code: gateway.code })}</p>}
       </div>

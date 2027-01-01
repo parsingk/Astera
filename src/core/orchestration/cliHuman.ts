@@ -266,6 +266,9 @@ const asList = (data: Record<string, unknown>, key: string): Record<string, unkn
 }
 
 /** A phone's six digits as both screens show them. */
+/** Each of the phones' addresses with the port. `now`, when it is known: those a phone can connect at, and the others say so. */
+const eachAt = (addresses: unknown, port: unknown, now?: unknown): string =>
+  (Array.isArray(addresses) ? addresses : []).map((a) => `${str(a)}:${str(port)}${Array.isArray(now) && !now.includes(a) ? ' (not now)' : ''}`).join(', ')
 const digitsText = (v: unknown): string => str(v).replace(/^(\d{3})(\d{3})$/, '$1 $2')
 
 /** What a phone may do, and the projects it may see, by name where the project is still there. */
@@ -801,9 +804,9 @@ export function humanFor(
       const unsaved = health && Array.isArray(health.unsavedRevocations) ? health.unsavedRevocations.length : 0
       const lines = [
         data.enabled === true
-          ? `remote: on, listening on ${str(data.listen)}:${str(data.port)}${data.phones === true ? `; phones connect at ${str(data.phonesListen)}:${str(data.port)}` : ''}`
+          ? `remote: on, listening on ${str(data.listen)}:${str(data.port)}${data.phones === true ? `; phones connect at ${eachAt(data.phonesListen, data.port)}` : ''}`
           : data.phones === true
-            ? `remote: off for computers; phones connect at ${str(data.phonesListen)}:${str(data.port)}`
+            ? `remote: off for computers; phones connect at ${eachAt(data.phonesListen, data.port)}`
             : 'remote: off',
         // Remote status design §7.10: shut down from another computer
         ...(data.shutDown === true ? ['shut down: nothing connects and the service starts no Host until `astera runtime start`'] : []),
@@ -843,7 +846,7 @@ export function humanFor(
     // Mobile M1 design §11
     case 'phones-on':
       return [
-        `phones: on, listening on ${str(data.listen)}:${str(data.port)}`,
+        `phones: on, listening on ${eachAt(data.listen, data.port)}`,
         'pair one: astera phones pair'
       ].join('\n')
     case 'phones-off':
@@ -861,7 +864,7 @@ export function humanFor(
       const offer = (data.offer ?? null) as Record<string, unknown> | null
       const phones = asList(data, 'phones')
       return [
-        data.on === true ? `phones: on, listening on ${str(data.listen)}:${str(data.port)}` : 'phones: off',
+        data.on === true ? `phones: on, listening on ${eachAt(data.listen, data.port, data.at)}` : 'phones: off',
         `host: ${str(data.host)}${gw && data.on === true ? `, gateway ${gw.state === 'failed' ? `failed: ${str(gw.code)}: ${str(gw.message)}` : str(gw.state)}` : ''}`,
         ...(offer?.state === 'asked' ? [`asks to pair now: ${str(offer.name)}, ${digitsText(offer.digits)}`] : []),
         ...(Array.isArray(data.phones)

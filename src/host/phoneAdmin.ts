@@ -30,8 +30,9 @@ export function createPhoneAdmin(d: {
   phones: PhoneRegistry
   /** Whether phones are let in, as the settings were last read. */
   on(): boolean
-  /** How the Gateway stands at the phones' address. */
+  /** How the Gateway stands at the phones' addresses, and at which of them it listens. */
   gateway(): GatewayState
+  at(): string[]
   /** This computer as a phone knows it; null before it has a key. */
   self(): { runtimeId: string; displayName: string; spkiSha256: string } | null
   /** The projects Astera has. A Host reads them when they are first needed, so this may be that moment. */
@@ -58,8 +59,9 @@ export function createPhoneAdmin(d: {
     const self = d.self()
     const made = d.phones.offer()
     if (!self || 'error' in made) return no(409, 'error' in made ? made.error : 'this computer has no key of its own yet', 'PHONE_GATEWAY')
-    const text = formatPhoneOffer({ address: gw.listen, port: gw.port, offer: made.offer, fingerprint: self.spkiSha256, runtimeId: self.runtimeId, protocol: PHONE_PROTOCOL })
-    return ok({ id: made.id, text, address: gw.listen, port: gw.port, expiresAt: made.expiresAt })
+    const addresses = d.at()
+    const text = formatPhoneOffer({ addresses, port: gw.port, offer: made.offer, fingerprint: self.spkiSha256, runtimeId: self.runtimeId, protocol: PHONE_PROTOCOL })
+    return ok({ id: made.id, text, addresses, port: gw.port, expiresAt: made.expiresAt })
   }
 
   const answer = async (args: Record<string, unknown>): Promise<Answer> => {
@@ -119,6 +121,7 @@ export function createPhoneAdmin(d: {
       return ok({
         on: d.on(),
         gateway: d.gateway(),
+        at: d.at(),
         name: d.self()?.displayName ?? null,
         offer: d.phones.current(),
         phones: d.phones.list(),

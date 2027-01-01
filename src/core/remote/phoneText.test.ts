@@ -3,7 +3,7 @@ import { digitsOfHash, formatPhoneOffer, parsePhoneOffer, phoneAuthText, phoneCo
 
 const FP = 'ZQ1f-5xjgnHwr3vC1fykicEjRqP6ffNA9FF1asvzWPM'
 const OFFER = 'AAECAwQFBgcICQoLDA0ODw'
-const offer: PhoneOffer = { address: '192.0.2.7', port: 47831, offer: OFFER, fingerprint: FP, runtimeId: 'rt_0011223344556677', protocol: { min: 1, max: 2 } }
+const offer: PhoneOffer = { addresses: ['192.0.2.7'], port: 47831, offer: OFFER, fingerprint: FP, runtimeId: 'rt_0011223344556677', protocol: { min: 1, max: 2 } }
 
 describe('the text in the QR code (Mobile M1 design §6)', () => {
   it('is one line a phone reads back whole', () => {
@@ -13,14 +13,21 @@ describe('the text in the QR code (Mobile M1 design §6)', () => {
     expect(parsePhoneOffer(`  ${text}\n`)).toEqual(offer)
   })
   it('keeps an IPv6 address apart from the fields after it', () => {
-    const six = { ...offer, address: 'fd7a:115c:a1e0::1' }
+    const six = { ...offer, addresses: ['fd7a:115c:a1e0::1'] }
     expect(formatPhoneOffer(six)).toContain(':[fd7a:115c:a1e0::1]:47831:')
     expect(parsePhoneOffer(formatPhoneOffer(six))).toEqual(six)
+  })
+  it('names every address the computer can be reached at, in their order', () => {
+    const more = { ...offer, addresses: ['192.0.2.7', '100.64.0.5', 'fd7a:115c:a1e0::1'] }
+    expect(formatPhoneOffer(more)).toBe(`astera-phone:v1:192.0.2.7,100.64.0.5,[fd7a:115c:a1e0::1]:47831:${OFFER}:${FP}:rt_0011223344556677:1-2`)
+    expect(parsePhoneOffer(formatPhoneOffer(more))).toEqual(more)
   })
   it.each([
     ['another prefix', `astera-pair:v1:192.0.2.7:47831:${OFFER}:${FP}:rt_1:1-1`],
     ['a later version', `astera-phone:v2:192.0.2.7:47831:${OFFER}:${FP}:rt_1:1-1`],
     ['no address', `astera-phone:v1::47831:${OFFER}:${FP}:rt_1:1-1`],
+    ['an address missing among others', `astera-phone:v1:192.0.2.7,,10.0.0.5:47831:${OFFER}:${FP}:rt_1:1-1`],
+    ['a comma with nothing after it', `astera-phone:v1:192.0.2.7,:47831:${OFFER}:${FP}:rt_1:1-1`],
     ['an open bracket', `astera-phone:v1:[fd7a::1:47831:${OFFER}:${FP}:rt_1:1-1`],
     ['port 0', `astera-phone:v1:192.0.2.7:0:${OFFER}:${FP}:rt_1:1-1`],
     ['port 65536', `astera-phone:v1:192.0.2.7:65536:${OFFER}:${FP}:rt_1:1-1`],

@@ -16,6 +16,7 @@ const host = async (): Promise<{ h: TestHost; here: string; other: string }> => 
   return { h, here: await h.addProject(await h.repo('here')), other: await h.addProject(await h.repo('other')) }
 }
 const LAN = '192.168.0.10'
+const VPN = '100.64.0.5'
 
 /** A QR code asked for as the app does, and the phone's request made with it. */
 const ask = async (h: TestHost, p: TestPhone) => {
@@ -97,10 +98,19 @@ describe('managing phones', () => {
     expect(await h.ok('phones-offer-wait', { id: made.id, seen: 'gone', waitMs: 1 })).toEqual({ state: 'gone' })
   })
 
+  it('puts every address a phone can connect at now into the QR code, and says which they are', async () => {
+    const { h } = await host()
+    h.lets.listen = [LAN, VPN]
+    const made = await h.ok('phones-offer', {})
+    expect(made).toMatchObject({ addresses: [LAN, VPN] })
+    expect(parsePhoneOffer(made.text as string)).toMatchObject({ addresses: [LAN, VPN] })
+    expect(await h.ok('phones-status', {})).toMatchObject({ at: [LAN, VPN] })
+  })
+
   it('makes no QR code a phone could not use', async () => {
     const { h } = await host()
     const refused = async (code: string): Promise<void> => expect(await h.cli('phones-offer', {})).toMatchObject({ status: 409, body: { code } })
-    expect(await h.ok('phones-offer', {})).toMatchObject({ address: LAN, text: expect.stringContaining(`:${LAN}:`) })
+    expect(await h.ok('phones-offer', {})).toMatchObject({ addresses: [LAN], text: expect.stringContaining(`:${LAN}:`) })
     h.lets.gateway = { state: 'failed', code: 'BIND_IN_USE', message: 'in use' }
     await refused('PHONE_GATEWAY')
     h.lets.gateway = undefined
@@ -178,7 +188,7 @@ describe('the file of the paired phones', () => {
     const phones = createPhoneRegistry({ fingerprint: () => FP, records })
     const closed: string[] = []
     const ask = createPhoneAdmin({
-      phones, on: () => true, gateway: () => ({ state: 'ready', listen: LAN, port: 1 }) as never, self: () => ({ runtimeId: 'rt', displayName: 'studio', spkiSha256: FP }),
+      phones, on: () => true, gateway: () => ({ state: 'ready', listen: LAN, port: 1 }) as never, at: () => [LAN], self: () => ({ runtimeId: 'rt', displayName: 'studio', spkiSha256: FP }),
       projects: async () => [{ id: 'p1', name: 'one' }], close: (_conns, code) => void closed.push(code), log: () => {}
     })
     return { phones, closed, ask }

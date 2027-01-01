@@ -39,6 +39,8 @@ export interface PhoneProject {
 export interface PhonesStatus {
   on: boolean
   gateway: GatewayState
+  /** The addresses a phone can connect at now: of the chosen ones, those this computer has and could listen at. */
+  at: string[]
   /** This computer's name, as a phone will show it; null before it has a key. */
   name: string | null
   offer: ({ id: string } & PhoneOfferState) | null

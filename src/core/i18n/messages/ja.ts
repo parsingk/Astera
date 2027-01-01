@@ -1459,6 +1459,8 @@ export const ja: Catalog = {
   'settings.phones.see.last': 'プロジェクトを1つ以上選んでください',
   'settings.phones.see.empty': 'プロジェクトがまだありません。先に追加してください。',
   'settings.phones.see.gone': 'フォルダーがありません',
+  'settings.phones.address.last': 'アドレスを1つ以上選んでください',
+  'settings.phones.address.off': '今は使用できません',
   'settings.phones.names': '名前と状態だけを送る',
   'settings.phones.names.hint': 'コード、会話、ログは送りません',
   'settings.phones.added': '{date}に接続。30日間使わないと解除されます。',

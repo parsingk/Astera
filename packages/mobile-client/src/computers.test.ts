@@ -54,7 +54,7 @@ const make = async (computers: unknown[], p: FakePlatform = fakePlatform()) => {
   const kept = (): Array<Computer & { gone?: true }> => JSON.parse(p.store.kept.get('computers') ?? '{"computers":[]}').computers
   return { p, client, at, wire, kept }
 }
-const code = (n: string, runtimeId = `rt_${n}`) => formatPhoneOffer({ address: n, port: 47_831, offer: 'O'.repeat(22), fingerprint: PIN, runtimeId, protocol: { min: 1, max: 1 } })
+const code = (n: string, runtimeId = `rt_${n}`) => formatPhoneOffer({ addresses: [n], port: 47_831, offer: 'O'.repeat(22), fingerprint: PIN, runtimeId, protocol: { min: 1, max: 1 } })
 const pair = async (c: Awaited<ReturnType<typeof make>>, address: string, runtimeId?: string) => {
   const steps: PairStep[] = []
   const pairing = c.client.pair(code(address, runtimeId), 'Pixel', (s) => steps.push(s))
@@ -145,6 +145,25 @@ describe('the paired computers', () => {
     await signIn(c.wire('a'))
     expect(c.kept()[0].addresses).toEqual(['a', 'off'])
     expect(c.at('a').addresses).toEqual(['a', 'off'])
+  })
+
+  it('learn at a sign-in where else they are, and are found there the next time', async () => {
+    let there = 'a'
+    const c = await make([computer('a')], fakePlatform({ reach: (x) => (x === there ? 'yes' : 'no') }))
+    await signIn(c.wire('a'), { addresses: ['a', 'vpn'] })
+    expect(c.kept()[0].addresses).toEqual(['a', 'vpn'])
+    there = 'vpn'
+    c.wire('a').drops()
+    // As long as it may wait before the second try, which is put off by chance
+    await c.p.clock.pass(2_500)
+    await signIn(c.wire('vpn'), { runtimeId: 'rt_a', addresses: ['a', 'vpn'] })
+    expect(c.at('a').state.at).toBe('live')
+    expect(c.kept()[0].addresses).toEqual(['vpn', 'a'])
+    // The person took one away on the computer
+    c.wire('vpn').drops()
+    await c.p.clock.pass(2_500)
+    await signIn(c.wire('vpn'), { runtimeId: 'rt_a', addresses: ['vpn'] })
+    expect(c.kept()[0].addresses).toEqual(['vpn'])
   })
 
   it('show nothing of what was kept once the person has it forgotten, and one that is connected is read anew', async () => {

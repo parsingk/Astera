@@ -159,14 +159,14 @@ export const answered = (r: { status: number; body: unknown }): HostCommandResul
 /** Writes the switches and waits until the Gateway listens for those it was turned on for: `runtime start`, and `phones on`
  *  (Mobile M1 design §5). Answers where it listens for them. */
 export async function bringUp(d: RuntimeCommandDeps, patch: Partial<RemoteSettings>, who: 'computers' | 'phones' = 'computers'): Promise<HostCommandResult> {
-  const at = (s: Partial<RemoteSettings>): string | undefined => (who === 'phones' ? s.phonesListen : s.listen)
+  const at = (s: Partial<RemoteSettings>): string | string[] | undefined => (who === 'phones' ? s.phonesListen : s.listen)
   // A profile the app never ran gets ask mode, Job Continuity and the migration marker before its Host reads them
   // (headless runtime design §1). An existing file is the app's, or a person's, and stays as it is.
   const settingsCreated = await d.ensureHeadlessSettings()
   // A start that fails after writing the file still says so: the retry finds it there and would not.
   const started = await (async (): Promise<HostCommandResult> => {
     // The identity first (Phase 3 minor): a start that cannot make one must not leave Remote on with no key to serve.
-    const id = await d.ensureIdentity(at(patch) ?? (await d.readSettings()).listen)
+    const id = await d.ensureIdentity([at(patch) ?? []].flat()[0] ?? (await d.readSettings()).listen)
     const s = await d.writeSettings(patch)
     // **An active service starts the Host, not this command** (design §7.10): then it runs inside the unit, with the
     // unit's PATH, and the two do not race a start. The service reads the settings just written within seconds;
@@ -334,7 +334,10 @@ export async function runRuntimeCommand(cmd: string, args: Record<string, unknow
         if (!local || !remoteOpen(s)) return null
         if (g !== undefined) return g.state === 'disabled' ? null : { port: s.port, inUse: g.state === 'failed' && g.code === 'BIND_IN_USE' }
         if (d.hostHangs) return 'no answer'
-        return d.portTaken ? { port: s.port, inUse: await d.portTaken(computersOpen(s) ? s.listen : (s.phonesListen ?? s.listen), s.port).catch(() => false) } : null
+        const { portTaken } = d
+        if (!portTaken) return null
+        const taken = await Promise.all((computersOpen(s) ? [s.listen] : (s.phonesListen ?? [s.listen])).map((a) => portTaken(a, s.port).catch(() => false)))
+        return { port: s.port, inUse: taken.includes(true) }
       }
       // Exit stays 0 whatever the checks say: status is a report, and a script reads `checks`.
       if ('down' in r) return { ok: true, body: { ...base, host: 'not running', ...(local ? report({ ...local, gateway: await gateway(undefined) }, null) : {}) } }
