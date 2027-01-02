@@ -31,7 +31,7 @@ export function whyText(n: Need, now: number, t: T): { lead: string; rest?: stri
       if (n.manual) return of(t('needs.limit.stuck'), t('needs.limit.manual'))
       return of(n.resetsAt !== undefined && n.resetsAt > now ? t('jobs.task.waitingReset', { left: spanText(n.resetsAt - now, t, 2) }) : t('jobs.task.waitingNoTime'))
     case 'failed':
-      return broken.length > 0 ? of(t('needs.checks.failed'), broken.join(', ')) : of(t('needs.failed'), n.detail)
+      return broken.length > 0 ? of(t('needs.checks.failed'), broken.join(', ')) : of(t('needs.failed'), n.detail === n.title ? undefined : n.detail)
     case 'done': {
       // A person may take a result whose checks did not pass: it is done, and not said to have passed
       if (broken.length > 0) return { ...of(t('needs.checks.failed'), broken.join(', ')), plain: true }

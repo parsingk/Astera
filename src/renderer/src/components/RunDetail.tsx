@@ -57,6 +57,7 @@ import type { ModelProfile } from '../../../core/modelProfiles/types'
 import { JournalBusy, JournalOlder } from './RunDetailJournal'
 import { ArrowUpRight, Play, Square, WrenchOff, X } from 'lucide-react'
 import { backdropProps } from '../lib/backdrop'
+import { useDialogFocus } from '../lib/dialogFocus'
 import { SourceChip } from './SourceChip'
 import { AgentProfileChip } from './AgentProfileField'
 import { jobName } from '../lib/jobName'
@@ -570,6 +571,8 @@ export function RunDetail({
    *  누르면 지금 쓰던 것을 잃고, 배경을 눌러 창을 닫으면 도는 명령의 결과를 아무도 보지 못한다
    *  (이 창을 새로 열지 않는 한 다시 알 길이 없다). */
   const formOpen = authoringOpen || busy !== null
+  const box = useRef<HTMLDivElement | null>(null)
+  useDialogFocus(box, true, { first: (d) => d.querySelector<HTMLElement>('.detail-x'), onClose: () => !formOpen && onClose() })
   /** 띄우기 버튼을 보일 조건 — **넷 다** 참이어야 한다. 한 자리에 모아 두는 것은 하나만
    *  보고 고치면 나머지 조건을 깨뜨리기 쉬워서다.
    *
@@ -1037,7 +1040,7 @@ export function RunDetail({
   return (
     <>
     <div className="modal-backdrop" {...backdropProps(() => !formOpen && onClose())}>
-      <div className="modal run-detail" onClick={(e) => e.stopPropagation()}>
+      <div ref={box} className="modal run-detail" role="dialog" aria-modal="true" aria-label={run ? jobName(run) : undefined} tabIndex={-1} onClick={(e) => e.stopPropagation()}>
         {/* 머리말이 없다 — Job 의 이름(jobName: 티켓에서 만든 Job 은 티켓 제목, 아니면 목표)이 제목이고, 그 옆의 아이콘과 숫자가 상태를 말한다 */}
         <div className="detail-head">
           <h2 title={run?.objective}>{run ? jobName(run) : ''}</h2>

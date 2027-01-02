@@ -37,6 +37,8 @@ describe('what a line says', () => {
   it('tells an end that passed its checks from one that had none, and names the checks that failed', () => {
     expect(why(need('failed', { checks: { passed: 1, total: 3, failed: ['unit', 'lint'] } }))).toEqual({ lead: '검사 실패', rest: 'unit, lint' })
     expect(why(need('failed', { detail: 'Write the API' }))).toEqual({ lead: '실패', rest: 'Write the API' })
+    // A Job of one Task has that Task's title
+    expect(why(need('failed', { title: 'Write the API', detail: 'Write the API' }))).toEqual({ lead: '실패' })
     expect(why(need('done', { checks: { passed: 3, total: 3, failed: [] } }))).toEqual({ lead: '검사 통과 3/3' })
     expect(why(need('done', { checks: { passed: 1, total: 3, failed: [] } }))).toEqual({ lead: '검사 통과 1/3', plain: true })
     expect(why(need('done', { checks: { passed: 2, total: 3, failed: ['unit'] } }))).toEqual({ lead: '검사 실패', rest: 'unit', plain: true })
