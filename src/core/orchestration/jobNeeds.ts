@@ -19,6 +19,9 @@ export interface JobNeedsFrom {
   worktrees: WorktreeInfo[]
   /** What a worker at its own prompt asks, and since when, where the app knows. */
   waitOf: (sessionId: string) => { detail?: string; at?: number }
+  /** Whether a session is running, of any kind: one outside may drive a Run (`externalCoordinatorSessionId`). True where it
+   *  cannot be told. */
+  isLiveSession: (sessionId: string) => boolean
   now: string
 }
 
@@ -58,7 +61,7 @@ export function jobNeedsOf(state: OrchState, from: JobNeedsFrom): JobNeeds {
     })
     for (const run of [...runs].reverse()) items.push(...openOf(state, ix, run, line, from, sessions))
     const newest = runs[0]
-    const end = endOf(state, ix, newest) ?? stoppedOf(state, ix, job, newest, from.now)
+    const end = endOf(state, ix, newest) ?? stoppedOf(state, ix, job, newest, from)
     if (end) items.push({ ...end, ...line(newest) })
   }
   return { items, sessions }
@@ -109,16 +112,18 @@ function askOf(state: OrchState, t: JobTask, several: boolean, from: JobNeedsFro
 }
 
 /** A Run that stands still at a Task that failed: tries are left to it, so the Run has not ended, and nothing makes one. */
-function stoppedOf(state: OrchState, ix: FoldIndex, job: Job, run: JobRun, now: string): Omit<NeedItem, 'title' | 'project' | 'open'> | null {
+function stoppedOf(state: OrchState, ix: FoldIndex, job: Job, run: JobRun, from: JobNeedsFrom): Omit<NeedItem, 'title' | 'project' | 'open'> | null {
   const broke = withoutSupersededLifecycle(ix.owned.get(run.id) ?? []).filter((t) => t.status === 'failed')
-  if (broke.length === 0 || run.paused === true || job.paused === true || runMoves(state, job, run, now)) return null
+  if (broke.length === 0 || run.paused === true || job.paused === true || runMoves(state, job, run, from.now)) return null
+  // What is next is that session's to say, as its workers' questions are (inbox.ts unattendedQuestions)
+  if (run.externalCoordinatorSessionId !== undefined && from.isLiveSession(run.externalCoordinatorSessionId)) return null
   const at = Math.max(...broke.map((t) => Date.parse(t.updatedAt)))
   return { key: `run:${run.id}`, kind: 'failed', ...(Number.isFinite(at) ? { at } : {}), detail: broke[0].title }
 }
 
 /** How the Job's newest Run ended, or null while it goes on. */
 function endOf(state: OrchState, ix: FoldIndex, run: JobRun): Omit<NeedItem, 'title' | 'project' | 'open'> | null {
-  const tasks = ix.owned.get(run.id) ?? []
+  const tasks = withoutSupersededLifecycle(ix.owned.get(run.id) ?? [])
   const outcome = outcomeOfTasks(tasks)
   if (outcome === 'running') return null
   const checks = checksOf(tasks)

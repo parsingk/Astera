@@ -19,7 +19,7 @@ const attempt = (id: string, taskId: string, over: Partial<Dispatch> = {}): Disp
 const gate = (id: string, taskId: string, over: Partial<Gate> = {}): Gate => ({ id, runId: 'run_1', taskId, question: 'Which order?', status: 'open', createdAt: T(3), ...over }) as Gate
 const check = (name: string, status: CheckResult['status'], over: Partial<CheckResult> = {}): CheckResult => ({ configId: name, name, status, ...over }) as CheckResult
 const state = (over: Partial<OrchState>): OrchState => ({ ...emptyState(), ...over })
-const from = (over: Partial<JobNeedsFrom> = {}): JobNeedsFrom => ({ isKnownSession: () => true, needsPersonOf: () => null, worktrees: [], waitOf: () => ({}), now: T(40), ...over })
+const from = (over: Partial<JobNeedsFrom> = {}): JobNeedsFrom => ({ isKnownSession: () => true, needsPersonOf: () => null, worktrees: [], waitOf: () => ({}), isLiveSession: () => false, now: T(40), ...over })
 const failed = { status: 'failed' as const, consecutiveFailures: FAILURE_LIMIT }
 
 describe('jobNeedsOf: what waits for an answer', () => {
@@ -151,6 +151,19 @@ describe('jobNeedsOf: what ended', () => {
     expect(of({ coordinatorSessionId: 's_c' })).toEqual([])
     expect(of({ paused: true })).toEqual([])
     expect(of({}, { tasks: [...tasks, task('t4', 'run_1')], dispatches: [attempt('d1', 't4')] })).toEqual([])
+  })
+  it('leaves such a Run to the session outside that drives it, for as long as that one lives', () => {
+    const s = state({ jobs: [job('job_1')], runs: [run('run_1', 'job_1', { externalCoordinatorSessionId: 's_x' })], tasks: [task('t1', 'run_1', { status: 'failed', consecutiveFailures: 1 })] })
+    expect(jobNeedsOf(s, from({ isLiveSession: (id) => id === 's_x' })).items).toEqual([])
+    expect(jobNeedsOf(s, from()).items).toMatchObject([{ kind: 'failed' }])
+  })
+  it('counts no check of a carrying that a newer one took the place of', () => {
+    const s = ended([
+      task('t1', 'run_1', { status: 'completed', checks: [check('unit', 'passed')] }),
+      task('t2', 'run_1', { ...failed, kind: 'lifecycle', createdAt: T(5), checks: [check('GitHub CI', 'failed')] }),
+      task('t3', 'run_1', { status: 'completed', kind: 'lifecycle', createdAt: T(9), checks: [check('GitHub CI', 'passed')] })
+    ])
+    expect(jobNeedsOf(s, from()).items).toMatchObject([{ kind: 'done', checks: { passed: 2, total: 2, failed: [] } }])
   })
   it('keeps an older Run that still asks, beside the newest one that ended', () => {
     const s = state({

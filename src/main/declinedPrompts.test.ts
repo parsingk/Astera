@@ -11,16 +11,20 @@ const ask = { hook_event_name: 'PreToolUse', tool_name: 'AskUserQuestion', tool_
 const shown = { hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission', transcript_path: FILE }
 const result = (id: string): string => JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', is_error: true, content: 'The tool use was rejected', tool_use_id: id }] } })
 
+/** The session's hook file, as the app that was there before it left it. */
+const HOOKS = '/profile/hook-events/s.jsonl'
+
 function setup() {
   const attention = createAttentionState()
   const pendingPrompt = createPendingPromptState()
   const ticks = new Set<() => void>()
   const read: string[] = []
-  const box: { lines: string[] | null } = { lines: [] }
+  const box: { lines: string[] | null; hooks: object[] | null } = { lines: [], hooks: null }
   const declined = createDeclinedPrompts({
     attention,
     pendingPrompt,
-    tail: (file) => (read.push(file), Promise.resolve(box.lines)),
+    hookFile: (id) => `/profile/hook-events/${id}.jsonl`,
+    tail: (file) => (read.push(file), Promise.resolve(file === HOOKS ? (box.hooks?.map((h) => JSON.stringify(h)) ?? null) : box.lines)),
     every: (fn) => (ticks.add(fn), () => void ticks.delete(fn))
   })
   const hook = (p: object): void => {
@@ -32,7 +36,7 @@ function setup() {
     for (const t of [...ticks]) t()
     await new Promise((r) => setTimeout(r, 0))
   }
-  return { attention, pendingPrompt, hook, tick, ticks, read, box }
+  return { attention, pendingPrompt, declined, hook, tick, ticks, read, box }
 }
 
 describe('createDeclinedPrompts', () => {
@@ -83,7 +87,7 @@ describe('createDeclinedPrompts', () => {
 
   it('hears every hook event of the app', () => {
     const index = readFileSync(new URL('./index.ts', import.meta.url), 'utf8')
-    expect(index).toContain('const declined = createDeclinedPrompts({ attention, pendingPrompt })')
+    expect(index).toContain('const declined = createDeclinedPrompts({ attention, pendingPrompt, hookFile: (id) => hookEventsFileIn(core!.hookEventsDir, id) })')
     expect(index).toContain('declined.onHookEvent(sessionId, payload)')
   })
 
@@ -100,4 +104,90 @@ describe('createDeclinedPrompts', () => {
     expect(s.attention.get('s')).toBe('waiting')
     expect(s.pendingPrompt.get('s')?.toolUseId).toBe('toolu_3')
   })
+})
+
+// The app came back to a session the Host kept: what it asked before is in its hook file alone
+describe('createDeclinedPrompts: a session taken back', () => {
+  const bash = { ...ask, tool_name: 'Bash', tool_use_id: 'toolu_1', tool_input: { command: 'npm test' } }
+
+  it('has its question again, as it stands, and hears it closed', async () => {
+    const s = setup()
+    const told: unknown[] = []
+    s.attention.subscribe((_id, value, quiet) => void told.push([value, quiet]))
+    s.box.hooks = [{ hook_event_name: 'UserPromptSubmit' }, bash, { hook_event_name: 'PostToolUse', tool_use_id: 'toolu_1' }, ask, shown]
+    await s.declined.takenBack('s')
+    expect(s.attention.get('s')).toBe('waiting')
+    expect(s.pendingPrompt.get('s')?.toolUseId).toBe('toolu_2')
+    // Told before the app went: nobody is notified of it again
+    expect(told).toEqual([['waiting', true]])
+    s.box.lines = [result('toolu_2')]
+    await s.tick()
+    expect(s.attention.get('s')).toBe('idle')
+    expect(s.pendingPrompt.get('s')).toBeNull()
+  })
+
+  it('has the call it is at, and no wait for it: whether leave for it is asked is the Host’s to see', async () => {
+    const s = setup()
+    s.box.hooks = [bash]
+    await s.declined.takenBack('s')
+    expect(s.pendingPrompt.get('s')?.toolUseId).toBe('toolu_1')
+    expect(s.attention.get('s')).toBe('idle')
+    // Seen on the screen, then refused
+    s.attention.set('s', 'waiting', { quiet: true })
+    s.box.lines = [result('toolu_1')]
+    await s.tick()
+    expect(s.attention.get('s')).toBe('idle')
+  })
+
+  it('asks nothing that was answered or closed while the app was away, or that cannot be read', async () => {
+    for (const box of [
+      { hooks: [ask, { hook_event_name: 'PostToolUse', tool_use_id: 'toolu_2' }], lines: [] },
+      { hooks: [ask, { hook_event_name: 'Stop' }], lines: [] },
+      { hooks: [ask, shown, { hook_event_name: 'UserPromptSubmit' }], lines: [] },
+      { hooks: [ask, shown], lines: [result('toolu_2')] },
+      { hooks: [ask, shown], lines: null },
+      { hooks: null, lines: [] },
+      { hooks: [], lines: [] }
+    ]) {
+      const s = setup()
+      Object.assign(s.box, box)
+      await s.declined.takenBack('s')
+      expect(s.attention.get('s')).toBe('idle')
+      expect(s.pendingPrompt.get('s')).toBeNull()
+    }
+  })
+
+  it('leaves what the session said since', async () => {
+    for (const since of [{ ...ask, tool_use_id: 'toolu_3' }, { hook_event_name: 'PostToolUse', tool_use_id: 'toolu_2' }, { hook_event_name: 'Stop' }]) {
+      const s = setup()
+      s.box.hooks = [ask, shown]
+      const back = s.declined.takenBack('s')
+      s.hook(since)
+      await back
+      expect(s.pendingPrompt.get('s')?.toolUseId).toBe('tool_use_id' in since && since.hook_event_name === 'PreToolUse' ? 'toolu_3' : undefined)
+      expect(s.attention.get('s')).not.toBe('waiting')
+    }
+  })
+
+  // What sessions wrote while no app was there stays on disk (statusline.ts): read back here, and told to nobody as news
+  it('finds the hook files the app’s own watcher passes by', () => {
+    const index = readFileSync(new URL('./index.ts', import.meta.url), 'utf8')
+    expect(index.slice(index.indexOf('const hookWatcher = new HookEventWatcher('), index.indexOf('hookWatcher.start()'))).toContain('{ startAtEnd: true }')
+    expect(readFileSync(new URL('./ipc.ts', import.meta.url), 'utf8')).toMatch(/if \(back !== 'unknown'\) void core\.pruneStatusLinePayloads\(/)
+  })
+
+  it('is asked of every Claude session the Host gives back', () => {
+    const ipc = readFileSync(new URL('./ipc.ts', import.meta.url), 'utf8')
+    expect(ipc.slice(ipc.indexOf('const takeSessionsBack = ')).split('\n').slice(0, 14).join('\n')).toContain('for (const id of back.sessions) void hostWiring?.declined?.takenBack(id)')
+    expect(ipc).toContain('forgetAttentionOnExit(hostWiring?.declined, e.sessionId, e.exitCode)')
+  })
+})
+
+it('keeps nothing of a session that ended', async () => {
+  const s = setup()
+  s.hook(ask)
+  s.declined.forget('s')
+  s.hook(shown)
+  await s.tick()
+  expect(s.read).toEqual([])
 })

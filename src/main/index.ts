@@ -86,6 +86,7 @@ import type { Needs } from './needs'
 import { createAttentionState } from '../core/sessions/attention'
 import { createPendingPromptState } from '../core/sessions/pendingPrompt'
 import { createDeclinedPrompts } from './declinedPrompts'
+import { hookEventsFileIn } from '../core/hooks/sessionState'
 import { CodexRolloutWatcher } from '../core/sessions/codexRolloutWatcher'
 import { t, type Message } from '../core/i18n'
 import { loadPolicy, nextCheckDelayMs, parsePolicyUrl, shouldApplyCampaign } from './updatePolicy'
@@ -118,10 +119,9 @@ import { utf8CtypeFor } from '../core/terminal/utf8Locale'
 
 // The dev (unpackaged) app uses a different userData folder than the installed one. The installer
 // writes to %APPDATA%\Astera, and because Windows is case-insensitive the dev build (app name
-// 'astera') would otherwise share that exact folder. When it does, launching dev makes
-// createCore -> StatusLineManager.init() recreate the hook-events directory (rm+mkdir), which
-// orphans the installed app's HookEventWatcher (fs.watch) on the deleted directory and silently
-// stops its Slack notifications. Isolating the folder rules that out. This must run before
+// 'astera') would otherwise share that exact folder. When it does, the dev build collects the hook
+// events and payloads of every session that is not its own (StatusLineManager.pruneExcept), the
+// installed app's running ones included. Isolating the folder rules that out. This must run before
 // requestSingleInstanceLock and createCore.
 //
 // The same rule applies on macOS: APFS is case-insensitive by default, so 'Astera' and 'astera'
@@ -665,7 +665,7 @@ app.whenReady().then(async () => {
   // question card from. Built here, beside attention, for the same two readers — the fan-out and ipc.
   const pendingPrompt = createPendingPromptState()
   // A question closed with Esc, which no hook tells of (main/declinedPrompts.ts): both let go of it.
-  const declined = createDeclinedPrompts({ attention, pendingPrompt })
+  const declined = createDeclinedPrompts({ attention, pendingPrompt, hookFile: (id) => hookEventsFileIn(core!.hookEventsDir, id) })
   // The second outlet on the same pipe (design doc §6). Electron's Notification was unused in this
   // app until now — only Tray was.
   // One line per desktop notification, shown or refused: "I got no notification" is answered from here.
@@ -872,7 +872,10 @@ app.whenReady().then(async () => {
       )
       void core!.profileConversations.learned(sessionId, extractStatusLineSession(payload).sessionId)
     },
-    slackLog
+    slackLog,
+    undefined,
+    // What was written while no app was there is not news (StatusLineManager.startupCleanup)
+    { startAtEnd: true }
   )
   hookWatcher.start()
 
@@ -1464,6 +1467,7 @@ app.whenReady().then(async () => {
       onNeeds: (needs) => {
         needsRef = needs
       },
+      declined,
       // Handed over as soon as the client exists, whether or not a Host is ever reached — the same
       // shape as onTabResumeReady above. Read from will-quit.
       onHostClientReady: ({ stop, retire, survivesUpdate }) => {

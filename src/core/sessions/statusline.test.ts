@@ -413,7 +413,7 @@ describe('StatusLineManager.ensureFiles (the Host half)', () => {
   // A Host that outlives the app holds a watch on this folder. Removing the folder under that watch
   // left it pending delete on win32, the mkdir after it did nothing, and the folder was gone for the
   // whole app session once the watch let go: every hook event of it was dropped (watchedDir.ts).
-  it('startupCleanup empties the hook events folder in place, under a watch held on it', async () => {
+  it('pruneExcept empties the hook events folder in place, under a watch held on it', async () => {
     const mgr = new StatusLineManager(dir)
     await fs.mkdir(mgr.hookEventsDir, { recursive: true })
     await fs.writeFile(path.join(mgr.hookEventsDir, 'old.jsonl'), 'x\n')
@@ -423,6 +423,7 @@ describe('StatusLineManager.ensureFiles (the Host half)', () => {
     held.on('error', () => {})
     try {
       await mgr.startupCleanup()
+      await mgr.pruneExcept(new Set())
       // The same folder, readable, and empty.
       expect(dirIdentity(mgr.hookEventsDir)).toBe(before)
       expect(await fs.readdir(mgr.hookEventsDir)).toEqual([])
@@ -438,12 +439,19 @@ describe('StatusLineManager.ensureFiles (the Host half)', () => {
     expect(await fs.readdir(mgr.hookEventsDir)).toEqual([])
   })
 
-  it('startupCleanup empties the hook events folder, as init always has', async () => {
+  // The Host reads a live session's turn, and the question it stands at, out of its file (host/sessions.ts): emptied as
+  // the app starts, a question from before that was known to nobody until the session went on.
+  it('startupCleanup leaves what sessions wrote, and pruneExcept drops what a session that is gone left', async () => {
     const mgr = new StatusLineManager(dir)
     await fs.mkdir(mgr.hookEventsDir, { recursive: true })
-    await fs.writeFile(path.join(mgr.hookEventsDir, 'old.jsonl'), 'x\n')
+    const left = ['gone.audit.jsonl', 'gone.jsonl', 'live.audit.jsonl', 'live.jsonl']
+    for (const f of left) await fs.writeFile(path.join(mgr.hookEventsDir, f), 'x\n')
     await mgr.startupCleanup()
-    expect(await fs.readdir(mgr.hookEventsDir)).toEqual([])
+    expect((await fs.readdir(mgr.hookEventsDir)).sort()).toEqual(left)
+    // A session started since, which the caller's list may be too early for
+    await fs.writeFile(path.join(mgr.hookEventsDir, 'new.jsonl'), 'x\n')
+    await mgr.pruneExcept(new Set(['live']))
+    expect((await fs.readdir(mgr.hookEventsDir)).sort()).toEqual(['live.audit.jsonl', 'live.jsonl', 'new.jsonl'])
   })
 })
 
@@ -837,12 +845,13 @@ describe('StatusLineManager observe mode', () => {
     }
   }, 60_000)
 
-  it('the app’s start empties the audit files with the session files', async () => {
+  it('the audit files of sessions that are gone are collected with their session files', async () => {
     const mgr = new StatusLineManager(dir)
     await mgr.init()
     await fs.writeFile(path.join(mgr.hookEventsDir, 's1.audit.jsonl'), '{}\n')
     await fs.writeFile(path.join(mgr.hookEventsDir, 's1.jsonl'), '{}\n')
     await mgr.startupCleanup()
+    await mgr.pruneExcept(new Set())
     expect(await fs.readdir(mgr.hookEventsDir)).toEqual([])
   })
 

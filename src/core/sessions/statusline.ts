@@ -1135,14 +1135,19 @@ export class StatusLineManager {
     return hookEventsFileIn(this.hookEventsDir, sessionId)
   }
 
-  /** The app-start half: empties the hook events folder (a queue the app drains) and makes the
-   *  per-session output folder. The app alone calls it. */
+  /** The hook event files that were there as the app started: what `pruneExcept` may collect. */
+  private leftHookEvents = new Set<string>()
+
+  /** The app-start half: makes the two folders, and notes which hook event files an earlier app left. The app alone
+   *  calls it. */
   async startupCleanup(): Promise<void> {
-    // Hook events are a queue the app drains while it runs, so anything still sitting here was
-    // written while it was away and is stale on arrival — a Notification from hours ago would push a
-    // session into `waiting` over whatever is true now. Dropped, not replayed.
+    // What sessions wrote while no app was there stays: the Host reads a live session's turn, and the question it stands
+    // at, out of its file (host/sessions.ts), and emptied here a question asked before the app started was known to nobody.
+    // The app replays none of it: its watcher starts at the end of every file (main/index.ts), since a Notification from
+    // hours ago would push a session into `waiting` over whatever is true now. `pruneExcept` collects the files of the
+    // sessions that are gone.
     //
-    // **Emptied in place, never removed.** A Host that outlives the app holds a watch on this folder,
+    // **The folder is never removed.** A Host that outlives the app holds a watch on this folder,
     // and on win32 removing a watched folder leaves it pending delete: the mkdir after it reported
     // success without making anything, and once the Host let go the folder was gone for the whole app
     // session, every hook event of it dropped by the capture script's swallowed write error
@@ -1154,9 +1159,7 @@ export class StatusLineManager {
     } catch {
       /* checked below */
     }
-    for (const name of names) {
-      if (name.endsWith('.jsonl')) await fs.rm(path.join(this.hookEventsDir, name), { force: true }).catch(() => {})
-    }
+    this.leftHookEvents = new Set(names.filter((name) => name.endsWith('.jsonl')))
     // A folder that cannot be read now (pending delete under an older Host's watch) loses every hook
     // event the sessions write: said, and not fatal to the app's start.
     if (dirIdentity(this.hookEventsDir) === null)
@@ -1170,18 +1173,27 @@ export class StatusLineManager {
     await fs.mkdir(this.outDir, { recursive: true })
   }
 
-  /** Deletes the stored payload of every session not in `keep`.
+  /** Deletes the stored payload of every session not in `keep`, and the hook events an earlier app's sessions left.
    *
-   *  The collector for this folder. Called once the app has taken its sessions back from the Host
-   *  (main/ipc.ts), which is the first moment the full set is known — at `init` it is not, and
-   *  guessing there is what the old unconditional wipe amounted to. A payload for a session the app
-   *  has no record of can never be read by anything, so it is exactly the garbage that wipe was
-   *  after; a payload for a session that is merely exited stays, because its record is still around
-   *  and a resume may still ask for its transcript path.
+   *  The collector for both folders. Of the hook events only the files `startupCleanup` found: a session the Host started
+   *  since may not be in `keep` yet, and its file is being written.
+   *
+   *  Called once the app has taken its sessions back from the Host (main/ipc.ts), which is the first
+   *  moment the full set is known — at `init` it is not, and guessing there is what the old
+   *  unconditional wipe amounted to. A payload for a session the app has no record of can never be
+   *  read by anything, so it is exactly the garbage that wipe was after; a payload for a session that
+   *  is merely exited stays, because its record is still around and a resume may still ask for its
+   *  transcript path.
    *
    *  Never throws: a folder that is not there yet, or one file that will not delete, leaves the rest
    *  of the sweep alone. */
   async pruneExcept(keep: ReadonlySet<string>): Promise<void> {
+    const left = [...this.leftHookEvents]
+    this.leftHookEvents.clear()
+    for (const name of left) {
+      const id = name.slice(0, -(name.endsWith(AUDIT_HOOK_EVENTS) ? AUDIT_HOOK_EVENTS : '.jsonl').length)
+      if (!keep.has(id)) await fs.rm(path.join(this.hookEventsDir, name), { force: true }).catch(() => {})
+    }
     let names: string[]
     try {
       names = await fs.readdir(this.outDir)

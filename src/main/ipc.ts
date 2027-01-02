@@ -96,6 +96,7 @@ import { reattachSessions, type ReattachResult } from './host/reattach'
 import { adoptAgentTerminal, agentTerminalNameOf, agentTerminalStateOf, createAgentTerminalStates, type AgentTerminalStates } from './agentTerminals'
 import { createSessionAttention } from './sessionAttention'
 import { createNeeds, promptDetailOf, type Needs } from './needs'
+import type { DeclinedPrompts } from './declinedPrompts'
 import { defaultSessionTitle } from '../core/sessions/title'
 import { jobNeedsOf, projectOfPath } from '../core/orchestration/jobNeeds'
 import { createSlackAgentFeed } from './slackAgentFeed'
@@ -525,6 +526,9 @@ export interface HostWiring {
   /** Hands index.ts the list of what needs a person (IDE-04), the same way: every roll state goes to it (fanOutRollEvent).
    *  Optional so a test wiring can omit it. */
   onNeeds?: (needs: Pick<Needs, 'rollState'>) => void
+  /** The questions closed with Esc (IDE-04, declinedPrompts.ts), which index.ts feeds the hooks: told here of each session
+   *  the Host gives back and of each that ends. Optional so a test wiring can omit it. */
+  declined?: Pick<DeclinedPrompts, 'takenBack' | 'forget'>
   /** Hands over the shutdown handle once the client is built. Called from inside `registerIpc`, not
    *  from a boot path — the same shape as `OrchWiring.onTabResumeReady` — and read from will-quit.
    *  Not called at all when there is no Host bundle to talk to: there is then nothing to stop. */
@@ -1594,9 +1598,11 @@ export function registerIpc(
   // is still running has no record here, and dropping its payload then is what the old wipe at
   // StatusLineManager.init did — it cost every surviving session its transcript path. Settles on
   // every path, including the no-Host one, where the set is simply what the app restored by itself.
-  void hostSessionsTakenBack.then(() =>
-    core.pruneStatusLinePayloads(new Set(core.sessions.list().map((session) => session.id)))
-  )
+  // And their hook events with them. Not where a Host is there and could not be asked ('unknown'): what it runs is then
+  // not in the list, and both are still being written.
+  void hostSessionsTakenBack.then((back) => {
+    if (back !== 'unknown') void core.pruneStatusLinePayloads(new Set(core.sessions.list().map((session) => session.id)))
+  })
   // Slack in the Host (P5): who owns Slack is decided once the startup chain settles, and not before, so
   // this app opens no socket in front of a Slack-owning Host it has not heard from yet.
   void hostSessionsTakenBack.then(() => slack?.ownership.settled())
@@ -1877,7 +1883,7 @@ export function registerIpc(
   })
   // IDE-04: what of this computer needs a person, every project's, for the list in the title bar
   const needs = createNeeds({
-    jobs: (waitOf) => {
+    jobs: (from) => {
       const state = orch ? orch.deps.getState() : orchPushes.lastPushed()
       if (state === null) return { items: [], sessions: new Set() }
       const listed = core.sessions.list()
@@ -1886,7 +1892,7 @@ export function registerIpc(
         isKnownSession: (id) => known.has(id),
         needsPersonOf: localNeedsPersonOf({ attention, prompted: promptedIn(listed), kindOf: sessionWaitKind }),
         worktrees: core.worktrees.list(),
-        waitOf,
+        ...from,
         now: new Date().toISOString()
       })
     },
@@ -2064,6 +2070,7 @@ export function registerIpc(
     forgetAttentionOnExit(pendingPrompt, e.sessionId, e.exitCode) // same guard: a lost-sight exit keeps the capture
     forgetAttentionOnExit(sessionAttention, e.sessionId, e.exitCode) // same guard
     forgetAttentionOnExit(needs, e.sessionId, e.exitCode) // same guard
+    forgetAttentionOnExit(hostWiring?.declined, e.sessionId, e.exitCode) // same guard
     forgetAttentionOnExit({ forget: (id) => personInputAt.delete(id) }, e.sessionId, e.exitCode) // same guard
     closeConversationOnExit(conversationSessions, e.sessionId, e.exitCode) // stop the follow (its own doc above)
     // The session ended (WU §14-4) — observation stops here, so any Work Unit still `active` is
@@ -2191,6 +2198,8 @@ export function registerIpc(
    *  chain is not on this list. */
   core.chat.subscribe((sessionId, event) => {
     send('chat:event', { sessionId, event })
+    // Answering one card of two moves no status, and the next is asked now (IDE-04)
+    if (event.type === 'request') needs.changed()
     // Plugin Phase 3 (N3): every chat of this app's adapters, for the Host's session events, whoever owns Slack. The
     // Host drops a signal for a chat whose adapter it holds itself, so a Host-held chat is recorded once.
     if (event.type === 'status' || event.type === 'request') {
@@ -4785,21 +4794,21 @@ export function registerIpc(
   // A session the Host rolls is in neither (S6 §3.4): the last state it pushed, and failing that — a
   // renderer that mounted before this app heard any push — the Host is asked, for a session this app
   // knows is the Host's. Any failure is null.
-  ipcMain.handle('rolling.state', async (_e, sessionId: string): Promise<RollStateEvent | null> => {
-    const known = rolling?.stateOf(sessionId) ?? codexRolling?.stateOf(sessionId) ?? hostRollView.stateOf(sessionId)
+  // `fresh`: what the Host pushed is not enough, as it may have moved on while this app was not connected (needs.ts
+  // `takenBack`). Rejects where the Host could not say.
+  const rollStateNow = async (sessionId: string, fresh = false): Promise<RollStateEvent | null> => {
+    const known = rolling?.stateOf(sessionId) ?? codexRolling?.stateOf(sessionId) ?? (fresh ? null : hostRollView.stateOf(sessionId))
     if (known) return known
     // Only a session the Host owns by this app's knowledge (fix round 1, 4): a plain app session is
     // answered here, with no round trip to a Host that may not be answering. An agent terminal is always the Host's, and
     // its limit wait (release step 9) may be one an earlier Host left, which this app never heard told.
     if (!hostOwned.has(sessionId) && !hostRollView.knows(sessionId) && !isAgentTerminalId(sessionId)) return null
     if (!hostSpeaksRolling(hostClient?.status() ?? { connected: false, features: [] })) return null
-    try {
-      const r = await orchCall({ cmd: 'roll-state', args: { sessionId }, sessionId: '' })
-      return r.status === 200 ? ((r.body as { state?: RollStateEvent | null } | null)?.state ?? null) : null
-    } catch {
-      return null
-    }
-  })
+    const r = await orchCall({ cmd: 'roll-state', args: { sessionId }, sessionId: '' })
+    if (r.status !== 200) throw new Error(`the Host answered roll-state with ${r.status}`)
+    return (r.body as { state?: RollStateEvent | null } | null)?.state ?? null
+  }
+  ipcMain.handle('rolling.state', (_e, sessionId: string) => rollStateNow(sessionId).catch(() => null))
 
   // history
   ipcMain.handle('history.page', (_e, req?: HistoryPageRequest) => core.history.page(req))
@@ -8431,6 +8440,13 @@ export function registerIpc(
       const next = sweeps.then(() => sweep(why, only, onlyProc))
       // The queue must not break on a sweep that threw — the caller keeps that rejection.
       sweeps = next.catch(() => undefined)
+      // IDE-04: what these sessions stood at before this app, or this connection, was there to hear it
+      void next.then((back) => {
+        if (back === null || back === 'unknown') return
+        for (const id of back.sessions) void hostWiring?.declined?.takenBack(id)
+        if (only === undefined && onlyProc === undefined) void needs.takenBack((id) => rollStateNow(id, true))
+        else needs.changed()
+      }, () => {})
       return next
     }
     // S6 §3.4: a Host roll's new pty is taken back through the same queue, ahead of its forwarded rekey.
@@ -9036,6 +9052,7 @@ export function registerIpc(
         // Its journal is the same file, so what it (or the one before it) rolled with no app is still
         // there to tell (fix round 1, M2). Nothing was adopted: the desktop notice counts it.
         void offlineRolls.attached('a different Host answered')
+        void needs.takenBack((id) => rollStateNow(id, true))
         return
       }
       // The same Host, still holding the ptys whose handles ended when the socket dropped. Take them

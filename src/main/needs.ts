@@ -19,8 +19,8 @@ export interface NeedSession {
 }
 
 export interface NeedsDeps {
-  /** The Jobs' part, given what the app knows of a worker's own prompt. Empty while there is no state yet. */
-  jobs(waitOf: JobNeedsFrom['waitOf']): JobNeeds
+  /** The Jobs' part, given what the app knows of its sessions. Empty while there is no state yet. */
+  jobs(from: Pick<JobNeedsFrom, 'waitOf' | 'isLiveSession'>): JobNeeds
   sessions(): NeedSession[]
   projectOf(cwd: string): NeedItem['project']
   send(items: NeedItem[]): void
@@ -45,6 +45,9 @@ export interface Needs {
   pushed(m: HostMessage): void
   /** The Host went: what its chat sessions ask is not known until it says so again. */
   hostGone(): void
+  /** The Host gave back every session it holds: where each stands at its limit is asked, as a roll state is told only as it
+   *  moves and the Host may have begun to wait with no app there. `stateOf` rejects where it cannot be told. */
+  takenBack(stateOf: (sessionId: string) => Promise<RollStateEvent | null>): Promise<void>
   /** A session ended. */
   forget(sessionId: string): void
 }
@@ -74,6 +77,10 @@ export function createNeeds(d: NeedsDeps): Needs {
   const stalled = new Set<string>()
   /** The Host's live chat sessions: what each asks, or null, and since when where it was heard to begin. */
   const chats = new Map<string, (Omit<NeedSession, 'id'> & { at?: number }) | null>()
+  /** How many roll states each session was heard to go through. */
+  const rolls = new Map<string, number>()
+  /** Whether the sessions listed are all there are: not until the Host has given back the ones it holds. */
+  let complete = false
   let sentKey: string | null = null
   let queued = false
 
@@ -85,9 +92,12 @@ export function createNeeds(d: NeedsDeps): Needs {
       return at === undefined ? {} : { at }
     }
     const lineOf = (s: NeedSession): Omit<NeedItem, 'kind'> => ({ key: `session:${s.id}`, title: s.title, project: d.projectOf(s.cwd), open: { sessionId: s.id }, ...(s.agent ? { agent: s.agent } : {}) })
-    const jobs = d.jobs((id) => {
-      const detail = byId.get(id)?.wait?.detail
-      return { ...(detail !== undefined ? { detail } : {}), ...began(id) }
+    const jobs = d.jobs({
+      waitOf: (id) => {
+        const detail = byId.get(id)?.wait?.detail
+        return { ...(detail !== undefined ? { detail } : {}), ...began(id) }
+      },
+      isLiveSession: (id) => !complete || byId.has(id) || chats.has(id)
     })
     const out = [...jobs.items]
     for (const s of sessions) {
@@ -128,6 +138,21 @@ export function createNeeds(d: NeedsDeps): Needs {
     if (limits.delete(id)) changed()
   }
 
+  const rolled = (e: RollStateEvent): void => {
+    // An agent terminal's banner is taken down right after its resume did not take (host/agentLimitResume.ts): it still stands
+    if (e.state === 'none' && stalled.has(e.sessionId)) return
+    unlimited(e.sessionId)
+    // The resume did not take, and nothing tries it again (rollTap.ts: no other state follows)
+    if (e.state === 'stalled') {
+      stalled.add(e.sessionId)
+      limits.set(e.sessionId, { manual: true })
+    } else if (e.state === 'waiting') {
+      const at = e.nextRetryAt === undefined ? NaN : Date.parse(e.nextRetryAt)
+      limits.set(e.sessionId, { ...(Number.isFinite(at) ? { resetsAt: at } : {}), ...(e.manual ? { manual: true as const } : {}) })
+    } else return
+    changed()
+  }
+
   return {
     list: () => {
       const items = fold()
@@ -145,16 +170,8 @@ export function createNeeds(d: NeedsDeps): Needs {
       changed()
     },
     rollState: (e) => {
-      unlimited(e.sessionId)
-      // The resume did not take, and nothing tries it again (rollTap.ts: no other state follows)
-      if (e.state === 'stalled') {
-        stalled.add(e.sessionId)
-        limits.set(e.sessionId, { manual: true })
-      } else if (e.state === 'waiting') {
-        const at = e.nextRetryAt === undefined ? NaN : Date.parse(e.nextRetryAt)
-        limits.set(e.sessionId, { ...(Number.isFinite(at) ? { resetsAt: at } : {}), ...(e.manual ? { manual: true as const } : {}) })
-      } else return
-      changed()
+      rolls.set(e.sessionId, (rolls.get(e.sessionId) ?? 0) + 1)
+      rolled(e)
     },
     working: (id) => {
       if (stalled.has(id)) unlimited(id)
@@ -174,10 +191,27 @@ export function createNeeds(d: NeedsDeps): Needs {
     hostGone: () => {
       const had = [...chats.values()].some((c) => c !== null)
       chats.clear()
+      complete = false
       if (had) changed()
+    },
+    takenBack: async (stateOf) => {
+      complete = true
+      changed()
+      for (const { id } of d.sessions()) {
+        const before = rolls.get(id)
+        try {
+          const e = await stateOf(id)
+          // It moved, or ended, while it was asked: what was heard is newer
+          if (rolls.get(id) !== before || !d.sessions().some((s) => s.id === id)) continue
+          rolled(e ?? { sessionId: id, state: 'none' })
+        } catch (err) {
+          d.log(`needs: where session ${id} stands at its limit is not known: ${String(err)}`)
+        }
+      }
     },
     forget: (id) => {
       unlimited(id)
+      rolls.delete(id)
       if (waits.delete(id)) changed()
     }
   }

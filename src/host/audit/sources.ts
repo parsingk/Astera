@@ -44,7 +44,7 @@
 // Restarts (Review Focus 3): the audit watcher starts every file already there at its end, and a Host's sessions end
 // with it (its ptys and chat processes are its children), so a new Host has no earlier line of a live session to read
 // again. Within one Host, a call heard twice is kept once by the recorder's dedupe on the provider's call id. What a
-// Host does not hear while it is down is lost: the app empties hook-events at its next start.
+// Host does not hear while it is down is lost: the next one starts at the files' ends.
 import { closeSync, fstatSync, openSync, readSync, promises as fsp, type watch } from 'node:fs'
 import path from 'node:path'
 import { AUDIT_ACTIONS } from '../../core/audit/policy'
