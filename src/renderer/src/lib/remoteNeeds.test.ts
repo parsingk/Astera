@@ -78,6 +78,27 @@ describe('readRemoteNeeds', () => {
     expect(calls.filter((c) => c.startsWith('tasks-list'))).toEqual(['tasks-list run_1'])
   })
 
+  it('leaves it to a session outside that drives the Run, for as long as the Runtime has that one', async () => {
+    const broke = [task('b', { status: 'failed' })]
+    const { a } = api({
+      snapshots: { prj: snap([row('1', { tasks: broke }), row('2', { tasks: broke })]) },
+      runs: [{ id: 'run_1', externalCoordinatorSessionId: 's_lives' }, { id: 'run_2', externalCoordinatorSessionId: 's_gone' }],
+      sessions: [{ id: 's_lives', kind: 'terminal', alive: true, state: 'working', cwd: '/srv/search' }, { id: 's_gone', kind: 'terminal', alive: false, state: 'unknown', cwd: '/srv/search' }]
+    })
+    expect((await readRemoteNeeds(rt, a))!.map((n) => n.key)).toEqual(['rt|run:run_2'])
+  })
+
+  // The list says `unknown` of every chat: its status is in its protocol, which the facts read
+  it('lists a chat session whose card waits', async () => {
+    const s = (id: string, over: Record<string, unknown> = {}) => ({ id, kind: 'chat', title: `t ${id}`, accountId: 'a', cwd: '/srv/search', alive: true, state: 'unknown', provider: 'claude', ...over })
+    const { a, calls } = api({
+      sessions: [s('c1'), s('c2', { provider: 'codex' }), s('c3'), s('c4', { alive: false }), s('acp_5', { lifecycle: 'running', provider: undefined }), s('t6', { kind: 'terminal' })],
+      facts: { c1: { status: 'waiting', prompt: 'permission' }, c2: { status: 'waiting', prompt: 'question' }, c3: { status: 'working', prompt: null } }
+    })
+    expect((await readRemoteNeeds(rt, a))!.map((n) => [n.key, n.ask])).toEqual([['rt|session:c1', 'permission'], ['rt|session:c2', 'question']])
+    expect(calls.filter((c) => c.startsWith('facts'))).toEqual(['facts c1', 'facts c2', 'facts c3'])
+  })
+
   it('lists a session that asks, asking only of those that wait, and not one its Job speaks for', async () => {
     const s = (id: string, over: Record<string, unknown> = {}) => ({ id, kind: 'terminal', title: `t ${id}`, accountId: 'a', cwd: '/srv/search/sub', alive: true, state: 'waiting', provider: 'claude', ...over })
     const { a, calls } = api({

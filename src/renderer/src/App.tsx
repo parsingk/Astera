@@ -5586,6 +5586,8 @@ export default function App(): React.JSX.Element {
       setShowSettings(false)
       // This computer's findings: its own Jobs, never a paired Runtime's
       setJobsRuntime(LOCAL)
+      // And of the open project, which the view may not show (a line of the list of what needs you took it to another)
+      setJobsPin(null)
       showJobs()
       setJobToOpen(to.jobs)
       return
@@ -5641,7 +5643,7 @@ export default function App(): React.JSX.Element {
     const row = snap ? findRun(snap, openRun.runId) : undefined
     const runs = [openRun.runId, row?.foldedRunId, row?.children?.[0]?.id]
     const seen = allNeeds.filter((n) => n.kind === 'done' && n.runtime?.id === openRun.runtimeId && 'runId' in n.open && runs.includes(n.open.runId))
-    setNeedsSeen((prev) => markNeedsSeen(prev, seen))
+    setNeedsSeen((prev) => markNeedsSeen(prev, seen, allNeeds))
   }, [openRun, allNeeds, orchSnapshot, remoteSnapshot])
   /** A line's Job, held until the Jobs view has its project's list: the view may have to go to another project, or to a
    *  paired Runtime's, first. */
@@ -11255,7 +11257,8 @@ export default function App(): React.JSX.Element {
           cwd={newRunOpen}
           // 스냅숏이 이미 프로젝트별로 접혀 오므로 폴더 사실이 앉을 자리가 그것이다(view.ts).
           // 아직 안 왔으면 거짓 — 없는 것을 경고하는 것보다 낫다
-          projectFolderBusy={orchSnapshot?.projectFolderBusy ?? false}
+          // The list is the shown project's, and the view may have gone to another since the form was opened
+          projectFolderBusy={(newRunOpen === jobsProject && orchSnapshot?.projectFolderBusy) || false}
           accounts={accounts}
           agentCoordinators={agentCoordinators}
           chatCoordinators={chatCoordinators}
@@ -11397,7 +11400,7 @@ export default function App(): React.JSX.Element {
           anchor={needsAnchor}
           markOf={needMark}
           onOpen={openNeed}
-          onMarkAll={(items) => setNeedsSeen((prev) => markNeedsSeen(prev, items))}
+          onMarkAll={(items) => setNeedsSeen((prev) => markNeedsSeen(prev, items, allNeeds))}
           onClose={() => setNeedsAnchor(null)}
         />
       )}

@@ -53,11 +53,11 @@ interface Jobs {
 /** What a Task that will not move by itself stands at: one behind a failed Task is pending. */
 const STILL: ReadonlySet<string> = new Set(['completed', 'failed', 'pending'])
 
-/** The Runs a coordinator or a person holds: what is next there is theirs. */
-const heldOf = (body: unknown[]): Set<string> =>
+/** The Runs a coordinator, a session outside that still lives, or a person holds: what is next there is theirs. */
+const heldOf = (body: unknown[], live: ReadonlySet<unknown>): Set<string> =>
   new Set(
     (body as Array<Record<string, unknown> | null>).flatMap((r) =>
-      typeof r?.id === 'string' && (r.coordinatorSessionId !== undefined || r.coordinatorStartingAt !== undefined || r.paused === true) ? [r.id] : []
+      typeof r?.id === 'string' && (r.coordinatorSessionId !== undefined || r.coordinatorStartingAt !== undefined || live.has(r.externalCoordinatorSessionId) || r.paused === true) ? [r.id] : []
     )
   )
 
@@ -127,7 +127,9 @@ export async function readRemoteNeeds(runtime: NonNullable<Need['runtime']>, api
   if (runs.status !== 200 || !Array.isArray(runs.body)) return null
   const asked = await api.call(runtime.id, 'questions-list', { status: 'open' })
   const jobs: Jobs = { items: [], sessions: new Set(), stopped: [] }
-  const held = heldOf(runs.body)
+  const listed = await api.call(runtime.id, 'sessions-list', {})
+  if (listed.status !== 200 || !Array.isArray(listed.body)) return null
+  const held = heldOf(runs.body, new Set((listed.body as RemoteSessionRow[]).filter((s) => s.alive).map((s) => s.id)))
   const [endedAt, askedAt] = [timesOf(runs.body, 'endedAt'), timesOf(asked.body, 'createdAt')]
   for (const p of runs.body.length > 0 ? projects : []) {
     const snapshot = await api.jobs(runtime.id, p.id)
@@ -140,11 +142,11 @@ export async function readRemoteNeeds(runtime: NonNullable<Need['runtime']>, api
     const at = Math.max(...timesOf(tasks.body.filter((t) => t?.status === 'failed'), 'updatedAt').values())
     jobs.items.push({ key: `run:${runId}`, kind: 'failed', ...line, ...(Number.isFinite(at) ? { at } : {}) })
   }
-  const listed = await api.call(runtime.id, 'sessions-list', {})
-  if (listed.status !== 200 || !Array.isArray(listed.body)) return null
   const items = [...jobs.items]
   for (const s of listed.body as Array<RemoteSessionRow & { agent?: { name?: string } }>) {
-    if (!s.alive || s.state !== 'waiting' || s.cwd === null || jobs.sessions.has(s.id)) continue
+    // The list reads no chat's protocol and says `unknown` of each (host/sessions.ts): its facts say what it asks
+    const mayAsk = s.state === 'waiting' || (s.kind === 'chat' && s.lifecycle === undefined && s.state === 'unknown')
+    if (!s.alive || !mayAsk || s.cwd === null || jobs.sessions.has(s.id)) continue
     const ask = await askOfSession(runtime.id, s, api)
     if (ask === null) continue
     const home = projects.filter((p) => p.path !== null && within(p.path, s.cwd!)).sort((a, b) => b.path!.length - a.path!.length)[0]
@@ -162,7 +164,7 @@ export async function readRemoteNeeds(runtime: NonNullable<Need['runtime']>, api
   return items.map((n) => ({ ...n, key: `${runtime.id}|${n.key}`, runtime }))
 }
 
-/** What a waiting session asks: null for one whose turn ended, which waits for its next message and asks nothing. */
+/** What a session asks: null for one whose turn ended, which waits for its next message, and for one at work. */
 async function askOfSession(runtimeId: string, s: RemoteSessionRow, api: RemoteNeedsApi): Promise<'permission' | 'question' | null> {
   if (s.lifecycle !== undefined) return s.lifecycle === 'awaitingApproval' ? 'permission' : null
   const r = await api.facts(runtimeId, s.id)

@@ -84,6 +84,14 @@ describe('NeedsButton', () => {
     expect(readFileSync(new URL('../styles.css', import.meta.url), 'utf8')).toMatch(/\.tb-end > \.sr-only \{[^}]*left: 0;/)
   })
 
+  it('gives the focus back however it is closed, unless the person went elsewhere', () => {
+    const src = readFileSync(new URL('./NeedsYou.tsx', import.meta.url), 'utf8')
+    const effect = src.slice(src.indexOf('const before = document.activeElement'), src.indexOf('// The line that held the focus went'))
+    expect(effect.slice(effect.indexOf('return () => {'))).toContain('if (!elsewhere.current && before instanceof HTMLElement) before.focus()')
+    // A press outside, and a line that was opened, put it somewhere themselves
+    expect(src.match(/elsewhere\.current = true/g)).toHaveLength(2)
+  })
+
   it('neither drags nor maximizes the window, and leaves the focus where it was', () => {
     const src = readFileSync(new URL('./NeedsYou.tsx', import.meta.url), 'utf8')
     expect(src).toContain('onDoubleClick={(e) => e.stopPropagation()}')

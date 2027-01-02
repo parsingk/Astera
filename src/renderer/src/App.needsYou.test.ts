@@ -23,6 +23,9 @@ describe('the button and its list', () => {
     expect(between('function Titlebar(', '\nfunction ')).not.toContain('NeedsPopover')
     expect(app).toContain('<NeedsPopover')
   })
+  it('marks what it lists with the whole list in hand, so no mark still needed is let go', () => {
+    expect(app.match(/markNeedsSeen\(prev, \w+, allNeeds\)/g)).toHaveLength(2)
+  })
   it('keeps a push that came before the first answer', () => {
     expect(between('const [localNeeds, setLocalNeeds]', '/** The button')).toMatch(/pushed = true[\s\S]*if \(!pushed\) setLocalNeeds\(items\)/)
   })
@@ -63,6 +66,12 @@ describe('the Jobs view on another project', () => {
   })
   it('makes a Job in the project the form was opened in, whatever the view shows by then', () => {
     expect(app).toMatch(/<NewRunModal\s+door=\{localDoor\(window\.api, newRunOpen\)\}\s+cwd=\{newRunOpen\}/)
+  })
+  it('warns of a busy folder by the list of the project the form is for', () => {
+    expect(app).toContain('projectFolderBusy={(newRunOpen === jobsProject && orchSnapshot?.projectFolderBusy) || false}')
+  })
+  it('goes back to the open project for a finding of it', () => {
+    expect(between("if ('jobs' in to) {", 'setJobToOpen(to.jobs)')).toContain('setJobsPin(null)')
   })
   it('says which project it is, and has the way back', () => {
     expect(app).toMatch(/jobsProject !== null && jobsProject !== currentProject && \(\s*<div className="jobs-pin">/)

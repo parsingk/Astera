@@ -19,6 +19,7 @@ export interface NeedsSeen {
 }
 
 const KEY = 'astera.needsSeen'
+/** How many marks are kept. Those of what is still listed are kept past it: without its mark an end is new again. */
 const SEEN_MAX = 500
 
 /** With its end's time, so a Run that fails again is a new line. */
@@ -44,10 +45,15 @@ export function readNeedsSeen(now: number): NeedsSeen {
   return keep({ since: now, seen: [] })
 }
 
-/** `prev` with the ends among `items` seen; `prev` itself when they all were. */
-export function markNeedsSeen(prev: NeedsSeen, items: readonly NeedItem[]): NeedsSeen {
-  const news = items.filter(isEnd).map(seenKey).filter((k) => !prev.seen.includes(k))
-  return news.length === 0 ? prev : keep({ since: prev.since, seen: [...prev.seen, ...news].slice(-SEEN_MAX) })
+/** `prev` with the ends among `items` seen; `prev` itself when they all were. `listed`: every line there is, seen or not. */
+export function markNeedsSeen(prev: NeedsSeen, items: readonly NeedItem[], listed: readonly NeedItem[]): NeedsSeen {
+  const held = new Set(prev.seen)
+  const news = items.filter(isEnd).map(seenKey).filter((k) => !held.has(k))
+  if (news.length === 0) return prev
+  const all = [...prev.seen, ...news]
+  const needed = new Set(listed.filter(isEnd).map(seenKey))
+  let over = all.length - SEEN_MAX
+  return keep({ since: prev.since, seen: all.filter((k) => needed.has(k) || over-- <= 0) })
 }
 
 export const shownNeeds = <T extends NeedItem>(items: readonly T[], s: NeedsSeen): T[] => {

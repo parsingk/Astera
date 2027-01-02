@@ -16,17 +16,21 @@ describe('what was seen', () => {
     const first = readNeedsSeen(500)
     expect(first).toEqual({ since: 500, seen: [] })
     expect(readNeedsSeen(900)).toEqual({ since: 500, seen: [] })
-    const next = markNeedsSeen(first, [item('run:1', 'done', { at: 600 })])
+    const next = markNeedsSeen(first, [item('run:1', 'done', { at: 600 })], [])
     expect(next.seen).toEqual(['run:1@600'])
     expect(readNeedsSeen(900)).toEqual(next)
-    expect(markNeedsSeen(next, [item('run:1', 'done', { at: 600 })])).toBe(next)
+    expect(markNeedsSeen(next, [item('run:1', 'done', { at: 600 })], [])).toBe(next)
   })
 
-  it('keeps the newest marks only', () => {
+  it('lets go of the oldest marks of what is listed no more, and of none that is', () => {
     const many = Array.from({ length: 600 }, (_, i) => item(`run:${i}`, 'done', { at: 600 }))
-    const next = markNeedsSeen(readNeedsSeen(0), many)
+    const all = markNeedsSeen(readNeedsSeen(0), many, many)
+    expect(shownNeeds(many, all)).toEqual([])
+    // A hundred and fifty of them were deleted since
+    const left = many.slice(150)
+    const next = markNeedsSeen(all, [item('run:new', 'done', { at: 700 })], [...left, item('run:new', 'done', { at: 700 })])
     expect(next.seen).toHaveLength(500)
-    expect(next.seen.at(-1)).toBe('run:599@600')
+    expect(shownNeeds([...left, item('run:new', 'done', { at: 700 })], next)).toEqual([])
   })
 
   it('works from what it holds where storage refuses or holds something else', () => {
@@ -34,7 +38,7 @@ describe('what was seen', () => {
     expect(readNeedsSeen(700)).toEqual({ since: 700, seen: [] })
     vi.stubGlobal('localStorage', { getItem: () => { throw new Error('no') }, setItem: () => { throw new Error('no') } })
     const first = readNeedsSeen(700)
-    expect(markNeedsSeen(first, [item('run:1', 'done', { at: 800 })])).toEqual({ since: 700, seen: ['run:1@800'] })
+    expect(markNeedsSeen(first, [item('run:1', 'done', { at: 800 })], [])).toEqual({ since: 700, seen: ['run:1@800'] })
   })
 })
 

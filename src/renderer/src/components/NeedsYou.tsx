@@ -250,6 +250,8 @@ export function NeedsPopover(p: Pick<ViewProps, 'items' | 'remotes' | 'notice' |
   const dialog = useRef<HTMLDivElement | null>(null)
   const close = useRef(p.onClose)
   close.current = p.onClose
+  /** Closed by going somewhere: that place has the focus. */
+  const elsewhere = useRef(false)
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), TICK_MS)
@@ -266,13 +268,12 @@ export function NeedsPopover(p: Pick<ViewProps, 'items' | 'remotes' | 'notice' |
       if (e.key !== 'Escape' || dialog.current?.querySelector('.sel[data-open="true"]')) return
       e.stopPropagation()
       close.current()
-      // Back to the terminal or the editor the person was in
-      if (before instanceof HTMLElement) before.focus()
     }
     const onDown = (e: MouseEvent): void => {
       const el = e.target instanceof Element ? e.target : null
       // The button closes it by its own handler: closing here too would open it again
       if (el !== null && (dialog.current?.contains(el) || el.closest('.tb-needs') !== null)) return
+      elsewhere.current = true
       close.current()
     }
     const onResize = (): void => close.current()
@@ -283,6 +284,8 @@ export function NeedsPopover(p: Pick<ViewProps, 'items' | 'remotes' | 'notice' |
       document.removeEventListener('keydown', onKey, true)
       document.removeEventListener('mousedown', onDown, true)
       window.removeEventListener('resize', onResize)
+      // Back to the terminal or the editor the person was in
+      if (!elsewhere.current && before instanceof HTMLElement) before.focus()
     }
   }, [])
   // The line that held the focus went: the keys still belong to the list
@@ -290,10 +293,14 @@ export function NeedsPopover(p: Pick<ViewProps, 'items' | 'remotes' | 'notice' |
     if (document.activeElement === document.body) dialog.current?.focus()
   })
 
-  const { onClose: _close, anchor, ...view } = p
+  const { onClose: _close, onOpen, anchor, ...view } = p
+  const open = (n: Need): void => {
+    elsewhere.current = true
+    onOpen(n)
+  }
   return (
     <div className="needs-place" style={needsPlace(anchor, { width: WIDTH }, { width: window.innerWidth, height: window.innerHeight })}>
-      <NeedsPopoverView {...view} now={now} filter={filter} onFilter={setFilter} dialogRef={dialog} />
+      <NeedsPopoverView {...view} onOpen={open} now={now} filter={filter} onFilter={setFilter} dialogRef={dialog} />
     </div>
   )
 }
