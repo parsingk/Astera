@@ -658,7 +658,8 @@ export interface NeedItem {
   /** What it opens: a session's tab, or a Run in the Jobs view. */
   open: { sessionId: string } | { runId: string }
   /** The agent of a session, its id for the mark and its name; a Job's line has none. */
-  agent?: { id: string; name: string }
+  /** `id` for Claude and Codex; another agent's mark is its tab's. */
+  agent?: { id?: Provider; name: string }
   /** `waiting`: what it asks. */
   ask?: NeedsPersonKind
   /** The question, the command it asks leave for, or the Task it is about. */
@@ -1232,6 +1233,7 @@ export interface CoreEvents {
   'session:created': SessionInfo
   'session:rolled': { oldSessionId: string; info: SessionInfo } // tab swap on rolling
   'session:rollState': RollStateEvent
+  'needs:changed': NeedItem[] // what of this computer needs a person, whole (IDE-04)
   'session:busy': { sessionId: string; busy: boolean } // session working/idle — the spinner dot on the tab
   'session:schedState': SchedStateEvent // schedule banner
   'history:updated': { total: number }
@@ -3330,6 +3332,8 @@ export type RendererApi = CoreApi & {
      *  closed. False when the Host cannot size app windows (src/core/workspace/size.ts). */
     size(sessionId: string, size: { width: number; height: number } | null): Promise<boolean>
   }
+  /** What of this computer needs a person now (IDE-04); `needs:changed` carries every change after. */
+  needs: { list(): Promise<NeedItem[]> }
   /** The conversation view's IPC surface (main/conversation.ts). `open` and `more` fail soft: null
    *  means the session has no transcript path yet, or the file could not be read — never an error,
    *  and never a reason to treat a codex session (which never has a transcript path) differently from

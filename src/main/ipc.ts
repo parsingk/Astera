@@ -95,6 +95,9 @@ import { chatAdoptPlan, hostCarryOnIsOurs, hostStartingDefers } from './chatAdop
 import { reattachSessions, type ReattachResult } from './host/reattach'
 import { adoptAgentTerminal, agentTerminalNameOf, agentTerminalStateOf, createAgentTerminalStates, type AgentTerminalStates } from './agentTerminals'
 import { createSessionAttention } from './sessionAttention'
+import { createNeeds, promptDetailOf, type Needs } from './needs'
+import { defaultSessionTitle } from '../core/sessions/title'
+import { jobNeedsOf, projectOfPath } from '../core/orchestration/jobNeeds'
 import { createSlackAgentFeed } from './slackAgentFeed'
 import { agentScheduleTap, createAcpScheduleFeed, registerAgentSchedule } from './agentSend'
 import { createWorktreeRoute, NO_HOST_CONNECTION, hostDeadlineMessage } from './host/worktreeRoute'
@@ -144,8 +147,8 @@ import { hostRollConfigPath, readRollConfigKey } from '../core/rolling/config'
 import { DataBatcher } from '../core/sessions/batcher'
 import { BusyScanner } from '../core/terminal/busy'
 import { isOnlyTerminalReports } from '../core/terminal/reports'
-import type { Account, CoreEvents, HistoryPageRequest, HistoryProjectsPageRequest, HostHoldings, HostStatus, OrchHostGate, OrchSnapshot, RunDetail, CompletionView, Provider, RateLimitWindow, ResumeStrategy, RollStateEvent, RunConfig, RunStatus, ScheduleConfig, SessionInfo } from '../core/types'
-import { providerOf } from '../core/providers/meta'
+import type { Account, CoreEvents, HistoryPageRequest, HistoryProjectsPageRequest, HostHoldings, HostStatus, NeedsPersonKind, OrchHostGate, OrchSnapshot, RunDetail, CompletionView, Provider, RateLimitWindow, ResumeStrategy, RollStateEvent, RunConfig, RunStatus, ScheduleConfig, SessionInfo } from '../core/types'
+import { PROVIDER_META, providerOf } from '../core/providers/meta'
 import { orchAccountsFor } from '../core/accounts/accountsFile'
 import { descriptorOf } from '../core/providers/descriptor'
 import { readGeneratorSettings } from '../core/understanding/generatorSettings'
@@ -251,7 +254,7 @@ import { snapshotFor, jobsForProject, outcomeOf } from '../core/orchestration/vi
 import { archivedProfilesOfJob } from '../core/orchestration/archivedProfiles'
 import { createOpenProjects } from './openProjects'
 import { createOrchPush } from './orchPush'
-import { resolveRunId } from '../core/orchestration/state'
+import { emptyState, resolveRunId } from '../core/orchestration/state'
 import { runRecordInputOf } from '../core/orchestration/runRecord'
 import type { CliInstallStatus, PreviewJoinAnswer, WorktreeInfo } from '../core/types'
 
@@ -519,6 +522,9 @@ export interface HostWiring {
    *  inside `registerIpc`, which builds them: its desktop notifier titles an agent terminal by the name a person gave it
    *  (`agentTerminalNameOf`'s `customTitleOf`). Optional so a test wiring can omit it. */
   onAgentTerminalStates?: (states: Pick<AgentTerminalStates, 'stateOf'>) => void
+  /** Hands index.ts the list of what needs a person (IDE-04), the same way: every roll state goes to it (fanOutRollEvent).
+   *  Optional so a test wiring can omit it. */
+  onNeeds?: (needs: Pick<Needs, 'rollState'>) => void
   /** Hands over the shutdown handle once the client is built. Called from inside `registerIpc`, not
    *  from a boot path — the same shape as `OrchWiring.onTabResumeReady` — and read from will-quit.
    *  Not called at all when there is no Host bundle to talk to: there is then nothing to stop. */
@@ -1150,6 +1156,17 @@ export function registerIpc(
     hostPrompt: (id) => sessionAttention.promptOf(id),
     agentPrompt: (id) => agentTerminalStates.stateOf(id)?.prompt ?? null
   })
+  /** What a waiting session asks and what about, for the same list: a chat by its open card, a terminal by the call held. */
+  const waitOfSession = (id: string): { ask: NeedsPersonKind; detail?: string } => {
+    const request = core.chat.state(id)?.request
+    const detail = request
+      ? request.kind === 'question'
+        ? request.form.questions[0]?.question
+        : request.about.lines[0]?.split('\n')[0]
+      : ((p) => (p ? promptDetailOf(p.tool, p.input) : undefined))(pendingPrompt.get(id))
+    const ask = request ? (request.kind === 'question' ? 'question' : 'permission') : (sessionWaitKind(id) ?? 'input')
+    return { ask, ...(detail !== undefined ? { detail } : {}) }
+  }
   // Release step 7: index.ts's desktop notifier titles an agent terminal by the name a person gave it, as main last heard it
   hostWiring?.onAgentTerminalStates?.(agentTerminalStates)
   // Release step 5: where the Host last said each agent chat session (`acp_`) stands, and the scheduler's feed from it. Built
@@ -1716,17 +1733,17 @@ export function registerIpc(
     },
     log: orchLog
   })
+  // R3 gap 1: a terminal has a prompt a person answers; a chat is left out, as the Host leaves it out
+  const promptedIn = (listed: readonly SessionInfo[]) => (id: string): boolean => {
+    if (isAgentTerminalId(id)) return true
+    const s = listed.find((x) => x.id === id)
+    return !!s && sessionKindOf(s) === 'terminal'
+  }
   const orchSnapshotOf = (state: OrchState, projectPath: string): OrchSnapshot => {
     // The set is built once per fold rather than per Task — sessions.list() copies every SessionInfo.
     const listed = core.sessions.list()
     const known = new Set(listed.map((s) => s.id))
     const profiles = archivedProfiles.profiles()
-    // R3 gap 1: a terminal has a prompt a person answers; a chat is left out, as the Host leaves it out
-    const prompted = (id: string): boolean => {
-      if (isAgentTerminalId(id)) return true
-      const s = listed.find((x) => x.id === id)
-      return !!s && sessionKindOf(s) === 'terminal'
-    }
     // The registry lives here, and runsForProject maps each Run.cwd through it — a Run created inside
     // a registered worktree is owned by the worktree's repository, which is the same mapping this
     // handler applies to the path the renderer sent (repoPathOf, in orch.list below).
@@ -1743,7 +1760,7 @@ export function registerIpc(
       (p) => worktreePresence.peek(p) !== 'missing',
       Date.now(),
       (jobId) => archivedProfilesOfJob(state, jobId, profiles).map((p) => p.name),
-      localNeedsPersonOf({ attention, prompted, kindOf: sessionWaitKind })
+      localNeedsPersonOf({ attention, prompted: promptedIn(listed), kindOf: sessionWaitKind })
     )
   }
   const openProjects = createOpenProjects({
@@ -1858,8 +1875,47 @@ export function registerIpc(
     // for a refresh: what that changed starts again (final review C2)
     await lspView.refresh()
   })
+  // IDE-04: what of this computer needs a person, every project's, for the list in the title bar
+  const needs = createNeeds({
+    jobs: (waitOf) => {
+      const state = orch ? orch.deps.getState() : orchPushes.lastPushed()
+      if (state === null) return { items: [], sessions: new Set() }
+      const listed = core.sessions.list()
+      const known = new Set(listed.map((s) => s.id))
+      return jobNeedsOf(state, {
+        isKnownSession: (id) => known.has(id),
+        needsPersonOf: localNeedsPersonOf({ attention, prompted: promptedIn(listed), kindOf: sessionWaitKind }),
+        worktrees: core.worktrees.list(),
+        waitOf
+      })
+    },
+    sessions: () => [
+      ...allSessions()
+        .filter((s) => s.status === 'running')
+        .map((s) => {
+          const provider = core.accounts.get(s.accountId)?.provider
+          const agent = provider ? { agent: { id: provider, name: PROVIDER_META[provider].displayName } } : {}
+          return { id: s.id, title: s.title, cwd: s.cwd, ...agent, wait: attention.get(s.id) === 'waiting' ? waitOfSession(s.id) : null }
+        }),
+      // An agent's own terminal, whose tab knows its agent's name. One whose turn ended waits too, and asks nothing
+      ...agentTerminalUsers().map((a) => {
+        const s = agentTerminalStates.stateOf(a.id)
+        return { id: a.id, title: a.title ?? defaultSessionTitle(a.cwd), cwd: a.cwd, wait: s?.state === 'waiting' && s.prompt ? { ask: s.prompt } : null }
+      })
+    ],
+    projectOf: (cwd) => projectOfPath(orch?.deps.getState() ?? orchPushes.lastPushed() ?? emptyState(), core.worktrees.list(), cwd),
+    send: (items) => send('needs:changed', items),
+    log: orchLog
+  })
+  attention.subscribe((id, value, quiet) => needs.attention(id, value, quiet))
+  pendingPrompt.subscribe((id) => {
+    if (attention.get(id) === 'waiting') needs.changed()
+  })
+  hostWiring?.onNeeds?.(needs)
+  ipcMain.handle('needs.list', () => needs.list())
   const pushOrchState = (state: OrchState): void => {
     orchPushes.push(state)
+    needs.changed()
     problemsPing.onState(state)
   }
   // R3 gap 1: a local worker that starts or stops waiting on a person changes its Task's mark, and no commit pushes that
@@ -1952,6 +2008,7 @@ export function registerIpc(
       if (busy) {
         const s = core.sessions.list().find((x) => x.id === e.sessionId)
         if (s) workUnitCollector.onSessionBusy(e.sessionId, s.cwd, busySignalTrusted(s))
+        if (s && busySignalTrusted(s)) needs.working(e.sessionId)
       } else {
         void workUnitCollector
           .onSessionIdle(e.sessionId)
@@ -2005,6 +2062,7 @@ export function registerIpc(
     forgetAttentionOnExit(attention, e.sessionId, e.exitCode) // drop the Map entry (its own doc above)
     forgetAttentionOnExit(pendingPrompt, e.sessionId, e.exitCode) // same guard: a lost-sight exit keeps the capture
     forgetAttentionOnExit(sessionAttention, e.sessionId, e.exitCode) // same guard
+    forgetAttentionOnExit(needs, e.sessionId, e.exitCode) // same guard
     forgetAttentionOnExit({ forget: (id) => personInputAt.delete(id) }, e.sessionId, e.exitCode) // same guard
     closeConversationOnExit(conversationSessions, e.sessionId, e.exitCode) // stop the follow (its own doc above)
     // The session ended (WU §14-4) — observation stops here, so any Work Unit still `active` is
@@ -2254,6 +2312,7 @@ export function registerIpc(
       rememberChatUsage(sessionId, { context: event.context })
     } else if (event.type === 'exit') {
       attention.forget(sessionId)
+      needs.forget(sessionId)
       codexRollout?.unregister(sessionId)
       chatTranscripts.delete(sessionId)
       chatUsage.delete(sessionId)
@@ -4682,6 +4741,7 @@ export function registerIpc(
       throw new Error(`INVALID_RENAME: ${String(id)}`)
     // A chat session carries none of the three things the list below tells: it has no Slack thread, and
     // neither rolling coordinator knows it. So its rename is the manager's write and nothing more.
+    needs.changed()
     if (core.chat.has(id)) return core.chat.rename(id, title)
     const next = core.sessions.rename(id, title)
     if (next === null) return null
@@ -8384,7 +8444,12 @@ export function registerIpc(
     // S5b Task 8: an agent terminal session's state. `pushed` never throws.
     client.onMessage((m) => agentTerminalStates.pushed(m))
     // IDE-04: a Codex terminal's states, and a prompt only its screen shows. `pushed` never throws.
-    client.onMessage((m) => sessionAttention.pushed(m))
+    client.onMessage((m) => {
+      sessionAttention.pushed(m)
+      needs.pushed(m)
+      // A wait that now asks something else moves no verdict
+      if (m.t === 'session-attention' || m.t === 'agent-terminal-state') needs.changed()
+    })
     // The app's own Slack follows the agent sessions the same way the Host's does, while this app holds Slack: from the same two
     // pushes. `owns` is read per push, so a hand-over either way takes effect at the next one.
     if (slack) {
@@ -8888,6 +8953,7 @@ export function registerIpc(
     }
     client.onStatusChange((s) => {
       routeByStatus(s)
+      if (!s.connected) needs.hostGone()
       // Who owns Slack follows the same status (P5): a Slack-owning Host takes it at once, and one that goes
       // away hands it back after the grace.
       try {

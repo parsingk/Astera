@@ -93,6 +93,7 @@ const EVENT_CHANNELS = [
   'notify:activate',
   'conversation:append',
   'conversation:attention',
+  'needs:changed',
   'conversation:pendingPrompt',
   'chat:event'
 ]
@@ -798,6 +799,7 @@ const api = {
     close: invoke('workspace.close'),
     size: invoke('workspace.size')
   },
+  needs: { list: invoke('needs.list') },
   conversation: {
     open: invoke('conversation.open'),
     more: invoke('conversation.more'),

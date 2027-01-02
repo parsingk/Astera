@@ -82,6 +82,7 @@ import { fanOutHookEvent } from './hookFanOut'
 import { extractStatusLineSession } from '../core/usage/statusline'
 import { DesktopNotifier } from './desktopNotifier'
 import { agentTerminalNameOf, type AgentTerminalStates } from './agentTerminals'
+import type { Needs } from './needs'
 import { createAttentionState } from '../core/sessions/attention'
 import { createPendingPromptState } from '../core/sessions/pendingPrompt'
 import { CodexRolloutWatcher } from '../core/sessions/codexRolloutWatcher'
@@ -668,6 +669,7 @@ app.whenReady().then(async () => {
   const notifyLog = lineLog(path.join(app.getPath('userData'), 'notifications.log'))
   // The Host's agent terminal states as main last heard them, handed over by registerIpc, which builds them (release step 7)
   let agentTerminalStatesRef: Pick<AgentTerminalStates, 'stateOf'> | null = null
+  let needsRef: Pick<Needs, 'rollState'> | null = null
   const desktop = new DesktopNotifier({
     settings: core!.appSettings,
     isFocused: () => !win.isDestroyed() && win.isFocused(),
@@ -1165,6 +1167,11 @@ app.whenReady().then(async () => {
     } catch {
       /* a desktop notification failure must not block rolling */
     }
+    try {
+      if (channel === 'session:rollState') needsRef?.rollState(payload as RollStateEvent)
+    } catch {
+      /* a failure of the list must not block rolling */
+    }
   }
   /** Where a chain's snapshot goes (S6 R4, chat takeover spec §3.3): written into the note of the
    *  session's process, the pty's or the chat proc's, for the Host to carry on if this app goes away. A
@@ -1448,6 +1455,10 @@ app.whenReady().then(async () => {
       // Release step 7: the desktop notifier above titles an agent terminal by the name a person gave it
       onAgentTerminalStates: (states) => {
         agentTerminalStatesRef = states
+      },
+      // IDE-04: what needs a person lists the sessions at a usage limit
+      onNeeds: (needs) => {
+        needsRef = needs
       },
       // Handed over as soon as the client exists, whether or not a Host is ever reached — the same
       // shape as onTabResumeReady above. Read from will-quit.
