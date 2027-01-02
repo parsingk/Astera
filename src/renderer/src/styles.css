@@ -374,7 +374,52 @@ body { font-family: var(--sans); letter-spacing: var(--tracking); background: va
 .tb-run .run-btn.stop { color: var(--danger-hover); }
 .tb-run .run-btn.play:disabled { color: var(--text-faint); }
 .tb-run .run-btn:hover { background: var(--elevated); }
+/* What needs the person (components/NeedsYou.tsx): the count of what waits, or a bell alone where nothing does. */
+.tb-needs { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 24px; margin-left: 12px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--text); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; -webkit-app-region: no-drag; }
+.tb-needs:hover, .tb-needs[aria-expanded='true'] { background: var(--elevated); }
+.tb-needs:focus-visible { outline: none; border-color: var(--accent); }
+.tb-needs.is-none { padding: 0 7px; color: var(--text-dim); }
+.tb-needs b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.tb-needs-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); box-shadow: 0 0 0 2px var(--warn-bg); }
+@media (max-width: 760px) { .tb-needs-label { display: none; } }
+.needs-place { position: fixed; z-index: 210; display: flex; flex-direction: column; width: 420px; max-width: calc(100vw - 16px); border: 1px solid var(--line-soft); border-radius: var(--radius-lg); background: var(--panel); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5); }
+.needs { display: flex; flex-direction: column; min-height: 0; font-size: 13px; color: var(--text); }
+.needs:focus { outline: none; }
+.needs-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 10px 12px; border-bottom: 1px solid var(--line-soft); }
+.needs-chip { height: 28px; padding: 0 9px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--text-dim); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
+.needs-chip:hover { color: var(--text); }
+.needs-chip[aria-pressed='true'] { background: var(--elevated); color: var(--text); }
+.needs-project { flex: none; width: 140px; margin-left: auto; }
+.needs-project .sel-trigger { height: 28px; }
+.needs-list { min-height: 0; overflow-y: auto; padding: 4px 6px 8px; }
+.needs-head { display: flex; align-items: center; padding: 10px 8px 4px; }
+.needs-head h3 { margin: 0; font-size: 12px; font-weight: 600; color: var(--text-dim); }
+.needs-mark { margin-left: auto; padding: 2px 4px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; }
+.needs-mark:hover { text-decoration: underline; }
+.needs-list ul { margin: 0; padding: 0; list-style: none; }
+.needs-item { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 1px 9px; width: 100%; padding: 8px; border: 0; border-radius: var(--radius); background: none; color: inherit; font: inherit; line-height: 1.45; text-align: left; cursor: pointer; }
+.needs-item:hover { background: var(--elevated); }
+.needs-chip:focus-visible, .needs-mark:focus-visible, .needs-item:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
+.needs-item-mark { grid-row: 1 / 4; display: grid; place-items: center; height: 19px; color: var(--rail-icon); }
+.needs-item-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.needs-item-when { font-size: 12px; white-space: nowrap; color: var(--text-dim); }
+.needs-item-why { grid-column: 2 / 4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.needs-item-why b { font-weight: 500; }
+.needs-item-why.is-waiting b { color: var(--warn); }
+.needs-item-why.is-failed b { color: var(--danger-hover); }
+.needs-item-why.is-done b { color: var(--ok); }
+.needs-item-where { grid-column: 2 / 4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text-dim); }
+.needs-item.is-unsure { opacity: 0.6; }
+.needs-note { margin: 6px 8px; padding: 8px 10px; border-radius: var(--radius); background: var(--warn-bg); color: var(--warn-ink); font-size: 12.5px; line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; }
+.needs-reading { margin: 6px 8px; font-size: 12px; color: var(--text-dim); }
+.needs-empty { margin: 0; padding: 30px 20px; font-size: 13px; text-align: center; color: var(--text-dim); word-break: keep-all; }
 .tb-controls { margin-left: auto; display: flex; -webkit-app-region: no-drag; }
+/* The Jobs view on another project than the open one (App.tsx jobsPin): which, and the way back. */
+.jobs-pin { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line-soft); font-size: 12px; }
+.jobs-pin span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jobs-pin button { flex: none; padding: 2px 4px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--accent); font: inherit; cursor: pointer; }
+.jobs-pin button:hover { text-decoration: underline; }
+.jobs-pin button:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
 .tb-update { margin-left: auto; padding: 0 12px; font-size: 12px; color: var(--text-dim); white-space: nowrap; align-self: center; -webkit-app-region: no-drag; }
 .tb-update-err { color: var(--danger); cursor: default; }
 .tb-update-btn { margin-left: auto; margin-right: 8px; align-self: center; background: var(--confirm); color: #fff; border: none; border-radius: var(--radius); padding: 4px 10px; font-size: 12px; cursor: pointer; -webkit-app-region: no-drag; }

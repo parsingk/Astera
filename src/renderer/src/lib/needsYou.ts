@@ -1,6 +1,7 @@
 // The list of what needs a person (IDE-04), as the window shows it: this computer's lines from main and the paired
 // Runtimes' (remoteNeeds.ts), without the ends the person has seen. What was seen is a per-viewer convenience in local
 // storage, as pluginNotices.ts keeps its own: it hides a line here and answers, approves and passes nothing.
+import { remoteSessionKey } from '../../../core/panes/tabId'
 import type { NeedItem } from '../../../core/types'
 
 export type NeedKind = NeedItem['kind']
@@ -82,3 +83,21 @@ export function needSections(items: readonly Need[], f: { kind: 'all' | NeedKind
     .map((kind) => ({ kind, items: items.filter((n) => n.kind === kind && (f.project === null || projectKeyOf(n) === f.project)).sort(order(kind)) }))
     .filter((s) => s.items.length > 0)
 }
+
+/** What each session at a prompt asks, by its tab's session id: a Job's worker too, whose line is its Job's. */
+export function askingSessions(items: readonly Need[]): Record<string, 'permission' | 'question'> {
+  const out: Record<string, 'permission' | 'question'> = {}
+  for (const n of items) {
+    const id = n.kind === 'waiting' && !n.unsure ? /^(?:.*\|)?session:(.+)$/.exec(n.key)?.[1] : undefined
+    if (id !== undefined) out[n.runtime ? remoteSessionKey(n.runtime.id, id) : id] = n.ask === 'permission' ? 'permission' : 'question'
+  }
+  return out
+}
+
+/** The project the Jobs view shows when a line of another one than the open project's was chosen. */
+export interface JobsPin {
+  project: string
+  /** The open project it was chosen over: another tab's project takes the view back. */
+  over: string | null
+}
+export const jobsProjectOf = (pin: JobsPin | null, open: string | null): string | null => (pin !== null && pin.over === open ? pin.project : open)

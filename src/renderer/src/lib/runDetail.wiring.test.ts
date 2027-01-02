@@ -15,6 +15,6 @@ describe('the Run detail is wired to the Jobs view being on screen', () => {
     expect(close).toBeGreaterThan(0)
     expect(guard).toBeGreaterThan(close)
     expect(app.slice(close, guard)).toContain('setOpenRun(null)')
-    expect(app.slice(guard, guard + 900)).toContain('}, [openRun, currentProject, orchSnapshot, remoteSnapshot, jobsOpen, sidebarOpen])')
+    expect(app.slice(guard, guard + 900)).toContain('}, [openRun, jobsProject, orchSnapshot, remoteSnapshot, jobsOpen, sidebarOpen])')
   })
 })

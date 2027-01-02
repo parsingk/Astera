@@ -80,6 +80,9 @@ import { KeyedRunDetail } from './components/RunDetail'
 import { NewRunModal } from './components/NewRunModal'
 import { CommandPalette } from './components/CommandPalette'
 import { TitlebarSearch, titlebarSearchTarget } from './components/TitlebarSearch'
+import { NeedsButton, NeedsPopover } from './components/NeedsYou'
+import { askingSessions, jobsProjectOf, markNeedsSeen, readNeedsSeen, shownNeeds, waitingCount, type JobsPin, type Need } from './lib/needsYou'
+import { useRemoteNeeds } from './lib/remoteNeedsWatch'
 import { ContextPreview, type AttachOutcome, type ContextTarget } from './components/ContextPreview'
 import { contentRevision, contextText, isUnder, relativeTo, sessionFits, type ContextRef } from '../../core/context/contextRef'
 import { logContext, problemsContext, selectionContext } from './lib/contextSources'
@@ -314,7 +317,7 @@ import {
   type AgentTerminalTab
 } from './lib/agentTerminals'
 import { agentColorOf } from './lib/agentAccounts'
-import { agentBarOf, agentChipsShown, openSessionsText, sessionCountText, sessionFactsOf, type SessionFacts } from './lib/agentStatusBar'
+import { agentBadgeKindOf, agentBarOf, agentChipsShown, openSessionsText, sessionCountText, sessionFactsOf, type SessionFacts } from './lib/agentStatusBar'
 import {
   acpSendNow,
   agentSendAnswer,
@@ -529,7 +532,8 @@ function Titlebar({
   runningCount,
   onInstall,
   runSlot,
-  searchSlot
+  searchSlot,
+  needsSlot
 }: {
   isMax: boolean
   update: UpdateStatus | null
@@ -543,6 +547,8 @@ function Titlebar({
   /** The middle of the title bar: the palette's door (components/TitlebarSearch.tsx). A slot for the same reason as
    *  runSlot; the first-run screens pass none, having no palette behind them. */
   searchSlot?: React.ReactNode
+  /** What needs the person (components/NeedsYou.tsx), left of the run widget. None on the first-run screens. */
+  needsSlot?: React.ReactNode
 }): React.JSX.Element {
   const { t } = useI18n()
   // On macOS, window controls are handled by the OS traffic-light buttons. Drawing our own controls
@@ -593,6 +599,7 @@ function Titlebar({
       {searchSlot}
       {/* Three columns (styles.css .titlebar): the brand, the search box in the middle, and this group at the right end */}
       <div className="tb-end">
+        {needsSlot}
         {runSlot}
         <UpdateIndicator update={update} onInstall={onInstall} />
         {!isMac && (
@@ -1880,6 +1887,10 @@ export default function App(): React.JSX.Element {
         setShowSettings(true)
         return
       }
+      goToSession(sessionId)
+    })
+    /** Brings a session's tab forward, for a notification and for a line of what needs the person. */
+    function goToSession(sessionId: string): void {
       // An ACP agent session with no tab (closed, never opened, started from a shell) gets one: its card is waiting
       // there (S5 fix round 1)
       const acp = acpTabToOpen(sessionId, new Set(acpTabsRef.current.map((a) => a.id)), acpKnownRef.current)
@@ -1891,7 +1902,8 @@ export default function App(): React.JSX.Element {
       if (remote && pairedRuntimesRef.current.some((r) => r.runtimeId === remote.runtimeId) && !(layoutRef.current && groupOfTab(layoutRef.current, sessionTab(sessionId))))
         return void openRemoteWorkerRef.current(remote.runtimeId, remote.sessionId)
       selectWorkbenchTabRef.current?.(sessionTab(sessionId))
-    })
+    }
+    goToSessionRef.current = goToSession
     // The looks the exit handler below has pending, cleared with the listeners
     const endedTimers = new Set<ReturnType<typeof setTimeout>>()
     const offExit = window.api.on('session:exit', ({ sessionId, exitCode }) => {
@@ -3149,6 +3161,8 @@ export default function App(): React.JSX.Element {
     else if ('failed' in found) toast.error(t('remote.session.failed', { message: found.failed }))
     else openRemoteSession(refOf(runtimeId, found))
   }
+  /** The listener's own way to a session's tab (notify:activate), for the list of what needs the person. */
+  const goToSessionRef = useRef<(sessionId: string) => void>(() => {})
   const openRemoteWorkerRef = useRef(openRemoteWorker)
   openRemoteWorkerRef.current = openRemoteWorker
   /** Opens one of this computer's Host's ACP agent sessions in a tab, or brings its open tab forward (S5 Task 11). An
@@ -4205,6 +4219,9 @@ export default function App(): React.JSX.Element {
   const [orchSnapshot, setOrchSnapshot] = useState<OrchSnapshot | null>(null)
   const orchSnapshotRef = useRef(orchSnapshot)
   orchSnapshotRef.current = orchSnapshot
+  /** The project that snapshot is of, and below the Runtime and project of the remote one: for a commit after another was
+   *  chosen, the last one's is still in the state. */
+  const orchSnapshotFor = useRef<string | null>(null)
   // **A paired Runtime in the Jobs view** (remote runtime design Phase 6, D1.4, D1.5). Every value here is its own:
   // the remote project never becomes `currentProject`, and the remote snapshot never mixes with `orchSnapshot`, so
   // with "This computer" selected every local path, call and push is what it was.
@@ -4223,6 +4240,7 @@ export default function App(): React.JSX.Element {
   const [remoteProjects, setRemoteProjects] = useState<Array<{ id: string; name: string | null; path: string | null }> | null>(null)
   const [remoteProject, setRemoteProject] = useState<string | null>(null)
   const [remoteSnapshot, setRemoteSnapshot] = useState<OrchSnapshot | null>(null)
+  const remoteSnapshotFor = useRef<string | null>(null)
   /** What that Runtime says of work it holds back (short resources design §6), read as another computer's words. */
   const remoteHeld = useMemo(() => remoteHold(remoteSnapshot), [remoteSnapshot])
   /** Drops a remote reply whose Runtime is no longer selected, or that a newer one overtook (X1-11). */
@@ -4299,7 +4317,7 @@ export default function App(): React.JSX.Element {
   }
   const remoteActionUi: ActionUi = { t: actionUi.t, confirm: actionUi.confirm, confirmChoices: actionUi.confirmChoices, error: actionUi.error }
   const pauseScheduleRun = (runId: string): void => {
-    if (currentProject) void pauseRun(localDoor(window.api, currentProject), runId, actionUi)
+    if (jobsProject) void pauseRun(localDoor(window.api, jobsProject), runId, actionUi)
   }
 
   /** 세워 둔 예약을 다시 돌린다 — 칸을 걷는 것뿐이라 묻지 않는다(잃는 것이 없다). 무장은 이 순간부터
@@ -4308,7 +4326,7 @@ export default function App(): React.JSX.Element {
    *  run-start 가 아니라 run-resume 다. 그쪽은 "아직 시작하지 않았다" 를 걷고 이쪽은 "세워 뒀다" 를
    *  걷는다 — 상세 창의 '실행' 과 이 '▶' 는 다른 버튼이다(Run.paused 의 주석). */
   const resumeScheduleRun = (runId: string): void => {
-    if (currentProject) void resumeRun(localDoor(window.api, currentProject), runId, actionUi)
+    if (jobsProject) void resumeRun(localDoor(window.api, jobsProject), runId, actionUi)
   }
 
   /** 관리자가 사라진 Run 에 코디네이터를 다시 붙인다. **`run-start` 를 다시 부른다** — 그 명령의
@@ -4323,7 +4341,7 @@ export default function App(): React.JSX.Element {
    *  사람의 결정이고, 곧바로 다시 여는 것은 그 결정을 무시하는 일이다. 그래서 되돌리는 자리가
    *  사람의 손에 있다. */
   const restartCoordinator = (runId: string): void => {
-    if (currentProject) void restartRunCoordinator(localDoor(window.api, currentProject), runId, actionUi)
+    if (jobsProject) void restartRunCoordinator(localDoor(window.api, jobsProject), runId, actionUi)
   }
 
   /** 활성 탭이 말하는 루트 — 파일 탭이면 그 파일의 프로젝트, 기능 탭이면 그 기능의 프로젝트,
@@ -4408,6 +4426,14 @@ export default function App(): React.JSX.Element {
 
   /** 사이드바와 실행 구성이 '어느 프로젝트인가'로 읽는 값 — 활성 탭이 이기고, 없으면 마지막 기억. */
   const currentProject = activeTabRoot ?? stickyRoot
+  /** The project the Jobs view shows: the open one, or another one a line of what needs the person was chosen from
+   *  (IDE-04). The view, its detail and every action of theirs read this one; the tabs, the explorer, the terminals and
+   *  Git stay on currentProject. It ends as the view leaves the screen or another project's tab comes to the front. */
+  const [jobsPin, setJobsPin] = useState<JobsPin | null>(null)
+  const jobsProject = jobsProjectOf(jobsPin, currentProject)
+  useEffect(() => {
+    setJobsPin((pin) => (pin !== null && (!jobsOpen || !sidebarOpen || pin.over !== currentProject) ? null : pin))
+  }, [jobsOpen, sidebarOpen, currentProject])
   // Registers it, whatever view is open: a phone is offered the registered projects, and a person may never use Jobs
   useEffect(() => {
     if (currentProject) void window.api.orch.opened(currentProject).catch(() => {})
@@ -5285,22 +5311,11 @@ export default function App(): React.JSX.Element {
     setGitPanelRoot(null)
   }, [currentProject])
 
-  /** NewRunModal 이 열려 있는지. currentProject 아래에 두는 것은 이 파일이 지켜 온 자리 규칙이다 —
-   *  바로 아래 두 효과의 주석이 기록하듯, 이 파일은 currentProject 보다 위에서 그 값을 참조해 TDZ
-   *  ReferenceError 로 죽은 전례가 있고(타입체크는 잡지 못한다) 그 사고를 되풀이하지 않으려는
-   *  자리다. onNewRun 콜백(아래 JobsView 호출부)과 JobsView 의 hasProject 가드가 이제 이 값을
-   *  currentProject 없이는 절대 true 로 만들지 않으므로, "프로젝트가 없는데 열림" 은 정상 경로로는
-   *  일어나지 않는다.
-   *
-   *  **한 번은 일어났다.** 프로젝트가 없을 때도 Jobs 사이드바의 빈 상태는 그려지고(`setOrchSnapshot(currentProject === null ? { runs: [] } : null)` 이
-   *  orchSnapshot 을 `{ runs: [] }` 로 채운다) 그 안의 "+ 새 작업" 버튼이 가드 없이 이 값을 세운
-   *  적이 있었다 — 그때 이 값은 "프로젝트를 잃어 조용히 닫힌 것"이 아니었다: 모달을 그릴 자리가
-   *  없을 뿐 이 값 자체는 true 로 남아 modalOpenRef 체인에 걸리고(onKey 의 `modalOpenRef.current || isConfirmOpen()` 가드), 전역 키보드
-   *  단축키가 아무 안내도 없이 전부 죽었다. 그리고 나중에 프로젝트를 열면 아무도 누르지 않은
-   *  모달이 그제서야 튀어나왔다. 그 경로를 이전 리뷰는 "stickyRoot 는 한 번 정해지면 null 로
-   *  돌아가지 않는다"는 이유로 도달 불가능이라 판단했지만, 새로 설치한 상태의 stickyRoot 는
-   *  처음부터 비어 있어 정확히 그 경로에 닿았다 — 그 판단은 틀렸다. */
-  const [newRunOpen, setNewRunOpen] = useState(false)
+  /** NewRunModal 이 열려 있으면 그 작업을 만들 프로젝트, 아니면 null. 연 순간의 프로젝트를 쥐고 있으므로 Jobs 화면이
+   *  보는 프로젝트(jobsProject)가 그 뒤에 바뀌어도 만들 곳은 그대로다. sourceJobOpen 과 같은 방식이다.
+   *  **프로젝트가 없으면 세우지 않는다** — 그릴 모달 없이 값만 남으면 modalOpenRef 체인에 걸려 전역 단축키가 아무
+   *  안내 없이 전부 죽는다. 새로 설치한 상태(stickyRoot 가 비어 있다)의 "+ 새 작업" 이 실제로 그랬다. */
+  const [newRunOpen, setNewRunOpen] = useState<string | null>(null)
   /** What the new Job form's objective starts as: a repair Job drafted from a diff hunk (spec W4), null for an empty form. */
   const [newRunDraft, setNewRunDraft] = useState<string | null>(null)
   /** The "+ From a source" window (plugin Phase 4 J20): the project it was opened in, this machine's only, or null.
@@ -5489,7 +5504,7 @@ export default function App(): React.JSX.Element {
     if (!openRun) return
     // A paired Runtime's Run is read from that Runtime and its own snapshot; a local one keeps its project guard.
     const detailSnapshot = openRun.runtimeId ? remoteSnapshotRef.current : orchSnapshotRef.current
-    if (!openRun.runtimeId && openRun.projectPath !== currentProject) return
+    if (!openRun.runtimeId && openRun.projectPath !== jobsProject) return
     // 스냅샷에 없는 Run 도 부르지 않는다 — worktree 제거나 astera reset 으로 Run 이 사라지면
     // 프로젝트는 그대로인데 main 은 접근 위반과 똑같이 생긴 `run X does not belong to Y` 를 로그에
     // 남긴다. orchSnapshot 이 아직 null 이면(안 왔다) 없다고 단정하지 않는다 — 그때는 부르는 쪽이
@@ -5514,7 +5529,7 @@ export default function App(): React.JSX.Element {
     }
     // A remote Run's detail is asked again on its own row and the Runtime's reach (remoteDetailKey), not on each poll; a
     // local one on its own row (runDetailKey), not on every push of the project's snapshot (performance audit R5).
-  }, [openRun, currentProject, localRowKey, remoteRowKey, journalPagesFor, detailRetry])
+  }, [openRun, jobsProject, localRowKey, remoteRowKey, journalPagesFor, detailRetry])
   // 저널이 바빴다(stage 3 T1) — main 은 기다리지 않고 마지막으로 읽은 줄을 줬다. 잠시 뒤에 다시 묻는다.
   // 답이 여전히 바쁘면 다음 답이 또 한 번을 잡는다. 창을 닫거나 답이 바뀌면 타이머를 걷는다.
   useEffect(() => {
@@ -5526,7 +5541,7 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     setOpenRun(null)
     setDetail(null)
-  }, [currentProject])
+  }, [jobsProject])
   // Run 이 스냅샷에서 사라지면 닫는다 — 프로젝트는 그대로인데 Run 만 사라지면(worktree 제거,
   // astera reset) 위의 효과는 반응하지 않고, 창은 제목 없이 열린 채 "아직 아무 일도 없었습니다"를
   // 그린다(App.tsx 의 openRun 렌더가 orchSnapshot 에 없는 Run 을 undefined 로 넘긴다). 이 자리에
@@ -5546,20 +5561,20 @@ export default function App(): React.JSX.Element {
       return
     }
     const snap = openRun.runtimeId ? remoteSnapshot : orchSnapshot
-    if ((!openRun.runtimeId && openRun.projectPath !== currentProject) || snap === null) return
+    if ((!openRun.runtimeId && openRun.projectPath !== jobsProject) || snap === null) return
     // 위와 같은 이유로 findRun 이다 — `runs.some` 이면 회차의 상세 창이 열린 다음 프레임에 닫힌다.
     const found = findRun(snap, openRun.runId) !== undefined
     if (found) openRunSeen.current = true
     // A paired Runtime's Run just made there is not in the list until the next read: not closed for that.
     if (detailRunGone({ remote: !!openRun.runtimeId, found, seen: openRunSeen.current })) setOpenRun(null)
-  }, [openRun, currentProject, orchSnapshot, remoteSnapshot, jobsOpen, sidebarOpen])
+  }, [openRun, jobsProject, orchSnapshot, remoteSnapshot, jobsOpen, sidebarOpen])
 
   /** Opens a row of this computer's Jobs view in its detail, as a click on the row does: the Jobs view's own onOpenRun and
    *  a finding's Job or Run both come here. */
   const openLocalRun = (runId: string): void => {
     setDetail(null) // 이전 Run 의 상세가 한 프레임 보이지 않게 한다
     // 여는 시점의 프로젝트를 runId 와 함께 든다 — 이 스냅샷을 준 프로젝트가 그것이다
-    if (currentProject) setOpenRun({ projectPath: currentProject, runId })
+    if (jobsProject) setOpenRun({ projectPath: jobsProject, runId })
   }
   /** Where a finding's button takes the person (lifecycle design §7): it opens the place, it never acts. Policies and
    *  Credentials are Security & Access's own sections, scrolled to there; a Job or Run opens as its row in the Jobs view
@@ -5590,6 +5605,116 @@ export default function App(): React.JSX.Element {
     else if (step.do === 'open') openLocalRun(step.row)
   }, [jobToOpen, orchSnapshot, jobsOpen, sidebarOpen, showSettings])
 
+  // **What needs the person** (IDE-04): this computer's lines as main keeps them (main/needs.ts), the paired Runtimes'
+  // (lib/remoteNeedsWatch.ts), and which ends were seen here.
+  const [localNeeds, setLocalNeeds] = useState<Need[]>([])
+  useEffect(() => {
+    // A push that comes before the first answer is the newer one
+    let pushed = false
+    const off = window.api.on('needs:changed', (items) => {
+      pushed = true
+      setLocalNeeds(items)
+    })
+    void window.api.needs.list().then(
+      (items) => {
+        if (!pushed) setLocalNeeds(items)
+      },
+      () => {}
+    )
+    return off
+  }, [])
+  /** The button's box while the list is open. */
+  const [needsAnchor, setNeedsAnchor] = useState<{ right: number; bottom: number } | null>(null)
+  const remoteNeeds = useRemoteNeeds(needsAnchor !== null, t('jobs.runtime.unregistered'))
+  const [needsSeen, setNeedsSeen] = useState(() => readNeedsSeen(Date.now()))
+  const allNeeds = useMemo<Need[]>(() => [...localNeeds, ...remoteNeeds.flatMap((r) => r.items)], [localNeeds, remoteNeeds])
+  const needs = useMemo(() => shownNeeds(allNeeds, needsSeen), [allNeeds, needsSeen])
+  const asking = useMemo(() => askingSessions(allNeeds), [allNeeds])
+  const toggleNeeds = (): void => {
+    const button = document.querySelector('.tb-needs')?.getBoundingClientRect()
+    setNeedsAnchor((open) => (open !== null || button === undefined ? null : { right: button.right, bottom: button.bottom }))
+  }
+  // A finished Job whose detail is open was seen, from wherever it was opened
+  useEffect(() => {
+    if (!openRun) return
+    const snap = openRun.runtimeId ? remoteSnapshot : orchSnapshot
+    const row = snap ? findRun(snap, openRun.runId) : undefined
+    const runs = [openRun.runId, row?.foldedRunId, row?.children?.[0]?.id]
+    const seen = allNeeds.filter((n) => n.kind === 'done' && n.runtime?.id === openRun.runtimeId && 'runId' in n.open && runs.includes(n.open.runId))
+    setNeedsSeen((prev) => markNeedsSeen(prev, seen))
+  }, [openRun, allNeeds, orchSnapshot, remoteSnapshot])
+  /** A line's Job, held until the Jobs view has its project's list: the view may have to go to another project, or to a
+   *  paired Runtime's, first. */
+  const [needToOpen, setNeedToOpen] = useState<{ project: string; runId: string; runtimeId?: string } | null>(null)
+  const openNeedJob = async (project: string, runId: string, runtimeId?: string): Promise<void> => {
+    if (runtimeId === undefined) {
+      const same = (p: string): string => foldPathCase(p.replace(/\\/g, '/').replace(/\/+$/, ''), window.api.platform)
+      // A worktree's tab is its repository's project (main/ipc.ts orch.list): the view has that list with no other project
+      const trees = await window.api.worktrees.list().catch(() => [])
+      const open = currentProjectRef.current
+      const here = open !== null && same(trees.find((w) => same(w.path) === same(open))?.repoPath ?? open) === same(project)
+      setJobsRuntime(LOCAL)
+      setJobsPin(here ? null : { project, over: open })
+      setNeedToOpen({ project: here ? open : project, runId })
+    } else {
+      // Read first: the Jobs view goes back to this computer from a Runtime its list lacks
+      const list = await window.api.remote.list().catch(() => null)
+      if (!list?.some((r) => r.runtimeId === runtimeId)) return void toast.info(t('needs.gone'))
+      noteServerList(list)
+      setPairedRuntimes(list)
+      setJobsRuntime(runtimeId)
+      setNeedToOpen({ project, runId, runtimeId })
+    }
+    showJobs()
+  }
+  useEffect(() => {
+    if (needToOpen === null) return
+    const { project, runId, runtimeId } = needToOpen
+    // The person went to another Runtime, or to another project, before it came
+    if (jobsRuntime !== (runtimeId ?? LOCAL) || (runtimeId === undefined && jobsProject !== project)) return setNeedToOpen(null)
+    let snapshot: OrchSnapshot | null = null
+    if (runtimeId === undefined) {
+      if (orchSnapshotFor.current === project) snapshot = orchSnapshot
+    } else if (remoteProjectFor === runtimeId && remoteProjects !== null) {
+      if (remoteProject !== project) {
+        if (remoteProjects.some((p) => p.id === project)) return setRemoteProject(project)
+        // Not its project any more; or the Runtime did not answer, and the view says that itself
+        if (remoteProjects[0] !== UNREGISTERED_PROJECT) toast.info(t('needs.gone'))
+        return setNeedToOpen(null)
+      }
+      if (remoteSnapshotFor.current === `${runtimeId}|${project}`) snapshot = remoteSnapshot
+    }
+    const step = pendingJobStep({ id: runId, jobsShown: jobsOpen && sidebarOpen, settingsShown: showSettings, snapshot })
+    if (step.do === 'wait') return
+    setNeedToOpen(null)
+    if (step.do === 'notHere') toast.info(t('needs.gone'))
+    else if (step.do === 'open') {
+      setDetail(null)
+      setOpenRun({ projectPath: project, runId: step.row, ...(runtimeId !== undefined ? { runtimeId } : {}) })
+    }
+  }, [needToOpen, jobsProject, orchSnapshot, jobsRuntime, remoteProjectFor, remoteProjects, remoteProject, remoteSnapshot, jobsOpen, sidebarOpen, showSettings])
+  /** Where a line takes the person: its session's tab, or its Job's detail in the Jobs view. Nothing is answered here. */
+  const openNeed = (n: Need): void => {
+    setNeedsAnchor(null)
+    setShowSettings(false)
+    if ('runId' in n.open) return void openNeedJob(n.project.path, n.open.runId, n.runtime?.id)
+    const { sessionId } = n.open
+    if (n.runtime) return void openRemoteWorker(n.runtime.id, sessionId)
+    // A session that ended, its tab with it, since the line was drawn. An agent's own opens with no tab too
+    const tab = layoutRef.current && groupOfTab(layoutRef.current, sessionTab(sessionId))
+    if (!tab && !isAcpSessionId(sessionId) && !isAgentTerminalId(sessionId)) return void toast.info(t('needs.gone'))
+    goToSessionRef.current(sessionId)
+  }
+  /** The mark of an agent that is neither Claude nor Codex, as its tab draws it. */
+  const needMark = (n: Need): React.ReactNode | null => {
+    if (!('sessionId' in n.open) || n.runtime || n.agent?.id) return null
+    const { sessionId } = n.open
+    const g = agentTabs.find((a) => a.sessionId === sessionId)
+    if (g) return <AgentBadge kind={g.preset} agentId={g.plugin} />
+    const a = acpTabs.find((x) => x.id === sessionId)
+    return a ? <AgentBadge kind={agentBadgeKindOf(a.agentId) ?? 'custom'} agentId={a.agentId} /> : null
+  }
+
   // Whether RunConfigManager is actually on screen — gates both its render below and the shortcut
   // suppression right after it. The dialog is pinned to the project (and context) it was opened
   // with, not the live currentProject, so this is just "was it opened" — managerFor going null on
@@ -5600,7 +5725,7 @@ export default function App(): React.JSX.Element {
   // the same chain: while it is open the shortcuts must not reach the workbench behind it.
   // newRunOpen joins for the same reason — it has a text input (objective), and without this a global
   // shortcut key would reach the workbench behind the modal while that field has focus.
-  modalOpenRef.current = modalOpenRef.current || paletteOpen !== null || contextPreview !== null || runManagerVisible || openRun !== null || newRunOpen || remoteNewRunOpen || sourceJobOpen !== null || kubeOps.dialog !== null || liveWrites.dialog !== null || forwardDialog !== null
+  modalOpenRef.current = modalOpenRef.current || paletteOpen !== null || contextPreview !== null || runManagerVisible || openRun !== null || newRunOpen !== null || remoteNewRunOpen || sourceJobOpen !== null || kubeOps.dialog !== null || liveWrites.dialog !== null || forwardDialog !== null
   // Three more dialogs with a backdrop, under the conditions they are drawn on below: the remote sessions dialog, a
   // block-mode update campaign's gate, and the first-run question. Without them a shortcut or the palette acted on
   // the workbench behind them, and Escape in the palette also dismissed the first-run question for good.
@@ -7270,18 +7395,29 @@ export default function App(): React.JSX.Element {
     // is no project to ask about and no response is coming, so an empty snapshot goes in instead —
     // that reaches the empty state, where null would leave an unexplained blank sidebar for as long as
     // the view stays open.
-    setOrchSnapshot(currentProject === null ? { runs: [], projectFolderBusy: false } : null)
+    setOrchSnapshot(jobsProject === null ? { runs: [], projectFolderBusy: false } : null)
     // sidebarOpen belongs in this guard as much as jobsOpen does: collapsing the sidebar unmounts the
     // whole <aside> and JobsView with it, but jobsOpen stays true, so without this no unwatch is sent
     // and main goes on folding a snapshot on every orchestration write — inside the awaited setState,
     // i.e. in the CLI request's critical path — and pushing it to a component that is not mounted.
     // The third teardown trigger, after unmount and orch.unwatch.
-    if (!jobsOpen || !sidebarOpen || !currentProject) return
+    if (!jobsOpen || !sidebarOpen || !jobsProject) return
     let cancelled = false
-    void window.api.orch.list(currentProject).then((snapshot) => {
-      if (cancelled) return
-      setOrchSnapshot(snapshot)
-    })
+    const asked = jobsProject
+    void window.api.orch.list(asked).then(
+      (snapshot) => {
+        if (cancelled) return
+        orchSnapshotFor.current = asked
+        setOrchSnapshot(snapshot)
+      },
+      () => {
+        // A project this app was never opened on is not its to list: said, and the open project's Jobs come back
+        if (cancelled || asked === currentProjectRef.current) return
+        setNeedToOpen(null)
+        setJobsPin(null)
+        toast.error(t('run.jump.notAllowed'))
+      }
+    )
     // An unchanged snapshot keeps the one held (audit UI-1): each push drew the whole app though nothing in it changed.
     const off = window.api.on('orch:state', (snapshot) => {
       if (!cancelled) setOrchSnapshot((prev) => sameOrNext(prev, snapshot))
@@ -7291,7 +7427,7 @@ export default function App(): React.JSX.Element {
       off()
       void window.api.orch.unwatch()
     }
-  }, [jobsOpen, sidebarOpen, currentProject])
+  }, [jobsOpen, sidebarOpen, jobsProject])
 
   // **The paired Runtimes, read each time the Jobs view opens** (Phase 6): Settings may have paired or removed one.
   useEffect(() => {
@@ -7377,7 +7513,10 @@ export default function App(): React.JSX.Element {
         }
         baseline = nextBaseline(baseline, snapshot)
         // An unchanged answer keeps the object App holds (second pass R2-4), so nothing below draws again for it.
-        if (replyGate.accept('jobs', jobsRuntime, token, jobsRuntimeRef.current)) setRemoteSnapshot((prev) => sameOrNext(prev, snapshot))
+        if (replyGate.accept('jobs', jobsRuntime, token, jobsRuntimeRef.current)) {
+          remoteSnapshotFor.current = `${jobsRuntime}|${project}`
+          setRemoteSnapshot((prev) => sameOrNext(prev, snapshot))
+        }
         // The paired list too: a Runtime's reach and last answer for the choice, and one removed elsewhere.
         const paired = await window.api.remote.list().catch(() => null)
         if (alive && paired) {
@@ -7955,13 +8094,13 @@ export default function App(): React.JSX.Element {
   const openRepairDraft = (run: { projectPath: string; runId: string }, file: string, diff: string, rowIndex: number): void => {
     const hunk = hunkAt(diffLines(diff), rowIndex)
     if (!hunk) return
-    if (!currentProject || !isUnder(currentProject, run.projectPath) || !isUnder(run.projectPath, currentProject)) {
+    if (!jobsProject || !isUnder(jobsProject, run.projectPath) || !isUnder(run.projectPath, jobsProject)) {
       toast.info(t('context.diff.otherProject'))
       return
     }
     setOpenRun(null)
     setNewRunDraft(repairObjective({ file, hunk, projectPath: run.projectPath, runId: run.runId }))
-    setNewRunOpen(true)
+    setNewRunOpen(jobsProject)
   }
   /** Problems rows to an agent session (Phase 3 Part 1): the files they name are read from disk now, so the lines around
    *  each problem are what the agent will find, then the same preview and paste as a selection. A file that cannot be
@@ -7990,7 +8129,7 @@ export default function App(): React.JSX.Element {
     const root = currentProject
     if (!root) return
     setNewRunDraft(problemsObjective(rows, root))
-    setNewRunOpen(true)
+    setNewRunOpen(root)
   }
   /** Has an agent fix the chosen problems (Phase 3 Part 1). Rows of one Task go to that Task as a repair request: the
    *  Host is asked first whether the Task takes one (a dry run, which changes nothing), then the person confirms with
@@ -8258,12 +8397,13 @@ export default function App(): React.JSX.Element {
     // The placeholder's and a group's + button: the same gate (canStart), then the new-session dialog.
     'session.new': { blockedBy: () => (canStart() ? null : 'action.blocked.noCli'), run: () => setShowNew(true) },
     // The Jobs sidebar's New Job, with its guard: without a project newRunOpen must never become true.
-    'job.new': { blockedBy: () => (currentProject ? null : 'action.blocked.noProject'), run: () => setNewRunOpen(true) },
+    'job.new': { blockedBy: () => (jobsProject ? null : 'action.blocked.noProject'), run: () => setNewRunOpen(jobsProject) },
     // The rail's Kubernetes icon, shown under the same condition.
     'kube.open': { blockedBy: () => (kubectlFound && bottomRoot ? null : 'action.blocked.noKubectl'), run: kubeRail },
     // The rail's Git button, shown under the same condition.
     'git.open': { blockedBy: () => (gitInstalled ? null : 'action.blocked.noGit'), run: gitRail },
     'palette.open': { run: () => openPalette('>') },
+    'needsYou.open': { run: toggleNeeds },
     // The layout presets (spec W3): never blocked, since with no tab open the panels still change
     'layout.coding': { run: () => applyPreset('coding') },
     'layout.review': { run: () => applyPreset('review') },
@@ -8734,6 +8874,11 @@ export default function App(): React.JSX.Element {
             />
           )
         }
+        needsSlot={
+          campaign?.mode === 'block' ? null : (
+            <NeedsButton count={waitingCount(needs)} chord={paletteChord('needsYou.open')} open={needsAnchor !== null} onPress={toggleNeeds} />
+          )
+        }
         runSlot={
           currentProject || serverRunRoot !== null ? (
             // The title bar toggles maximize on a double-click, and that is a React handler, so it
@@ -9181,6 +9326,13 @@ export default function App(): React.JSX.Element {
                   }}
                 />
               ) : (
+              <>
+              {jobsProject !== null && jobsProject !== currentProject && (
+                <div className="jobs-pin">
+                  <span title={jobsProject}>{t('jobs.pin.of', { name: jobsProject.split(/[\\/]/).filter(Boolean).at(-1) ?? jobsProject })}</span>
+                  {currentProject && <button onClick={() => setJobsPin(null)}>{t('jobs.pin.back')}</button>}
+                </div>
+              )}
               <JobsView
                 snapshot={orchSnapshot}
                 hostGate={orchHostGate}
@@ -9196,7 +9348,7 @@ export default function App(): React.JSX.Element {
                 // 경우와 프로젝트가 있는데 Run 이 없는 경우를 구별할 수 없다(JobsView 의
                 // hasProject 주석). onNewRun 의 가드(아래)와 함께 newRunOpen 이 프로젝트 없이
                 // true 가 되는 두 갈래를 모두 막는다.
-                hasProject={!!currentProject}
+                hasProject={!!jobsProject}
                 // JobTask.sessionId only says main still has the session record, and main never drops
                 // one — SessionManager.kill flips the status and list() keeps exited sessions on
                 // purpose. closeSession, on the other hand, takes the tab out of this tree. So after a
@@ -9213,12 +9365,12 @@ export default function App(): React.JSX.Element {
                 // 가 아니라 값이 세워지는 자리에서도 막아, 나중에 이 콜백을 다른 데서 새로
                 // 부르더라도 같은 사고가 되풀이되지 않게 한다.
                 onNewRun={() => {
-                  if (currentProject) setNewRunOpen(true)
+                  if (jobsProject) setNewRunOpen(jobsProject)
                 }}
                 onNewFromSource={() => {
-                  if (currentProject) {
+                  if (jobsProject) {
                     setSourceJobStart(undefined)
-                    setSourceJobOpen(currentProject)
+                    setSourceJobOpen(jobsProject)
                   }
                 }}
                 // Run 을 물러나게 한다. **확인을 여기서 받는다** — 되돌릴 수 없고, 지워지는 것을
@@ -9229,9 +9381,10 @@ export default function App(): React.JSX.Element {
                 onResumeRun={resumeScheduleRun}
                 onRestartCoordinator={restartCoordinator}
                 onDeleteRun={(runId) => {
-                  if (currentProject) void deleteRun(localDoor(window.api, currentProject), orchSnapshot, runId, actionUi)
+                  if (jobsProject) void deleteRun(localDoor(window.api, jobsProject), orchSnapshot, runId, actionUi)
                 }}
               />
+              </>
               )}
               </>
             ) : sidebarPane === 'understanding' ? (
@@ -9388,6 +9541,7 @@ export default function App(): React.JSX.Element {
                 runtimeName={runtimeName}
                 acpSessions={acpTabs}
                 acpStatus={acpStatus}
+                asking={asking}
                 onOpenAcp={openAcpRow}
                 onOpenRemoteUrl={openRemoteSessionUrl}
                 remoteSessionLinks={remoteSessionLinks}
@@ -11058,7 +11212,7 @@ export default function App(): React.JSX.Element {
                             const ok = await confirmModal({ title: t('problems.fix.cannotTitle'), body: `${t(key)} ${t('problems.fix.offerDraft')}`, confirmLabel: t('problems.fix.draft') })
                             if (!ok) return
                             setNewRunDraft(problemsObjective([findingRow(f, openRun.projectPath, path)], openRun.projectPath))
-                            setNewRunOpen(true)
+                            setNewRunOpen(openRun.projectPath)
                           }
                         )
                     }
@@ -11067,13 +11221,6 @@ export default function App(): React.JSX.Element {
             : {})}
         />
       )}
-      {/* currentProject 가 있을 때만 그린다 — 없으면 run-create 에 넘길 cwd 가 없어 만들 자리가
-          없다. **Jobs 사이드바 자체는 currentProject 없이도 열린다** — 프로젝트가 없으면
-          orchSnapshot 이 `{ runs: [] }` 로 채워져(그 effect 의 `currentProject === null ? { runs: [] } : null`) 빈 상태가 그려진다. "프로젝트 없이
-          이 값이 true 가 되는" 사고는 그 빈 상태의 "+ 새 작업" 버튼과 onNewRun 콜백 쪽에서 이미
-          막아 두었다(JobsView 의 hasProject, 바로 위 onNewRun) — currentProject 없이는 newRunOpen
-          자체가 true 가 되지 않으므로 이 조건은 실제로는 걸리지 않지만, 렌더 자리를 currentProject
-          와 별개로 옮기지 않기 위해 남겨 둔다. */}
       {remoteNewRunOpen && remoteViewDoor && (
         // A new Job on the paired Runtime, in its project's own folder there (never a path on this computer); none
         // under "Unregistered folders" (remoteNewJobFolder).
@@ -11096,10 +11243,10 @@ export default function App(): React.JSX.Element {
           }}
         />
       )}
-      {newRunOpen && currentProject && (
+      {newRunOpen !== null && (
         <NewRunModal
-          door={localDoor(window.api, currentProject)}
-          cwd={currentProject}
+          door={localDoor(window.api, newRunOpen)}
+          cwd={newRunOpen}
           // 스냅숏이 이미 프로젝트별로 접혀 오므로 폴더 사실이 앉을 자리가 그것이다(view.ts).
           // 아직 안 왔으면 거짓 — 없는 것을 경고하는 것보다 낫다
           projectFolderBusy={orchSnapshot?.projectFolderBusy ?? false}
@@ -11108,14 +11255,19 @@ export default function App(): React.JSX.Element {
           chatCoordinators={chatCoordinators}
           initialObjective={newRunDraft ?? undefined}
           onClose={() => {
-            setNewRunOpen(false)
+            setNewRunOpen(null)
             setNewRunDraft(null)
           }}
           onCreated={(runId) => {
-            setNewRunOpen(false)
+            setNewRunOpen(null)
             setNewRunDraft(null)
             // 만들자마자 상세 창을 열어 Task 를 짤 수 있게 한다 — onOpenRun 이 하는 것과 같은 짝
-            setOpenRun({ projectPath: currentProject, runId })
+            if (newRunOpen === jobsProject) setOpenRun({ projectPath: newRunOpen, runId })
+            // The Jobs view stands on another project (jobsPin): back to this one's first
+            else {
+              setJobsPin(null)
+              setNeedToOpen({ project: newRunOpen, runId })
+            }
           }}
         />
       )}
@@ -11222,6 +11374,25 @@ export default function App(): React.JSX.Element {
             setSourceJobStart(undefined)
             setOpenRun({ projectPath: project, runId: jobId })
           }}
+        />
+      )}
+      {needsAnchor !== null && (
+        <NeedsPopover
+          items={needs}
+          remotes={remoteNeeds}
+          // What is listed of this computer comes through its Host: while that does not answer, it may be old
+          notice={
+            orchHostGate !== null
+              ? t(orchHostGate.state === 'waiting' ? 'jobs.host.waiting' : 'jobs.host.unreachable')
+              : hostStatus?.unresponsive
+                ? t('jobs.stall.unresponsive')
+                : null
+          }
+          anchor={needsAnchor}
+          markOf={needMark}
+          onOpen={openNeed}
+          onMarkAll={(items) => setNeedsSeen((prev) => markNeedsSeen(prev, items))}
+          onClose={() => setNeedsAnchor(null)}
         />
       )}
       <ConfirmHost />

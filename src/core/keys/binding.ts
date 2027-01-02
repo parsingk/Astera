@@ -41,6 +41,7 @@ export type ActionId =
   | 'context.attachSelection'
   | 'problems.open'
   | 'palette.open'
+  | 'needsYou.open'
   | 'file.quickOpen'
   | 'search.text'
   | 'layout.coding'
@@ -296,6 +297,14 @@ export function makeActions(platform: string): readonly ActionSpec[] {
       // Ctrl+P without Shift. It works over a focused terminal, like the sidebar keys.
       defaults: [`${M}+Shift+P`],
       descKey: 'shortcut.palette.open',
+      yieldsToTerminal: false,
+      swallowsWhenBlocked: false
+    },
+    {
+      id: 'needsYou.open',
+      // The list of what waits for the person, from anywhere, a terminal at a prompt most of all
+      defaults: [`${M}+Shift+Y`],
+      descKey: 'shortcut.needsYou.open',
       yieldsToTerminal: false,
       swallowsWhenBlocked: false
     },

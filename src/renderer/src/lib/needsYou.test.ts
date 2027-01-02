@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { NeedItem } from '../../../core/types'
-import { markNeedsSeen, needSections, projectChoices, projectKeyOf, readNeedsSeen, shownNeeds, waitingCount, type Need } from './needsYou'
+import { askingSessions, jobsProjectOf, markNeedsSeen, needSections, projectChoices, projectKeyOf, readNeedsSeen, shownNeeds, waitingCount, type Need } from './needsYou'
 
 const item = (key: string, kind: NeedItem['kind'], over: Partial<Need> = {}): Need => ({ key, kind, title: key, project: { path: '/p/a', name: 'a' }, open: { runId: 'r' }, ...over })
 const fresh = { since: 100, seen: [] }
@@ -82,5 +82,30 @@ describe('the list', () => {
     expect(needSections(items, { kind: 'all', project: projectKeyOf(items[1]) }).flatMap((s) => s.items.map((i) => i.key))).toEqual(['b'])
     expect(needSections(items, { kind: 'done', project: null }).flatMap((s) => s.items.map((i) => i.key))).toEqual(['c'])
     expect(needSections(items, { kind: 'limit', project: null })).toEqual([])
+  })
+})
+
+describe('askingSessions', () => {
+  it("says what each session asks, a Job's worker and a paired Runtime's too, and nothing that may be over", () => {
+    const remote = { id: 'rt', name: 'mac-mini' }
+    expect(
+      askingSessions([
+        item('session:s1', 'waiting', { ask: 'permission', open: { sessionId: 's1' } }),
+        item('session:s2', 'waiting', { ask: 'input' }),
+        item('rt|session:s3', 'waiting', { ask: 'question', runtime: remote }),
+        item('rt|session:s4', 'waiting', { ask: 'question', runtime: remote, unsure: true }),
+        item('question:q1', 'waiting', { ask: 'question' }),
+        item('session:s5', 'limit')
+      ])
+    ).toEqual({ s1: 'permission', s2: 'question', 'rt:s3': 'question' })
+  })
+})
+
+describe('jobsProjectOf', () => {
+  it('shows the chosen project over the one it was chosen over, and the open one otherwise', () => {
+    expect(jobsProjectOf(null, '/p/a')).toBe('/p/a')
+    expect(jobsProjectOf({ project: '/p/b', over: '/p/a' }, '/p/a')).toBe('/p/b')
+    expect(jobsProjectOf({ project: '/p/b', over: '/p/a' }, '/p/c')).toBe('/p/c')
+    expect(jobsProjectOf({ project: '/p/b', over: null }, null)).toBe('/p/b')
   })
 })

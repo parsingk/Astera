@@ -657,8 +657,7 @@ export interface NeedItem {
   project: { path: string; name: string }
   /** What it opens: a session's tab, or a Run in the Jobs view. */
   open: { sessionId: string } | { runId: string }
-  /** The agent of a session, its id for the mark and its name; a Job's line has none. */
-  /** `id` for Claude and Codex; another agent's mark is its tab's. */
+  /** The agent of a session: `id` for Claude and Codex (another agent's mark is its tab's). A Job's line has none. */
   agent?: { id?: Provider; name: string }
   /** `waiting`: what it asks. */
   ask?: NeedsPersonKind

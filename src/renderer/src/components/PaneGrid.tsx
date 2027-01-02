@@ -78,6 +78,8 @@ import {
  *  too while its registration is not known, or is gone. */
 const REMOTE_TAB_COLOR = '#8a8f98'
 
+const NONE_ASK: Record<string, 'permission' | 'question'> = {}
+
 export function PaneGrid({
   layout,
   activePaneId,
@@ -136,6 +138,7 @@ export function PaneGrid({
   runtimeName = (id) => id,
   acpSessions = [],
   acpStatus = {},
+  asking = NONE_ASK,
   onOpenAcp,
   onOpenRemoteUrl,
   remoteSessionLinks,
@@ -165,6 +168,9 @@ export function PaneGrid({
   acpSessions?: AcpTabRef[]
   /** An ACP session's status by id, from its facts; absent is unknown. */
   acpStatus?: Record<string, RemoteFacts['status']>
+  /** What each session at a prompt asks, by its tab's session id (lib/needsYou.ts): its tab is marked. An agent's own
+   *  terminal and chat say so themselves. */
+  asking?: Record<string, 'permission' | 'question'>
   /** A session restarted from an ACP session's record, to open: on this computer's Host (null), through the folder the
    *  first one's calls go through, or on a Runtime. */
   onOpenAcp?: (row: AcpSessionRow, runtimeId: string | null, route: string) => void
@@ -1077,6 +1083,7 @@ export function PaneGrid({
                   title: `${r.title ?? r.sessionId} · ${runtimeName(r.runtimeId)}`,
                   color: REMOTE_TAB_COLOR,
                   busy: remoteStatus[r.key] === 'working',
+                  needsYou: asking[r.key] ?? null,
                   exited: isAcpSessionId(r.sessionId) ? acpTabEnded(r.lifecycle, r.alive) : !r.alive,
                   profileTooltip: null,
                   // The marker a local tab draws, from what the session's Runtime says of it (its row, refOf)
@@ -1093,6 +1100,7 @@ export function PaneGrid({
                 renamable: true,
                 color: colorOf(s.accountId),
                 busy: busy[s.id] === true,
+                needsYou: asking[s.id] ?? null,
                 exited: s.status === 'exited',
                 profileTooltip: s.agentProfileId !== undefined ? t('agentProfiles.shown', { name: profileNameOf(profiles, s.agentProfileId) }) : null,
                 sandboxKind: s.sandboxed === true ? s.sandboxKind : undefined,

@@ -36,7 +36,8 @@ describe('a hunk to a repair Job draft', () => {
     expect(open).toMatch(/hunkAt\(diffLines\(diff\), rowIndex\)/)
     expect(open).toMatch(/setOpenRun\(null\)/)
     expect(open).toMatch(/setNewRunDraft\(repairObjective\(/)
-    expect(open).toMatch(/setNewRunOpen\(true\)/)
+    // In the project the Jobs view shows, which is the one the detail is of
+    expect(open).toMatch(/setNewRunOpen\(jobsProject\)/)
     expect(app).toMatch(/initialObjective=\{newRunDraft \?\? undefined\}/)
   })
 })

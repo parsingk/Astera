@@ -15,7 +15,7 @@ const titlebar = src.slice(titlebarAt, src.indexOf('\nfunction ', titlebarAt + 1
 describe('the title bar search box', () => {
   it('sits in the middle of the title bar, between the brand and the run widget', () => {
     expect(src).toMatch(/searchSlot\?: React\.ReactNode/)
-    expect(src).toMatch(/<\/div>\s*\{searchSlot\}\s*(\{\/\*[^*]*\*\/\}\s*)?<div className="tb-end">\s*\{runSlot\}/)
+    expect(src).toMatch(/<\/div>\s*\{searchSlot\}\s*(\{\/\*[^*]*\*\/\}\s*)?<div className="tb-end">\s*\{needsSlot\}\s*\{runSlot\}/)
     expect(css).toMatch(/\.titlebar \{[^}]*display: grid;[^}]*grid-template-columns: 1fr minmax\(0, auto\) 1fr;/)
   })
 
