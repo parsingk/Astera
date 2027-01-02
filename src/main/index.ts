@@ -503,10 +503,10 @@ function refreshTrayMenu(win: BrowserWindow): void {
 
 // Single-instance lock — if one is already running, the second instance quits without initializing
 // and focuses the existing window. Hiding to the tray and then clicking the icon again can launch
-// the installed app twice, and the second process's createCore -> init() recreates the hook-events
-// directory, orphaning the first instance's watcher. This lock rules that out at the source. An
-// instance that loses the lock returns/quits before createCore, so the will-quit guard
-// (core === null) means it kills no sessions either.
+// the installed app twice, and the second process would collect the hook events and payloads of every
+// session it does not know, the first instance's among them (StatusLineManager.pruneExcept). This lock
+// rules that out at the source. An instance that loses the lock returns/quits before createCore, so the
+// will-quit guard (core === null) means it kills no sessions either.
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
 if (!gotSingleInstanceLock) app.quit()
 
