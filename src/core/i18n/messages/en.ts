@@ -2170,6 +2170,9 @@ export const en: Record<keyof typeof ko, string> = {
     '{count} running session(s) keep running while Astera restarts. Whether the new version takes them back depends on the update, so they may not come back. Continue?',
   'update.confirm.bodyMixed':
     '{ended} running session(s) will be terminated. The other {kept} keep running while Astera restarts, and whether the new version takes them back depends on the update. Continue?',
+  'update.installing.title': 'Installing v{version}',
+  'update.installing.body': 'This window closes, and Astera opens again by itself in about 10 seconds.',
+  'update.installing.wait': 'Please do not open Astera yourself until then.',
   'update.gate.title': 'Update required',
   'update.gate.body': 'Please update to version {version}',
   'update.gate.bodyNoVersion': 'Please update to continue',

@@ -2253,6 +2253,10 @@ export const ko = {
     '진행 중인 세션 {count}개는 Astera가 재시작하는 동안에도 계속 실행됩니다. 새 버전이 이어받을지는 업데이트에 따라 다르므로 돌아오지 않을 수도 있습니다. 계속할까요?',
   'update.confirm.bodyMixed':
     '진행 중인 세션 중 {ended}개는 종료됩니다. 나머지 {kept}개는 재시작하는 동안에도 계속 실행되지만, 새 버전이 이어받을지는 업데이트에 따라 다릅니다. 계속할까요?',
+  // InstallingNotice.tsx — covers the window for the moment before a macOS update closes it
+  'update.installing.title': 'v{version} 설치 중',
+  'update.installing.body': '창이 닫히고 약 10초 뒤 자동으로 실행됩니다.',
+  'update.installing.wait': '그동안 Astera를 직접 열지 마세요.',
   // UpdateGate.tsx — the screen that covers the app when the version is below the minimum the release policy sets
   'update.gate.title': '업데이트가 필요합니다',
   'update.gate.body': '{version} 버전으로 업데이트를 진행해주세요',

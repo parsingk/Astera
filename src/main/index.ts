@@ -29,6 +29,7 @@ import { createCore, type Core } from './core'
 import { clearAppRunning, markAppRunning } from '../core/host/pidFile'
 import { flushAllLogsSync, lineLog } from '../core/log/logWriter'
 import { createHeldNotifications } from './heldNotifications'
+import { createInstallNotice } from './installNotice'
 import { watchLeaving } from './leaving'
 import { quitGuard } from './quitGuard'
 import { cancelAllServerDownloads } from './remote/serverDownloads'
@@ -1539,6 +1540,7 @@ app.whenReady().then(async () => {
       }
     }
     push({ state: 'init', version: app.getVersion() })
+    const installNotice = createInstallNotice({ platform: process.platform, push, last: () => updateStates.last() })
     import('electron-updater')
       .then((mod) => {
         // electron-updater is CommonJS, so depending on the dynamic import's interop autoUpdater can
@@ -1618,6 +1620,7 @@ app.whenReady().then(async () => {
           push({ state: 'downloaded', version: i.version })
         })
         autoUpdater.on('error', (e) => {
+          installNotice.failed()
           const message = e?.message ?? String(e)
           if (userInitiatedCheck) push({ state: 'error', message })
           else flog(`WARN automatic check failed (not surfaced to the user): ${message}`)
@@ -1712,6 +1715,8 @@ app.whenReady().then(async () => {
 
           // The app quits from here on: files not saved are asked about first, and a refusal touches nothing
           if (!(await quitGuard.confirm())) return { mode: 'cancelled' }
+          // Said while there is a window to say it in; asked again after, for what was typed in the meantime
+          if (!(await installNotice.show(downloaded?.version, () => quitGuard.confirm()))) return { mode: 'cancelled' }
 
           // **The Host is left running wherever it can be.** That is the point of having one: its
           // sessions carry on through the install and the new version takes them back. macOS and

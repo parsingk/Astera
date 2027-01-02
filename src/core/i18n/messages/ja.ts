@@ -2098,6 +2098,10 @@ export const ja: Catalog = {
   'update.confirm.body': '進行中のセッション {count} 件が終了します。続行しますか？',
   'update.confirm.bodyKept': '進行中のセッション {count} 件は、Astera の再起動中も実行を続けます。新しいバージョンが引き継ぐかどうかはアップデートの内容によるため、戻らない場合があります。続行しますか？',
   'update.confirm.bodyMixed': '進行中のセッションのうち {ended} 件は終了します。残りの {kept} 件は Astera の再起動中も実行を続けますが、新しいバージョンが引き継ぐかどうかはアップデートの内容によります。続行しますか？',
+  // InstallingNotice.tsx — covers the window for the moment before a macOS update closes it
+  'update.installing.title': 'v{version} をインストールしています',
+  'update.installing.body': 'ウィンドウが閉じ、約10秒後に自動で起動します。',
+  'update.installing.wait': 'それまで Astera を自分で開かないでください。',
   // UpdateGate.tsx — the screen that covers the app when the version is below the minimum
   'update.gate.title': 'アップデートが必要です',
   'update.gate.body': 'バージョン {version} へのアップデートをお願いします',

@@ -42,8 +42,8 @@ export function checkWithTimeout<T>(
  *  asked for the check, and what was on screen when the check began (createUpdateStateTracker). Null
  *  means push nothing.
  *
- *  - An update that arrived during the check (available, downloading, downloaded, manual) is left
- *    alone — the check did its job and the late part is someone else's.
+ *  - An update that arrived during the check (available, downloading, downloaded, manual), or is being
+ *    installed, is left alone — the check did its job and the late part is someone else's.
  *  - A download that was already finished before the check (downloaded, manual) comes back, for
  *    either kind of check: a periodic check over it must not hide the install button.
  *  - A check the person asked for otherwise gets an answer they can read: they are waiting on it.
@@ -54,7 +54,13 @@ export function afterCheckTimeout(
   userInitiated: boolean,
   before: UpdateStatus | null
 ): UpdateStatus | { state: 'error'; messageKey: 'update.checkTimedOut' } | null {
-  if (lastState === 'available' || lastState === 'downloading' || lastState === 'downloaded' || lastState === 'manual')
+  if (
+    lastState === 'available' ||
+    lastState === 'downloading' ||
+    lastState === 'downloaded' ||
+    lastState === 'manual' ||
+    lastState === 'installing'
+  )
     return null
   if (before && (before.state === 'downloaded' || before.state === 'manual')) return before
   if (userInitiated) return { state: 'error', messageKey: 'update.checkTimedOut' }

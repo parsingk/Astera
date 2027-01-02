@@ -89,8 +89,8 @@ describe('afterCheckTimeout', () => {
     expect(afterCheckTimeout('uptodate', false, init)).toBeNull()
     expect(afterCheckTimeout(null, false, null)).toBeNull()
   })
-  it('nothing is pushed when an update is already on its way (a late event, a download under way)', () => {
-    for (const s of ['available', 'downloading', 'downloaded', 'manual'] as const) {
+  it('nothing is pushed when an update is already on its way (a late event, a download or an install under way)', () => {
+    for (const s of ['available', 'downloading', 'downloaded', 'manual', 'installing'] as const) {
       expect(afterCheckTimeout(s, true, init)).toBeNull()
       expect(afterCheckTimeout(s, false, init)).toBeNull()
     }
