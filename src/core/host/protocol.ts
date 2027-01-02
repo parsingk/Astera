@@ -622,6 +622,16 @@ export type HostMessage =
       slack: boolean
       restartOf?: string
     }
+  /** Whether a terminal session of an account waits on a person (host/sessionAttentionPush.ts), for what the app cannot
+   *  see itself: a Codex terminal, a screen no hook tells of, and which sessions wait as the app attaches. `answered` ends
+   *  a wait and changes nothing else. `notify`: it just began, and the person is to be told. An older app ignores it. */
+  | {
+      t: 'session-attention'
+      id: string
+      state: 'working' | 'waiting' | 'idle' | 'answered'
+      prompt: 'permission' | 'question' | null
+      notify: boolean
+    }
   /** A chat session's line process the Host started **itself** for `sessions create` (CLI spec §14),
    *  sent once its start has settled (`hostStarting` cleared), to the apps that yield chat takeover, so
    *  an attached app takes it back the way it takes a rolled chat proc. The pty twin is `pty-opened`.

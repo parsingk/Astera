@@ -99,6 +99,30 @@ describe('createBlockedSessions (headless runtime design §4)', () => {
     expect(h.blocked.snapshot().size).toBe(0)
   })
 
+  // IDE-04: the app hears of a mark as it is set and as it goes (sessionAttentionPush.ts).
+  it('tells its subscribers a mark set and a mark cleared, once each', async () => {
+    const h = rig()
+    const told: Array<[string, string | null]> = []
+    const off = h.blocked.subscribe((id, b) => told.push([id, b?.reason ?? null]))
+    h.open('p1', 's1')
+    h.show('p1', CONSENT)
+    for (let i = 0; i < 2; i++) {
+      h.data('p1')
+      await h.tick()
+    }
+    h.show('p1', IDLE)
+    for (let i = 0; i < 2; i++) {
+      h.data('p1')
+      await h.tick()
+    }
+    expect(told).toEqual([['s1', 'consent'], ['s1', null]])
+    off()
+    h.show('p1', CONSENT)
+    h.data('p1')
+    await h.tick()
+    expect(told).toHaveLength(2)
+  })
+
   it('reads the screen once per throttle window, however many chunks came', async () => {
     const h = rig()
     h.open('p1', 's1')

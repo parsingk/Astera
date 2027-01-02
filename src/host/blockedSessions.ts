@@ -27,6 +27,9 @@ export interface BlockedSessionsDeps {
 export interface BlockedSessions {
   /** The marks by session id, as they are now. */
   snapshot(): ReadonlyMap<string, SessionBlock>
+  /** Each mark as it is set, with a new reason too, and as its screen goes (null). Not a session's end, which whoever
+   *  follows its terminal hears there. Returns the unsubscribe. */
+  subscribe(cb: (sessionId: string, block: SessionBlock | null) => void): () => void
 }
 
 const defaultSchedule = (f: () => void, ms: number): void => {
@@ -36,6 +39,10 @@ const defaultSchedule = (f: () => void, ms: number): void => {
 export function createBlockedSessions(d: BlockedSessionsDeps): BlockedSessions {
   const marks = new Map<string, SessionBlock>()
   const pending = new Set<string>()
+  const listeners = new Set<(sessionId: string, block: SessionBlock | null) => void>()
+  const tell = (sessionId: string, block: SessionBlock | null): void => {
+    for (const cb of listeners) cb(sessionId, block)
+  }
   // An account's provider never changes. One not found (another agent's account: accounts.json holds only claude and
   // codex, or one written after the spawn) is asked again only after MISS_RETRY_MS, not on every window of output.
   const providers = new Map<string, ScreenProvider>()
@@ -73,12 +80,15 @@ export function createBlockedSessions(d: BlockedSessionsDeps): BlockedSessions {
       if (was) {
         marks.delete(sessionId)
         d.log(`session ${sessionId} no longer waits at ${was.reason}`)
+        tell(sessionId, null)
       }
       return
     }
     if (was?.reason === reason) return
-    marks.set(sessionId, { reason, since: d.now() })
+    const block: SessionBlock = { reason, since: d.now() }
+    marks.set(sessionId, block)
     d.log(`session ${sessionId} waits at ${reason}`)
+    tell(sessionId, block)
   }
 
   d.registry.onData((ptyId) => {
@@ -96,5 +106,5 @@ export function createBlockedSessions(d: BlockedSessionsDeps): BlockedSessions {
     marks.delete(meta.id)
   })
 
-  return { snapshot: () => marks }
+  return { snapshot: () => marks, subscribe: (cb) => (listeners.add(cb), () => void listeners.delete(cb)) }
 }

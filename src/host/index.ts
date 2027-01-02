@@ -128,6 +128,7 @@ import { createAgentInput } from './agentInput'
 import { createAgentLimitResume } from './agentLimitResume'
 import { readAgentUsage } from '../core/agentTerminals/usageFile'
 import { attachAgentTerminalPush } from './agentTerminalPush'
+import { attachSessionAttentionPush } from './sessionAttentionPush'
 import { attachAcpSessionPush } from './acpSessionPush'
 import { readPolicyMode } from '../core/audit/policy'
 import { attachPtyHost } from './ptyHost'
@@ -1132,6 +1133,19 @@ async function main(): Promise<void> {
     accounts: () => readAccountEntries(path.join(profileDir, 'accounts.json')),
     agentTerminals,
     codexTurns
+  })
+  // IDE-04: and which of them wait on a person, where the app cannot see it itself
+  const sessionAttentionPush = attachSessionAttentionPush({
+    live: () => registry.list().flatMap((e) => (e.alive && e.meta?.kind === 'session' ? [e.meta.id] : [])),
+    turnOf: (id) => hostSessions.sessionTurn(id),
+    codex: codexTurns,
+    blocked: blockedSessions,
+    broadcast: (m) => server.broadcast(m),
+    log: (m) => log.write(m)
+  })
+  registry.onExit((ptyId) => {
+    const meta = registry.metaOf(ptyId)
+    if (meta?.kind === 'session' && registry.sessionPty(meta.id) === null) sessionAttentionPush.ended(meta.id)
   })
   // **The Host's ACP agent sessions** (S5 Task 9): conversations with the registered ACP agents, started by this
   // process's own factory (spawner or not) and held here whether or not an app is attached. Their permission cards follow
@@ -2582,6 +2596,8 @@ async function main(): Promise<void> {
         agentTerminalPush.greeted(send, yields)
         // Release step 5: and, to an app that reads them, where each agent chat session stands.
         acpSessionPush.greeted(send, yields)
+        // IDE-04: and which of its own terminal sessions wait on a person: it may not have been there when they began to.
+        sessionAttentionPush.greeted(send)
       },
       log
     })
