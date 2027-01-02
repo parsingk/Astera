@@ -225,6 +225,12 @@ describe.each([['an older revision', undefined], ['2026-07-28 only', 'modern']])
     expect((await c.request({ method: 'tools/list', params: {} }, raw))['x-extra']).toBe('kept')
   })
 
+  it('refuses a request no capability covers, without passing it on', async () => {
+    const h = await rig({ mode })
+    const c = await h.session()
+    await expect(c.request({ method: 'x/other', params: {} }, raw)).rejects.toMatchObject({ code: -32601 })
+  })
+
   it('passes on the progress of a call', async () => {
     const h = await rig({ mode })
     const c = await h.session()
@@ -283,6 +289,8 @@ describe('the MCP Gateway before a server of 2026-07-28 only', () => {
     expect(list?.outputSchema).toMatchObject({ type: 'object', properties: { result: { type: 'array' } } })
     // The client checks the result against the schema it was given
     expect(await c.callTool({ name: 'list', arguments: {} })).toMatchObject({ structuredContent: { result: [1, 2] }, content: [{ type: 'text', text: '[1,2]' }] })
+    // A schema that is a union may still give an object: it is listed in the same shape, so the object is put in it too
+    expect(await c.callTool({ name: 'either', arguments: {} })).toMatchObject({ structuredContent: { result: { n: 1 } }, content: [{ type: 'text', text: 'n is 1' }] })
   })
 
   it('answers a server that asks the person without looking whether it can (M-08)', async () => {
@@ -293,6 +301,29 @@ describe('the MCP Gateway before a server of 2026-07-28 only', () => {
 })
 
 describe('the MCP Gateway before a server of an older revision', () => {
+  // Branch review 6: the older SDK filled it in, and a client may refuse a result without it
+  it('gives a result without content an empty one', async () => {
+    const h = await rig()
+    const c = await h.session()
+    expect(await c.request({ method: 'tools/call', params: { name: 'bare', arguments: {} } }, raw)).toMatchObject({ content: [], structuredContent: { n: 1 } })
+  })
+
+  // §4.4: what was never sent had no effect, so it is no use of the server (branch review 4)
+  it('records nothing for a call cancelled while its server was starting again', async () => {
+    const calls: string[] = []
+    const h = await rig({ mode: 'slow', pool: { backoffMs: [0] }, onToolCall: (c) => void calls.push(`${c.tool} ${c.outcome}`) })
+    const c = await h.session()
+    await ending(c.callTool({ name: 'crash', arguments: {} }))
+    const stop = new AbortController()
+    const waiting = ending(c.callTool({ name: 'echo', arguments: {} }, { signal: stop.signal }))
+    await expect.poll(async () => (await h.pids()).length).toBe(2)
+    stop.abort()
+    await waiting
+    await expect.poll(() => h.pool.states()).toEqual([{ serverId: 'mcp-echo', processes: 1, state: 'running' }])
+    await new Promise((r) => setTimeout(r, 100))
+    expect(calls).toEqual(['crash unknown'])
+  })
+
   it('passes the log level and a resource’s subscription to the server', async () => {
     const h = await rig()
     const c = await h.session()

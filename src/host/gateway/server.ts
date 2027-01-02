@@ -154,6 +154,8 @@ export function createGateway(d: {
       const u = await upstream()
       const timeout = entry.options?.toolTimeoutSec !== undefined ? entry.options.toolTimeoutSec * 1000 : GATEWAY_CALL_TIMEOUT_MS
       const signal = AbortSignal.any([ctx.mcpReq.signal, ended.signal])
+      // Cancelled while the server was starting again: nothing was sent, so there is no use to record
+      signal.throwIfAborted()
       const call = u.client.request({ method, params }, ANY_RESULT, {
         signal,
         timeout,

@@ -1,17 +1,27 @@
 // A stdio MCP server for the Gateway's tests. argv: <pidFile> [silent|slow|stubborn|modern|keyless]. It appends its pid to
 // pidFile when it starts; `silent` never answers `initialize`, `slow` answers it after 800 ms, `stubborn` keeps running
-// when its stdin ends. `modern` speaks only MCP 2026-07-28, and `keyless` refuses both revisions, each with its own words.
+// when its stdin ends. `modern` speaks only MCP 2026-07-28: `modern-stubborn` also keeps running, `modern-mute` never
+// answers `server/discover`, and `modern-deaf` gives no subscription. `keyless` refuses both revisions, each with its own
+// words. `<pidFile>.events` notes what it was asked, and `beside <pid>` for each earlier process still there at its start.
 // A file `<pidFile>.mode` names the mode in place of the argument, so a server can come back different. Tools: echo, env
 // (says whether a variable is set, never its value), crash, hang, roots (asks the client for its roots), progress, list (a
-// result that is an array), fail (a result that is an error), refuse (an error of its own), ask (asks the person), and
+// result that is an array), either (a result whose schema is a union), bare (a result without content), fail (a result that is an error), refuse (an error of its own), ask (asks the person), and
 // params (what it was sent). One resource and one prompt.
 const fs = require('fs')
 const [pidFile, argMode] = process.argv.slice(2)
 const mode = fs.existsSync(`${pidFile}.mode`) ? fs.readFileSync(`${pidFile}.mode`, 'utf8').trim() : argMode
-const modern = mode === 'modern'
+const modern = mode?.startsWith('modern') ?? false
 const event = (e) => fs.appendFileSync(`${pidFile}.events`, `${e}\n`)
+for (const pid of fs.existsSync(pidFile) ? fs.readFileSync(pidFile, 'utf8').split('\n').filter(Boolean) : []) {
+  try {
+    process.kill(Number(pid), 0)
+    event(`beside ${pid}`)
+  } catch {
+    // ended
+  }
+}
 fs.appendFileSync(pidFile, `${process.pid}\n`)
-if (mode === 'stubborn') {
+if (mode?.endsWith('stubborn')) {
   process.stdin.on('end', () => {})
   setInterval(() => {}, 1000)
 }
@@ -26,7 +36,7 @@ const reply = (id, result) => send({ jsonrpc: '2.0', id, result: modern ? { resu
 const list = (id, result) => reply(id, modern ? { ttlMs: 0, cacheScope: 'private', ...result } : result)
 const INFO = { name: 'echo-fixture', version: '1.0.0' }
 const CAPABILITIES = { tools: { listChanged: true }, resources: { subscribe: true }, prompts: {}, logging: {} }
-const TOOLS = ['echo', 'env', 'crash', 'hang', 'roots', 'changed', 'split', 'progress', 'fail', 'refuse', 'ask', 'params']
+const TOOLS = ['echo', 'env', 'crash', 'hang', 'roots', 'changed', 'split', 'progress', 'fail', 'refuse', 'ask', 'params', 'bare']
 /** The id of the open `subscriptions/listen`: a 2026-07-28 server sends its changes only there. */
 let listening = null
 const changed = () => send({ jsonrpc: '2.0', method: 'notifications/tools/list_changed', ...(modern ? { params: { _meta: { 'io.modelcontextprotocol/subscriptionId': listening } } } : {}) })
@@ -50,11 +60,16 @@ process.stdin.on('data', (c) => {
     }
     if (m.method === 'server/discover') {
       event('server/discover')
+      if (mode === 'modern-mute') continue
       if (modern) list(m.id, { supportedVersions: ['2026-07-28'], capabilities: CAPABILITIES, instructions: 'fixture', _meta: { 'io.modelcontextprotocol/serverInfo': INFO } })
       else fail(m.id, -32601, mode === 'keyless' ? 'nothing to discover' : 'Method not found')
       continue
     }
     if (m.method === 'subscriptions/listen' && modern) {
+      if (mode === 'modern-deaf') {
+        fail(m.id, -32603, 'no subscriptions here')
+        continue
+      }
       listening = m.id
       send({ jsonrpc: '2.0', method: 'notifications/subscriptions/acknowledged', params: { notifications: m.params.notifications, _meta: { 'io.modelcontextprotocol/subscriptionId': m.id } } })
       continue
@@ -79,7 +94,10 @@ process.stdin.on('data', (c) => {
     } else if (m.method === 'tools/list') {
       const tools = TOOLS.map((name) => ({ name, inputSchema: { type: 'object', properties: { text: { type: 'string' }, name: { type: 'string' } } } }))
       // An output that is not an object is the 2026-07-28 revision's own
-      if (modern) tools.push({ name: 'list', inputSchema: { type: 'object' }, outputSchema: { type: 'array', items: { type: 'number' } } })
+      if (modern) {
+        tools.push({ name: 'list', inputSchema: { type: 'object' }, outputSchema: { type: 'array', items: { type: 'number' } } })
+        tools.push({ name: 'either', inputSchema: { type: 'object' }, outputSchema: { anyOf: [{ type: 'object' }, { type: 'number' }] } })
+      }
       list(m.id, { tools, 'x-extra': 'kept' })
     } else if (m.method === 'tools/call') {
       const { name, arguments: args = {} } = m.params
@@ -109,6 +127,8 @@ process.stdin.on('data', (c) => {
         send({ jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken: m.params._meta?.progressToken, progress: 1, total: 2, message: 'halfway' } })
         reply(m.id, text('done'))
       } else if (name === 'list') reply(m.id, { content: [], structuredContent: [1, 2] })
+      else if (name === 'either') reply(m.id, { ...text('n is 1'), structuredContent: { n: 1 } })
+      else if (name === 'bare') reply(m.id, { structuredContent: { n: 1 } })
       else if (name === 'fail') reply(m.id, { ...text('it failed'), isError: true })
       else if (name === 'refuse') fail(m.id, -32050, 'not today', { why: 'rest' })
       else if (name === 'ask') {

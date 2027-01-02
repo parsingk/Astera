@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { Client, ProtocolError, type SubscriptionFilter } from '@modelcontextprotocol/client'
+import { Client, ProtocolError, ProtocolErrorCode, type SubscriptionFilter } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import { comparablePath } from '../../core/files/tree'
 import { extensionSecrets } from '../../core/extensions/secrets'
@@ -87,15 +87,10 @@ interface Entry {
   /** Why its calls time out while the process still runs. */
   stalled?: string
   /** The process the stdio transport started (cmd.exe for a .cmd shim on Windows). */
-  pid?: number
   closing: boolean
 }
 
 const NEW_REVISION = '2026-07-28'
-
-/** The SDK asks a server what it speaks in a second, short-lived process of it, unless the transport is a subclass of its
- *  own: that one is asked in the process that then serves. */
-class SameProcessTransport extends StdioClientTransport {}
 
 /** Ends a process and everything it started. On Windows a server started through a .cmd shim (npx) is cmd.exe's child,
  *  which the SDK's close leaves running, so the tree goes first. */
@@ -104,6 +99,20 @@ function killTree(pid: number): Promise<void> {
     if (process.platform !== 'win32') return resolve()
     execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true }, () => resolve())
   })
+}
+
+/** A server's process. Closing ends everything it started too, and whoever closes it waits for that end: the SDK closes it
+ *  by itself when `initialize` is refused, and does not wait. That it is a subclass matters to the SDK as well, which asks
+ *  a server whether it speaks the new revision in a process of its own otherwise. */
+class ServerProcess extends StdioClientTransport {
+  private ended: Promise<void> | undefined
+
+  override close(): Promise<void> {
+    return (this.ended ??= (async () => {
+      if (this.pid !== null) await killTree(this.pid)
+      await super.close()
+    })())
+  }
 }
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -142,18 +151,13 @@ export function createUpstreamPool(d: {
     return env
   }
 
-  const closeClient = async (c: UpstreamClient, pid: number | undefined): Promise<void> => {
-    if (pid !== undefined) await killTree(pid)
-    await c.close().catch(() => {})
-  }
-
   const closeEntry = async (e: Entry): Promise<void> => {
     e.closing = true
     if (e.idle) clearTimeout(e.idle)
     if (entries.get(e.key) === e) entries.delete(e.key)
     const c = e.client
     e.client = null
-    if (c) await closeClient(c, e.pid)
+    await c?.close().catch(() => {})
   }
 
   /** An entry no session holds and that is not running is forgotten after the idle time, so a failed or crashed key
@@ -207,9 +211,9 @@ export function createUpstreamPool(d: {
       // Only an answer says that the server is there and does not take `initialize`; one that exits or stays silent failed
       if (!(first instanceof ProtocolError)) throw first
       if (e.closing) throw new Error(`${server.name} was stopped`)
-      const client = await connect(e, server, folder, env, NEW_REVISION).catch(() => {
-        // It may have refused for a reason of its own (a missing key), and then that is the one to tell
-        throw first
+      const client = await connect(e, server, folder, env, NEW_REVISION).catch((second: unknown) => {
+        // One that refused the revision failed for what came after; any other refused for a reason of its own (a missing key)
+        throw first.code === ProtocolErrorCode.UnsupportedProtocolVersion ? second : first
       })
       speaksNew.add(known)
       return client
@@ -217,7 +221,7 @@ export function createUpstreamPool(d: {
   }
 
   const connect = async (e: Entry, server: McpExtension, folder: string, env: Record<string, string>, revision?: typeof NEW_REVISION): Promise<UpstreamClient> => {
-    const transport = new (revision === undefined ? StdioClientTransport : SameProcessTransport)({
+    const transport = new ServerProcess({
       command: server.command ?? '',
       args: upstreamArgs(server),
       env,
@@ -252,12 +256,11 @@ export function createUpstreamPool(d: {
     try {
       await Promise.race([client.connect(transport), timeout])
     } catch (err) {
-      await closeClient(client, transport.pid ?? undefined)
+      await transport.close().catch(() => {})
       throw err
     } finally {
       clearTimeout(timer)
     }
-    e.pid = transport.pid ?? undefined
     if (revision !== undefined) subscribe(client, server)
     return client
   }
@@ -278,7 +281,7 @@ export function createUpstreamPool(d: {
           async (client) => {
             // Stopped while it was starting (the server was disabled or removed): it is not handed out or kept
             if (entry.closing) {
-              await closeClient(client, entry.pid)
+              await client.close().catch(() => {})
               throw new Error(`${server.name} was stopped`)
             }
             entry.client = client

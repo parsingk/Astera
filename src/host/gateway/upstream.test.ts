@@ -45,6 +45,14 @@ async function rig(over: Partial<Parameters<typeof createUpstreamPool>[0]> = {})
 const call = (client: Awaited<ReturnType<UpstreamPool['acquire']>>['client'], name: string, args: Record<string, unknown> = {}) =>
   client.callTool({ name, arguments: args }).then((r) => (r.content as { text: string }[])[0].text)
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
 
 describe('upstream pool', () => {
   it('starts one process for two sessions of one folder at once, and both are answered', async () => {
@@ -113,6 +121,8 @@ describe('upstream pool', () => {
     const h = await rig({ startTimeoutMs: 300 })
     const silent = h.server({ args: [FIXTURE, path.join(h.profileDir, 'silent-pids.txt'), 'silent'] })
     await expect(h.pool.acquire(silent, h.a, 'tok-1')).rejects.toThrow(/did not start/)
+    // and is not taken for one of the new revision, which would start it a second time
+    expect((await fs.readFile(path.join(h.profileDir, 'silent-pids.txt'), 'utf8')).trim().split('\n')).toHaveLength(1)
     expect(h.pool.states()[0].state).toBe('failed')
   })
 
@@ -174,15 +184,7 @@ describe('upstream pool, after the final review', () => {
     await h.pool.acquire(h.server({ command: shim, args: [] }), h.a, 'tok-1')
     const pid = Number((await fs.readFile(pidFile, 'utf8')).trim())
     await h.pool.stopServer('mcp-echo')
-    const alive = (): boolean => {
-      try {
-        process.kill(pid, 0)
-        return true
-      } catch {
-        return false
-      }
-    }
-    await expect.poll(alive, { timeout: 8000 }).toBe(false)
+    await expect.poll(() => alive(pid), { timeout: 8000 }).toBe(false)
   })
 })
 
@@ -226,6 +228,40 @@ describe('upstream servers of MCP 2026-07-28', () => {
     expect(h.pool.states()).toEqual([expect.objectContaining({ state: 'failed', lastError: 'ECHO_KEY is not set' })])
   })
 
+  // Branch review 1: a server that holds a port, a lock or a browser profile cannot start beside its own first process
+  it('has ended the process that refused initialize before it starts the next one', async () => {
+    const h = await rig()
+    await h.pool.acquire(h.server({ args: [FIXTURE, h.pidFile, 'modern-stubborn'] }), h.a, 'tok-1')
+    expect(await h.pids()).toHaveLength(2)
+    expect(await events(h.pidFile)).not.toContain('beside')
+  })
+
+  it.runIf(process.platform === 'win32')('leaves no process of a server started through a .cmd shim, neither the refused one nor the running one', async () => {
+    const h = await rig()
+    await fs.mkdir(h.profileDir, { recursive: true })
+    const shim = path.join(h.profileDir, 'modern.cmd')
+    await fs.writeFile(shim, `@echo off\r\n"${process.execPath}" "${FIXTURE}" "${h.pidFile}" modern-stubborn\r\n`)
+    await h.pool.acquire(h.server({ command: shim, args: [] }), h.a, 'tok-1')
+    const [refused, running] = (await h.pids()).map(Number)
+    expect(alive(refused)).toBe(false)
+    expect(alive(running)).toBe(true)
+    await h.pool.stopServer('mcp-echo')
+    await expect.poll(() => alive(running)).toBe(false)
+  })
+
+  it('reports why a server of the new revision could not start, not that it refused the older one (M-03)', async () => {
+    const h = await rig({ startTimeoutMs: 2000 })
+    await expect(h.pool.acquire(h.server({ args: [FIXTURE, h.pidFile, 'modern-mute'] }), h.a, 'tok-1')).rejects.toThrow('echo did not start within 2 s')
+    expect((await h.pids()).map(Number).filter(alive)).toEqual([])
+  })
+
+  it('goes on without the changes of a server that gives no subscription, and says so in the log', async () => {
+    const h = await rig()
+    const { client } = await h.pool.acquire(h.server({ args: [FIXTURE, h.pidFile, 'modern-deaf'] }), h.a, 'tok-1')
+    await expect.poll(() => h.logs.join('\n')).toContain('echo does not report its changes any more (no subscriptions here)')
+    expect(await call(client, 'echo', { text: 'hi' })).toBe('echo: hi')
+  })
+
   it('starts a server it knows to be of the new revision straight away, in another folder and another session too (M-04)', async () => {
     const h = await rig()
     await h.pool.acquire(modern(h, { isolation: 'session' }), h.a, 'tok-1')
@@ -253,6 +289,7 @@ describe('upstream servers of MCP 2026-07-28', () => {
     expect(await starting).toMatch(/stopped/)
     await sleep(300)
     expect(h.pool.states()).toEqual([])
+    expect(await h.pids()).toHaveLength(1)
   })
 })
 

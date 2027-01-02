@@ -33,7 +33,8 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 
 /** Tool outputs for one session. A 2026-07-28 tool's output may be any JSON, the older revisions' only an object: the SDK
  *  writes such a tool's schema into the list as `{ result: <its schema> }`, and the results of its calls are put in the
- *  same shape here, since a client checks one against the other. */
+ *  same shape here, since a client checks one against the other. A result without `content` gets an empty one: a
+ *  client may refuse it otherwise, and not every older server gives it. */
 export function outputsForSession(): { listed(r: Result): void; result(tool: unknown, r: Result): Result } {
   const wrapped = new Set<unknown>()
   return {
@@ -45,8 +46,8 @@ export function outputsForSession(): { listed(r: Result): void; result(tool: unk
     },
     result: (tool, r) => {
       const out = r.structuredContent
-      if (out === undefined || (isObject(out) && !wrapped.has(tool))) return r
       const content = Array.isArray(r.content) ? r.content : []
+      if (out === undefined || (isObject(out) && !wrapped.has(tool))) return { ...r, content }
       const said = isObject(out) || content.some((c) => isObject(c) && c.type === 'text')
       return { ...r, content: said ? content : [...content, { type: 'text', text: JSON.stringify(out) }], structuredContent: { result: out } }
     }
@@ -63,11 +64,11 @@ export const timedOut = (err: unknown, signal: AbortSignal): boolean => err inst
 export const failedOutcome = (err: unknown): CredentialUse['outcome'] => (err instanceof SdkError && NO_ANSWER.has(err.code) ? 'unknown' : 'failed')
 
 /** What a server asked its client for that the Gateway does not do, or null for any other error. A server that looks first
- *  refuses the call (`MissingRequiredClientCapability`); one that asks anyway is refused by the SDK's client, whose error
- *  names the request. */
+ *  refuses the call (`MissingRequiredClientCapability`) and names what it needs; an older one may use that code for
+ *  something else. One that asks anyway is refused by the SDK's client, whose error names the request. */
 function askedFor(err: unknown): string[] | null {
   const data = isObject(err) && isObject(err.data) ? err.data : {}
-  if (err instanceof ProtocolError && err.code === ProtocolErrorCode.MissingRequiredClientCapability) return isObject(data.requiredCapabilities) ? Object.keys(data.requiredCapabilities) : []
+  if (err instanceof ProtocolError && err.code === ProtocolErrorCode.MissingRequiredClientCapability && isObject(data.requiredCapabilities)) return Object.keys(data.requiredCapabilities)
   if (err instanceof SdkError && err.code === SdkErrorCode.CapabilityNotSupported && typeof data.key === 'string') return [String(data.method).split('/')[0]]
   return null
 }
@@ -78,7 +79,7 @@ function askedFor(err: unknown): string[] | null {
 export function errorForSession(err: unknown, server: string, timeoutMs: number, method: string): unknown {
   const wanted = askedFor(err)
   if (wanted !== null) {
-    const what = wanted.length === 0 || wanted.includes('elicitation') ? 'for input from the person' : `its client for ${wanted.join(' and ')}`
+    const what = wanted.includes('elicitation') ? 'for input from the person' : `its client for ${wanted.join(' and ')}`
     return new ProtocolError(ProtocolErrorCode.InternalError, `${server} asked ${what}, which shared servers cannot do in Astera.`)
   }
   if (!(err instanceof SdkError)) return err
