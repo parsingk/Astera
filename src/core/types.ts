@@ -646,6 +646,33 @@ export interface JobConvergence {
 /** What a worker waiting on a person waits for (R3 gap 1). */
 export type NeedsPersonKind = 'permission' | 'question' | 'input'
 
+/** One line of the list of what needs a person (IDE-04), folded in main from what each screen already shows: a session or
+ *  a Job that waits for an answer, one that stands at a usage limit, a Job whose newest Run failed, and one whose newest
+ *  Run is done. It says where to look; nothing is answered or approved from it. */
+export interface NeedItem {
+  /** The question, the session or the Run it is about: the same thing heard again is the same line. */
+  key: string
+  kind: 'waiting' | 'limit' | 'failed' | 'done'
+  title: string
+  project: { path: string; name: string }
+  /** What it opens: a session's tab, or a Run in the Jobs view. */
+  open: { sessionId: string } | { runId: string }
+  /** The agent of a session, its id for the mark and its name; a Job's line has none. */
+  agent?: { id: string; name: string }
+  /** `waiting`: what it asks. */
+  ask?: NeedsPersonKind
+  /** The question, the command it asks leave for, or the Task it is about. */
+  detail?: string
+  /** Since when it waits, or when its Run ended (epoch ms). Absent where nothing says so. */
+  at?: number
+  /** `limit`: when it goes on (epoch ms), only as the agent said it. */
+  resetsAt?: number
+  /** `limit`: nothing goes on by itself. */
+  manual?: true
+  /** `failed` and `done`: what its checks came to, without the ones a person skipped. Absent where it has none. */
+  checks?: { passed: number; total: number; failed: string[] }
+}
+
 /** Where a Task of a Job with other computers runs (several-remotes design §17). No `name`: on this computer. */
 export interface JobComputer {
   name?: string

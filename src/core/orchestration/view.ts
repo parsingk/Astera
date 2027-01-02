@@ -144,7 +144,7 @@ const needsPersonFor = (
   return kind === null ? {} : { needsPerson: { kind } }
 }
 
-function jobTaskOf(
+export function jobTaskOf(
   ix: FoldIndex,
   task: Task,
   isKnownSession: (sessionId: string) => boolean,
@@ -299,7 +299,7 @@ function jobTaskOf(
 /** The lists one fold reads, grouped once (performance audit M1). The fold runs after every commit on main's thread,
  *  and it used to filter every list once per row and once per Task. Every group keeps state order, which is the order
  *  each filter it replaces gave, so a sort with ties lands where it did. */
-interface FoldIndex {
+export interface FoldIndex {
   /** tasksOwnedBy: a Task under its Run's id and under its Job's id */
   owned: Map<string, Task[]>
   tasksByRun: Map<string, Task[]>
@@ -321,7 +321,7 @@ interface FoldIndex {
   eventCounts: Map<string, number>
 }
 
-function foldIndex(state: OrchState): FoldIndex {
+export function foldIndex(state: OrchState): FoldIndex {
   const push = <K, V>(m: Map<K, V[]>, k: K, v: V): void => {
     const xs = m.get(k)
     if (xs === undefined) m.set(k, [v])
