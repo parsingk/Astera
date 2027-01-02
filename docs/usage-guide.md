@@ -252,14 +252,14 @@ opened before. If agents are to ask before they act, a Copilot coordinator start
 History also lists their past conversations. Open the project, click the conversation to preview
 it, then use **Resume session** to continue it. The table below says for which agents resuming has been
 verified; expect the others to be less certain. You can also pick another agent there: it starts fresh with a summary of the task, the changed files, the
-unfinished work and the recent conversation, not with the whole transcript. That hand-over has not
-been checked with a real run for any of these agents yet.
+unfinished work and the recent conversation, not with the whole transcript. That hand-over has been
+checked with a real account for Antigravity, in a chat and in a terminal, and not yet for the others.
 
 The chat window searches project files when you type `@`, lists the agent's commands when you type
 `/`, and shows the thought level and mode the agent offers, and the model where it lets one be chosen. A
-row the agent does not offer is not shown. Choosing a model for Antigravity is Unverified in the table. You
-can also attach files or paste an image; the table below still lists attachments as Unverified, and an agent that does not take images says so instead
-of sending them.
+row the agent does not offer is not shown. You can also attach files or paste an image. The table below says for
+which agents choosing a model and attachments have been verified, and an agent that does not take images says so
+instead of sending them.
 
 For an Antigravity terminal, **Wait for the limit to reset, then resume automatically** appears
 at the start, marked **Preview**, when you resume an Antigravity terminal from History, and on an
@@ -354,7 +354,8 @@ for it. If its first turn ends without using any Astera tool, the Run shows "The
 tools" in its details, since the chat is then not coordinating anything. Closing the chat frees the Run's coordinator;
 a chat that only disconnected keeps it until you resume the chat.
 
-Chat coordinators are Unverified in the **Chat coordinator** column below, as no real-account run has been recorded yet.
+In the **Chat coordinator** column below, Google Antigravity is Supported, from a run with a real account. Every other
+agent is Unverified there, as no such run of it has been recorded yet.
 
 ### What each agent supports
 
@@ -363,7 +364,7 @@ Chat coordinators are Unverified in the **Chat coordinator** column below, as no
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Claude Code | native | Supported | Supported | Unsupported | Supported | Supported | Supported | Supported | Supported | Supported | Unsupported | Supported | Supported | Supported | Supported | Supported | Unsupported | Supported | Supported | Supported | 2026-12-09 |
 | Codex | native | Supported | Supported | Unsupported | Supported | Supported | Supported | Supported | Supported | Supported | Unsupported | Unsupported | Supported | Supported | Supported | Supported | Unsupported | Supported | Supported | Supported | 2026-12-09 |
-| Google Antigravity | acp | Supported | Unverified | Unverified | Supported | Unverified | Supported | Supported | Supported | Unverified | Unsupported | Unsupported | Unverified | Unsupported | Unverified (preview) | Unverified | Unverified | Unverified | Unsupported | Unverified | 2026-12-12 |
+| Google Antigravity | acp | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Unsupported | Unsupported | Unverified | Unsupported | Unverified (preview) | Supported | Supported | Supported | Unsupported | Unverified | 2027-01-02 |
 | DeepSeek Harness (preview) | acp | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unverified | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
 | Hermes Agent | acp | Unverified | Unsupported | Unverified | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unsupported | Unverified | Unverified | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
 | OpenCode | acp | Supported | Supported | Unverified | Supported | Supported | Supported | Unverified | Unverified | Supported | Supported | Supported | Unsupported | Unsupported | Unsupported | Supported | Unverified | Supported | Unsupported | Unverified | 2026-12-15 |
@@ -376,7 +377,7 @@ Chat coordinators are Unverified in the **Chat coordinator** column below, as no
 
 Statuses come from Astera's evidence records: Supported needs a run with a real account, and a capability with contract tests only is Unverified. 12 agents listed, 5 with a real-account record.
 
-Real-account runs so far: Claude Code on Windows; Codex on Windows; Google Antigravity 1.5.27–1.5.29 on Windows; OpenCode 1.19.6 and 2.5.1 on Windows; GitHub Copilot CLI 1.0.128 on Windows.
+Real-account runs so far: Claude Code on Windows; Codex on Windows; Google Antigravity 1.5.27–1.6.7 on Windows; OpenCode 1.19.6 and 2.5.1 on Windows; GitHub Copilot CLI 1.0.128 on Windows.
 <!-- agent-support-table:end -->
 
 Unverified means Astera has no record of the capability running with a real account. Some have

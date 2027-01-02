@@ -109,11 +109,11 @@ describe('collaborationMatrix', () => {
     expect(collaborationMatrix(e.filter((x) => x.kind !== 'chat'), NONE)).toEqual(m)
   })
 
-  it('a terminal agent may coordinate on its contract record, and any other ACP agent is a candidate coordinator whose pairs are blocked with the reason its capability gives', () => {
+  it('a terminal agent may coordinate, and any other ACP agent is a candidate coordinator whose pairs are blocked with the reason its capability gives', () => {
     const m = collaborationMatrix(entries([AGY, BEEF]), NONE)
-    // Antigravity runs `astera run create` from its own terminal session: unverified (its app-started run waits for its quota reset), so its pairs follow the worker side
+    // Antigravity coordinates from its own terminal session, with a real-account run (2027-01-02), so its pairs follow the worker side
     const terminal = BUILTIN_CATALOG.find((e) => e.id === 'google-antigravity')!.capabilities.roles.coordinator
-    expect(terminal).toMatchObject({ status: 'unverified', reason: 'terminal sessions only; contract tests only' })
+    expect(terminal.status).toBe('supported')
     const byAgy = m.pairs.filter((p) => p.coordinator === 'google-antigravity')
     // Every worker, none dropped
     expect(byAgy).toHaveLength(4)
@@ -215,11 +215,11 @@ describe('collaborationMatrix', () => {
 
   it('counts each role over the eligible catalog agents from their role evidence, which still verifies no pair', () => {
     const m = collaborationMatrix(entries([AGY, BEEF]), NONE)
-    // Claude and Codex coordinate on real-account records; Antigravity on its contract record; the custom agent may not
-    expect(m.roles.coordinator).toEqual({ eligible: 3, realAccount: 2, contract: 1, unverified: 0 })
-    // Antigravity's worker on its PoC-A real-account record, its reviewer and the custom agent on contract records, as the catalog reads them
+    // Claude, Codex and Antigravity coordinate on real-account records; the custom agent may not
+    expect(m.roles.coordinator).toEqual({ eligible: 3, realAccount: 3, contract: 1, unverified: 0 })
+    // Antigravity's worker and reviewer on real-account records beside their contract ones, the custom agent on contract records, as the catalog reads them
     expect(m.roles.worker).toEqual({ eligible: 4, realAccount: 3, contract: 2, unverified: 0 })
-    expect(m.roles.reviewer).toEqual({ eligible: 4, realAccount: 2, contract: 2, unverified: 0 })
+    expect(m.roles.reviewer).toEqual({ eligible: 4, realAccount: 3, contract: 2, unverified: 0 })
     expect(m.counts.unverified).toBe(m.counts.eligiblePairs)
     // Without Antigravity's worker records it is an unverified worker
     const less = Object.assign(

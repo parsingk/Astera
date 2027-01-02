@@ -69,12 +69,14 @@ describe('agentSupportTable', () => {
   })
 
   // The chat coordinator real run (T13, 2026-12-15): a real OpenCode chat got the Astera tools and called them.
-  it('the MCP column: Supported for OpenCode from its chat\'s real Astera tool calls, tested 2026-12-15; Unverified for Antigravity', () => {
+  it('the MCP column: Supported for OpenCode from its chat\'s real Astera tool calls, tested 2026-12-15, and for Antigravity from its own, tested 2027-01-02', () => {
     const lines = agentSupportTable().split('\n')
     const opencode = cells(lines.find(l => l.startsWith('| OpenCode'))!)
     expect(opencode[16]).toBe('Supported')
     expect(opencode[21]).toBe('2026-12-15')
-    expect(cells(lines.find(l => l.startsWith('| Google Antigravity'))!)[16]).toBe('Unverified')
+    const agy = cells(lines.find(l => l.startsWith('| Google Antigravity'))!)
+    expect(agy[16]).toBe('Supported')
+    expect(agy[21]).toBe('2027-01-02')
   })
 
   it('the limit-resume preview says so', () => {
@@ -98,7 +100,7 @@ describe('agentSupportTable', () => {
     })
     expect(agentSupportTable([e])).toContain('Real-account runs so far: Fixture 9.0.2 and 9.1.0 on Linux and macOS.')
     const line = agentSupportTable().split('\n').find(l => l.startsWith('Real-account runs so far'))!
-    expect(line).toMatch(/Google Antigravity 1\.5\.27\u20131\.5\.29 on Windows/)
+    expect(line).toMatch(/Google Antigravity 1\.5\.27\u20131\.6\.7 on Windows/)
     expect(line).toMatch(/OpenCode 1\.19\.6 and 2\.5\.1 on Windows/)
     // no record, no line
     expect(agentSupportTable([fixture({})])).not.toContain('Real-account runs so far')

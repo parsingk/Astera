@@ -31,8 +31,8 @@ describe('agentRows', () => {
     expect(claude.roles.worker.status).toBe('supported')
     const agy = r.find((x) => x.agentId === 'google-antigravity')!
     expect(agy.roles.worker.status).toBe('supported')
-    // It runs `astera run create` from its own terminal session: unverified, contract tests only (its app-started run waits for its quota reset)
-    expect(agy.roles.coordinator.status).toBe('unverified')
+    // It coordinates from its own terminal session, with a real-account run (2027-01-02)
+    expect(agy.roles.coordinator.status).toBe('supported')
   })
 
   it('gives claude one account instance for one Claude account, and its roles from the resolver', () => {
@@ -57,8 +57,8 @@ describe('agentRows', () => {
     const agy = r.find((x) => x.agentId === 'google-antigravity')!
     expect(agy.instances).toEqual([{ kind: 'external', id: 'ext_0a1b2c3d', name: 'Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity', trusted: false, env: [] }])
     expect(agy.roles.worker).toEqual({ role: 'worker', eligible: true, status: 'supported' })
-    expect(agy.roles.reviewer).toEqual({ role: 'reviewer', eligible: true, status: 'unverified' })
-    expect(agy.roles.coordinator).toMatchObject({ role: 'coordinator', eligible: true, status: 'unverified' })
+    expect(agy.roles.reviewer).toEqual({ role: 'reviewer', eligible: true, status: 'supported' })
+    expect(agy.roles.coordinator).toMatchObject({ role: 'coordinator', eligible: true, status: 'supported' })
     expect(r.filter((x) => x.agentId.startsWith('custom.'))).toEqual([])
   })
 
@@ -298,7 +298,7 @@ const TODAYS_ROWS = [
     "chatCoordinator": {
       "role": "coordinator",
       "eligible": false,
-      "status": "unverified",
+      "status": "supported",
       "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
     },
     "roles": {
@@ -311,7 +311,7 @@ const TODAYS_ROWS = [
       "coordinator": {
         "role": "coordinator",
         "eligible": false,
-        "status": "unverified",
+        "status": "supported",
         "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
       },
       "worker": {
@@ -323,7 +323,7 @@ const TODAYS_ROWS = [
       "reviewer": {
         "role": "reviewer",
         "eligible": false,
-        "status": "unverified",
+        "status": "supported",
         "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
       }
     }
