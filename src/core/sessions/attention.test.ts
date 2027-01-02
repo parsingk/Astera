@@ -276,6 +276,71 @@ const stopFailure = (error = 'rate_limit'): unknown => ({
 // StopFailure is the other way a turn ends, so it ends a turn here exactly as Stop does. Before, a
 // turn that errored left whatever the value was standing: `waiting` stayed up with nobody waiting,
 // and the next real prompt was no transition, so the desktop notifier never fired for it.
+// IDE-04: while the Host watches a question on the screen, the calls of an agent beside it say nothing of it
+describe('createAttentionState — a question the Host watches on the screen', () => {
+  const up = () => {
+    const s = createAttentionState()
+    const told: string[] = []
+    s.onHookEvent('s', { hook_event_name: 'PreToolUse', tool_use_id: 'asked' })
+    s.set('s', 'waiting', { quiet: true, watched: true })
+    s.subscribe((_id, v) => void told.push(v))
+    return { s, told }
+  }
+
+  it('stays through the calls that start and end beside it, and through the end of the turn', () => {
+    const { s, told } = up()
+    s.onHookEvent('s', { hook_event_name: 'PreToolUse', tool_use_id: 'other' })
+    s.onHookEvent('s', { hook_event_name: 'PostToolUse', tool_use_id: 'other' })
+    s.onHookEvent('s', { hook_event_name: 'Stop' })
+    expect(s.get('s')).toBe('waiting')
+    expect(told).toEqual([])
+  })
+
+  it('ends as the Host says it is off the screen, by what is still out', () => {
+    const a = up()
+    a.s.onHookEvent('s', { hook_event_name: 'PreToolUse', tool_use_id: 'other' })
+    a.s.answered('s')
+    expect(a.s.get('s')).toBe('working')
+    const b = up()
+    b.s.onHookEvent('s', { hook_event_name: 'PostToolUse', tool_use_id: 'asked' })
+    b.s.answered('s')
+    expect(b.s.get('s')).toBe('idle')
+    // And the hooks say how it stands again
+    b.s.onHookEvent('s', { hook_event_name: 'PreToolUse', tool_use_id: 'next' })
+    expect(b.s.get('s')).toBe('working')
+  })
+
+  it('is left to the hooks once the Host watches it no more', () => {
+    const { s, told } = up()
+    s.set('s', 'waiting', { quiet: true })
+    expect(told).toEqual([])
+    s.onHookEvent('s', { hook_event_name: 'PostToolUse', tool_use_id: 'asked' })
+    expect(s.get('s')).toBe('idle')
+  })
+
+  it('is still told aloud by the hook that says it', () => {
+    const { s, told } = up()
+    s.onHookEvent('s', { hook_event_name: 'Notification', notification_type: 'permission_prompt' })
+    expect(told).toEqual(['waiting'])
+    s.onHookEvent('s', { hook_event_name: 'PostToolUse', tool_use_id: 'other' })
+    expect(s.get('s')).toBe('waiting')
+  })
+
+  // Two calls of one message that both need leave: the second question takes the first one's place on the screen before the
+  // Host reads it again, so it says nothing between them
+  it('is told aloud again for the next question in its place', () => {
+    const { s, told } = up()
+    const asks = { hook_event_name: 'Notification', notification_type: 'permission_prompt' }
+    s.onHookEvent('s', { hook_event_name: 'PreToolUse', tool_use_id: 'next' })
+    s.onHookEvent('s', asks)
+    s.onHookEvent('s', asks)
+    expect(told).toEqual(['waiting'])
+    s.onHookEvent('s', { hook_event_name: 'PostToolUse', tool_use_id: 'asked' })
+    s.onHookEvent('s', asks)
+    expect(told).toEqual(['waiting', 'waiting'])
+  })
+})
+
 describe('createAttentionState — StopFailure', () => {
   it('StopFailure ends the turn the way Stop does: idle, every outstanding call cleared', () => {
     const state = createAttentionState()

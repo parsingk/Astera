@@ -53,7 +53,9 @@ const rig = (live: string[] = ['s1']) => {
     settle: () => new Promise((r) => setImmediate(r))
   }
 }
-const msg = (state: Told['state'], prompt: Told['prompt'] = null, notify = false, id = 's1'): Told => ({ t: 'session-attention', id, state, prompt, notify })
+const msg = (state: Told['state'], prompt: Told['prompt'] = null, notify = false, id = 's1'): Told => ({ t: 'session-attention', id, state, prompt, notify, watched: false })
+/** Read off a screen the Host goes on reading. */
+const seen = (prompt: Told['prompt'], notify = false, id = 's1'): Told => ({ ...msg('waiting', prompt, notify, id), watched: true })
 
 describe('the session attention push (IDE-04)', () => {
   it('a Codex terminal is told as it says itself, and its question as news', () => {
@@ -81,7 +83,7 @@ describe('the session attention push (IDE-04)', () => {
       await h.mark('s1', reason)
       await h.mark('s1', null)
     }
-    expect(h.sent).toEqual([msg('waiting', 'question'), msg('answered'), msg('waiting', 'question'), msg('answered'), msg('waiting', 'question'), msg('answered')])
+    expect(h.sent).toEqual([seen('question'), msg('answered'), seen('question'), msg('answered'), seen('question'), msg('answered')])
   })
 
   // Claude's hook tells it a few seconds later, and that one notifies.
@@ -91,7 +93,7 @@ describe('the session attention push (IDE-04)', () => {
     await h.mark('s1', 'permission-question')
     h.turn('s1', 'unknown')
     await h.mark('s1', null)
-    expect(h.sent).toEqual([msg('waiting', 'permission'), msg('answered')])
+    expect(h.sent).toEqual([seen('permission'), msg('answered')])
   })
 
   // An older Codex says nothing of itself: its screen is all there is, and its question is news.
@@ -99,7 +101,7 @@ describe('the session attention push (IDE-04)', () => {
     const h = rig()
     h.turn('s1', 'waiting', 'permission')
     await h.mark('s1', 'approval')
-    expect(h.sent).toEqual([msg('waiting', 'permission', true)])
+    expect(h.sent).toEqual([seen('permission', true)])
   })
 
   it('an approval on the screen of a Codex that already said so adds nothing', async () => {
@@ -120,13 +122,23 @@ describe('the session attention push (IDE-04)', () => {
   })
 
   // The first question's screen goes while the second, which no screen rule knows, is up.
-  it('a screen that goes while the session still asks ends nothing', async () => {
+  it('a screen that goes while the session still asks ends nothing, and leaves the question to the hooks', async () => {
     const h = rig()
     h.turn('s1', 'waiting', 'permission')
     await h.mark('s1', 'approval')
     h.turn('s1', 'waiting', 'question')
     await h.mark('s1', null)
-    expect(h.sent).toEqual([msg('waiting', 'permission', true)])
+    expect(h.sent).toEqual([seen('permission', true), msg('waiting', 'question')])
+  })
+
+  // An app said hello in the second before the screen was read.
+  it('a question known from the turn is watched once it is read on the screen', async () => {
+    const h = rig()
+    h.turn('s1', 'waiting', 'permission')
+    h.push.greeted(() => {})
+    await h.settle()
+    await h.mark('s1', 'permission-question')
+    expect(h.sent).toEqual([seen('permission')])
   })
 
   // "Implement this plan?" closed with No: Codex says nothing, and the menu is gone.
@@ -149,7 +161,31 @@ describe('the session attention push (IDE-04)', () => {
     const mine: HostMessage[] = []
     h.push.greeted((m) => mine.push(m))
     await h.settle()
-    expect(mine).toEqual([msg('waiting', 'permission', false, 's1'), msg('answered', null, false, 's2'), msg('waiting', 'question', false, 's3')])
+    expect(mine).toEqual([msg('waiting', 'permission', false, 's1'), msg('answered', null, false, 's2'), seen('question', false, 's3')])
+  })
+
+  // The arrows in a question leave its turn unknown, as an answer on its way does: an app that lost the Host for a moment
+  // keeps the question it holds.
+  it('an app that says hello is told nothing of a session the Host cannot tell of', async () => {
+    const h = rig(['s1'])
+    h.turn('s1', 'waiting', 'question')
+    const mine: HostMessage[] = []
+    h.push.greeted((m) => mine.push(m))
+    await h.settle()
+    h.turn('s1', 'unknown')
+    h.push.greeted((m) => mine.push(m))
+    await h.settle()
+    expect(mine).toEqual([msg('waiting', 'question')])
+  })
+
+  it('but of a question that left the screen while no app was there, it is', async () => {
+    const h = rig(['s1'])
+    await h.mark('s1', 'permission-question')
+    await h.mark('s1', null)
+    const mine: HostMessage[] = []
+    h.push.greeted((m) => mine.push(m))
+    await h.settle()
+    expect(mine).toEqual([msg('answered')])
   })
 
   // The read for the hello began before Codex spoke: its word is the newer one.

@@ -9,13 +9,13 @@ const harness = () => {
   const logs: string[] = []
   const s = createSessionAttention({
     attention: {
-      set: (id, value, o) => void calls.push(`${id} ${value}${o?.quiet ? ' quiet' : ''}`),
+      set: (id, value, o) => void calls.push(`${id} ${value}${o?.quiet ? ' quiet' : ''}${o?.watched ? ' watched' : ''}`),
       answered: (id) => void calls.push(`${id} answered`)
     },
     log: (m) => void logs.push(m)
   })
   const push = (over: Record<string, unknown>): void =>
-    s.pushed({ t: 'session-attention', id: 's1', state: 'waiting', prompt: null, notify: false, ...over } as unknown as HostMessage)
+    s.pushed({ t: 'session-attention', id: 's1', state: 'waiting', prompt: null, notify: false, watched: false, ...over } as unknown as HostMessage)
   return { s, push, calls, logs }
 }
 
@@ -28,6 +28,13 @@ describe('createSessionAttention', () => {
     h.push({ state: 'idle' })
     h.push({ state: 'answered' })
     expect(h.calls).toEqual(['s1 waiting', 's1 working', 's1 waiting quiet', 's1 idle', 's1 answered'])
+  })
+
+  it('says of a wait whether the Host goes on reading the screen it is on', () => {
+    const h = harness()
+    h.push({ prompt: 'permission', watched: true })
+    h.push({ prompt: 'permission', watched: false })
+    expect(h.calls).toEqual(['s1 waiting quiet watched', 's1 waiting quiet'])
   })
 
   it('keeps what a waiting session asks, until it waits no more', () => {
@@ -51,18 +58,18 @@ describe('createSessionAttention', () => {
   it('has the kind in hand before anyone hears of the wait', () => {
     const seen: Array<string | null> = []
     const s = createSessionAttention({ attention: { set: (id) => void seen.push(s.promptOf(id)), answered: () => {} } })
-    s.pushed({ t: 'session-attention', id: 's1', state: 'waiting', prompt: 'permission', notify: true })
+    s.pushed({ t: 'session-attention', id: 's1', state: 'waiting', prompt: 'permission', notify: true, watched: false })
     expect(seen).toEqual(['permission'])
   })
 
   it('drops what this build cannot read, and leaves every other message alone', () => {
     const h = harness()
-    for (const bad of [{ id: 7 }, { id: '' }, { state: 'gone' }, { prompt: 'x' }, { notify: 'yes' }]) h.push(bad)
+    for (const bad of [{ id: 7 }, { id: '' }, { state: 'gone' }, { prompt: 'x' }, { notify: 'yes' }, { watched: 1 }]) h.push(bad)
     expect(h.calls).toEqual([])
-    expect(h.logs).toHaveLength(5)
+    expect(h.logs).toHaveLength(6)
     h.s.pushed({ t: 'pty-closed' } as unknown as HostMessage)
     h.s.pushed(null as unknown as HostMessage)
     expect(h.calls).toEqual([])
-    expect(h.logs).toHaveLength(5)
+    expect(h.logs).toHaveLength(6)
   })
 })

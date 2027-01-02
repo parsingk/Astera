@@ -13,7 +13,7 @@ const PROMPTS: ReadonlySet<unknown> = new Set(['permission', 'question', null])
 /** The push, narrowed (never trust the wire), or null for one this build cannot read. */
 function pushOf(m: HostMessage): Push | null {
   const v = m as unknown as Record<string, unknown>
-  if (typeof v.id !== 'string' || v.id === '' || !STATES.has(v.state) || !PROMPTS.has(v.prompt) || typeof v.notify !== 'boolean') return null
+  if (typeof v.id !== 'string' || v.id === '' || !STATES.has(v.state) || !PROMPTS.has(v.prompt) || typeof v.notify !== 'boolean' || typeof v.watched !== 'boolean') return null
   return m as Push
 }
 
@@ -40,7 +40,7 @@ export function createSessionAttention(d: { attention: Pick<AttentionState, 'set
       if (s.state === 'waiting' && s.prompt !== null) prompts.set(s.id, s.prompt)
       else prompts.delete(s.id)
       if (s.state === 'answered') d.attention.answered(s.id)
-      else d.attention.set(s.id, s.state, { quiet: s.state === 'waiting' && !s.notify })
+      else d.attention.set(s.id, s.state, { quiet: s.state === 'waiting' && !s.notify, watched: s.watched })
     },
     promptOf: (id) => prompts.get(id) ?? null,
     forget: (id) => void prompts.delete(id)

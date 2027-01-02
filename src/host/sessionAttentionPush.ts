@@ -8,6 +8,9 @@
 //
 // `notify` is true for a Codex question alone, as it begins. Every other one is told as it stands: Claude's own hook
 // notifies of its questions, and the screens before a first turn have never notified.
+//
+// `watched` is true while the question is one blockedSessions.ts reads on the screen: its end is told from there, and until
+// then no hook of the session ends it (core/sessions/attention.ts).
 import type { HostMessage } from '../core/host/protocol'
 import type { SessionTurn } from '../core/orchestration/command'
 import type { BlockedSessions } from './blockedSessions'
@@ -37,7 +40,7 @@ export function attachSessionAttentionPush(d: {
   const last = new Map<string, { said: string; n: number }>()
   const note = (m: Told): boolean => {
     const was = last.get(m.id)
-    const said = `${m.state} ${m.prompt}`
+    const said = `${m.state} ${m.prompt} ${m.watched}`
     if (was?.said === said) return false
     last.set(m.id, { said, n: (was?.n ?? 0) + 1 })
     return true
@@ -52,31 +55,38 @@ export function attachSessionAttentionPush(d: {
     }
   }
   const waits = (id: string): boolean => last.get(id)?.said.startsWith('waiting') === true
-  const message = (id: string, state: Told['state'], prompt: Told['prompt'] = null, notify = false): Told => ({ t: 'session-attention', id, state, prompt, notify })
-  /** What the session asks now, by its own turn; null for nothing. A turn that is over (`waiting`, no prompt) asks nothing. */
-  const asks = async (id: string): Promise<Told['prompt']> => {
-    const turn = await d.turnOf(id)
-    return turn?.alive === true && turn.state === 'waiting' ? turn.prompt : null
-  }
+  const message = (id: string, state: Told['state'], prompt: Told['prompt'] = null, o: { notify?: true; watched?: boolean } = {}): Told => ({
+    t: 'session-attention',
+    id,
+    state,
+    prompt,
+    notify: o.notify === true,
+    watched: o.watched === true
+  })
+  /** What a turn asks; null for nothing. One that is over (`waiting`, no prompt) asks nothing. */
+  const askOf = (turn: SessionTurn | null): Told['prompt'] => (turn?.alive === true && turn.state === 'waiting' ? turn.prompt : null)
+  const asks = async (id: string): Promise<Told['prompt']> => askOf(await d.turnOf(id))
 
   d.codex.subscribe((id, move) => {
-    if (move.to === 'asks') tell(message(id, 'waiting', move.prompt, true))
+    if (move.to === 'asks') tell(message(id, 'waiting', move.prompt, { notify: true }))
     else tell(message(id, move.to === 'works' ? 'working' : 'idle'))
   })
 
   const marked = async (id: string): Promise<void> => {
     const reason = d.blocked.snapshot().get(id)?.reason
     if (reason === undefined) {
-      // The next question can be up already, on a screen no rule here knows
-      if (waits(id) && (await asks(id)) === null && !d.blocked.snapshot().has(id) && waits(id)) tell(message(id, 'answered'))
-      return
+      if (!waits(id)) return
+      const prompt = await asks(id)
+      if (d.blocked.snapshot().has(id) || !waits(id)) return
+      // The next question can be up already, on a screen no rule here knows: its end is the hooks' to tell
+      return tell(prompt === null ? message(id, 'answered') : message(id, 'waiting', prompt))
     }
+    if (WAITS_BEFORE_A_TURN.has(reason)) return tell(message(id, 'waiting', 'question', { watched: true }))
+    if (reason === 'permission-question') return tell(message(id, 'waiting', 'permission', { watched: true }))
+    // A Codex approval, whose end Codex says itself. The screen was read up to a second ago, and one it gave is behind it by then
     if (waits(id)) return
-    if (WAITS_BEFORE_A_TURN.has(reason)) return tell(message(id, 'waiting', 'question'))
-    if (reason === 'permission-question') return tell(message(id, 'waiting', 'permission'))
-    // A Codex approval. The screen was read up to a second ago, and one it gave is behind it by then
     const prompt = await asks(id)
-    if (prompt !== null && !waits(id)) tell(message(id, 'waiting', prompt, true))
+    if (prompt !== null && !waits(id)) tell(message(id, 'waiting', prompt, { notify: true, watched: true }))
   }
   d.blocked.subscribe((id) => {
     marked(id).catch((err) => d.log(`could not read the turn of session ${id}: ${String(err)}`))
@@ -86,13 +96,16 @@ export function attachSessionAttentionPush(d: {
     greeted: (send) => {
       for (const id of d.live()) {
         const before = last.get(id)?.n
-        void asks(id)
-          .then((prompt) => {
+        void d
+          .turnOf(id)
+          .then((turn) => {
             // It moved while its turn was read: what went out since is newer
             if (last.get(id)?.n !== before) return
             const reason = d.blocked.snapshot().get(id)?.reason
-            const now = prompt ?? (reason === undefined ? null : WAITS_BEFORE_A_TURN.has(reason) ? 'question' : 'permission')
-            const m = now === null ? message(id, 'answered') : message(id, 'waiting', now)
+            const now = askOf(turn) ?? (reason === undefined ? null : WAITS_BEFORE_A_TURN.has(reason) ? 'question' : 'permission')
+            // The turn cannot be told, and nothing here said its question is over: the app keeps what it holds
+            if (now === null && (turn === null || turn.state === 'unknown') && (before === undefined || waits(id))) return
+            const m = now === null ? message(id, 'answered') : message(id, 'waiting', now, { watched: reason !== undefined })
             note(m)
             send(m)
           })

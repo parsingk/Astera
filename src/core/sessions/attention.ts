@@ -36,8 +36,12 @@ export interface AttentionState {
    *  `quiet`: how the session stands, not something that just happened (the Host's word on a session that
    *  waited before this app was there, or on a screen no hook tells of, IDE-04). Subscribers hear it as
    *  quiet, and the desktop notifier passes it by. A wait told quietly is told once more when something
-   *  else says it, so the quiet word never costs the notification. */
-  set(sessionId: string, value: Attention, o?: { quiet?: boolean }): void
+   *  else says it, so the quiet word never costs the notification.
+   *
+   *  `watched`: the Host reads this question on the session's screen, and says so when it is gone. Until it does, or sets
+   *  another value, no hook ends the wait: an agent the session runs beside the question goes on calling its tools, and
+   *  neither those calls nor the end of a turn say anything of what is on the screen. */
+  set(sessionId: string, value: Attention, o?: { quiet?: boolean; watched?: boolean }): void
   /** The session's screen no longer asks anything (the Host reads it, main/sessionAttention.ts). Ends a
    *  wait and nothing else: an approved command can run for minutes before its PostToolUse, and a question
    *  closed with Esc has none at all. */
@@ -60,10 +64,12 @@ interface SessionAttention {
   /** When the latest UserPromptSubmit seen for this session happened (its capture's stamp), or null
    *  before one with a stamp. A turn end older than this belongs to the turn before it. */
   promptAt: number | null
-  /** The wait it is in was told quietly only. */
+  /** The wait it is in was told quietly only, or may be another question than the one told aloud. */
   quiet: boolean
   /** The question of the calls in `outstanding` is off the screen: an idle notice says nothing of them. */
   answered: boolean
+  /** The Host watches the question on the screen (`set`): the hooks keep `outstanding` and leave the value. */
+  watched: boolean
 }
 
 export function createAttentionState(): AttentionState {
@@ -73,7 +79,7 @@ export function createAttentionState(): AttentionState {
   function recordFor(sessionId: string): SessionAttention {
     let record = sessions.get(sessionId)
     if (!record) {
-      record = { value: 'idle', outstanding: new Set(), promptAt: null, quiet: false, answered: false }
+      record = { value: 'idle', outstanding: new Set(), promptAt: null, quiet: false, answered: false, watched: false }
       sessions.set(sessionId, record)
     }
     return record
@@ -84,6 +90,13 @@ export function createAttentionState(): AttentionState {
     record.value = next
     record.quiet = quiet && next === 'waiting'
     for (const fn of listeners) fn(sessionId, next, quiet)
+  }
+
+  /** What a hook says of the session, unless the Host holds its question on the screen. The next question can take that one's
+   *  place there with no word between them, so the next hook that says it waits is told aloud, as after any other move. */
+  function hookValue(sessionId: string, record: SessionAttention, next: Attention): void {
+    if (record.watched) record.quiet = true
+    else setValue(sessionId, record, next)
   }
 
   return {
@@ -102,7 +115,7 @@ export function createAttentionState(): AttentionState {
         const record = recordFor(sessionId)
         if (typeof p.tool_use_id === 'string') record.outstanding.add(p.tool_use_id)
         record.answered = false
-        setValue(sessionId, record, 'working')
+        hookValue(sessionId, record, 'working')
       } else if (p.hook_event_name === 'PostToolUse') {
         // A PostToolUse for a session this state never saw a PreToolUse from has nothing to clear —
         // reading idle by default already gives the right answer, so no entry is created for it.
@@ -112,7 +125,7 @@ export function createAttentionState(): AttentionState {
         // This is also how a `waiting` session leaves that value: answering the prompt is what lets
         // the call proceed, and this is the first evidence that happened, so the same branch that
         // resolves an ordinary call also resolves a waiting one.
-        setValue(sessionId, record, record.outstanding.size === 0 ? 'idle' : 'working')
+        hookValue(sessionId, record, record.outstanding.size === 0 ? 'idle' : 'working')
       } else if (p.hook_event_name === 'Notification') {
         // A report of something that already happened is never a waiting screen, regardless of
         // anything else about the session.
@@ -159,16 +172,19 @@ export function createAttentionState(): AttentionState {
         if (!record) return
         if (happenedBefore(hookEventAt(p), record.promptAt)) return
         record.outstanding.clear()
-        setValue(sessionId, record, 'idle')
+        hookValue(sessionId, record, 'idle')
       }
     },
     set(sessionId, value, o) {
-      setValue(sessionId, recordFor(sessionId), value, o?.quiet === true)
+      const record = recordFor(sessionId)
+      record.watched = value === 'waiting' && o?.watched === true
+      setValue(sessionId, record, value, o?.quiet === true)
     },
     answered(sessionId) {
       const record = sessions.get(sessionId)
       if (record?.value !== 'waiting') return
       record.answered = true
+      record.watched = false
       setValue(sessionId, record, record.outstanding.size === 0 ? 'idle' : 'working')
     },
     forget(sessionId) {
