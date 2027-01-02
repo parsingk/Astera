@@ -50,6 +50,7 @@ import { readReviewerSettings } from '../core/settings/externalReviewersFile'
 import type { ExternalReviewer } from '../core/settings/externalReviewers'
 import { hostWorkerBaseEnv } from '../core/host/spawn'
 import { nodeProcFactory } from '../core/sessions/nodeProcFactory'
+import { watchExit } from '../core/acp/shared'
 import type { ProcFactory, ProcLike } from '../core/sessions/proc'
 import { profilePaths } from '../core/profile/paths'
 import { handleCommand, type OrchServerDeps } from '../core/orchestration/command'
@@ -64,14 +65,6 @@ const KEY = `${PLUGIN}:leaky`
 
 // A real child process on a loaded machine
 const until = <T>(f: () => T | Promise<T>, timeout = 20_000): Promise<T> => vi.waitFor(f, { timeout, interval: 25 })
-const alive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
 const sha16 = (v: string): string => createHash('sha256').update(v).digest('hex').slice(0, 16)
 const body = (r: { body: unknown }): Record<string, unknown> => r.body as Record<string, unknown>
 
@@ -121,13 +114,13 @@ const textOf = (v: unknown): string => {
 }
 const keep = (where: string, v: unknown): void => void seen.push({ where, text: textOf(v) })
 const log = (who: string) => (line: string) => keep(`${who} log`, line)
-/** Every agent process anything here started, with the environment it was given. */
-const spawns: { file: string; args: string[]; env: NodeJS.ProcessEnv; proc: ProcLike }[] = []
+/** Every agent process anything here started, with the environment it was given and whether its end was seen. */
+const spawns: { file: string; args: string[]; env: NodeJS.ProcessEnv; proc: ProcLike; hasExited: () => boolean }[] = []
 /** Every session manager made, disposed after the test whatever happened. */
 const chats: AcpSessionManager[] = []
 const spawn: ProcFactory = (file, args, opts) => {
-  const proc = nodeProcFactory(file, args, opts)
-  spawns.push({ file, args: [...args], env: { ...opts.env }, proc })
+  const { proc, hasExited } = watchExit(nodeProcFactory(file, args, opts))
+  spawns.push({ file, args: [...args], env: { ...opts.env }, proc, hasExited })
   return proc
 }
 
@@ -152,7 +145,7 @@ beforeAll(() => {
 afterAll(async () => {
   for (const m of chats.splice(0)) await m.dispose()
   // A probe or a start that failed half way can leave its agent behind: only the processes this test started are ended
-  for (const { proc } of spawns) if (proc.pid > 0 && alive(proc.pid)) proc.kill()
+  for (const { proc, hasExited } of spawns) if (proc.pid > 0 && !hasExited()) proc.kill()
   for (const [k, v] of Object.entries(savedTemp)) {
     if (v === undefined) delete process.env[k]
     else process.env[k] = v
@@ -526,8 +519,9 @@ describe('UA-48: no secret leaves the places it belongs', () => {
     remote.dispose()
     for (const c of chats) await c.dispose()
     await useRecorder.flush()
-    // Every agent process is gone, so nothing still writes while the files are read
-    await until(() => expect(spawns.filter((x) => x.proc.pid > 0 && alive(x.proc.pid)).map((x) => x.proc.pid)).toEqual([]))
+    // Every agent process is gone, so nothing still writes while the files are read. By its own end, not its pid: Windows
+    // hands the pid of an ended one to the next process
+    await until(() => expect(spawns.filter((x) => x.proc.pid > 0 && !x.hasExited()).map((x) => x.args)).toEqual([]))
 
     // ---- Each secret reached the agent it is for, and only that one
     const customSpawn = spawns.find((x) => x.args.includes(LEAKY) && x.args.includes('LEAK_API_KEY,ASTERA_GATEWAY_TOKEN'))!
