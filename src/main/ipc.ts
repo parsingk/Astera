@@ -1916,8 +1916,8 @@ export function registerIpc(
   ipcMain.handle('needs.list', () => needs.list())
   const pushOrchState = (state: OrchState): void => {
     orchPushes.push(state)
-    needs.changed()
     problemsPing.onState(state)
+    needs.changed()
   }
   // R3 gap 1: a local worker that starts or stops waiting on a person changes its Task's mark, and no commit pushes that
   // Only a move into or out of waiting: working and idle come and go all the time (final review)

@@ -235,7 +235,7 @@ describe('the wiring', () => {
     return src.slice(at).split('\n').slice(0, lines).join('\n')
   }
   it('hears of the Jobs, the verdicts, the prompts, the Host and the limits', () => {
-    expect(bodyOf(ipc, 'const pushOrchState = ', 3)).toContain('needs.changed()')
+    expect(bodyOf(ipc, 'const pushOrchState = ', 4)).toContain('needs.changed()')
     expect(ipc).toContain('attention.subscribe((id, value, quiet) => needs.attention(id, value, quiet))')
     expect(bodyOf(ipc, 'sessionAttention.pushed(m)', 4)).toContain('needs.pushed(m)')
     expect(bodyOf(ipc, 'routeByStatus(s)\n', 2)).toContain('if (!s.connected) needs.hostGone()')
