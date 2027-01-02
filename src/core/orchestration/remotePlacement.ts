@@ -122,7 +122,7 @@ export const evidenceFor = (s: Pick<OrchState, 'dispatches'>, taskId: string): P
 /** `task` once its result came: it was checked and reviewed there, and what they said is written where a Task checked here has
  *  it, for everything that reads a Task's checks and findings. */
 export function withEvidence(task: Task, e: PlacementEvidence): Task {
-  const { checks: _checks, reviewIssues: _issues, ...rest } = task
+  const { checks: _checks, checked: _at, reviewIssues: _issues, ...rest } = task
   return {
     ...rest,
     ...(e.checks.length > 0 ? { checks: e.checks.map((c) => ({ ...c, endedAt: e.finishedAt })) } : {}),

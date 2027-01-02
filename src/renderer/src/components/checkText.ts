@@ -1,6 +1,6 @@
 // A check's verdict in words, for the run's graph (a chip and its tooltip) and a Task's completion block (plugin Phase 5
 // C13). One source, so the two never word a check differently; pure, so the node tests hold it.
-import type { JobCheck } from '../../../core/types'
+import type { CompletionCheckDetail, JobCheck } from '../../../core/types'
 import type { NodeMeta } from '../../../core/orchestration/nodeMeta'
 import type { MessageKey, MessageParams } from '../../../core/i18n'
 import { formatRunDuration } from '../../../core/run/duration'
@@ -21,11 +21,11 @@ export const GLYPH: Record<GlyphKind, string> = { passed: '✓', failed: '✗', 
 
 /** A check's verdict: a command check's failure with its exit code, a plugin's without one (it has none), one that
  *  could not be made, one that could not tell whether the work passes (PE-B part 2), and one a person let the round go
- *  on without. */
-export function checkVerdict(c: { status: JobCheck['status']; exitCode?: number; skipped?: true; unknown?: true }, t: Translate): string {
+ *  on without. One that passed says how many tests it ran when its report did. */
+export function checkVerdict(c: Pick<CompletionCheckDetail, 'status' | 'exitCode' | 'tests' | 'skipped' | 'unknown'>, t: Translate): string {
   switch (c.status) {
     case 'passed':
-      return t('jobs.convergence.check.passed')
+      return c.tests && c.tests.passed > 0 && c.tests.failed === 0 ? t('jobs.convergence.check.passedCount', { n: c.tests.passed }) : t('jobs.convergence.check.passed')
     case 'failed':
       return c.exitCode !== undefined ? t('jobs.convergence.check.failed', { code: c.exitCode }) : t('jobs.convergence.check.failedNoCode')
     case 'timed-out':

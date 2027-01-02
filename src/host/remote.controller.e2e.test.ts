@@ -122,6 +122,7 @@ async function runtime(seed?: OrchState, o: { github?: OrchServerDeps['github'] 
     log: (m) => logs.push(m),
     onReady: () => {},
     onFailed: () => {},
+    onPhones: () => {},
     onHardCap: () => {}
   })
   const started = await startGateway({ identity, listen: '127.0.0.1', port: 0, link: { input: fromHost, output: toHost }, limits: { redeemPerMinute: 50 } })

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, vi } from 'vitest'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { mediaUrl, remoteMediaUrl } from '../../core/files/media'
+import { mediaUrl, remoteMediaUrl, taskMediaUrl } from '../../core/files/media'
 import { createMediaAllowlist } from './allowlist'
 import { handleMediaRequest, parseRange, routeMediaRequest } from './protocol'
 
@@ -169,6 +169,7 @@ describe('routeMediaRequest', () => {
     expect(await (await routeMediaRequest(new Request(mediaUrl('/a.mp4')), h)).text()).toBe('L')
     expect(h.remote).not.toHaveBeenCalled()
     expect(await (await routeMediaRequest(new Request(remoteMediaUrl({ runtimeId: 'r', projectId: 'p', path: 'a.mp4' })), h)).text()).toBe('R')
+    expect(await (await routeMediaRequest(new Request(taskMediaUrl({ runtimeId: 'local', taskId: 't', file: 'a.mp4' })), h)).text()).toBe('R')
     expect(h.local).toHaveBeenCalledTimes(1)
   })
   it('answers any other host with 404 and calls neither', async () => {

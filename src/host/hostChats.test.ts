@@ -261,6 +261,50 @@ describe('createHostChats — a roll reads the note, not the copy taken at adopt
   })
 })
 
+describe('createHostChats — the model of a chat', () => {
+  const MODELS = [
+    { provider: 'codex' as const, id: 'gpt-a', name: 'A', effortLevels: ['low', 'high'] },
+    { provider: 'codex' as const, id: 'gpt-b', name: 'B' }
+  ]
+  const asked: unknown[] = []
+  const codex = () => {
+    asked.length = 0
+    return rig({ provider: 'codex', threadId: 'th' }, () =>
+      stubAdapter({
+        listModels: async () => MODELS,
+        state: () => ({ ...stubAdapter().state(), provider: 'codex' as const }),
+        setModel: async (model, effort) => void asked.push([model, effort]),
+        send: async (text) => void asked.push(text)
+      })
+    )
+  }
+
+  it('is read and picked by the writer only', async () => {
+    const r = codex()
+    r.chats.adopt(r.entry())
+    expect(await r.chats.pickModel('c1', 'gpt-a', 'low')).toMatchObject({ model: 'gpt-a', effort: 'low' })
+    expect(await r.chats.models('c1')).toMatchObject({ model: 'gpt-a', effort: 'low' })
+    expect(r.entry().meta!.restore).toMatchObject({ chosenModel: 'gpt-a', chosenEffort: 'low' })
+    expect(r.chats.chosenEffortOf('c1')).toBe('low')
+    r.holders.heldBy('p1', 1)
+    await expect(r.chats.models('c1')).rejects.toThrow('writer')
+    await expect(r.chats.pickModel('c1', 'gpt-b', null)).rejects.toThrow('writer')
+  })
+
+  it('a turn after the app left goes out on the model picked there', async () => {
+    const r = codex()
+    r.chats.adopt(r.entry())
+    r.holders.heldBy('p1', 1)
+    r.registry.note('p1', { chosenModel: 'gpt-a', chosenEffort: 'high' })
+    r.holders.appGone(1)
+    await r.chats.send('c1', 'go on')
+    expect(asked).toEqual([['gpt-a', 'high'], 'go on'])
+    r.chats.deliver('c1', 'and on')
+    expect(asked).toEqual([['gpt-a', 'high'], 'go on', 'and on'])
+    expect(await r.chats.models('c1')).toMatchObject({ model: 'gpt-a', effort: 'high' })
+  })
+})
+
 describe('createHostChats — note (CT-16)', () => {
   it('merges into the live proc’s note of a session, and does nothing for one it does not know', () => {
     const r = rig()
@@ -644,6 +688,35 @@ describe('createHostChats — Slack card answers (Slack in the Host Task 7, P10)
     const before = n.procs[0].sent.length
     await expect(n.chats.answerCard('c1', id, { kind: 'approval', decision: 'accept' })).rejects.toThrow(/no open request/)
     expect(n.procs[0].sent.length).toBe(before)
+  })
+})
+
+// Mobile M3b design §4.2: a phone's stop, on a chat this Host writes.
+describe('createHostChats — the running turn stopped', () => {
+  const at = (status: 'idle' | 'working' | 'waiting', interrupt = vi.fn(async () => {})) => {
+    const state = { status, request: null, model: { model: null, effort: null, permissionMode: 'default' }, error: null, exitCode: null, errorDetail: null, outlivesHost: true }
+    const r = rig({}, () => stubAdapter({ state: () => state as never, interrupt }))
+    r.chats.adopt(r.entry())
+    return { ...r, interrupt }
+  }
+  it('interrupts a turn that works, and one that waits on a card', async () => {
+    for (const status of ['working', 'waiting'] as const) {
+      const r = at(status)
+      expect(await r.chats.interrupt('c1')).toEqual({ outcome: 'confirmed' })
+      expect(r.interrupt).toHaveBeenCalledTimes(1)
+    }
+  })
+  it('sends nothing to a chat that runs no turn', async () => {
+    const r = at('idle')
+    expect(await r.chats.interrupt('c1')).toEqual({ outcome: 'not-running' })
+    expect(r.interrupt).not.toHaveBeenCalled()
+  })
+  it('is not the one to stop a chat an app writes, and says why a stop failed', async () => {
+    const r = at('working')
+    r.holders.heldBy('p1', 1)
+    await expect(r.chats.interrupt('c1')).rejects.toThrow(/not the writer/)
+    expect(r.interrupt).not.toHaveBeenCalled()
+    await expect(at('working', vi.fn(async () => Promise.reject(new Error('no answer')))).chats.interrupt('c1')).rejects.toThrow('no answer')
   })
 })
 

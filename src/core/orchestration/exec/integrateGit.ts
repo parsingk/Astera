@@ -13,8 +13,10 @@ import { isSamePath } from '../../files/tree'
 import { createWorktree } from '../../worktrees/create'
 import { workerBaseFailure } from '../../worktrees/base'
 import { detectBaseRef, git as realGit, gitDir, gitVersionAtLeast, listGitWorktrees, toFullRef, GIT_WRITE_TIMEOUT_MS, type GitWorktreeRow } from '../../worktrees/git'
+import { keepOutputs, keptDirOf } from '../../worktrees/keepOutputs'
 import { dropMergedBranch, removeWorktree } from '../../worktrees/remove'
 import { askUntilAnswered, defaultActionPresenceCheck, type CheckResult, type PresenceCheck } from '../../worktrees/presence'
+import { t, type Lang } from '../../i18n'
 import type { WorktreeStore } from '../../worktrees/registry'
 import { defaultGateProbe, type Probe } from '../../sessions/pathProbe'
 import { endName, type End } from '../integrate'
@@ -168,6 +170,8 @@ export interface MergeSource {
 
 export interface IntegrateContext {
   log(m: string): void
+  /** The app's language: a `human` reason is a question a person reads (`why` and an `agent` reason stay in English) */
+  lang(): Lang
   /** Who is told Astera is moving HEAD (EG §26): in the app, its own collector, or the Host's through
    *  `work-units-git-op` in front of a Host that writes work units (appWorkUnits); `git-op` in the Host (R7). */
   /** Either may be async (R24): the Host's begin writes the merge record before it answers, and the
@@ -250,20 +254,14 @@ export async function integrateWorktrees(
   if (!dir)
     return {
       kind: 'human',
-      reason:
-        `합칠 폴더(${mergeInto})에서 git 을 돌릴 수 없어 워크트리를 합치지 못했습니다. 그 폴더가 ` +
-        `사라졌거나 git 저장소가 아닙니다.`,
+      reason: t(ctx.lang(), 'jobs.gate.merge.noGit', { folder: mergeInto }),
       why: `git cannot run in ${mergeInto}: the folder is gone or is not a git repository`
     }
   const head = await (ctx.git ?? realGit)(['symbolic-ref', '--quiet', 'HEAD'], { cwd: mergeInto })
   if (!head.ok)
     return {
       kind: 'human',
-      reason:
-        `합칠 폴더(${mergeInto})의 HEAD 가 브랜치를 가리키지 않아 워크트리를 합치지 않았습니다` +
-        `(분리된 HEAD 로, bisect 나 rebase 중일 수도 있습니다). 그 위에 병합하면 만든 커밋이 어느 ` +
-        `브랜치에도 남지 않고, 진행 중인 작업이 있다면 그것이 깨집니다. 브랜치를 체크아웃한 뒤 ` +
-        `이 Gate 를 해결해 주세요.`,
+      reason: t(ctx.lang(), 'jobs.gate.merge.detached', { folder: mergeInto }),
       why: `${mergeInto} is on a detached HEAD, perhaps in the middle of a bisect or a rebase; check out a branch there first`
     }
   // 표시 파일과 사람에게 보일 이름. rebase-apply 는 `git am` 도 쓴다.
@@ -273,11 +271,11 @@ export async function integrateWorktrees(
   // 읽지 않는다 — 진행 중인 작업 위에 병합을 거는 것이 이 확인이 막으려는 바로 그것이다.
   const markers = [
     ['rebase-merge', 'rebase'],
-    ['rebase-apply', 'rebase 또는 am'],
+    ['rebase-apply', t(ctx.lang(), 'jobs.gate.merge.op.rebaseOrAm')],
     ['BISECT_LOG', 'bisect'],
     ['CHERRY_PICK_HEAD', 'cherry-pick'],
     ['REVERT_HEAD', 'revert'],
-    ['MERGE_HEAD', '병합']
+    ['MERGE_HEAD', t(ctx.lang(), 'jobs.gate.merge.op.merge')]
   ] as const
   let busy: (typeof markers)[number] | undefined
   for (const m of markers) {
@@ -291,20 +289,14 @@ export async function integrateWorktrees(
     }
     return {
       kind: 'human',
-      reason:
-        `합칠 폴더의 git 디렉터리(${dir})에서 진행 중인 작업이 있는지 확인하지 못해 워크트리를 합치지 ` +
-        `않았습니다(${m[0]} 에 닿지 못했습니다. 네트워크 드라이브가 끊겼을 수 있습니다). 폴더에 닿는지 ` +
-        `확인한 뒤 이 Gate 를 해결해 주세요.`,
+      reason: t(ctx.lang(), 'jobs.gate.merge.stateUnknown', { dir, marker: m[0] }),
       why: `whether an operation is under way in ${mergeInto} could not be checked: ${path.join(dir, m[0])} did not answer`
     }
   }
   if (busy)
     return {
       kind: 'human',
-      reason:
-        `합칠 폴더에서 ${busy[1]} 작업이 진행 중(${busy[0]})이어서 워크트리를 합치지 ` +
-        `않았습니다. 그 중간에 병합하면 진행 중인 작업이 깨지므로 끝내거나 중단한 뒤 이 Gate 를 ` +
-        `해결해 주세요.`,
+      reason: t(ctx.lang(), 'jobs.gate.merge.busy', { operation: busy[1], marker: busy[0] }),
       why: `another git operation is under way in ${mergeInto} (${busy[0]}); finish or abort it first`
     }
 
@@ -326,16 +318,13 @@ export async function integrateWorktrees(
   if (!status.ok)
     return {
       kind: 'human',
-      reason: `합칠 폴더(${mergeInto})의 git 상태를 읽을 수 없어 워크트리를 합치지 못했습니다: ${status.stderr}`,
+      reason: t(ctx.lang(), 'jobs.gate.merge.statusUnread', { folder: mergeInto, error: status.stderr }),
       why: `the git status of ${mergeInto} could not be read: ${status.stderr}`
     }
   if (status.stdout !== '')
     return {
       kind: 'human',
-      reason:
-        `합칠 폴더에 커밋되지 않은 변경이 ${status.stdout.split('\n').length}개 있어 워크트리를 ` +
-        `합칠 수 없습니다. 커밋하거나 되돌린 뒤 이 Gate 를 해결해 주세요(추적되지 않는 새 파일은 ` +
-        `여기에 세지 않습니다).`,
+      reason: t(ctx.lang(), 'jobs.gate.merge.uncommitted', { count: status.stdout.split('\n').length }),
       why: `${mergeInto} has ${status.stdout.split('\n').length} uncommitted change(s) to tracked files; commit or revert them first`
     }
 
@@ -345,7 +334,7 @@ export async function integrateWorktrees(
   try {
     rows = await listGitWorktrees(mergeInto)
   } catch (e) {
-    return { kind: 'human', reason: `워크트리 목록을 읽을 수 없습니다: ${String(e)}`, why: `the worktrees of ${mergeInto} could not be read: ${String(e)}` }
+    return { kind: 'human', reason: t(ctx.lang(), 'jobs.gate.merge.listUnread', { error: String(e) }), why: `the worktrees of ${mergeInto} could not be read: ${String(e)}` }
   }
   // 경로 비교는 isSamePath 다 — 한쪽은 createWorktree 가 만들어 Dispatch 에 저장된 값이고 다른
   // 쪽은 git 이 방금 낸 값이라 대소문자나 구분자가 다를 수 있다(둘 다 절대경로이므로 결정적이다).
@@ -366,7 +355,7 @@ export async function integrateWorktrees(
     if (!at.ok && !kept)
       return {
         kind: 'human',
-        reason: `${end.branch} 브랜치를 합칠 폴더에 합치지 못했습니다: ${at.stderr || at.stdout}`,
+        reason: t(ctx.lang(), 'jobs.gate.merge.branchGone', { branch: end.branch, error: at.stderr || at.stdout }),
         why: `the branch ${end.branch} is not in ${mergeInto} any more: ${at.stderr || at.stdout}`
       }
     targets.push({ branch: end.branch, ref: at.ok ? own : end.commit!, head: at.ok ? at.stdout.split(' ')[0] : end.commit! })
@@ -524,12 +513,12 @@ export async function integrateWorktrees(
         // 사용자가 짐작하게 두지 않는다 — 이 경로가 있는 이유가 그것이다.
         const after = await (ctx.git ?? realGit)(['status', '--porcelain', '--untracked-files=no'], { cwd: mergeInto })
         const whole = after.ok && after.stdout === ''
-        const left = whole
-          ? '합칠 폴더는 병합 전 상태로 되돌렸습니다.'
-          : '**합칠 폴더가 병합 중간 상태로 남아 있을 수 있습니다. git status 로 직접 확인해 주세요.**'
         return {
           kind: 'human',
-          reason: `${target.branch} 브랜치를 합칠 폴더에 합치지 못했습니다: ${merged.stderr || merged.stdout}. ${left}`,
+          reason: t(ctx.lang(), whole ? 'jobs.gate.merge.branchRestored' : 'jobs.gate.merge.branchHalfway', {
+            branch: target.branch!,
+            error: merged.stderr || merged.stdout
+          }),
           why:
             `git merge of ${target.branch} failed: ${merged.stderr || merged.stdout}. ` +
             (whole ? 'The folder is as it was before that merge' : 'The folder may be left in the middle of that merge: check it with git status'),
@@ -579,7 +568,7 @@ export interface ReapContext {
     anyRunningIn(worktreePath: string): boolean
     kill(id: string): void
   }
-  dispatches(): readonly { sessionId: string; retained?: boolean; outcome?: unknown; endedAt?: string }[]
+  dispatches(): readonly { sessionId: string; retained?: boolean; outcome?: unknown; endedAt?: string; cwd?: string; startedAt?: string; git?: { base?: string } }[]
   isPathInUse(p: string): string | null
   log(m: string): void
   /** Asked right before the folder is removed, after its sessions are closed: a tag of what still
@@ -631,10 +620,14 @@ export async function reapWorktree(worktreePath: string, ctx: ReapContext, onBra
     return false
   }
   try {
-    if (ctx.beforeRemove) {
-      const busy = await ctx.beforeRemove(worktreePath)
-      if (busy !== null) throw new Error(`IN_USE: ${busy}`)
-    }
+    // Asked here too, not by the removal alone: nothing is taken out of a folder that stays
+    const busy = ctx.isPathInUse(worktreePath) ?? (await ctx.beforeRemove?.(worktreePath)) ?? null
+    if (busy !== null) throw new Error(`IN_USE: ${busy}`)
+    // A render the project ignores is in no commit, and `force` below removes it with the folder
+    const first = ctx.dispatches().filter((d) => d.cwd !== undefined && d.startedAt !== undefined && isSamePath(d.cwd, worktreePath)).sort((a, b) => Date.parse(a.startedAt!) - Date.parse(b.startedAt!))[0]
+    const { kept, left, cut } = await keepOutputs(worktreePath, { since: Date.parse(first?.startedAt ?? entry.createdAt), base: first?.git?.base })
+    if (kept > 0) ctx.log(`kept ${kept} result file(s) of ${worktreePath} in ${keptDirOf(worktreePath)}${left > 0 ? `, and ${left} more went with the folder` : ''}`)
+    if (cut) ctx.log(`${worktreePath} is too large to be looked through whole: a result file deep in it may have gone with it`)
     const removed = await removeWorktree({
       id: entry.id,
       force: true,

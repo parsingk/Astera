@@ -133,6 +133,10 @@ describe('OrchestrationStore', () => {
     expect(store.get().dispatches[0].endedAt).toBeTruthy()
     expect(store.get().tasks[0].status).toBe('blocked')
     expect(store.get().gates[0]).toMatchObject({ taskId: 'tsk_1', status: 'open' })
+    expect(store.get().gates[0].question).toMatch(/^The work of the external agent OpenCode was cut off: /)
+    await fs.writeFile(file, JSON.stringify(external), 'utf8')
+    await store.load({ aliveSessionIds: new Set(), lang: 'ja' })
+    expect(store.get().gates[0].question).toMatch(/^外部エージェント OpenCode の作業が途切れました: /)
   })
 
   it('leaves a Dispatch open when its session is still alive in the Host', async () => {
@@ -229,6 +233,22 @@ describe('OrchestrationStore', () => {
     expect(res.stuckInterruptions).toBe(0)
     expect(store.get().tasks[0].status).toBe('blocked')
     expect(store.get().gates).toHaveLength(1)
+  })
+
+  // Its run died with the Host that began it; the results before it still stand (recheck.ts)
+  it('drops a second look at the checks the last Host left under way', async () => {
+    const file = path.join(dir, 'orchestration.json')
+    const s = withOpenDispatch()
+    s.dispatches[0].endedAt = NOW
+    s.dispatches[0].outcome = 'succeeded'
+    s.tasks[0].status = 'completed'
+    s.tasks[0].checks = [{ configId: 'c', name: 'Test', status: 'passed' }]
+    s.tasks[0].recheck = { at: NOW }
+    await fs.writeFile(file, JSON.stringify(s), 'utf8')
+    const store = new OrchestrationStore(file)
+    await store.load()
+    expect(store.get().tasks[0]).not.toHaveProperty('recheck')
+    expect(store.get().tasks[0]).toMatchObject({ status: 'completed', checks: s.tasks[0].checks })
   })
 
   it('counts nothing stuck when the Dispatch closed and the gate could open', async () => {
@@ -744,6 +764,10 @@ describe('OrchestrationStore', () => {
     expect(store.get().tasks[0].status).toBe('blocked')
     expect(store.get().gates).toHaveLength(1)
     expect(store.get().gates[0].taskId).toBe(s.tasks[0].id)
+    expect(store.get().gates[0].question).toBe('The app restarted and the checks were cut off. Run them again?')
+    await fs.writeFile(file, JSON.stringify(s), 'utf8')
+    await store.load({ lang: 'es' })
+    expect(store.get().gates[0].question).toBe('La aplicación se reinició y las comprobaciones se interrumpieron. ¿Ejecutarlas de nuevo?')
   })
 
   // 연속 실패로 세지 않는다 — 인프라 사정이지 작업이 틀린 것이 아니다

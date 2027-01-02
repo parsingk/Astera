@@ -54,6 +54,7 @@ import { providerOf } from '../core/providers/meta'
 import { ensureOnWindowsPath } from '../core/sessions/windowsPath'
 import { ensureInstallDirOnPath } from '../core/sessions/installDirPath'
 import { SessionManager, askCodexWindowsReady, defaultSpawnChecks } from '../core/sessions/manager'
+import type { Asks } from '../core/sessions/sessionDriver'
 import { defaultSessionTitle } from '../core/sessions/title'
 import type { PtyFactory, PtyLike } from '../core/sessions/pty'
 import { StatusLineManager, resolveNodePath, withUseReports } from '../core/sessions/statusline'
@@ -124,6 +125,9 @@ export interface HostSpawnerDeps {
   /** The Host's own worktree registry (Host S3, §3.1): the fork behind `--worktree new`, and the three
    *  `OrchServerDeps` names this file used to refuse. */
   worktrees: Pick<HostWorktrees, 'fork' | 'mergeInto' | 'makeRunWorktree' | 'mergeWorktrees' | 'removeWorktrees'> & Partial<Pick<HostWorktrees, 'list'>>
+  /** Whether a session asks a person something now (core/sessions/sessionDriver.ts Asks): a prompt typed into a session
+   *  waits for the answer. Absent (test rigs): it does not. */
+  asks?: Asks
   /** Whether an attached app still does worktree work itself (`server.appKeeps`, ruling R4). Asked
    *  fresh on every `owns` call — an app can attach or detach between two of them. */
   appKeepsWorktrees(): boolean
@@ -589,7 +593,7 @@ export function createHostSpawner(d: HostSpawnerDeps): HostSpawner | null {
   sessions.enforceHooks = () => statusLine.ensureEnforceFiles()
   const noDaemon = d.codexNoDaemon ?? codexNoDaemonProbe(platform)
   const enforce: EnforceStart = {
-    args: (provider) => (provider === 'claude' ? statusLine.enforceChatArgs() : statusLine.enforceCodexArgs()),
+    args: (provider) => (provider === 'claude' ? statusLine.enforceChatArgs() : statusLine.codexHookArgs({ enforce: true, asks: false })),
     blocker: (provider, kind) =>
       enforceBlocker(provider, cliVersions(provider)) ??
       (provider === 'claude' && managedHooks.off() ? 'ENFORCE_UNAVAILABLE: hooks-off' : null) ??
@@ -598,6 +602,11 @@ export function createHostSpawner(d: HostSpawnerDeps): HostSpawner | null {
     warm: enforceWarm({ cliVersions, managedHooks, noDaemon })
   }
   sessions.enforce = enforce
+  // Not to a codex without --no-daemon: a daemon another session started would run the hook, with that session's file
+  sessions.codexHooks = (id, o) => {
+    const args = statusLine.codexHookArgs({ enforce: o.enforce, asks: o.asks && noDaemon() })
+    return args && { args, hookOutPath: statusLine.hookOutOf(id) }
+  }
   // The sandbox for Claude (sandbox design §6): its settings twins, the version floor Enforce asks (one probe for both),
   // npm's cache folder and on Linux the git excludes, prepared by a sandboxed start here or in the Host's chat sessions.
   // On Windows its shell runs in Codex's sandbox when it can (claude shell sandbox design D4), as the app's does: under the
@@ -933,6 +942,7 @@ export function createHostSpawner(d: HostSpawnerDeps): HostSpawner | null {
         const p = registry.sessionPty(sid)
         return p === null ? null : registry.lastOutput(p)
       },
+      ...(d.asks ? { asks: d.asks } : {}),
       isAlive: (sid) => registry.sessionPty(sid) !== null,
       killSession: (sid) => {
         const p = registry.sessionPty(sid)

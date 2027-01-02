@@ -23,7 +23,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { jobsViewOf, needsPersonFromTurn, runsTimelineOf, type RuntimeFacts } from './remoteReads'
 import { archivedProfilesOfJob, profileIdsOfJob } from '../core/orchestration/archivedProfiles'
 import { createPresence } from './presence'
-import { agentCaller, handleCommand, handleExit, outsideSandbox, PENDING_START_WINDOW_MS, sandboxedCaller, withUnsaidNote, type OrchServerDeps } from '../core/orchestration/command'
+import { agentCaller, handleCommand, handleExit, outsideSandbox, PENDING_START_WINDOW_MS, sandboxedCaller, withUnsaidNote, type HostSession, type OrchServerDeps } from '../core/orchestration/command'
 import type { CompletionCheckInput } from '../core/orchestration/pluginChecks'
 import { OrchestrationStore, isValidState, type OrchLoadResult } from '../core/orchestration/store'
 import { applyPendingReports, readPendingReports, type QueuedReport } from '../core/orchestration/pendingDrain'
@@ -38,9 +38,12 @@ import { sweepStaleSpecFiles } from '../core/orchestration/exec/specFiles'
 import { transcriptFileOf } from '../core/orchestration/exec/externalReview'
 import { readExternalLogTail } from '../core/orchestration/exec/externalLogTail'
 import { coordinatorReleaseOf } from '../core/orchestration/exec/releaseDefer'
-import type { ControllerKind, OrchCall, OrchCaller } from '../core/host/orchProtocol'
+import type { ControllerKind, ControllerPrincipal, OrchCall, OrchCaller } from '../core/host/orchProtocol'
 import { mcpRefusal } from '../core/host/mcpGate'
 import { controllerRefusal } from '../core/host/controllerGate'
+import { PHONE_COMMANDS } from '../core/host/phoneGate'
+import { createSinceChecks } from './sinceChecks'
+import { createPhoneReads, phoneNotFound, phoneSessionArgs, type PhonePrincipal } from './phoneReads'
 import type { ControlPlaneReport } from '../core/controlPlane/report'
 import { PLUGIN_COMMAND_PERMISSIONS, PLUGIN_SENSITIVE_COMMANDS, pluginRefusal } from '../core/host/pluginGate'
 import type { PluginAudit } from '../core/plugins/pluginAudit'
@@ -82,6 +85,9 @@ import type { HostJournal } from './hostJournal'
 import type { RunReportPoster } from './runReportPost'
 import type { HostEventLog } from './eventLog'
 import { pollEvents } from './eventsPoll'
+import type { AccountModels } from './accountModels'
+import type { AccountsUsage } from './accountsUsage'
+import { isPhoneAdminCommand, type PhoneAdmin } from './phoneAdmin'
 import { NOT_WRITER, type HostUnderstanding } from './hostUnderstanding'
 import type { HostWorkUnits } from './hostWorkUnits'
 import { ensureProject, findProject } from '../core/orchestration/projects'
@@ -99,7 +105,10 @@ import { DESKTOP_ACTOR, HOST_ACTOR, actorOf, type JournalActor } from '../core/c
 import { recordingGhRunner, recordingGitRunner, workOfSession, type UseCaller, type UseRecorder } from './credentials/recordUses'
 import { defaultPrGit } from '../core/github/prCreate'
 import { parseJournalOps } from '../core/continuity/journalOps'
+import { foldersLetGo } from '../core/orchestration/taskOutputs'
 import { createFilesPort } from '../core/files/filesPort'
+import { createResultFiles } from '../core/files/resultFiles'
+import { dropKept, goneOf, keptDirOf, keptNoteOf } from '../core/worktrees/keepOutputs'
 import { createServerGit } from './serverGit'
 import { createFileIndex } from '../core/files/fileIndex'
 import { LocalHistoryStore } from '../core/localHistory/store'
@@ -610,7 +619,7 @@ export function createHostOrch(a: {
    *  `worktree-*` names, answered on this side of the request-receipt line because none of them goes
    *  through `handleCommand` (R1: the app is their only caller). Absent exactly when there is no
    *  spawner (R5): with no spawner nothing built here ever reaches `worktrees`, so the four answer 501. */
-  worktrees?: Pick<HostWorktrees, 'call'> & Partial<Pick<HostWorktrees, 'isRegistered' | 'list'>>
+  worktrees?: Pick<HostWorktrees, 'call'> & Partial<Pick<HostWorktrees, 'isRegistered' | 'list' | 'root'>>
   /** The next fire time of a scheduled Job's armed template (the driving's loop), for `jobs-view`. Absent: none. */
   nextFireOf?(runId: string): number | null
   /** Paired remote controllers (src/host/controllers.ts, remote runtime design §3.3). Absent: this Host pairs nobody,
@@ -621,7 +630,7 @@ export function createHostOrch(a: {
   closeControllerConns?(conns: Array<{ linkGen: number; conn: string }>): void
   /** The Remote Gateway's supervisor (remote runtime design §2.3): `runtime-reload` and `runtime-status`. Absent on a
    *  Host built without one; both then answer 501. */
-  gateway?: { reload(o?: { now?: boolean }): Promise<void>; status(): GatewayState }
+  gateway?: { reload(o?: { now?: boolean }): Promise<void>; status(): GatewayState; phonesStatus?(): GatewayState }
   /** Where claude, codex and git sit on the Host's own PATH, for `runtime-status` (headless Host package design §4, the
    *  agents check). Absent (a Windows Host): the answer carries no `tools`. */
   lookupTools?(): Promise<ToolLookup>
@@ -790,6 +799,12 @@ export function createHostOrch(a: {
    *  accepted `state-put` with a base included, and read by `events-poll`. Absent: no events are kept, and
    *  `events-poll` answers 501. */
   events?: Pick<HostEventLog, 'committed' | 'read' | 'tail' | 'next'> | null
+  /** What the accounts have used, for a paired phone (accountsUsage.ts). Absent: `accounts-usage` answers 501. */
+  accountsUsage?: AccountsUsage | null
+  /** What a new conversation on an account starts on, for a paired phone (accountModels.ts). Absent: `accounts-models` answers 501. */
+  accountModels?: Pick<AccountModels, 'read'> | null
+  /** What a person manages their phones with (phoneAdmin.ts). Absent: this Host keeps no phones, and `phones-*` answers 501. */
+  phoneAdmin?: PhoneAdmin
   /** How It Works in the Host (hostUnderstanding.ts, E1 §3, §4): handed every Run a commit finishes, and
    *  the app's `understanding-unit` and the app's and MCP's `understanding-regenerate`. Absent: this Host
    *  records no Run, and both calls answer 501. */
@@ -890,6 +905,8 @@ export function createHostOrch(a: {
   // Built at the first ask: only a call that marks the default needs the descriptors.
   let descriptors: ReturnType<typeof makeDescriptors> | undefined
   const loggedIn = a.isLoggedIn ?? ((x: Account) => isLoggedIn(x, (descriptors ??= makeDescriptors(process.platform))))
+  const probe = a.serverRuns?.probe
+  const resultFiles = createResultFiles(probe ? { probe: (real) => probe.probe(real) } : {})
   const placementFiles = createPlacementFiles(path.join(a.profileDir, 'placements'))
   const drive = a.drive
   // Only a Host that drives Jobs can carry one out
@@ -924,6 +941,21 @@ export function createHostOrch(a: {
     } catch (err) {
       a.log(`events: recording a commit failed on the Host: ${String(err)}`)
     }
+  }
+
+  /** What was kept of the folders no attempt names any more goes with the record that named them (Mobile M3d design §2.3),
+   *  whatever deleted it: a person, a reset, or the thirty days. What cannot be removed now, the sweep takes, and what was
+   *  moved out of a folder that then could not be removed: the person was told that folder is still there. */
+  const dropLetGo = (prev: OrchState, next: OrchState): void => {
+    const folders = foldersLetGo(prev, next)
+    if (folders.length === 0) return
+    const drop = async (): Promise<void> => {
+      const gone = await goneOf(folders)
+      await dropKept(gone, a.worktrees?.root?.())
+      for (const f of folders.filter((x) => !gone.includes(x)))
+        if (await keptNoteOf(f)) a.log(`kept result files — left ${keptDirOf(f)}: its work folder is still there`)
+    }
+    void drop().catch((err) => a.log(`kept result files — could not remove them all: ${String(err)}`))
   }
 
   /** E1 §3: a Run this commit finished, caught as an edge (runRecord.ts), is handed to How It Works so
@@ -1002,8 +1034,11 @@ export function createHostOrch(a: {
       // aside … — it is not a report this app can read" about a report that applied perfectly well.
       const queued = await readPendingReports({ dir: pendingReportsDirIn(a.profileDir), log: a.log })
       const alive = a.aliveSessionIds()
+      // What this start asks a person, in the language of the settings as they are now
+      const lang = a.drive ? await a.drive.checks.lang() : undefined
       loadResult = await store.load({
         aliveSessionIds: alive,
+        ...(lang ? { lang } : {}),
         reportedDispatchIds: reportedDispatchIdsOf(queued.map((q) => q.report))
       })
       // The restart cleanup is a transition like any other (the app did this at its boot): every worker it
@@ -1011,6 +1046,7 @@ export function createHostOrch(a: {
       journalSafely('recording the load', () => a.journal?.loaded({ before: loadResult!.before, state: store.get() }))
       // And to the public event log (SDK 1d), from the state the file held. A profile with no file has no before.
       if (loadResult.before) recordEvents(loadResult.before, store.get())
+      if (loadResult.before) dropLetGo(loadResult.before, store.get())
       // **The stale spec sweep, once, here** (§2.7), after the cleanup because only the cleanup knows
       // which Dispatches are still open. This load is the one place every writer of that folder is
       // past its restart: the Host's own spawns wait on `ready()`, and an app in front of a Host
@@ -1171,6 +1207,7 @@ export function createHostOrch(a: {
         // P5) and its version under this Host's life as the key (J6, P1).
         journalSafely('recording a commit', () => a.journal?.committed({ prev, next, version: committed, actor }))
         recordFinishedRuns(prev, next)
+        dropLetGo(prev, next)
         kickDriver()
       },
       now: a.now,
@@ -1223,6 +1260,7 @@ export function createHostOrch(a: {
         return await readExternalLogTail(transcriptFileOf(path.join(a.profileDir, 'orch', 'specs'), taskId, dispatchId))
       },
       ...(a.auditWrites ? { auditWrites: a.auditWrites } : {}),
+      resultFiles,
       ...(a.jobSources ? { jobSources: a.jobSources } : {}),
       ...(a.pluginTools ? { pluginTools: a.pluginTools } : {}),
       ...(a.completionChecks ? { completionChecks: a.completionChecks } : {}),
@@ -1336,7 +1374,7 @@ export function createHostOrch(a: {
       writeOff: async (r) => {
         const dispatchId = String(r.args.dispatchId)
         if (!heldOnlyByReport.has(dispatchId)) return
-        const res = writeOffDispatch(store.get(), { dispatchId }, a.now())
+        const res = writeOffDispatch(store.get(), { dispatchId, lang: a.drive?.checks.langNow() }, a.now())
         if (!res.closed) return
         await depsFor(throwaway(), HOST_ACTOR).setState(res.state)
         a.log(
@@ -1449,6 +1487,7 @@ export function createHostOrch(a: {
     if (hadState) {
       journalSafely('recording a state-put', () => a.journal?.committed({ prev, next: landed, version: committed, actor: DESKTOP_ACTOR }))
       recordFinishedRuns(prev, landed)
+      dropLetGo(prev, landed)
     } else a.log('state-put: taken before this Host held a state, so it is not journaled as a diff from nothing')
     // An accepted whole state is a commit like any other (R5): the app may have just added the work
     // the driver is to place. A refused one above changed nothing, so it kicks nothing.
@@ -1558,6 +1597,53 @@ export function createHostOrch(a: {
       if (kind !== null) kinds.set(ids[i], kind)
     })
     return (id) => kinds.get(id) ?? null
+  }
+
+  /** `jobs-view` and `runs-timeline` (remote runtime design Phase 6, X1-05), over `whole`: this Host's state, or a phone's
+   *  world of it. `shown` is what the view is folded from, and `journal` whether the timeline has the journal's rows. */
+  const jobsRead = async (cmd: 'jobs-view' | 'runs-timeline', args: Record<string, unknown>, whole: () => OrchState, shown: (s: OrchState) => OrchState, journal = true): Promise<Reply> => {
+    const worktrees = a.worktrees?.list?.() ?? []
+    // Asked asynchronously with a deadline, never stat'ed on this thread (review I5): a folder not answered yet
+    // counts as present, and the next ask has its answer.
+    // The registry's folders and every folder a Run worked in: a Job row counts only the worktrees still there.
+    if (cmd === 'jobs-view') await folders.check([...worktrees.map((w) => w.path), ...whole().dispatches.map((d) => d.cwd)])
+    // The archived profiles each schedule uses, for its row's "waiting" line (lifecycle design §5). Read only when a
+    // schedule names a profile; a store that cannot be read says none, since the row is a hint and the fire the gate
+    const st = whole()
+    const profiles =
+      cmd === 'jobs-view' && st.jobs.some((j) => j.schedule !== undefined && profileIdsOfJob(st, j.id).length > 0)
+        ? await readAgentProfiles(a.profileDir).then((p) => p.profiles, () => [])
+        : []
+    const facts: RuntimeFacts = {
+      aliveSessionIds: a.aliveSessionIds(),
+      worktrees,
+      nextFireOf: (id) => a.nextFireOf?.(id) ?? null,
+      exists: (p) => folders.peek(p) !== 'missing',
+      journalTimeline: (id, st, lang) => (journal ? (a.journal?.timeline(id, st, lang) ?? []) : []),
+      journalBusy: () => a.journal?.busy?.() ?? false,
+      nowMs: Date.parse(a.now()),
+      archivedOf: (id) => archivedProfilesOfJob(whole(), id, profiles).map((p) => p.name),
+      ...(cmd === 'jobs-view' && { needsPersonOf: await needsPersonOfOpen(st) })
+    }
+    if (cmd === 'runs-timeline') return runsTimelineOf(whole(), args, facts)
+    // A controller's rows are folded from the state it is pushed (ruling R8-2): whose revoke paused a schedule is
+    // this Runtime's own to show (remote governance design §5.3, R7-3), and the fold would carry it onto the row.
+    const view = jobsViewOf(shown(whole()), args.project, facts)
+    if (view.status !== 200) return view
+    // What the Runtime holds back and why (remote short resources design §5.3), read after the fold: the counts of
+    // the Runs this view shows only, so another project's waiting does not redraw this one
+    const body = view.body as { snapshot: OrchSnapshot }
+    const waits = a.holdNow ? await a.holdNow().catch(() => null) : null
+    const held = waits ? heldAmong(body.snapshot.runs, waits.held) : null
+    const away = waits?.away ? runsOf(body.snapshot.runs).filter((id) => waits.away?.includes(id)) : []
+    const snapshot: OrchSnapshot = {
+      ...body.snapshot,
+      ...(waits?.hold ? { hold: waits.hold } : {}),
+      ...(held ? { held } : {}),
+      ...(away.length > 0 ? { away } : {})
+    }
+    // The state version the view was folded from: the controller's view says the Runtime's own (review minor).
+    return { status: 200, body: { ...body, snapshot, version } }
   }
 
   const stateGet = async (
@@ -1714,10 +1800,13 @@ export function createHostOrch(a: {
   }
 
   /** Whose receipts these are (remote runtime design §3.9, N11): a controller by the client the Host bound it to,
-   *  everyone else by the session they sent, as before. A NUL cannot occur in either. */
+   *  everyone else by the session they sent, as before. A NUL cannot occur in either. A phone's are its grant's too (Mobile M1
+   *  design §8): once a person changes what it may see, what it was answered before is not its to read again. */
   const receiptCaller = (sessionId: string, from: OrchCaller | undefined): string =>
     from?.role === 'controller' && from.principal
-      ? `controller:${from.principal.clientId}`
+      ? from.principal.phone
+        ? `phone:${from.principal.clientId}:${JSON.stringify(from.principal.phone)}`
+        : `controller:${from.principal.clientId}`
       : from?.role === 'plugin' && from.plugin
         ? `plugin:${from.plugin.id}`
         : sessionId
@@ -1810,6 +1899,48 @@ export function createHostOrch(a: {
       ...(from?.role === 'cli' && from.agentShell === true ? { agentShell: true as const } : {})
     },
     boxed: await sandboxedCaller({ sessionSandboxed: a.sessionSandboxed }, { sessionId })
+  })
+
+  const NO_SERVER_RUNS = 'this Host does not run configurations for a paired computer'
+  /** A server run command (server runs design §5.3) of a paired computer, or a phone's `media-probe`, over `state`. */
+  const serverRun = async (cmd: string, args: Record<string, unknown>, principal: ControllerPrincipal, state: OrchState): Promise<Reply> =>
+    a.serverRuns
+      ? serverRunCommand({
+          cmd,
+          args,
+          caller: { principal, agent: agentCaller({ sessionId: '', role: 'controller', principal }) },
+          state,
+          ...a.serverRuns,
+          configsFile: path.join(a.profileDir, 'run-configs.json'),
+          platform: process.platform,
+          appAttached: () => a.hasApp()
+        })
+      : { status: 501, body: { error: NO_SERVER_RUNS } }
+
+  const isPhone = (p: ControllerPrincipal | undefined): p is PhonePrincipal => p?.phone !== undefined
+  /** A session this Host holds, an agent's chat too (its rows are the manager's, not a registry's). */
+  const sessionOf = async (id: string): Promise<HostSession | null> =>
+    (a.sessions.sessionById ? await a.sessions.sessionById(id) : (await a.sessions.listSessions()).find((s) => s.id === id)) ?? a.acpSessions?.rows().find((s) => s.id === id) ?? null
+  /** A paired phone's reads (Mobile M1 design §8). They commit nothing, so the marks they are given are nobody's. */
+  const phoneReads = createPhoneReads({
+    state: () => store.get(),
+    deps: () => depsFor(throwaway(), HOST_ACTOR),
+    worktrees: () => a.worktrees?.list?.() ?? [],
+    session: sessionOf,
+    jobs: (cmd, args, state, journal) => jobsRead(cmd, args, state, (s) => s, journal),
+    sessions: async (cmd, args, principal) =>
+      (await a.remoteSessions?.read(cmd, args, await remoteCallerOf('', { role: 'controller', principal, toOthers: () => {} }))) ?? { status: 501, body: { error: `${cmd} is not answered by this Host` } },
+    glance: async (s) => (await a.remoteSessions?.glance(s)) ?? {},
+    turn: async (s) => (await a.remoteSessions?.turn(s)) ?? { status: 'unknown', prompt: 'unknown' },
+    sinceChecks: createSinceChecks({ read: async (folder) => (await a.changes?.state?.(folder)) ?? null, now: Date.now, log: a.log }),
+    rollOf: (s) => (isAgentTerminalId(s.id) ? a.agentLimitResume?.stateOf(s.id) : a.rolling?.stateOf(s.id)) ?? null,
+    files: resultFiles,
+    media: (args, state, principal) => serverRun('media-probe', args, principal, state),
+    overview: (principal) => a.overview?.({ rows: false, checks: false, caller: { clientId: principal.clientId, permission: principal.permission } }) ?? null,
+    events: a.events ?? null,
+    accountsUsage: a.accountsUsage ?? null,
+    accountModels: a.accountModels ?? null,
+    version: a.version
   })
 
   /** `astera app js` (agent workspace design). Answered by the Host, never by `handleCommand`: the
@@ -2234,8 +2365,20 @@ export function createHostOrch(a: {
         // bound them to (`from.principal`, X1-08), before receipts and before any command, so a refused call leaves
         // no receipt and reaches nothing.
         if (from?.role === 'controller') {
-          const refused = controllerRefusal(cmd, from.principal)
+          const refused = controllerRefusal(cmd, from.principal, args)
           if (refused) return refused
+          // **A phone's reads leave here** (Mobile M1 design §8), answered from its own world alone: nothing below knows
+          // which projects it may see. A receipt is its own, so `requests-show` goes on, and so does a change, whose target
+          // is looked for in that world below the receipt line.
+          const { principal } = from
+          const action = isPhone(principal) && cmd !== 'requests-show' ? PHONE_COMMANDS[cmd].action : null
+          if (isPhone(principal) && (action === 'see' || action === 'leave')) {
+            if (request !== undefined) return { status: 400, body: { error: `${cmd} does not take a request id` } }
+            // Its receipts and its connections go with it
+            if (action === 'leave') return a.phoneAdmin ? await a.phoneAdmin('phones-revoke', { id: principal.clientId }) : { status: 501, body: { error: 'this Host keeps no phones' } }
+            await ready()
+            return await phoneReads.answer(cmd, args, principal)
+          }
         }
         // **And plugins pass theirs** (plugin runtime design P12), with the permissions the person granted, which the
         // Host's runtime put on the call from its own record: refused before receipts and before any command.
@@ -2326,48 +2469,7 @@ export function createHostOrch(a: {
         }
         if (cmd === 'jobs-view' || cmd === 'runs-timeline') {
           await ready()
-          const worktrees = a.worktrees?.list?.() ?? []
-          // Asked asynchronously with a deadline, never stat'ed on this thread (review I5): a folder not answered yet
-          // counts as present, and the next ask has its answer.
-          // The registry's folders and every folder a Run worked in: a Job row counts only the worktrees still there.
-          if (cmd === 'jobs-view') await folders.check([...worktrees.map((w) => w.path), ...store.get().dispatches.map((d) => d.cwd)])
-          // The archived profiles each schedule uses, for its row's "waiting" line (lifecycle design §5). Read only when a
-          // schedule names a profile; a store that cannot be read says none, since the row is a hint and the fire the gate
-          const st = store.get()
-          const profiles =
-            cmd === 'jobs-view' && st.jobs.some((j) => j.schedule !== undefined && profileIdsOfJob(st, j.id).length > 0)
-              ? await readAgentProfiles(a.profileDir).then((p) => p.profiles, () => [])
-              : []
-          const facts: RuntimeFacts = {
-            aliveSessionIds: a.aliveSessionIds(),
-            worktrees,
-            nextFireOf: (id) => a.nextFireOf?.(id) ?? null,
-            exists: (p) => folders.peek(p) !== 'missing',
-            journalTimeline: (id, st, lang) => a.journal?.timeline(id, st, lang) ?? [],
-            journalBusy: () => a.journal?.busy?.() ?? false,
-            nowMs: Date.parse(a.now()),
-            archivedOf: (id) => archivedProfilesOfJob(store.get(), id, profiles).map((p) => p.name),
-            ...(cmd === 'jobs-view' && { needsPersonOf: await needsPersonOfOpen(st) })
-          }
-          if (cmd === 'runs-timeline') return runsTimelineOf(store.get(), args, facts)
-          // A controller's rows are folded from the state it is pushed (ruling R8-2): whose revoke paused a schedule is
-          // this Runtime's own to show (remote governance design §5.3, R7-3), and the fold would carry it onto the row.
-          const view = jobsViewOf(from?.role === 'controller' ? sanitizeForController(store.get()) : store.get(), args.project, facts)
-          if (view.status !== 200) return view
-          // What the Runtime holds back and why (remote short resources design §5.3), read after the fold: the counts of
-          // the Runs this view shows only, so another project's waiting does not redraw this one
-          const body = view.body as { snapshot: OrchSnapshot }
-          const waits = a.holdNow ? await a.holdNow().catch(() => null) : null
-          const held = waits ? heldAmong(body.snapshot.runs, waits.held) : null
-          const away = waits?.away ? runsOf(body.snapshot.runs).filter((id) => waits.away?.includes(id)) : []
-          const snapshot: OrchSnapshot = {
-            ...body.snapshot,
-            ...(waits?.hold ? { hold: waits.hold } : {}),
-            ...(held ? { held } : {}),
-            ...(away.length > 0 ? { away } : {})
-          }
-          // The state version the view was folded from: the controller's view says the Runtime's own (review minor).
-          return { status: 200, body: { ...body, snapshot, version } }
+          return await jobsRead(cmd, args, () => store.get(), from?.role === 'controller' ? sanitizeForController : (st) => st)
         }
         // **The public event log's read (SDK 1d)**: answered here, not by the command layer, since it is not a CLI
         // command. Read only, and it needs no load: the log is fed by commits, not read from the state. MCP and a
@@ -2631,6 +2733,7 @@ export function createHostOrch(a: {
               ...(leftover ? { leftover } : {}),
               appAttached: a.hasApp(),
               gateway: a.gateway.status(),
+              ...(a.gateway.phonesStatus ? { phonesGateway: a.gateway.phonesStatus() } : {}),
               clients: a.controllers?.list() ?? [],
               ...(a.controllers ? { health: a.controllers.health(), pairings: a.controllers.pendingPairings() } : {})
             }
@@ -2680,6 +2783,13 @@ export function createHostOrch(a: {
           // The name too, for the CLI's line: the record is gone once revoked, and the CLI cannot look it up (ruling R8-3)
           return { status: 200, body: { revoked: true, clientId: id, name, ...paused } }
         }
+        // **The phones, for a person on this computer only** (Mobile M1 design §11): reading them too, since what they answer
+        // holds the text of a QR code and the digits a person compares
+        if (isPhoneAdminCommand(cmd)) {
+          if ((from?.role !== 'app' && from?.role !== 'cli') || agentShell(from, sessionId)) return { status: 403, body: { error: AGENT_REFUSAL(cmd) } }
+          if (!a.phoneAdmin) return { status: 501, body: { error: 'this Host keeps no phones' } }
+          return await a.phoneAdmin(cmd, args)
+        }
         if (cmd === 'workspace-list' || cmd === 'workspace-stop' || cmd === 'workspace-close' || cmd === 'workspace-size') {
           if (from?.role !== 'app') return { status: 403, body: { error: `${cmd} is the app’s to send` } }
           if (!a.workspaces) return { status: 501, body: { error: 'this Host has no agent app workspace' } }
@@ -2713,6 +2823,13 @@ export function createHostOrch(a: {
             observing = { key: held.observe.key, fp: held.observe.fp, recorded: held.observe.recorded }
             runArgs = held.observe.args
           } else claimed = held
+        }
+        // **A phone's change finds its target in the phone's own world first** (Mobile M1 design §8), and then runs as anybody's.
+        // Below the receipt line, so a call sent again is answered though what it stopped is gone since.
+        if (isPhone(from?.principal) && cmd !== 'requests-show') {
+          await ready()
+          if (!(await phoneReads.reaches(cmd, args, from.principal.phone))) return claimed === null ? phoneNotFound(args) : settleRequest(claimed, cmd, marks, phoneNotFound(args))
+          if (cmd === 'sessions-create') runArgs = phoneSessionArgs(args, store.get())
         }
         // **Answered by the Host, below the receipt line (plan ruling P2).** The CLI puts an id on every
         // call, so a command above the line would refuse `astera app js` outright.
@@ -2926,18 +3043,9 @@ export function createHostOrch(a: {
           const answered =
             from?.role !== 'controller'
               ? { status: 400, body: { error: `${cmd} is for a paired computer` } }
-              : a.serverRuns && from.principal
-                ? await serverRunCommand({
-                    cmd,
-                    args,
-                    caller: { principal: from.principal, agent: agentCaller({ sessionId, role: from.role, principal: from.principal }) },
-                    state: store.get(),
-                    ...a.serverRuns,
-                    configsFile: path.join(a.profileDir, 'run-configs.json'),
-                    platform: process.platform,
-                    appAttached: () => a.hasApp()
-                  })
-                : { status: 501, body: { error: 'this Host does not run configurations for a paired computer' } }
+              : from.principal
+                ? await serverRun(cmd, args, from.principal, store.get())
+                : { status: 501, body: { error: NO_SERVER_RUNS } }
           // A control that acted is an effect: the link's resend after a lost answer replays it instead of finding no
           // receipt (a ▶ that started, a save that wrote). A refusal marks nothing and leaves no receipt
           if (SERVER_RUN_CONTROL_COMMANDS.has(cmd) && answered.status >= 200 && answered.status < 300) marks.effects += 1
@@ -3047,7 +3155,8 @@ export function createHostOrch(a: {
         // still the agent's.
         const actor = actorOf({ sessionId, role: from?.role, client: from?.client, remote: from?.remote, principal: from?.principal, plugin: from?.plugin, state: store.get() })
         const r = await handleCommand(depsFor(marks, actor, useOf(from, sessionId), from?.principal?.kind), { sessionId, role: from?.role, principal: from?.principal, ...(from?.byToken === true ? { byToken: true as const } : {}), ...(from?.role === 'cli' && from.agentShell === true ? { agentShell: true as const } : {}) }, cmd, runArgs)
-        const answered = answerOf(r, marks)
+        const whole = answerOf(r, marks)
+        const answered = isPhone(from?.principal) ? await phoneReads.told(cmd, whole, from.principal) : whole
         // **Who drives, on `status`, from the Host and not from `handleCommand`** (R6): the two fields
         // exist only on a Host that drives, and their absence tells a script this one does not.
         // A driver that cannot say costs the two fields, never the status itself.

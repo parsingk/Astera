@@ -33,7 +33,7 @@
 // **A local read.** No Host, no state file, exit 0 — the same footing as `--help`. A caller asking
 // what the commands are must get an answer with nothing running.
 import { CLI_ERROR_CODES, CLI_PROTOCOL, exitCodeFor, type CliErrorCode } from './cliOutput'
-import { USAGE, invocationLine, type CommandUsage, type PublicCommand, type UsageFlag } from './cliUsage'
+import { USAGE, documentedCommands, invocationLine, type CommandUsage, type PublicCommand, type UsageFlag } from './cliUsage'
 
 /** `--id <jobId>` where the placeholder names a Task. Repeated often enough to be worth a name. */
 const req = (name: string, value: string, about: string): UsageFlag => ({
@@ -399,6 +399,24 @@ const SESSION = {
     summary: 'the dispatches of one Task',
     flags: [req('task', '<taskId>', 'the Task to list them for')]
   },
+  'tasks-media': {
+    summary: 'the videos and images a Task made, looked for in its work folder now or where they were kept',
+    detail: 'Twenty at most, videos first, and how many there are. For a person: an agent session is refused.',
+    flags: [req('id', '<taskId>', 'the Task'), { name: 'revision', value: '<n>', about: 'an earlier revision (default the last one tried)' }]
+  },
+  'tasks-media-chunk': {
+    summary: 'one piece of a video or image a Task made',
+    detail: 'For a person: an agent session is refused.',
+    flags: [
+      req('id', '<taskId>', 'the Task'),
+      req('file', '<path>', 'the file, as tasks-media names it'),
+      req('offset', '<n>', 'where the piece starts, in bytes'),
+      req('length', '<n>', 'how many bytes, 4 MiB at most'),
+      { name: 'revision', value: '<n>', about: 'the revision tasks-media was asked for' },
+      { name: 'since', value: '<json>', about: 'the identity and size the first piece gave: another file is refused' },
+      { name: 'bytes', value: '<true|false>', about: 'false for the hash alone' }
+    ]
+  },
   'tasks-check-output': {
     summary: "a failed check's captured output, sliced by character (the MCP server's get_check_output)",
     flags: [
@@ -502,6 +520,11 @@ const SESSION = {
     summary: "read a finished run's report",
     detail: 'The report the Host stored when the run finished; null for a run that finished before reports. For a person: an agent session is refused.',
     flags: [req('id', '<runId>', 'the run')]
+  },
+  'runs-kept': {
+    summary: 'how many result files kept from removed work folders a delete would take, and their size',
+    detail: 'Deletes nothing. For a person: an agent session is refused.',
+    flags: [req('id', '<jobId|runId>', 'the Job or the run a delete would name')]
   },
   'runs-completion': {
     summary: "where each Task of a run stands in completion (the MCP server's get_completion)",
@@ -678,6 +701,13 @@ const NOT_SWITCHED = [
   'runtime-diagnose',
   'runtime-status',
   'runtime-serve',
+  'phones-on',
+  'phones-off',
+  'phones-status',
+  'phones-pair',
+  'phones-approve',
+  'phones-set',
+  'phones-revoke',
   'runtime-pair',
   'runtime-clients',
   'runtime-revoke',
@@ -957,7 +987,7 @@ const entryFor = (name: string, entry: CommandUsage, isPublic: boolean): AgentCo
  */
 export function agentContext(): AgentContext {
   const commands = [
-    ...Object.entries(USAGE).map(([name, entry]) => entryFor(name, entry, true)),
+    ...documentedCommands().map((name) => entryFor(name, USAGE[name], true)),
     ...Object.entries(SESSION as Record<string, CommandUsage>).map(([name, entry]) =>
       entryFor(name, entry, false)
     )

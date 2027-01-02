@@ -33,6 +33,23 @@ describe('collaborationResultOf', () => {
     })
   })
 
+  it('names the commit its checks ran on, and the one the folder is at now', () => {
+    const checks = [{ configId: 'c1', name: 'unit', status: 'passed' as const, endedAt: 'b' }]
+    const s = state([task({ checks, checked: { head: 'c1c', clean: true } })], [dsp({ git: { base: 'b1', head: 'b2' } })])
+    expect(collaborationResultOf(s, 'tsk_1')!.observed).toMatchObject({ checkedCommit: 'c1c' })
+    expect(collaborationResultOf(s, 'tsk_1')!.observed).not.toHaveProperty('currentCommit')
+    expect(collaborationResultOf(s, 'tsk_1', undefined, [], undefined, { head: 'c1c', changed: false })!.observed).toMatchObject({ checkedCommit: 'c1c', currentCommit: 'c1c' })
+    expect(collaborationResultOf(s, 'tsk_1', undefined, [], undefined, { head: 'c1c', changed: false })!.observed).not.toHaveProperty('changedSinceChecks')
+    expect(collaborationResultOf(s, 'tsk_1', undefined, [], undefined, { head: 'd', changed: true })!.observed).toMatchObject({ checkedCommit: 'c1c', currentCommit: 'd', changedSinceChecks: true })
+  })
+
+  it('says neither commit of a revision that is not the last, nor of a Task nothing checked', () => {
+    const now = { head: 'd', changed: true }
+    const s = state([task({ revision: 2, checks: [{ configId: 'c1', name: 'unit', status: 'passed' }], checked: { head: 'c1c', clean: true } })], [dsp(), dsp({ id: 'dsp_2', revision: 2 })])
+    for (const observed of [collaborationResultOf(s, 'tsk_1', 1, [], undefined, now)!.observed, collaborationResultOf(state([task()], [dsp()]), 'tsk_1', undefined, [], undefined, now)!.observed])
+      for (const k of ['checkedCommit', 'currentCommit', 'changedSinceChecks']) expect(observed).not.toHaveProperty(k)
+  })
+
   it('an earlier revision gives that revision attempt and says it was superseded', () => {
     const s = state([task({ revision: 2 })], [dsp({ id: 'dsp_1', report: 'one' }), dsp({ id: 'dsp_2', revision: 2, report: 'two' })])
     const old = collaborationResultOf(s, 'tsk_1', 1)!

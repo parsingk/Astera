@@ -58,6 +58,7 @@ const rig = (
       state = next
     },
     now: () => NOW,
+    lang: () => 'en',
     log,
     ...(externalLive ? { externalLive } : {})
   })

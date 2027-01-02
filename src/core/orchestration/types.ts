@@ -65,7 +65,19 @@ export interface CheckDiagnostic {
   file?: string
   line?: number
   message: string
+  /** What the test failed with, as its report has it, at most CHECK_DETAIL_MAX characters. Not part of `message`, which is
+   *  what makes a finding the same one in the next round. */
+  detail?: string
   severity?: 'error' | 'warning'
+}
+
+export const CHECK_DETAIL_MAX = 400
+
+/** How many tests of a check's report came to what; one that broke before it could fail is `failed`. */
+export interface CheckTests {
+  passed: number
+  failed: number
+  skipped: number
 }
 
 export interface CheckResult {
@@ -81,6 +93,8 @@ export interface CheckResult {
   exitCode?: number
   /** ANSI 를 벗긴 마지막 4000자. not-run 에는 없다 */
   outputTail?: string
+  /** From the test report its configuration names, whether it passed or not. Absent without one this run wrote whole. */
+  tests?: CheckTests
   startedAt?: string
   endedAt?: string
   /** 라운드 사이에서 fail→pass→fail 로 흔들렸다(설계 §7). 자동으로 무시되지 않는다 — 표시만이다 */
@@ -310,7 +324,7 @@ export interface PlacementEvidence {
   /** The worker's own words. */
   report?: string
   changedPaths: string[]
-  checks: Pick<CheckResult, 'configId' | 'name' | 'status' | 'exitCode' | 'outputTail' | 'unstable'>[]
+  checks: Pick<CheckResult, 'configId' | 'name' | 'status' | 'exitCode' | 'outputTail' | 'unstable' | 'tests' | 'diagnostics' | 'diagnosticsTotal'>[]
   /** `issues`: what the last review found, at most EVIDENCE_ISSUES_MAX. `rounds`: how many reviews it took. */
   review?: {
     reviewer: string
@@ -627,6 +641,12 @@ export interface JobRun {
   autoDispatch?: boolean
 }
 
+/** The commit a folder is at, and whether it holds nothing outside it; null when git could not say. */
+export interface FolderState {
+  head: string
+  clean: boolean | null
+}
+
 export interface Task {
   id: string
   /** 이 Task 가 어느 회차의 것인가. **정의 Task 에는 없다** — 그쪽은 jobId 를 든다. 둘 중 하나만
@@ -690,7 +710,7 @@ export interface Task {
   /** The Task was cancelled (`tasks cancel`, universal agents Task 14): by whom (a session id or `'person'`), when, why,
    *  and whether its stop was confirmed: true only once the end of every process the cancel stopped was seen
    *  (Dispatch.exitObserved), or at once when nothing of it was running. Dropped when the Task leaves `failed` in any way
-   *  (state.ts leavingFailed): a Task set going again is no longer cancelled. */
+   *  (state.ts leavingEnd): a Task set going again is no longer cancelled. */
   cancelled?: { by: string; at: string; reason?: string; confirmed: boolean }
   /** Review Dispatches of this Task removed while the process behind each may still be running (universal agents Task 14,
    *  fix round 3): a failed external review's, removed as its Gate opens before its end was seen (reviewGate.gateDispatch),
@@ -722,6 +742,14 @@ export interface Task {
   validateConfigIds?: string[]
   /** 마지막 검증 라운드의 check 별 결과. 라운드마다 덮어쓴다 — 이력은 Journal 과 status 메시지에 */
   checks?: CheckResult[]
+  /** What the folder was at when `checks` were judged; absent when git could not say. Kept back from the public DTO
+   *  (TASK_HIDDEN): `tasks result` says the commit, and whether the code went on since (checkedCommit.ts). */
+  checked?: FolderState
+  /** Its checks run once more, at a person's word (`tasks recheck`, recheck.ts), since `at`, which names the round. The
+   *  status and the results stay as they are until it ends; whatever sets the Task going takes this off (leavingEnd). */
+  recheck?: { at: string }
+  /** Why the last recheck could not be made, one line; the results are still the ones before it. Until the next one. */
+  recheckFailed?: string
   /** configId → 라운드별 판정. unstable 판정의 근거(convergence.ts 의 unstableChecks) */
   checkHistory?: Record<string, ('passed' | 'failed')[]>
   /** A round a person let go on past a check that could not be made (plugin Phase 5 C9 `skip-check`): the attempt whose

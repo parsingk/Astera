@@ -87,6 +87,7 @@ type Over = {
   onNativeSession?: (sessionId: string, nativeSessionId: string) => void
   readAccounts?: () => Promise<Account[]>
   hookTap?: (sessionId: string, payload: unknown) => void
+  asks?: (sessionId: string) => Promise<boolean>
 }
 const rig = async (over: Over = {}) => {
   // Preflight C8: a profile per rig, removed after the test (the Host writes host/rolling.json there).
@@ -135,7 +136,8 @@ const rig = async (over: Over = {}) => {
     log: () => {},
     logCodex: () => {},
     watchHooks: false,
-    ...(over.hookTap ? { hookTap: over.hookTap } : {})
+    ...(over.hookTap ? { hookTap: over.hookTap } : {}),
+    ...(over.asks ? { asks: over.asks } : {})
   })
   return { profileDir, registry, ptys, open, payloads, spawned, events, rolled, rolling, ownerQuestion: (e: { sessionId: string; asked: boolean }) => ownerQuestion(e) }
 }
@@ -146,6 +148,16 @@ const payload = (pct: number) => ({ session_id: 'cs', transcript_path: path.join
 beforeEach(() => vi.useFakeTimers())
 
 describe('createHostRolling (S6 Task 9)', () => {
+  // Mobile M3b design §4.1: without it a carry-on line goes into a menu, and its Enter picks the menu's first choice
+  it('gives the codex coordinator the Host’s word on whether a session asks a person something', async () => {
+    const before = captured.codexDeps.length
+    const r = await rig({ asks: async (id) => id === 's1' })
+    const deps = captured.codexDeps[before] as CodexRollingDeps
+    expect(await deps.asks?.('s1')).toBe(true)
+    expect(await deps.asks?.('s2')).toBe(false)
+    r.rolling.dispose()
+  })
+
   // Task D review Minor 5: the codex coordinator asks whose codex holds a rollout about the session's pty process. Lost,
   // that wiring went back to folder and time without a word.
   it('gives the codex coordinator the session’s pty pid and this platform’s owner reader', async () => {
@@ -534,7 +546,7 @@ describe('createHostRolling — chat chains (chat takeover, lifts R20)', () => {
       ...(over.chatNotice ? { chatNotice: over.chatNotice } : {})
     })
     const deps = captured.deps[before] as Deps & { tell?: (sessionId: string, reason: unknown) => void }
-    const codexDeps = captured.codexDeps[codexBefore] as { tell?: (sessionId: string, reason: unknown) => void }
+    const codexDeps = captured.codexDeps[codexBefore] as CodexRollingDeps
     disposers.push(() => rolling.dispose())
     return {
       accounts,
@@ -546,8 +558,9 @@ describe('createHostRolling — chat chains (chat takeover, lifts R20)', () => {
       mayActDep: (id: string) => deps.mayAct(id),
       spawnDep: (o: RollSpawnOpts) => deps.spawn(o),
       sendDep: (channel: 'session:rolled' | 'session:rollState', payload: unknown) => deps.send(channel, payload),
-      tellDep: (id: string, reason: unknown) => codexDeps.tell?.(id, reason),
-      claudeTell: deps.tell
+      tellDep: (id: string, reason: unknown) => codexDeps.tell?.(id, reason as never),
+      claudeTell: deps.tell,
+      codexDeps
     }
   }
   const disposers: Array<() => void> = []
@@ -555,7 +568,7 @@ describe('createHostRolling — chat chains (chat takeover, lifts R20)', () => {
   const fakeChats = (open = false) => ({
     has: (id: string) => id === 'c1', procOf: () => 'p1', info: () => null, spawn: vi.fn(() => ({ id: 'c2', accountId: 'a2', cwd: 'D:/p', status: 'running', title: 't', kind: 'chat' }) as SessionInfo),
     started: vi.fn(async () => true), kill: vi.fn(), deliver: vi.fn(), hasOpenRequest: () => open,
-    chosenModelOf: () => 'opus', bypassedOf: () => false, subscribe: () => () => {}
+    chosenModelOf: () => 'opus', chosenEffortOf: () => 'high', bypassedOf: () => false, subscribe: () => () => {}
   })
   it('routes a chat chain’s write through the writer, drops the Enter, and kills through chats', () => {
     const chats = fakeChats()
@@ -585,6 +598,13 @@ describe('createHostRolling — chat chains (chat takeover, lifts R20)', () => {
     const h = harness({ chats, chatMayAct: () => true })
     h.spawnDep({ kind: 'chat', account: h.accounts[1], cwd: 'D:/p', resumeSessionId: 'th', startedBy: 'agent', restoreExtra: { rolledFrom: 'c1', roll: {} as never } })
     expect(chats.spawn).toHaveBeenCalledWith(expect.objectContaining({ startedBy: 'agent' }))
+  })
+  it('carries the model of a chat chain, of either CLI, into its respawn', () => {
+    const chats = fakeChats()
+    const h = harness({ chats, chatMayAct: () => true })
+    expect([h.codexDeps.chosenModelOf?.('c1'), h.codexDeps.chosenEffortOf?.('c1'), h.codexDeps.chosenModelOf?.('a-terminal')]).toEqual(['opus', 'high', null])
+    h.spawnDep({ kind: 'chat', account: h.accounts[1], cwd: 'D:/p', resumeSessionId: 'th', model: 'opus', effort: 'high', restoreExtra: { rolledFrom: 'c1', roll: {} as never } })
+    expect(chats.spawn).toHaveBeenCalledWith(expect.objectContaining({ model: 'opus', effort: 'high' }))
   })
   it('carries the agent profile of a chat chain into its respawn', () => {
     const chats = fakeChats()

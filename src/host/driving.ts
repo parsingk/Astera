@@ -146,6 +146,8 @@ export function createHostDriving(d: {
   spawner: Pick<HostSpawner, 'sessionBusy' | 'typeInto' | 'isRetiring' | 'inFlight'>
   /** The agent terminal manager's turn: what the spawner cannot say of an `agt_` session (it answers null). Optional for the test fakes. */
   agentTurn?: (id: string) => { alive: boolean; state: SessionState; prompt: 'permission' | 'question' | null } | null
+  /** Whether a session asks a person something now: no nudge is typed into it then. Optional for the test fakes. */
+  asks?: DispatchLoopContext['asks']
   /** The ACP session manager, read at the call: a chat coordinator's liveness and turn. Optional for the test fakes. */
   acp?: () => Pick<AcpSessionManager, 'record' | 'turnOf'> | null
   worktrees: Pick<HostWorktrees, 'fork' | 'integrate' | 'reap' | 'isRegistered'>
@@ -284,7 +286,7 @@ export function createHostDriving(d: {
       const s = deps.getState()
       const t = unchecked(s).find((x) => x.id === id)
       if (!t || t.status !== seen.status || t.updatedAt !== seen.updatedAt) continue
-      const r = (d.interruptStalled ?? interruptStalledTask)(s, { taskId: id }, new Date(d.nowMs()).toISOString())
+      const r = (d.interruptStalled ?? interruptStalledTask)(s, { taskId: id, lang: d.checks.langNow() }, new Date(d.nowMs()).toISOString())
       if (!r.interrupted) {
         refused.set(id, seenAs(t))
         log(`task=${id} is ${t.status} with nothing checking it, and its restart Gate was refused`)
@@ -507,6 +509,7 @@ export function createHostDriving(d: {
     typeInto: (id, text) => {
       d.spawner.typeInto(id, text)
     },
+    ...(d.asks ? { asks: d.asks } : {}),
     // A finished Run's grace (FINISHED_RUN_GRACE_MS): what an app or Slack typed, never the Host's own.
     lastPersonInputAt: (id) => {
       const p = d.registry.sessionPty(id)

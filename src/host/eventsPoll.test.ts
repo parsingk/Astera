@@ -32,6 +32,24 @@ describe('events-poll', () => {
     expect(out.body).toMatchObject({ events: [{ id: `ev_${A}_2` }], cursor: `ev_${A}_2`, gap: false })
   })
 
+  // Mobile M1 design §10
+  it('for one who may hear only some: passes over the others, moves on past them, keeps waiting, and gives no payload', async () => {
+    vi.useFakeTimers()
+    const r = ring()
+    const mine = { only: (e: { runId?: string }) => e.runId === 'run_2', bare: true }
+    r.append([draft('run.started'), { ...draft('task.started'), runId: 'run_2', taskId: 't1', projectId: 'p2' }], 'T')
+    const now = await pollEvents(r, { after: `ev_${A}_0` }, mine)
+    expect(now.body).toEqual({ events: [{ id: `ev_${A}_2`, type: 'task.started', sequence: 2, occurredAt: 'T', projectId: 'p2', runId: 'run_2', taskId: 't1' }], cursor: `ev_${A}_2`, gap: false })
+    let answered = false
+    const later = pollEvents(r, { after: r.tail(), waitMs: 10_000 }, mine).then((x) => ((answered = true), x))
+    r.append([draft('run.completed')], 'T')
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(answered).toBe(false)
+    r.append([draft('run.completed')], 'T')
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect((await later).body).toEqual({ events: [], cursor: `ev_${A}_4`, gap: false })
+  })
+
   it('refuses arguments it cannot use', async () => {
     const r = ring()
     for (const args of [
@@ -58,6 +76,19 @@ describe('events-poll', () => {
     await vi.advanceTimersByTimeAsync(5_000)
     r.append([draft('run.completed')], 'T')
     expect((await answer).body).toMatchObject({ events: [{ id: `ev_${A}_1`, type: 'run.completed' }], gap: false })
+  })
+
+  it('waits longer for a reader who may: up to four minutes for a phone', async () => {
+    vi.useFakeTimers()
+    const r = ring()
+    const phone = { waitMax: 240_000 }
+    expect((await pollEvents(r, { waitMs: 240_001 }, phone)).status).toBe(400)
+    let answered = false
+    const answer = pollEvents(r, { after: r.tail(), waitMs: 240_000 }, phone).then((x) => ((answered = true), x))
+    await vi.advanceTimersByTimeAsync(239_000)
+    expect(answered).toBe(false)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect((await answer).body).toMatchObject({ events: [], gap: false })
   })
 
   it('keeps waiting past events its types skip, and answers empty at the window with the cursor moved', async () => {

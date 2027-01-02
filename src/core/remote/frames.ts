@@ -3,6 +3,9 @@
 // object from the fields it knows, so a field a sender added (a `role`, `permission`, `session` or `principal`)
 // never travels further (D2.1).
 
+import type { PhoneGrant } from './phoneGrant'
+import type { ProtocolRange } from './phoneText'
+
 export const FRAME_CAP = 1 << 20
 export const STRING_CAP = 64 * 1024
 export const GATEWAY_PROTOCOL = 1
@@ -17,8 +20,60 @@ export interface ClientInfo {
   agent?: boolean
 }
 
+/** What a phone sends before it is signed in (Mobile M1 design §6, §7); its calls are a controller's. */
+export type PhoneFrame =
+  | { t: 'phone-pair'; offer: string; key: string; name: string; platform?: 'ios' | 'android'; signature: string; protocol: ProtocolRange }
+  | { t: 'phone-hello'; device: string; protocol: ProtocolRange }
+  | { t: 'phone-proof'; signature: string; client: { version?: string } }
+/** A signed-in phone goes off the screen and stays connected, or comes back (Mobile M4 design §4): the Gateway pings one at
+ *  rest seldom and waits longer for it. Not the Host's to know. */
+export interface PhoneRest {
+  t: 'phone-rest'
+  on: boolean
+}
+
+/** Why a phone was refused, or its connection closed. `PHONE_OFF` is the switch, not an end of the pairing: the phone keeps
+ *  its key and tries again. `PHONE_GRANT_CHANGED` too: it signs in again and learns the new one. `PHONE_FAILED` at a sign-in:
+ *  this computer cannot read its paired phones just now, or the signature came too late, and the phone tries again.
+ *  `PHONE_SIGNED_IN_AGAIN`: it has a newer connection, and only that one is heard. */
+export type PhoneRefusal =
+  | 'PHONE_OFF'
+  | 'PHONE_NOT_PAIRED'
+  | 'PHONE_GRANT_CHANGED'
+  | 'PHONE_PROTOCOL'
+  | 'PHONE_OFFER_USED'
+  | 'PHONE_OFFER_ENDED'
+  | 'PHONE_KEY'
+  | 'PHONE_REFUSED'
+  | 'PHONE_FAILED'
+  | 'PHONE_SIGNED_IN_AGAIN'
+
+/** What a phone is sent before it is signed in, and as it is. */
+export type PhoneServerFrame =
+  /** The person at this computer is asked, for so long. */
+  | { t: 'phone-waiting'; ms: number; displayName: string; platform: string }
+  | { t: 'phone-paired'; device: string; runtimeId: string; displayName: string; grant: PhoneGrant }
+  | { t: 'phone-challenge'; nonce: string; protocol: number }
+  | {
+      t: 'phone-ready'
+      protocol: number
+      runtimeId: string
+      displayName: string
+      version: string
+      bootId: string
+      platform: string
+      serverTime: string
+      device: { id: string; name: string }
+      grant: PhoneGrant
+      /** Every address phones connect at, here or not at this moment: the phone keeps them for when this one does not answer. */
+      addresses: string[]
+    }
+  | { t: 'phone-refused'; code: PhoneRefusal; protocol?: ProtocolRange }
+
 /** Controller to Gateway. */
 export type ControllerFrame =
+  | PhoneFrame
+  | PhoneRest
   | { t: 'auth'; token: string; client: ClientInfo }
   | { t: 'redeem'; code: string; name: string; client: ClientInfo }
   | { t: 'call'; id: string; cmd: string; args: Record<string, unknown>; request?: string; retry?: true }
@@ -80,11 +135,16 @@ export type ServerFrame =
   | { t: 'ping' }
   | { t: 'pong' }
   | SubscriptionFrame
+  | PhoneServerFrame
 
 /** Gateway to Host, over the link. */
 export type GatewayLinkFrame =
   | { t: 'gateway-ready'; port: number; address: string; fingerprint: string }
   | { t: 'gateway-failed'; code: string; message: string }
+  /** The same of each of the phones' own addresses (Mobile M1 design §5); the two above are the computers'. A Gateway that
+   *  listens anywhere goes on, and tries again where it could not. */
+  | { t: 'gateway-phones-ready'; port: number; address: string; fingerprint: string }
+  | { t: 'gateway-phones-failed'; address: string; code: string; message: string }
   /** `client` is what the controller's own auth frame said (remote governance design §7.2), checked again here. */
   | { t: 'auth'; conn: string; tokenHash: string; client?: ClientInfo }
   | { t: 'redeem'; conn: string; code: string; name: string }
@@ -92,17 +152,22 @@ export type GatewayLinkFrame =
   | { t: 'conn-closed'; conn: string }
   | { t: 'subscribe'; conn: string; sub: string; pty: string; fromSeq?: number; bootId?: string }
   | { t: 'unsubscribe'; conn: string; sub: string }
+  | (PhoneFrame & { conn: string })
 
 /** Host to Gateway, over the link. */
 export type HostLinkFrame =
-  /** `code` RUNTIME_BUSY: the pairing is fine but already holds as many connections as it may (security audit SEC-2). */
-  | { t: 'authed'; conn: string; ok: boolean; hello?: HelloFrame; code?: 'RUNTIME_BUSY' }
+  /** `code` RUNTIME_BUSY: the pairing is fine but already holds as many connections as it may (security audit SEC-2).
+   *  RUNTIME_OFFLINE: Remote is off for computers and the Gateway runs for phones (Mobile M1 design §5). */
+  | { t: 'authed'; conn: string; ok: boolean; hello?: HelloFrame; code?: 'RUNTIME_BUSY' | 'RUNTIME_OFFLINE' }
   | { t: 'redeemed'; conn: string; ok: boolean; clientId?: string; token?: string; reason?: string }
   | { t: 'result'; conn: string; id: string; status: number; body: unknown; replayed?: true; observed?: true }
   | { t: 'close-conn'; conn: string; code: string }
   /** A piece of a result too large for one link line (§3.1): the Gateway puts the pieces together. */
   | { t: 'chunk'; conn: string; ref: string; i: number; n: number; data: string }
   | (SubscriptionFrame & { conn: string })
+  /** A frame for a phone, and what becomes of its connection: it waits for the person, for the phone's proof, is signed in,
+   *  or is closed. */
+  | { t: 'phone'; conn: string; then: 'wait' | 'prove' | 'ready' | 'close'; frame: PhoneServerFrame }
 
 type Fail = { error: string }
 const fail = (error: string): Fail => ({ error })
@@ -149,6 +214,31 @@ const call = (v: Record<string, unknown>): Omit<Extract<ControllerFrame, { t: 'c
     ...(v.retry === true ? { retry: true as const } : {})
   }
 }
+
+const versions = (v: unknown): ProtocolRange | null =>
+  isObj(v) && protocolOk(v.min) && protocolOk(v.max) && v.min >= 1 && v.max >= v.min ? { min: v.min, max: v.max } : null
+
+/** A phone's own frames, the same on both hops. */
+const phone = (v: Record<string, unknown>): PhoneFrame | Fail => {
+  if (v.t === 'phone-proof') {
+    const c = client(v.client)
+    if (!str(v.signature, 200) || v.signature === '' || !c) return fail('phone-proof needs a signature')
+    return { t: 'phone-proof', signature: v.signature, client: c.version !== undefined ? { version: c.version } : {} }
+  }
+  const protocol = versions(v.protocol)
+  if (!protocol) return fail(`${String(v.t)} needs the protocols the phone knows`)
+  if (v.t === 'phone-hello') {
+    if (!str(v.device, 64) || v.device === '') return fail('phone-hello needs a device')
+    return { t: 'phone-hello', device: v.device, protocol }
+  }
+  if (!str(v.offer, 64) || v.offer === '' || !str(v.key, 200) || v.key === '' || !str(v.name, 128) || !str(v.signature, 200) || v.signature === '')
+    return fail('phone-pair needs an offer, a key, a name and a signature')
+  if (v.platform !== undefined && v.platform !== 'ios' && v.platform !== 'android') return fail('a phone is ios or android')
+  return { t: 'phone-pair', offer: v.offer, key: v.key, name: v.name, ...(v.platform !== undefined ? { platform: v.platform } : {}), signature: v.signature, protocol }
+}
+
+const PHONE_SERVER_FRAMES = new Set(['phone-waiting', 'phone-paired', 'phone-challenge', 'phone-ready', 'phone-refused'])
+const PHONE_NEXT = new Set(['wait', 'prove', 'ready', 'close'])
 
 const seqOk = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1
 const sizeOk = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 10_000
@@ -284,6 +374,12 @@ export function parseControllerFrame(v: unknown): ControllerFrame | Fail {
     case 'unsubscribe':
       if (!str(v.sub, ID_MAX) || v.sub === '') return fail('unsubscribe needs a sub id')
       return { t: 'unsubscribe', sub: v.sub }
+    case 'phone-pair':
+    case 'phone-hello':
+    case 'phone-proof':
+      return phone(v)
+    case 'phone-rest':
+      return typeof v.on === 'boolean' ? { t: 'phone-rest', on: v.on } : fail('phone-rest says on or off')
     default:
       return fail(`unknown frame type ${JSON.stringify(String(v.t)).slice(0, 40)}`)
   }
@@ -297,11 +393,16 @@ export function parseLinkFrame(v: unknown, from: 'gateway' | 'host'): GatewayLin
   if (from === 'gateway') {
     switch (v.t) {
       case 'gateway-ready':
-        if (typeof v.port !== 'number' || !str(v.address, 256) || !str(v.fingerprint, 128)) return fail('bad gateway-ready')
-        return { t: 'gateway-ready', port: v.port, address: v.address, fingerprint: v.fingerprint }
+      case 'gateway-phones-ready':
+        if (typeof v.port !== 'number' || !str(v.address, 256) || !str(v.fingerprint, 128)) return fail(`bad ${v.t}`)
+        return { t: v.t, port: v.port, address: v.address, fingerprint: v.fingerprint }
       case 'gateway-failed':
-        if (!str(v.code, 64) || !str(v.message, 1024)) return fail('bad gateway-failed')
-        return { t: 'gateway-failed', code: v.code, message: v.message }
+      case 'gateway-phones-failed': {
+        if (!str(v.code, 64) || !str(v.message, 1024)) return fail(`bad ${v.t}`)
+        const why = { code: v.code, message: v.message }
+        if (v.t === 'gateway-failed') return { t: v.t, ...why }
+        return str(v.address, 256) ? { t: v.t, address: v.address, ...why } : fail(`bad ${v.t}`)
+      }
       case 'auth': {
         const c = client(v.client)
         if (!conn || !str(v.tokenHash, 128) || !c) return fail('bad auth')
@@ -326,6 +427,13 @@ export function parseLinkFrame(v: unknown, from: 'gateway' | 'host'): GatewayLin
       case 'unsubscribe':
         if (!conn || !str(v.sub, ID_MAX) || v.sub === '') return fail('bad unsubscribe')
         return { t: 'unsubscribe', conn, sub: v.sub }
+      case 'phone-pair':
+      case 'phone-hello':
+      case 'phone-proof': {
+        if (!conn) return fail(`${v.t} needs a conn`)
+        const p = phone(v)
+        return 'error' in p ? p : { ...p, conn }
+      }
       default:
         return fail(`unknown link frame ${JSON.stringify(String(v.t)).slice(0, 40)}`)
     }
@@ -338,7 +446,7 @@ export function parseLinkFrame(v: unknown, from: 'gateway' | 'host'): GatewayLin
         conn,
         ok: v.ok,
         ...(isObj(v.hello) ? { hello: v.hello as unknown as HelloFrame } : {}),
-        ...(v.code === 'RUNTIME_BUSY' ? { code: 'RUNTIME_BUSY' as const } : {})
+        ...(v.code === 'RUNTIME_BUSY' || v.code === 'RUNTIME_OFFLINE' ? { code: v.code } : {})
       }
     case 'redeemed':
       if (!conn || typeof v.ok !== 'boolean') return fail('bad redeemed')
@@ -364,6 +472,9 @@ export function parseLinkFrame(v: unknown, from: 'gateway' | 'host'): GatewayLin
     case 'close-conn':
       if (!conn || !str(v.code, 64)) return fail('bad close-conn')
       return { t: 'close-conn', conn, code: v.code }
+    case 'phone':
+      if (!conn || typeof v.then !== 'string' || !PHONE_NEXT.has(v.then) || !isObj(v.frame) || !PHONE_SERVER_FRAMES.has(String(v.frame.t))) return fail('bad phone')
+      return { t: 'phone', conn, then: v.then as 'wait' | 'prove' | 'ready' | 'close', frame: v.frame as unknown as PhoneServerFrame }
     case 'chunk':
       if (!conn || !str(v.ref, ID_MAX) || !Number.isInteger(v.i) || !Number.isInteger(v.n) || !str(v.data, FRAME_CAP)) return fail('bad chunk')
       return { t: 'chunk', conn, ref: v.ref, i: v.i as number, n: v.n as number, data: v.data }

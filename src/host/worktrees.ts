@@ -41,6 +41,7 @@ import { hostMergesPathIn } from '../core/git/hostMerges'
 import { createMergeRecorder } from './mergeRecords'
 import { RepairNeeded } from '../core/settings/repairNeeded'
 import type { WorktreeInfo } from '../core/types'
+import type { Lang } from '../core/i18n'
 import type { PtyRegistry } from './registry'
 import type { ProcRegistry } from './procRegistry'
 import type { HostServer } from './server'
@@ -57,6 +58,8 @@ export interface HostWorktreesDeps {
    *  this. A live one in a folder keeps it, and the reap stops it as it closes a session. */
   acp?: () => Pick<AcpSessionManager, 'live' | 'stop'> | null
   getState(): OrchState
+  /** The app's language, which a merge that stops asks a person in. */
+  lang(): Lang
   broadcast(m: HostMessage): void
   log(m: string): void
   /** The attached app, asked before a folder is removed about what it runs itself (the ruling on
@@ -352,7 +355,7 @@ export function createHostWorktrees(d: HostWorktreesDeps): HostWorktrees {
     const hooks = d.integrateHooks?.() ?? null
     // Only a Run's own worktree has a range to end here; what a result brought was recorded when it came
     await hooks?.beforeIntegrate(into, ends.filter((e) => typeof e === 'string')).catch((e) => d.log(`git range before a merge into ${into}: ${message(e)}`))
-    const result = await integrateWorktrees(into, ends, opts, { log: d.log, gitOp, reap, git: d.git })
+    const result = await integrateWorktrees(into, ends, opts, { log: d.log, lang: d.lang, gitOp, reap, git: d.git })
     await hooks?.afterIntegrate(into).catch((e) => d.log(`git range after a merge into ${into}: ${message(e)}`))
     return result
   }

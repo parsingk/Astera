@@ -13,7 +13,7 @@ import { isLifecycleTask } from './lifecycleTask'
 import { parseCheckIds } from './pluginChecks'
 import { jobHasComputer } from './remotePlacement'
 import { ROUND_FIELDS } from './revise'
-import { jobOf, leavingFailed, placedByApp, settlePendingQuestions, workSandboxed, type OrchState } from './state'
+import { jobOf, leavingEnd, placedByApp, settlePendingQuestions, workSandboxed, type OrchState } from './state'
 import { revisionOf, type Job, type JobRun, type Task, type TaskPlacement } from './types'
 
 /** Where it goes: a paired computer, or `null` for this one. The accounts and the checks are that computer's own ids. */
@@ -54,7 +54,7 @@ export function planMove(s: OrchState, taskId: string, to: MoveTo, now: string):
   const { task, run, job } = may
   const open = s.dispatches.find((d) => d.taskId === taskId && !d.outcome && !d.endedAt)
 
-  const kept: Task = { ...leavingFailed(task, 'ready') }
+  const kept: Task = { ...leavingEnd(task, 'ready') }
   for (const f of [...WHO_FIELDS, ...ROUND_FIELDS, 'ciWait'] as const) delete kept[f]
   const review = task.placement?.review === true || task.reviewRequested === true
   const checks = to.checkIds !== undefined && to.checkIds.length > 0 ? to.checkIds : undefined

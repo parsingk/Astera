@@ -266,6 +266,7 @@ function rig(o: { permission?: 'manual' } & ({ coordinatorAccount: string } | { 
     getState,
     setState,
     now,
+    lang: () => 'en',
     log,
     specsDir,
     // The app-wide permission mode, read each time as the Host reads it (host/checks.ts)
@@ -275,6 +276,7 @@ function rig(o: { permission?: 'manual' } & ({ coordinatorAccount: string } | { 
     getState,
     setState,
     now,
+    lang: () => 'en',
     log,
     accounts: () => accounts,
     loginStatus: async () => true,

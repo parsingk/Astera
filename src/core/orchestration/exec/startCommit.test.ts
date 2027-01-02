@@ -273,7 +273,7 @@ describe('a branch without a worktree', { timeout: 60_000 }, () => {
     const asked: unknown[] = []
     const merge = async (into: string, ends: End[]): Promise<Integration> => {
       asked.push(ends)
-      return integrateWorktrees(into, ends, { reap: false }, { log: () => {}, gitOp: { begin: () => 'op', end: () => {} }, reap: async () => true })
+      return integrateWorktrees(into, ends, { reap: false }, { log: () => {}, lang: () => 'en', gitOp: { begin: () => 'op', end: () => {} }, reap: async () => true })
     }
     expect(await bringWork({ cwd: root, start: { root, ends: [{ branch: 'far' }], merge: true, busy: false } }, { ...ctx(), merge })).toEqual([])
     expect(asked).toEqual([[{ branch: 'far', commit: at }]])
@@ -303,7 +303,7 @@ describe('the folder a worker is about to work in', { timeout: 60_000 }, () => {
   })
   const merge = async (root: string, ends: End[]): Promise<Integration> => {
     merged.push({ root, ends })
-    return integrateWorktrees(root, ends, { reap: false }, { log: () => {}, gitOp: { begin: () => 'op', end: () => {} }, reap: async () => false })
+    return integrateWorktrees(root, ends, { reap: false }, { log: () => {}, lang: () => 'en', gitOp: { begin: () => 'op', end: () => {} }, reap: async () => false })
   }
 
   it("has the work it lacks merged into it when it is the Run's own worktree", async () => {

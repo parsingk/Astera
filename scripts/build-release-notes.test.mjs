@@ -4,7 +4,7 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { removeFixture } from '../src/core/testFixtures'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -50,5 +50,25 @@ describe('build-release-notes', () => {
     expect(r.status).toBe(0)
     expect(r.stdout).toMatch(/astera-host_[^ ]*\.deb/)
     expect(r.stdout).toMatch(/no desktop/)
+  })
+
+  // v1.5.14 carries the computer's side of the phone app, which no released Astera shows yet: 143 of its 188 commits.
+  it('counts the commits a write-up calls not out yet, and does not name them', () => {
+    const dir = repo()
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd: dir, encoding: 'utf8' })
+    mkdirSync(path.join(dir, 'docs', 'release-notes'), { recursive: true })
+    writeFileSync(path.join(dir, 'docs', 'release-notes', 'v1.0.2.md'), '<!-- not out yet: phone|mobile -->\n\n## Fixes\n\n* **The third thing.**\n')
+    git('add', 'docs')
+    git('commit', '-q', '-m', 'fix: the third thing')
+    git('commit', '-q', '--allow-empty', '-m', 'feat(phones): a page in Settings')
+    git('commit', '-q', '--allow-empty', '-m', 'feat(host): a Phone reads its Jobs')
+    git('tag', 'v1.0.2')
+    const r = spawnSync(process.execPath, [script, 'v1.0.2'], { cwd: dir, encoding: 'utf8', env: { ...process.env, GITHUB_REPOSITORY: 'o/r' } })
+    expect(r.status).toBe(0)
+    expect(r.stdout.startsWith('## Fixes')).toBe(true)
+    expect(r.stdout).toContain('Every change (3)')
+    expect(r.stdout).toContain('* the third thing (')
+    expect(r.stdout).toContain('2 more are for work that is not out yet.')
+    expect(r.stdout).not.toMatch(/phone/i)
   })
 })

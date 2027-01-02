@@ -56,8 +56,8 @@ measurement of any kind, and it sends nothing about you or your work to the main
 
 The app makes network requests only where doing so is the feature you asked for:
 
-- **Updates**: it checks the public GitHub Releases feed for this repository and asks before
-  downloading anything.
+- **Updates**: it checks the public GitHub Releases feed for this repository and downloads a newer
+  version by itself. It is installed when you press install or quit the app.
 - **The agent CLIs**: Astera runs the `claude` and `codex` CLIs installed on your own machine. Any
   traffic they generate goes to their vendors under their own terms, exactly as it would if you ran
   them in a terminal yourself.
@@ -65,6 +65,8 @@ The app makes network requests only where doing so is the feature you asked for:
 
 Credentials, session state, and logs stay on your machine under `%APPDATA%\astera` (Windows) or
 `~/Library/Application Support/astera` (macOS).
+
+The whole policy, for the PC app and the mobile app, is at [astera.run/privacy](https://astera.run/privacy/).
 
 ## Uninstalling
 

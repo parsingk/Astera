@@ -7,10 +7,12 @@ import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { expect, vi } from 'vitest'
 import type { Provider } from '../../core/types'
+import type { HostSession, SessionTurn } from '../../core/orchestration/command'
 import type { ControllerPrincipal, OrchCaller } from '../../core/host/orchProtocol'
 import { HostRetiring } from '../../core/host/hostRetiring'
 import { readDispatchGate } from '../../core/host/driver'
 import { refusedBeforeActing } from '../../core/host/orchProtocol'
+import { readChanges, readFileDiff } from '../../core/git/changes'
 import { bringWork } from '../../core/orchestration/exec/startCommit'
 import { startGateway, type GatewayHandle } from '../../cli/runtime/gateway'
 import { controllerRegistry, runRuntimesCommand } from '../../cli/runtimes'
@@ -18,21 +20,30 @@ import { connectRuntime } from '../../core/remote/client'
 import { loadOrCreateIdentity } from '../../core/remote/identity'
 import { LIMIT_DEFAULTS } from '../../core/remote/limits'
 import { openRemoteLink } from '../../core/remote/link'
+import type { GatewayState } from '../../core/remote/gatewayState'
 import { GIB } from '../../core/remote/overview'
 import { formatPairing } from '../../core/remote/pairing'
+import { formatPhoneOffer, PHONE_PROTOCOL } from '../../core/remote/phoneText'
+import { TASK_MEDIA_CAPABILITY } from '../../core/remote/outputs'
 import { PLACEMENTS_CAPABILITY } from '../../core/remote/placements'
 import { openSecretStore } from '../../core/secrets/secretStore'
 import { removeFixture } from '../../core/testFixtures'
-import { gitSync, tempDir } from '../../core/worktrees/testRepo'
+import { gitSync, makeRepo, tempDir } from '../../core/worktrees/testRepo'
+import { isAncestorOf } from '../../core/workUnit/gitProbe'
 import { createHostAdmission } from '../admission'
 import { controllerRecordsFile, createControllerRegistry } from '../controllers'
 import { composeHostDriving } from '../drivingWiring'
 import { attachGatewayLink, type GatewayLinkHandle } from '../gatewayLink'
+import { createHostEventLog } from '../eventLog'
+import { folderState } from '../folderCommit'
 import { createHostOrch, type HostOrch } from '../orch'
+import { createPhoneAdmin } from '../phoneAdmin'
+import { createPhoneRegistry, phoneRecordsFile } from '../phones'
 import { ProcRegistry } from '../procRegistry'
 import { PtyRegistry, type RegistryPty } from '../registry'
 import { createRemoteComputers } from '../remoteComputers'
 import { createRemoteLinks } from '../remoteLinks'
+import { createRemoteSessions } from '../remoteSessions'
 import { createRunGitRecorder } from '../runGitRecorder'
 import type { HostLocal, HostSpawner } from '../spawner'
 import { createHostWorktrees } from '../worktrees'
@@ -55,7 +66,7 @@ export interface TestHostFolders {
   home: string
 }
 export type TestHost = Awaited<ReturnType<typeof startTestHost>>
-interface Paired {
+export interface Paired {
   name: string
   port?: number
   fingerprint?: string
@@ -79,6 +90,25 @@ export interface TestHostOptions {
   gateway?: { port?: number }
   /** It hands work to the computers it was paired with, and asks one that does not answer again soon. */
   remotes?: true
+  /** It keeps its events as the real one does. Without them `events-poll` is not offered. */
+  events?: true
+  /** Another start of a Host has another. */
+  bootId?: string
+  /** What it says it is. */
+  version?: string
+  /** Agent terminals a person opened on it. */
+  sessions?: TestSessions
+}
+/** What stands for agent terminals: their rows, whose state is their turn, and every text that was typed and entered.
+ *  `transcript` is the file each one's conversation is read from, or says it of each. */
+export interface TestSessions {
+  rows: HostSession[]
+  typed: string[]
+  transcript?: string | ((id: string) => string | undefined)
+  /** What each has open for a person. */
+  prompt?: SessionTurn['prompt']
+  /** Called once a text is typed and before it is entered. */
+  typing?(): void
 }
 
 /** `cleanups` run last in, first out, after the test. */
@@ -144,7 +174,7 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
     throw new Error('no app is attached in this rig')
   }
   const worktrees = createHostWorktrees({
-    profileDir, homeDir: home, ptys: registry, procs, getState: () => orchOf().state(), broadcast: () => {}, log,
+    profileDir, homeDir: home, ptys: registry, procs, getState: () => orchOf().state(), lang: () => 'en', broadcast: () => {}, log,
     app: { hasApp: () => false, act: noApp }, closeTimeoutMs: 500, pollMs: 10
   })
   await worktrees.load()
@@ -222,6 +252,10 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
   const runtimeId = identity?.runtimeId ?? `rt_${o.name}`
   const controllers = o.gateway ? createControllerRegistry({ records: controllerRecordsFile(store) }) : null
   await controllers?.load()
+  const phones = identity ? createPhoneRegistry({ fingerprint: () => identity.spkiSha256, records: phoneRecordsFile(store) }) : null
+  await phones?.load()
+  /** Who may reach it, as Settings has it, and what a phone is told of where. The Gateway itself is at 127.0.0.1. */
+  const lets: { phones: boolean; computers: boolean; /** Where phones connect, as the settings would say. */ listen: string[]; gateway?: GatewayState; /** As one that started again says it. */ boot?: string; /** When its next events are of. */ at?: string } = { phones: true, computers: true, listen: ['192.168.0.10'] }
   let link: GatewayLinkHandle | null = null
   const links = o.remotes ? createRemoteLinks({ profileDir, version: '9.9.9', open: (a) => openRemoteLink({ ...a, reconnectForMs: 200 }) }) : null
 
@@ -272,9 +306,18 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
     log
   })
   const blocked = new Set<string>()
+  const bootId = o.bootId ?? 'b'
+  const events = o.events ? createHostEventLog({ dir: path.join(profileDir, 'orch'), bootId, now: () => lets.at ?? new Date().toISOString(), log }) : null
+  await events?.load()
+  const terminals = o.sessions
+  const sessionById = async (id: string): Promise<HostSession | null> => terminals?.rows.find((s) => s.id === id) ?? null
+  const sessionTurn = async (id: string): Promise<SessionTurn | null> => {
+    const s = await sessionById(id)
+    return s && { alive: s.alive, state: s.state, prompt: terminals?.prompt ?? null }
+  }
   const orch = createHostOrch({
     profileDir,
-    version: '9.9.9',
+    version: o.version ?? '9.9.9',
     now: () => new Date().toISOString(),
     hostStartedAt: () => NOW,
     runningSessions: () => registry.liveCount(),
@@ -284,16 +327,57 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
     onState: (s) => recorder.onState(s),
     log,
     sessions: {
-      listSessions: async () => [], readSession: async () => ({ cols: 80, rows: 24, screen: [], scrollback: [] }), sendSession: async () => {},
-      readChat: async () => [], sendChat: async () => {}, serial: (_id, run) => run()
+      listSessions: async () => terminals?.rows ?? [], readSession: async () => ({ cols: 80, rows: 24, screen: [], scrollback: [] }),
+      // A guarded one is asked for before it is typed and before it is entered, as the real one does
+      sendSession: async (id, text, enter, _by, guard) => {
+        const refused = await guard?.()
+        if (refused) return refused
+        terminals?.typing?.()
+        const held = await guard?.(await sessionTurn(id))
+        if (!held && enter) terminals?.typed.push(text)
+        return held
+      },
+      readChat: async () => [], sendChat: async () => {}, serial: (_id, run) => run(),
+      ...(terminals ? { sessionById, sessionTurn } : {})
     },
+    ...(terminals
+      ? {
+          remoteSessions: createRemoteSessions({
+            ptys: registry, procs, sessions: { listSessions: async () => terminals.rows, sessionById, sessionTurn } as never, holdersOf: () => [], hasApp: () => false,
+            askApp: async () => ({}) as never, log, statusLinePayload: async (id) => {
+              const file = typeof terminals.transcript === 'function' ? terminals.transcript(id) : terminals.transcript
+              return file ? { transcript_path: file, session_id: 'x' } : null
+            },
+            accounts: async () => accounts as never, chats: null
+          })
+        }
+      : {}),
+    ...(events ? { events } : {}),
     local: spawner,
     specsDir: path.join(profileDir, 'orch', 'specs'),
     worktrees,
+    changes: { read: readChanges, diff: readFileDiff, isAncestor: isAncestorOf, state: folderState },
     holdNow: () => admission.now(),
     blockedSessions: () => new Map([...blocked].map((id) => [id, { reason: 'consent' as const, since: NOW }])),
     placements: { runtimeId: () => runtimeId, pollMs: 10 },
     ...(controllers ? { controllers, closeControllerConns: (conns) => link?.closeConns(conns) } : {}),
+    ...(phones && identity
+      ? {
+          phoneAdmin: createPhoneAdmin({
+            phones,
+            on: () => lets.phones,
+            gateway: () => lets.gateway ?? { state: 'ready', listen: lets.listen[0], port: port!, fingerprint: identity.spkiSha256 },
+            at: () => lets.listen,
+            self: () => ({ runtimeId, displayName: o.name, spkiSha256: identity.spkiSha256 }),
+            projects: async () => {
+              await orchOf().ready()
+              return orchOf().state().projects.map((p) => ({ id: p.id, name: p.name }))
+            },
+            close: (conns, code) => link?.closeConns(conns, code),
+            log
+          })
+        }
+      : {}),
     ...(links ? { computers: createRemoteComputers({ links, keptByApp: () => false, log }) } : {}),
     ...wiring.orchHooks
   })
@@ -328,11 +412,14 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
     const [toHost, fromHost] = [new PassThrough(), new PassThrough()]
     link = attachGatewayLink({
       linkGen: 1, input: toHost, output: fromHost, controllers: controllers!, orch, log,
+      // Where a phone of the tests does reach it: it goes to no address of somebody's network
+      phones: { registry: phones!, on: () => lets.phones, listen: () => ['127.0.0.1'] },
+      computersOn: () => lets.computers,
       hello: () => ({
-        runtimeId, displayName: o.name, asteraVersion: '9.9.9', hostProtocol: 4, gatewayProtocol: 1, bootId: 'b', platform: process.platform,
-        pathStyle: process.platform === 'win32' ? 'windows' : 'posix', capabilities: ['remote.jobs', PLACEMENTS_CAPABILITY]
+        runtimeId, displayName: o.name, asteraVersion: o.version ?? '9.9.9', hostProtocol: 4, gatewayProtocol: 1, bootId: lets.boot ?? bootId, platform: process.platform,
+        pathStyle: process.platform === 'win32' ? 'windows' : 'posix', capabilities: ['remote.jobs', PLACEMENTS_CAPABILITY, TASK_MEDIA_CAPABILITY]
       }),
-      onReady: () => {}, onFailed: () => {}, onHardCap: () => {}
+      onReady: () => {}, onFailed: () => {}, onPhones: () => {}, onHardCap: () => {}
     })
     const started = await startGateway({ identity, listen: '127.0.0.1', port: port ?? 0, link: { input: fromHost, output: toHost } })
     if ('error' in started) throw new Error(`${o.name}: ${started.error.message}`)
@@ -357,6 +444,8 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
     await spawner.closeAndSettle()
     registry.killAll()
     await settle().catch(() => {})
+    await events?.flushed()
+    events?.close()
   }
   cleanups.push(stop)
 
@@ -379,7 +468,23 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
     },
     name: o.name,
     fingerprint: identity?.spkiSha256,
+    phones,
+    lets: lets,
+    events,
+    /** A new QR code: its id, and the text in it. */
+    qr: (): { id: string; text: string } => {
+      const made = phones!.offer()
+      if ('error' in made) throw new Error(made.error)
+      return { id: made.id, text: formatPhoneOffer({ addresses: ['127.0.0.1'], port: port!, offer: made.offer, fingerprint: identity!.spkiSha256, runtimeId, protocol: PHONE_PROTOCOL }) }
+    },
+    closeConns: (conns: Array<{ linkGen: number; conn: string }>, code?: string) => link?.closeConns(conns, code),
     state: () => orch.state(),
+    /** A repository of its own, gone with the Host. */
+    repo: async (name: string): Promise<string> => {
+      const dir = await makeRepo(`astera-host-${name}-`)
+      cleanups.unshift(() => removeFixture(dir))
+      return dir
+    },
     /** Registers a repository; answers its project's id. */
     addProject: async (dir: string): Promise<string> => {
       await ok('projects-add', { path: dir })

@@ -53,6 +53,8 @@ regenerated assets.
 | `src/preload` | The bridge between the two, `window.api`. |
 | `src/host` | The Astera Host, the background process that runs sessions and Jobs while the app is closed. It runs on plain Node, so nothing it imports may reach `electron`, `src/main` or `src/renderer`; `src/host/importFence.test.ts` fails the build if it does. |
 | `src/cli` | The `astera` command. |
+| `packages/mobile-client` | What the mobile app is made on: pairing, signing in, and what it reads from a computer. No React and no Node in it. |
+| `apps/mobile` | The app for Android and iPhone, with dependencies of its own ([how to build it](../apps/mobile/README.md)). |
 
 Longer design notes and decisions live in `knowledge/`, and the published guides in `docs/`
 (`docs/cli.md` for the command, `docs/jobs.md` for Jobs).

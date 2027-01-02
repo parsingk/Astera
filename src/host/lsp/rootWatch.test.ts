@@ -166,6 +166,16 @@ describe('watchTree', { timeout: 15_000 }, () => {
       await new Promise((r) => setTimeout(r, 50))
     }
   }
+  /** Writes the files, again and again until the last is heard. macOS starts a watch a moment after `fs.watch` returns, and
+   *  what is written before that is never told, not even late (measured 2027-01-02 on a busy Mac: 30 of 247). */
+  const writeUntilHeard = async (heard: readonly string[], ...files: string[]): Promise<void> => {
+    let n = 0
+    for (const end = Date.now() + 10_000; !heard.includes(files[files.length - 1]); await new Promise((r) => setTimeout(r, 50))) {
+      if (Date.now() > end) throw new Error(`${files[files.length - 1]} was never heard`)
+      n++
+      for (const f of files) await fs.writeFile(path.join(root, ...f.split('/')), String(n))
+    }
+  }
 
   it('hears a file changed below the root, not one inside a skipped folder, and enters a folder made later', async () => {
     root = await fs.mkdtemp(path.join(process.env.TEMP ?? os.tmpdir(), 'astera-lspwatch-'))
@@ -174,14 +184,12 @@ describe('watchTree', { timeout: 15_000 }, () => {
     const heard: string[] = []
     const h = await watchTree(root, LSP_WATCH_SKIP, (rel) => heard.push(rel.split(path.sep).join('/')), () => {})
     try {
-      await fs.writeFile(path.join(root, 'node_modules', 'x', 'i.js'), '1')
-      await fs.writeFile(path.join(root, 'src', 'a.ts'), '1')
-      await until(() => heard.includes('src/a.ts'))
+      await writeUntilHeard(heard, 'node_modules/x/i.js', 'src/a.ts')
       expect(heard.some((r) => r.startsWith('node_modules/x'))).toBe(false)
       await fs.mkdir(path.join(root, 'lib'))
-      await new Promise((r) => setTimeout(r, 300))
-      await fs.writeFile(path.join(root, 'lib', 'b.py'), '1')
-      await until(() => heard.includes('lib/b.py'))
+      await writeUntilHeard(heard, 'node_modules/x/i.js', 'lib/b.py')
+      // Written beside that one too, with the watch on
+      expect(heard.some((r) => r.startsWith('node_modules/x'))).toBe(false)
     } finally {
       h.close()
     }
@@ -193,12 +201,11 @@ describe('watchTree', { timeout: 15_000 }, () => {
     const heard: string[] = []
     const h = await watchTree(root, LSP_WATCH_SKIP, (rel) => heard.push(rel.split(path.sep).join('/')), () => {})
     try {
+      await writeUntilHeard(heard, 'on')
       await fs.rm(path.join(root, 'src'), { recursive: true })
       await new Promise((r) => setTimeout(r, 300))
       await fs.mkdir(path.join(root, 'src', 'deep'), { recursive: true })
-      await new Promise((r) => setTimeout(r, 300))
-      await fs.writeFile(path.join(root, 'src', 'deep', 'a.ts'), '1')
-      await until(() => heard.includes('src/deep/a.ts'))
+      await writeUntilHeard(heard, 'src/deep/a.ts')
     } finally {
       h.close()
     }

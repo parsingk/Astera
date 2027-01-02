@@ -112,6 +112,7 @@ import { GeneratorSettings } from './components/GeneratorSettings'
 import { CliSettings } from './components/CliSettings'
 import { McpSettings } from './components/McpSettings'
 import { RemoteRuntimesSettings } from './components/RemoteRuntimesSettings'
+import { PhonesSettings } from './components/PhonesSettings'
 import { PluginsSettings } from './components/PluginsSettings'
 import { ExtensionsSettings } from './components/ExtensionsSettings'
 import { AgentProfilesSettings } from './components/AgentProfilesSettings'
@@ -257,7 +258,7 @@ import {
   type PaneLeaf,
   type PaneNode
 } from '../../core/panes/tree'
-import { browserTab, fileTab, isRemoteSessionKey, kubeTab, mediaTab, parseKubeTab, parsePluginTab, parseRemoteDiffTab, parseRemoteFileTab, parseRemoteMediaTab, parseRemoteSessionKey, parseTab, pluginTab, recordTab, remoteDiffTab, remoteGitDiffKey, remoteMediaTab, remoteSessionKey, sessionTab } from '../../core/panes/tabId'
+import { browserTab, fileTab, isRemoteSessionKey, kubeTab, mediaTab, parseKubeTab, parsePluginTab, parseRemoteDiffTab, parseRemoteFileTab, parseRemoteMediaTab, parseRemoteSessionKey, parseTab, pluginTab, recordTab, remoteDiffTab, remoteGitDiffKey, remoteMediaTab, remoteSessionKey, sessionTab, type TaskFileTarget } from '../../core/panes/tabId'
 import { isAcpSessionId } from '../../core/acpSessions/ids'
 import { isAgentTerminalId } from '../../core/agentTerminals/ids'
 import { HOST_FEATURE_ACP_SESSIONS } from '../../core/host/protocol'
@@ -330,7 +331,7 @@ import {
 import { AgentBadge } from './components/ProviderBadge'
 import { useAgentAccounts } from './hooks/useAgentAccounts'
 import { useRemoteSessionWatch } from './hooks/useRemoteSessionWatch'
-import { mediaTabsUnder, placeGitBlameTab, placeGitDiffTab, placeKubeTab, placeMediaTab, placePluginTab, placeRemoteDiffTab, placeRemoteMediaTab, placeTab, remoteMediaTabsUnder } from '../../core/panes/place'
+import { mediaTabsUnder, placeGitBlameTab, placeGitDiffTab, placeKubeTab, placeMediaTab, placePluginTab, placeRemoteDiffTab, placeRemoteMediaTab, placeTab, placeTaskMediaTab, remoteMediaTabsUnder } from '../../core/panes/place'
 import { asBottomTab, mergeTabs, restoreTree, toSaved, type SavedPanels } from '../../core/panes/savedLayout'
 import { applySaved, presetPanels, presetTree, withPreset, withoutPreset, type PresetId, type SavedPreset } from '../../core/panes/presets'
 import { clearLayout, readLayout, readSavedPresets, writeLayout, writeSavedPresets } from './lib/layoutStore'
@@ -1128,6 +1129,7 @@ export default function App(): React.JSX.Element {
     | 'kubernetes'
     | 'lsp'
     | 'remote'
+    | 'phones'
     | 'plugins'
     | 'extensions'
     | 'agentProfiles'
@@ -1142,6 +1144,11 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     if (!showSettings) setAuditRun(null)
   }, [showSettings])
+  /** Whether this Astera names phones at all: a release from before the phone app does not. */
+  const [phonesShown, setPhonesShown] = useState(false)
+  useEffect(() => {
+    void window.api.phones.shown().then(setPhonesShown, () => {})
+  }, [])
   /** The profiles a finding's button opened Settings › Agent profiles for (lifecycle design §7), highlighted there until
    *  the tab changes or Settings closes. */
   const [profileFocus, setProfileFocus] = useState<string[] | null>(null)
@@ -1511,7 +1518,7 @@ export default function App(): React.JSX.Element {
   // 탭 트리에서 파생시킨다 — activeFileId 와 같은 이유다: 따로 상태를 두면 다른 페인의 탭을
   // 누르는 순간 트리와 갈라진다
   closableTabIdRef.current =
-    activeTab?.kind === 'file' || activeTab?.kind === 'rfile' || activeTab?.kind === 'rdiff' || activeTab?.kind === 'record' || activeTab?.kind === 'browser' || activeTab?.kind === 'app' || activeTab?.kind === 'media' || activeTab?.kind === 'rmedia' || activeTab?.kind === 'kube' || activeTab?.kind === 'plugin' || activeTab?.kind === 'git'
+    activeTab?.kind === 'file' || activeTab?.kind === 'rfile' || activeTab?.kind === 'rdiff' || activeTab?.kind === 'record' || activeTab?.kind === 'browser' || activeTab?.kind === 'app' || activeTab?.kind === 'media' || activeTab?.kind === 'rmedia' || activeTab?.kind === 'tmedia' || activeTab?.kind === 'kube' || activeTab?.kind === 'plugin' || activeTab?.kind === 'git'
       ? activeTabId
       : null
   /** The close function itself. `closeWorkbenchTab` is recreated every render and its body reads
@@ -2935,9 +2942,11 @@ export default function App(): React.JSX.Element {
   /** Opens a remote project's video or image in the media viewer, or focuses the tab already showing it
    *  (placeRemoteMediaTab; remote render and outputs design §7.2). The tab id is the whole record. A second open is how
    *  the person asks for the new version, as openMedia's is: the viewer looks at the file again on the bump. */
-  const openServerMedia = (root: RemoteRoot, rel: string): void => {
-    const target = { runtimeId: root.runtimeId, projectId: root.projectId, path: rel }
-    const placed = placeRemoteMediaTab(layoutRef.current, target, { activePaneId: activePaneIdRef.current })
+  const openServerMedia = (root: RemoteRoot, rel: string): void =>
+    showPlacedMedia(placeRemoteMediaTab(layoutRef.current, { runtimeId: root.runtimeId, projectId: root.projectId, path: rel }, { activePaneId: activePaneIdRef.current }))
+  /** The same for a video or an image a Task made on another computer (mobile outputs design §6). */
+  const openTaskMedia = (target: TaskFileTarget): void => showPlacedMedia(placeTaskMediaTab(layoutRef.current, target, { activePaneId: activePaneIdRef.current }))
+  const showPlacedMedia = (placed: ReturnType<typeof placeRemoteMediaTab>): void => {
     setLayout(placed.root)
     if (placed.paneId) setActivePaneId(placed.paneId)
     const reopened = placed.reopened
@@ -3396,7 +3405,7 @@ export default function App(): React.JSX.Element {
       dropTabFromTree(tabId)
       return
     }
-    if (ref.kind === 'media' || ref.kind === 'rmedia') {
+    if (ref.kind === 'media' || ref.kind === 'rmedia' || ref.kind === 'tmedia') {
       // The tab id is the whole record (tabId's mediaTab, and remoteMediaTab for a remote file): dropping it, and its
       // reload nonce, is the whole close; the viewer's slot unmounts with it
       setMediaNonces(({ [tabId]: _n, ...rest }) => rest)
@@ -4397,6 +4406,10 @@ export default function App(): React.JSX.Element {
 
   /** 사이드바와 실행 구성이 '어느 프로젝트인가'로 읽는 값 — 활성 탭이 이기고, 없으면 마지막 기억. */
   const currentProject = activeTabRoot ?? stickyRoot
+  // Registers it, whatever view is open: a phone is offered the registered projects, and a person may never use Jobs
+  useEffect(() => {
+    if (currentProject) void window.api.orch.opened(currentProject).catch(() => {})
+  }, [currentProject])
 
   /** 탐색기에 고정한 폴더(탭을 바꿔도 이 폴더를 보여준다). null 이면 탐색기는 지금 탭의 프로젝트를 따라간다.
    *  탐색기와 거기서 시작한 동작만 explorerRoot 를 읽는다 — 실행 구성·Jobs·터미널·Git 패널은 currentProject 그대로다.
@@ -10201,6 +10214,8 @@ export default function App(): React.JSX.Element {
                     ['cli', 'CLI'],
                     // Remote Runtimes (remote runtime design Phase 6): pairing with another computer, and this one as a Runtime.
                     ['remote', t('settings.tab.remote')],
+                    // Phones (Mobile M1 design §11), once there is an app for them (core/remote/phonesReleased.ts).
+                    ...(phonesShown ? ([['phones', t('settings.tab.phones')]] as const) : []),
                     // Plugins (plugin runtime design slice 2d, spec §30): beside the other ways in to the Host.
                     ['plugins', t('settings.tab.plugins')],
                     // Shared extensions (Agent Control Plane release 1): what every account gets, next to the plugins.
@@ -10692,6 +10707,7 @@ export default function App(): React.JSX.Element {
                     {...(toConnect ? { toConnect: true } : {})}
                   />
                 )}
+                {settingsTab === 'phones' && <PhonesSettings />}
                 {settingsTab === 'plugins' && <PluginsSettings hasRemote={pairedRuntimes.length > 0} rail={{ views: railOrdered, hidden: pluginRail.hidden, onToggle: togglePluginRailView, onMove: movePluginRailView, focus: railFocus }} />}
                 {settingsTab === 'extensions' && <ExtensionsSettings accounts={accounts} />}
                 {settingsTab === 'agentProfiles' && (
@@ -10992,6 +11008,16 @@ export default function App(): React.JSX.Element {
                 }
               }
             : {})}
+          // A video or an image opens in a tab, under this window: it closes, as for a session
+          onOpenMedia={(path) => {
+            setOpenRun(null)
+            openMedia(path)
+          }}
+          onOpenTaskMedia={(target) => {
+            setOpenRun(null)
+            openTaskMedia(target)
+          }}
+          {...(openRun.runtimeId !== undefined ? { runtimeName: runtimeName(openRun.runtimeId) } : {})}
           onShowOlderJournal={() =>
             setJournalPagesFor((prev) => ({
               runId: openRun.runId,

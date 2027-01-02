@@ -70,6 +70,7 @@ import { STUB_MARKER } from '../core/orchestration/skills'
 import { stripAnsi } from '../core/rolling/detect'
 import { kimiModeOf } from '../core/agents/kimiMode'
 import { agentLastAnswer } from '../core/agentHistory/lastAnswer'
+import { conversationPage, createConversationReader, type ConversationAt } from '../core/agentHistory/conversation'
 import { opencodeDbPath } from '../core/agentHistory/opencodeStore'
 import { isAgentHistoryKind } from '../core/agentHistory/types'
 import { watchTurn } from '../core/files/watchTurn'
@@ -694,6 +695,17 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     if (db === null) return null
     const wal = await fs.stat(`${dbPath}-wal`).catch(() => null)
     return `${db.size}:${db.mtimeMs}:${wal === null ? '-' : `${wal.size}:${wal.mtimeMs}`}`
+  }
+
+  const conversations = createConversationReader({ log })
+  /** Where the session's conversation is kept; null while it has named none, and for an agent whose store is not known. An
+   *  account of its own keeps them in its own folder; another's is where the environment its session was started with says,
+   *  not the Host's bare one. */
+  const conversationAt = async (id: string): Promise<ConversationAt | null> => {
+    const rec = sessions.get(id)?.rec
+    if (!rec?.conversationId || !isAgentHistoryKind(rec.preset)) return null
+    const registration = (await d.agents()).find((a) => a.id === rec.agentId)
+    return { kind: rec.preset, id: rec.conversationId, env: d.env(rec.cwd), homedir: d.homedir?.() ?? osHomedir(), ownDir: registration === undefined ? null : accountDirOf(registration) }
   }
 
   /** AgentTerminalsPort.modelUsageOf. OpenCode reads the environment its session was started with (its XDG_DATA_HOME /
@@ -1527,20 +1539,20 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       )
     },
     lastAnswer: async (id) => {
-      const s = sessions.get(id)
-      const conversation = s?.rec.conversationId
-      if (s === undefined || !conversation) return null
-      const registration = (await d.agents()).find((a) => a.id === s.rec.agentId)
-      if (!isAgentHistoryKind(s.rec.preset)) return null
-      // An account of its own keeps its conversations in its own folder; another's is where the environment its session was
-      // started with says, not the Host's bare one. A store that cannot be read is told in the Host's log and answers null
-      const text = await agentLastAnswer(s.rec.preset, conversation, {
-        env: d.env(s.rec.cwd),
-        homedir: d.homedir?.() ?? osHomedir(),
-        ownDir: registration === undefined ? null : accountDirOf(registration),
-        log
-      })
+      const at = await conversationAt(id)
+      // A store that cannot be read is told in the Host's log and answers null
+      const text = at && (await agentLastAnswer(at.kind, at.id, { ...at, log }))
       return text?.trim() || null
+    },
+    conversation: async (id, before) => {
+      if (!sessions.has(id)) return null
+      const at = await conversationAt(id)
+      const held = at && (await conversations.read(at))
+      return { ...conversationPage(held?.turns ?? [], before), available: held !== null }
+    },
+    lastSaid: async (id) => {
+      const at = await conversationAt(id)
+      return at && conversations.last(at)
     },
     turnOf: (id, since) => {
       const s = sessions.get(id)

@@ -11,15 +11,45 @@ export interface StoreOptions {
   platform?: NodeJS.Platform
 }
 
+/** What a conversation's record holds, in its order: what was said, a tool the agent ran, and how one came out. */
+export type Entry =
+  | ({ kind: 'said' } & TranscriptMessage)
+  | { kind: 'tool'; id: string; name: string; input: unknown; timestamp?: string }
+  | { kind: 'result'; id: string; ok: boolean }
+
 /** The store of an agent whose whole state is one folder (core/agents/homeAgents.ts). */
 export interface HomeStore {
   /** Its conversations, [] when there is no store; rejects when the store is there but cannot be read. */
   list(home: string, o?: StoreOptions): Promise<AgentConversation[]>
+  /** The file whose change means more of the conversation, null when there is none. */
+  fileOf(home: string, id: string): Promise<string | null>
+  /** What that file holds of it, oldest first; rejects when it cannot be read. */
+  entries(file: string, id: string): Promise<Entry[]>
   /** What the person and the agent said, oldest first; [] for a conversation that is not there. */
   messages(home: string, id: string, o?: StoreOptions): Promise<TranscriptMessage[]>
   /** What to watch for a new list (sources.ts). */
   watch(home: string): WatchedFolder[]
 }
+
+/** A store, with `messages` read from its entries. */
+export const homeStore = (s: Omit<HomeStore, 'messages'>): HomeStore => ({
+  ...s,
+  async messages(home, id, o = {}) {
+    const file = isConversationId(id) ? await s.fileOf(home, id) : null
+    const all = file === null ? null : await readOne(`the conversation ${id}`, o.log, () => s.entries(file, id))
+    return (all ?? []).flatMap((e) => (e.kind === 'said' ? [{ role: e.role, text: e.text, timestamp: e.timestamp }] : []))
+  }
+})
+
+/** Something said, unless there are no words in it. */
+export const said = (role: 'user' | 'assistant', text: string, timestamp?: string): Entry[] => (text ? [{ kind: 'said', role, text, timestamp }] : [])
+
+/** Each tool call among the parts of a message, as its agent writes one. */
+export const toolsIn = (content: unknown, timestamp: string | undefined, read: (part: Obj) => { id: unknown; name: unknown; input: unknown } | null): Entry[] =>
+  (Array.isArray(content) ? content : []).flatMap((part): Entry[] => {
+    const call = isObj(part) ? read(part) : null
+    return call && typeof call.id === 'string' && typeof call.name === 'string' ? [{ kind: 'tool', id: call.id, name: call.name, input: call.input, timestamp }] : []
+  })
 
 export type Obj = Record<string, unknown>
 export const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -69,7 +99,17 @@ export const linesOf = (raw: string): Obj[] =>
     }
   })
 
-export const readLines = async (file: string, log?: Log): Promise<Obj[]> => linesOf((await readOne(path.basename(file), log, () => fs.promises.readFile(file, 'utf8'))) ?? '')
+export const readLines = async (file: string): Promise<Obj[]> => linesOf(await fs.promises.readFile(file, 'utf8'))
+
+/** A tool's input as an object, where its agent writes it as JSON in a text. */
+export function jsonIn(text: unknown): unknown {
+  if (typeof text !== 'string') return text
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined // cut, or not JSON
+  }
+}
 
 /** The text of a message's content: a string, or the `text` parts of a list. */
 export function contentText(content: unknown): string {

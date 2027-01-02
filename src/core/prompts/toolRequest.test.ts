@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { approvalAskOf, approvalLinesOf, describeToolRequest } from './toolRequest'
+import { approvalAskOf, approvalLinesOf, describeToolRequest, inOrder } from './toolRequest'
 
 describe('describeToolRequest', () => {
   it('a shell tool: the command, then its description when there is one', () => {
@@ -23,6 +23,17 @@ describe('describeToolRequest', () => {
     expect(describeToolRequest('Bash', {})).toBeNull()
     expect(describeToolRequest('Bash', null)).toBeNull()
     expect(describeToolRequest('AskUserQuestion', { questions: [] })).toBeNull()
+  })
+})
+
+// A person allows what they read: a character that turns the text after it around would show them another command.
+describe('inOrder', () => {
+  it('shows a character that turns text around, and leaves every other', () => {
+    expect(inOrder('rm \u202efdp.txt\u2066 ok\u2069')).toBe('rm \\u202efdp.txt\\u2066 ok\\u2069')
+    for (const kept of ['echo "👩‍👧 عربي 가"\n\tls', '']) expect(inOrder(kept)).toBe(kept)
+  })
+  it('is how a card draws every line', () => {
+    expect(approvalLinesOf({ tool: 'Bash', lines: ['a\u202eb', 'why\u202b'] })).toEqual([{ text: 'a\\u202eb' }, { text: 'why\\u202b', tone: 'sub' }])
   })
 })
 

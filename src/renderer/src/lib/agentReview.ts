@@ -58,11 +58,11 @@ export function attributionBadge(t: T, a: FileAttribution | undefined): { text: 
 
 /** The badge's title: one line per attempt (provider, account, session, range), the level or the reason, then the limit. */
 export function attributionTitle(t: T, a: FileAttribution): string {
-  const lines = a.evidence.map((e) =>
-    e.externalAgent !== undefined
-      ? t('agentReview.evidence.external', { provider: agentName(e), session: e.sessionId, range: rangeLabel(t, e) })
-      : t('agentReview.evidence', { provider: agentName(e), account: e.accountId ?? '', session: e.sessionId, range: rangeLabel(t, e) })
-  )
+  const lines = a.evidence.map((e) => {
+    if (e.computer !== undefined) return [agentName(e), e.computer, rangeLabel(t, e)].join(' · ')
+    const said = { provider: agentName(e), session: e.sessionId ?? '', range: rangeLabel(t, e) }
+    return e.externalAgent !== undefined ? t('agentReview.evidence.external', said) : t('agentReview.evidence', { ...said, account: e.accountId ?? '' })
+  })
   if (a.level !== undefined) lines.push(t(LEVEL_KEY[a.level]))
   if (a.why !== undefined) lines.push(t(WHY_KEY[a.why]))
   lines.push(t('agentReview.limit'))

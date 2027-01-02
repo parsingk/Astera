@@ -9,7 +9,7 @@
 // **Woken by the log, not by polling it**: the wait is the ring's own, settled by the next append. Events a `types`
 // filter skips move the cursor and the wait goes on, so a narrow filter on a busy Host neither answers empty early
 // nor reads the skipped events again.
-import { EVENT_TYPES } from '../core/publicContract'
+import { EVENT_TYPES, type AsteraEvent } from '../core/publicContract'
 import { FOLLOW_WINDOW_MAX_MS } from '../core/orchestration/command'
 import type { HostEventLog } from './eventLog'
 
@@ -20,7 +20,22 @@ type Reply = { status: number; body: unknown }
 const bad = (error: string): Reply => ({ status: 400, body: { error } })
 const wholeIn = (v: unknown, min: number, max: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max
 
-export async function pollEvents(log: Pick<HostEventLog, 'read' | 'tail' | 'next'> | null | undefined, args: Record<string, unknown>, nowMs: () => number = Date.now): Promise<Reply> {
+/** For a reader who may hear only some of the log (a paired phone): `only` passes over the rest, and `bare` leaves out what
+ *  the event carries. `waitMax`: how long this reader may have it wait, where that is longer. */
+export interface PollFor {
+  only?: (e: AsteraEvent) => boolean
+  bare?: boolean
+  waitMax?: number
+}
+
+const without = ({ payload: _payload, ...e }: AsteraEvent): Omit<AsteraEvent, 'payload'> => e
+
+export async function pollEvents(
+  log: Pick<HostEventLog, 'read' | 'tail' | 'next'> | null | undefined,
+  args: Record<string, unknown>,
+  { only, bare, waitMax = FOLLOW_WINDOW_MAX_MS }: PollFor = {},
+  nowMs: () => number = Date.now
+): Promise<Reply> {
   if (!log) return { status: 501, body: { error: 'this Host keeps no public event log; update the Astera app' } }
   if (args.tail === true) return { status: 200, body: { events: [], cursor: log.tail(), gap: false } }
   if (args.after !== undefined && (typeof args.after !== 'string' || args.after === '')) return bad('after is an event id')
@@ -32,15 +47,15 @@ export async function pollEvents(log: Pick<HostEventLog, 'read' | 'tail' | 'next
     if (unknown.length > 0) return bad(`unknown event type: ${unknown.join(', ')} (one of ${EVENT_TYPES.join(', ')})`)
   }
   if (args.limit !== undefined && !wholeIn(args.limit, 1, EVENTS_PAGE_MAX)) return bad(`limit must be an integer from 1 to ${EVENTS_PAGE_MAX}`)
-  if (args.waitMs !== undefined && !wholeIn(args.waitMs, 0, FOLLOW_WINDOW_MAX_MS)) return bad(`waitMs must be an integer from 0 to ${FOLLOW_WINDOW_MAX_MS}`)
+  if (args.waitMs !== undefined && !wholeIn(args.waitMs, 0, waitMax)) return bad(`waitMs must be an integer from 0 to ${waitMax}`)
   const limit = (args.limit as number | undefined) ?? EVENTS_PAGE_DEFAULT
   const deadline = nowMs() + ((args.waitMs as number | undefined) ?? 0)
   let after = args.after as string | undefined
   for (;;) {
-    const page = log.read({ after, types, limit })
+    const page = log.read({ after, types, limit, only })
     if ('error' in page) return bad(page.error)
     const left = deadline - nowMs()
-    if (page.events.length > 0 || page.gap || left <= 0) return { status: 200, body: page }
+    if (page.events.length > 0 || page.gap || left <= 0) return { status: 200, body: bare ? { ...page, events: page.events.map(without) } : page }
     after = page.cursor
     await log.next(left)
   }

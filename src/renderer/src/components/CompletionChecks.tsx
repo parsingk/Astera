@@ -1,28 +1,77 @@
 // A Task's last round in its completion block (plugin Phase 5 C13): each check's verdict; a command check's output tail
 // behind its own toggle; a plugin check's own words, its findings as `file:line message` and a link to its report. A
 // check that could not be made is drawn apart with its reason, and one a person skipped says so in this app's words.
-import type { CompletionCheckDetail } from '../../../core/types'
+// Above them, whether the code changed since and the button that runs them again (mobile results, design 4).
+import type { CompletionCheckDetail, CompletionView } from '../../../core/types'
 import { findingsCountOf, skipReasonOf } from '../../../core/orchestration/pluginChecks'
 import { useI18n } from '../i18n/I18nProvider'
 import { checkVerdict } from './checkText'
 
-export function CompletionChecks({
-  checks,
-  tails,
-  onToggleTail,
-  onOpenLink
-}: {
+interface Rows {
   checks: CompletionCheckDetail[]
   /** The checks whose output tail is open */
   tails: ReadonlySet<string>
   onToggleTail(configId: string): void
   /** Opens a plugin check's report in the browser */
   onOpenLink(url: string): void
-}): React.JSX.Element | null {
+}
+
+const short = (sha: string): string => sha.slice(0, 7)
+
+export function CompletionChecks({
+  commit,
+  recheck,
+  recheckFailed,
+  asking,
+  onRecheck,
+  ...rows
+}: Rows & {
+  /** Runs the checks again; absent where that cannot be done now. */
+  onRecheck?(): void
+  /** It was asked, and the answer is not here yet. */
+  asking?: boolean
+} & Pick<CompletionView, 'commit' | 'recheck' | 'recheckFailed'>): React.JSX.Element | null {
   const { t } = useI18n()
-  if (checks.length === 0) return null
+  if (rows.checks.length === 0 && !onRecheck && !recheck && recheckFailed === undefined) return null
   return (
-    <ul className="detail-completion-checks">
+    <>
+      <div className="detail-completion-title">
+        <span className="detail-completion-label">{t('jobs.recheck.title')}</span>
+        {recheck ? (
+          <span className="detail-completion-running">
+            <span className="loading-spinner small" />
+            {t('jobs.recheck.running')}
+          </span>
+        ) : (
+          <>
+            {commit?.changed && <span className="detail-completion-changed">{t('jobs.recheck.changed')}</span>}
+            {onRecheck && (
+              <button className="detail-completion-again" onClick={onRecheck} disabled={asking === true}>
+                {t('jobs.recheck.again')}
+              </button>
+            )}
+          </>
+        )}
+      </div>
+      {recheckFailed !== undefined && (
+        <p className="detail-completion-summary detail-completion-summary--error">{t('jobs.recheck.failed', { reason: recheckFailed })}</p>
+      )}
+      {rows.checks.length > 0 && <CheckRows {...rows} over={recheck !== undefined} />}
+      {commit && !recheck && (
+        <p className="detail-completion-commit">
+          <span>{t('jobs.recheck.commitChecked', { commit: short(commit.checked) })}</span>
+          {commit.now !== commit.checked && <span>{t('jobs.recheck.commitNow', { commit: short(commit.now) })}</span>}
+        </p>
+      )}
+    </>
+  )
+}
+
+/** `over`: another round runs, and these are the last one's. */
+function CheckRows({ checks, tails, onToggleTail, onOpenLink, over }: Rows & { over: boolean }): React.JSX.Element {
+  const { t } = useI18n()
+  return (
+    <ul className={`detail-completion-checks${over ? ' is-over' : ''}`}>
       {checks.map((c) => {
         // A skipped check's record starts with English words the verdict already says in this app's language; a
         // summary the Host filled with the status word (the plugin gave none, C5) says only what the verdict says

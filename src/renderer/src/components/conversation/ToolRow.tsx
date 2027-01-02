@@ -16,45 +16,7 @@ import { cn } from "../../lib/utils";
 import { useI18n } from "../../i18n/I18nProvider";
 import type { MessageKey } from "../../../../core/i18n";
 import type { ConvToolOutcome } from "../../../../core/history/convTypes";
-
-/** The five kinds Task 8's mapping table names, and the four more an ACP agent says. Anything else is not a kind at all:
- *  it keeps the tool's own name, in both the row's verb and the group's count. */
-type ToolKind = "read" | "find" | "edit" | "create" | "run" | "delete" | "move" | "fetch" | "tool";
-
-/** The tool-name to kind mapping. Code, not copy — see the brief's table for why Grep and Glob share
- *  "find" and everything else passes its own name through untranslated. */
-const KIND_BY_TOOL: Readonly<Record<string, ToolKind>> = {
-  // Claude's tools.
-  Read: "read",
-  Grep: "find",
-  Glob: "find",
-  Edit: "edit",
-  Write: "create",
-  Bash: "run",
-  // The same thing under another name: this app's own sessions run PowerShell on Windows, and the row
-  // read "PowerShell 1" where every other command reads 실행 (measured: 179 calls in one transcript).
-  PowerShell: "run",
-  // codex's, which do the same five things under its own names. A row reads the same either way;
-  // only the CLI's word for the tool differs (core/history/codexConversation.ts names them).
-  shell_command: "run",
-  // 0.160's, named out of the `exec` script that wraps every tool now (codexConversation.ts)
-  exec_command: "run",
-  apply_patch: "edit",
-  web_search: "find",
-  tool_search: "find",
-  // An ACP agent names no tool, only its kind (core/acpSessions/conversation.ts, which says "tool" for none)
-  read: "read",
-  search: "find",
-  edit: "edit",
-  execute: "run",
-  delete: "delete",
-  move: "move",
-  fetch: "fetch",
-  think: "tool",
-  switch_mode: "tool",
-  other: "tool",
-  tool: "tool",
-};
+import { KIND_BY_TOOL, type ToolKind } from "../../../../core/agents/toolKinds";
 
 const VERB_KEY: Readonly<Record<ToolKind, MessageKey>> = {
   read: "conversation.verb.read",

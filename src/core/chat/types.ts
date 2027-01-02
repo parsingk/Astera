@@ -212,6 +212,9 @@ export interface ChatAdapter {
   interrupt(): Promise<void>
   answer(requestId: string, answer: ChatAnswer): Promise<void>
   setModel(model: string, effort: string | null): Promise<void>
+  /** Asks the CLI which model and effort its next request goes out on, into `state()`. Claude's alone: Codex says its at
+   *  the thread's start. Never rejects: what is known stays. */
+  readModel?(): Promise<void>
   setPermissionMode(mode: PermissionMode): Promise<void>
   /** The rows the composer's mode menu draws. Claude answers a fixed three without a round trip;
    *  codex answers what it listed at startup, which may be empty when that list was refused. */

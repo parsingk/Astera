@@ -1282,7 +1282,9 @@ Claude Code session:
 
 If the screen shows any of these, do not send. Tell the person what the session is waiting on. A
 send into a terminal session at a permission prompt or a question is refused with 6 anyway, before
-anything is typed, and the message names the `sessions read` to run.
+anything is typed, and the message names the `sessions read` to run. One that opens while your text is
+being typed is a 6 too: the text is in that session's input without its Enter, so do not send it again.
+Tell the person instead.
 
 **Keep what you send short.** Measured on the same Claude Code session: a one-line send is submitted,
 and `state` goes from `unknown` to `working` to `waiting` as that turn runs; text with a line break in

@@ -17,6 +17,16 @@ describe('checkVerdict', () => {
     expect(checkVerdict({ status: 'not-run', skipped: true }, t)).toBe('jobs.convergence.check.skipped')
   })
 
+  it('says how many tests a check that passed ran, when it knows', () => {
+    const tests = (passed: number, failed = 0) => ({ passed, failed, skipped: 0 })
+    expect(checkVerdict({ status: 'passed', tests: tests(12) }, t)).toBe('jobs.convergence.check.passedCount {"n":12}')
+    expect(checkVerdict({ status: 'passed', tests: tests(0) }, t)).toBe('jobs.convergence.check.passed')
+    // A command that ends well though a test of its report failed is not called twelve passed
+    expect(checkVerdict({ status: 'passed', tests: tests(12, 1) }, t)).toBe('jobs.convergence.check.passed')
+    expect(checkVerdict({ status: 'failed', exitCode: 1, tests: tests(12, 1) }, t)).toBe('jobs.convergence.check.failed {"code":1}')
+    expect(CATALOGS.ko.messages['jobs.convergence.check.passedCount']).toBe('통과, {n}개')
+  })
+
   // 5c final review (declined, ruled a finding): a status this app does not know, from a Runtime of another version, is
   // said as it is rather than as "undefined"
   it('says a status it does not know as it is', () => {

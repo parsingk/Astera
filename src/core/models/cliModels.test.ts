@@ -58,6 +58,13 @@ describe('effortChoicesOf', () => {
     expect(effortChoicesOf(claude, 'opus[1m]', 'claude')).toHaveLength(5)
   })
 
+  // Claude names the model itself ("claude-haiku-4-5"), not the row it was picked by
+  it('matches the model a row stands for, so one that takes no effort offers none', () => {
+    const list: ModelDescriptor[] = [{ ...claude[0], resolvedModel: 'claude-opus-5-6[1m]' }, { ...claude[2], resolvedModel: 'claude-haiku-4-5' }]
+    expect(effortChoicesOf(list, 'claude-haiku-4-5', 'claude')).toEqual([])
+    expect(effortChoicesOf(list, 'claude-opus-5-6[1m]', 'claude')).toHaveLength(5)
+  })
+
   it('falls back to the default model when what it reports is not in the list', () => {
     expect(effortChoicesOf(codex, 'gpt-9-unheard-of', 'claude').map((c) => c.key)).toContain('ultra')
   })

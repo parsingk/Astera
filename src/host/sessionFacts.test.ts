@@ -21,7 +21,6 @@ const deps = (over: Partial<SessionFactsDeps> = {}): SessionFactsDeps => ({
   sessionTurn: async () => null,
   statusLinePayload: async () => null,
   rolloutOf: () => null,
-  lastWrite: () => null,
   chats: null,
   readTail: async () => null,
   ...over
@@ -45,25 +44,36 @@ describe('createSessionFacts', () => {
     expect(got?.model).toBe('Opus')
   })
 
-  it('a Codex terminal before any turn is unknown, never idle; its prompt is unknown', async () => {
+  it("a Codex terminal: status and prompt from its turn, unknown while nothing says, never idle", async () => {
     const s = row({ id: 'x1', kind: 'terminal', provider: 'codex', ptyId: 'p2' })
-    const f = createSessionFacts(deps({ sessionById: async (id) => (id === s.id ? s : null), rolloutOf: () => 'D:/r.jsonl', readTail: async () => ({ lines: [], mtimeMs: 0 }) }))
+    let turn: { alive: boolean; state: 'working' | 'waiting' | 'unknown'; prompt: 'permission' | 'question' | null } = { alive: true, state: 'unknown', prompt: null }
+    const f = createSessionFacts(deps({ sessionById: async (id) => (id === s.id ? s : null), sessionTurn: async () => turn, rolloutOf: () => 'D:/r.jsonl', readTail: async () => ({ lines: [], mtimeMs: 0 }) }))
     expect(await f.factsOf('x1')).toMatchObject({ status: 'unknown', prompt: 'unknown' })
+    turn = { alive: true, state: 'waiting', prompt: 'permission' }
+    expect(await f.factsOf('x1')).toMatchObject({ status: 'waiting', prompt: 'permission' })
+    expect(await f.turnOf(s)).toEqual({ status: 'waiting', prompt: 'permission' })
+    turn = { alive: true, state: 'working', prompt: null }
+    expect(await f.factsOf('x1')).toMatchObject({ status: 'working', prompt: null })
   })
 
-  it('a Codex terminal is waiting after a completed turn, unknown after input since, working once a turn started', async () => {
+  it('a Codex terminal says what it asks a permission for, and only while it does', async () => {
     const s = row({ id: 'x1', kind: 'terminal', provider: 'codex', ptyId: 'p2' })
-    const done = '2026-10-08T01:00:00.000Z'
-    const lines = [ev('task_started', '2026-10-08T00:59:00.000Z'), ev('task_complete', done)]
-    let wrote: number | null = null
-    const f = createSessionFacts(deps({ sessionById: async (id) => (id === s.id ? s : null), rolloutOf: () => 'D:/r.jsonl', readTail: async () => ({ lines, mtimeMs: Date.parse(done) }), lastWrite: () => wrote }))
-    expect((await f.factsOf('x1'))?.status).toBe('waiting')
-    // Input since may be a turn or a few keys and nothing more: the rollout has not said, so the Host does not guess.
-    wrote = Date.parse(done) + 5_000
-    expect((await f.factsOf('x1'))?.status).toBe('unknown')
-    wrote = null
-    lines.push(ev('task_started', '2026-10-08T01:01:00.000Z'))
-    expect((await f.factsOf('x1'))?.status).toBe('working')
+    const asking = { tool: 'Bash', command: 'npm run migrate' }
+    let prompt: 'permission' | 'question' | null = 'permission'
+    let known: typeof asking | null = asking
+    const f = createSessionFacts(deps({ sessionById: async () => s, sessionTurn: async () => ({ alive: true, state: 'waiting', prompt }), askingOf: async () => known }))
+    expect(await f.factsOf('x1')).toMatchObject({ prompt: 'permission', asking })
+    known = null
+    expect(await f.factsOf('x1')).not.toHaveProperty('asking')
+    known = asking
+    prompt = 'question'
+    expect(await f.factsOf('x1')).not.toHaveProperty('asking')
+  })
+
+  it('a Codex terminal with no rollout yet still says its turn', async () => {
+    const s = row({ id: 'x1', kind: 'terminal', provider: 'codex', ptyId: 'p2' })
+    const f = createSessionFacts(deps({ sessionById: async () => s, sessionTurn: async () => ({ alive: true, state: 'working', prompt: null }) }))
+    expect(await f.factsOf('x1')).toMatchObject({ status: 'working', prompt: null, usage: null, model: null })
   })
 
   it('a Codex terminal reads its usage and model from the rollout', async () => {
@@ -90,6 +100,7 @@ describe('createSessionFacts', () => {
     expect(await f.factsOf('h1')).toMatchObject({ status: 'waiting', prompt: 'permission', model: 'sonnet' })
     // The open request itself rides along, so a controller can show the card and answer it (sessions-answer).
     expect((await f.factsOf('h1'))?.requests).toEqual([{ id: 'r1', kind: 'approval', about: { tool: 'Bash' }, decisions: ['allow', 'deny'] }])
+    expect((await f.factsOf('h1'))?.proc).toBe('q1')
   })
 
   it('a chat with no turn record says unknown; an idle one says idle', async () => {
@@ -115,19 +126,6 @@ describe('createSessionFacts', () => {
     expect(await f.factsOf('c1')).toMatchObject({ status: 'unknown', prompt: 'unknown', usage: null, model: null })
   })
 
-  // Phase 9a review I1: an interrupted turn ends the turn; a write with no turn mark after it says nothing certain.
-  it('a Codex turn interrupted (turn_aborted) is waiting; a write after the last turn mark is unknown, not working', async () => {
-    const s = row({ id: 'x1', kind: 'terminal', provider: 'codex', ptyId: 'p2' })
-    const aborted = '2026-10-08T01:00:00.000Z'
-    const lines = [ev('task_started', '2026-10-08T00:59:00.000Z'), ev('turn_aborted', aborted)]
-    let wrote: number | null = null
-    const f = createSessionFacts(deps({ sessionById: async (id) => (id === s.id ? s : null), rolloutOf: () => 'D:/r.jsonl', readTail: async () => ({ lines, mtimeMs: 0 }), lastWrite: () => wrote }))
-    expect((await f.factsOf('x1'))?.status).toBe('waiting')
-    wrote = Date.parse(aborted) + 1_000
-    expect((await f.factsOf('x1'))?.status).toBe('unknown')
-    lines.length = 0
-    expect((await f.factsOf('x1'))?.status).toBe('unknown')
-  })
   // Phase 9a review M3: an ended chat says nothing about a prompt either.
   it('an ended chat with a turn record left has an unknown prompt', async () => {
     const s = row({ id: 'h1', kind: 'chat', provider: 'claude', procId: 'q1', alive: false })
@@ -160,6 +158,22 @@ describe('createSessionFacts', () => {
 
 // Model profiles Task 9 (design 3.6, 3.9): an OpenCode terminal's facts carry its usage by model and the model of its last
 // answer, read from OpenCode's own store by its manager. Every other session's facts are as they were.
+describe('the turn alone, for a list', () => {
+  it('reads no statusline, and of a chat its request', async () => {
+    const turn = { alive: true, state: 'waiting' as const, prompt: 'question' as const }
+    const f = createSessionFacts(
+      deps({
+        sessionTurn: async () => turn,
+        statusLinePayload: () => { throw new Error('read') },
+        chats: { turnOf: () => ({ alive: true, status: 'idle' }), requests: () => [], chosenModelOf: () => null, subscribe: () => () => {} } as never
+      })
+    )
+    expect(await f.turnOf(row({ id: 'c1', kind: 'terminal', provider: 'claude' }))).toEqual({ status: 'waiting', prompt: 'question' })
+    expect(await f.turnOf(row({ id: 'h1', kind: 'chat', provider: 'claude' }))).toEqual({ status: 'idle', prompt: null })
+    expect(await f.turnOf({ ...row({ id: 'n1', kind: 'terminal' }), sources: undefined })).toEqual({ status: 'unknown', prompt: 'unknown' })
+  })
+})
+
 describe('usage by model in the facts', () => {
   const TOTALS = [{ agentId: 'ext_0000c0de', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', modelProfileId: null, runtimeId: 'local', billingKind: 'unknown' as const, attempts: 2, tokens: { input: 10, output: 2 } }]
   const LAST = { modelProviderId: 'ollama', modelId: 'gpt-oss:20b' }
@@ -229,7 +243,7 @@ describe('usage by model in the facts', () => {
     const f = createSessionFacts(deps({ sessionById: async (id) => byId.get(id) ?? null, agentTerminals: t.port, chats: chats as never }))
     for (const id of byId.keys()) {
       const got = await f.factsOf(id)
-      expect(Object.keys(got ?? {}).sort(), id).toEqual(['alive', 'id', 'model', 'prompt', 'sources', 'status', 'usage', ...(id === 'h1' ? ['requests'] : [])].sort())
+      expect(Object.keys(got ?? {}).sort(), id).toEqual(['alive', 'id', 'model', 'prompt', 'sources', 'status', 'usage', ...(id === 'h1' ? ['requests', 'proc'] : [])].sort())
     }
     expect(t.asked).toEqual([])
   })

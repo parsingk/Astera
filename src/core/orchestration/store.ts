@@ -23,10 +23,12 @@ import {
   type OrchState
 } from './state'
 import { MODEL_PROFILE_ID } from '../modelProfiles/types'
+import type { Lang } from '../i18n'
 import { modelBindingOf } from '../modelProfiles/store'
 import { latestImplDispatch } from './convergence'
 import { stampResultMessages } from './inbox'
 import { isLifecycleTask } from './lifecycleTask'
+import { withoutRechecks } from './recheck'
 import { placedRunSettledAt, pruneOrders } from './remotePlacement'
 import { ACCEPTANCE_ITEM_MAX, ACCEPTANCE_MAX, DELEGATION_KEY_MAX, MODEL_INDEPENDENCE, REVIEW_INDEPENDENCE, capReport, isResultKey } from './types'
 import { splitLegacyRuns, type LegacyRun } from './legacy'
@@ -368,6 +370,8 @@ export class OrchestrationStore {
      *  close every Dispatch it cannot prove alive. That table was written before the app could tell
      *  "no Host" from "no answer"; now that it can, the two are not the same evidence. */
     aliveSessionIds?: ReadonlySet<string> | 'unknown'
+    /** What the questions of the cleanup are asked in; English when it is not given */
+    lang?: Lang
     /** Dispatches an undelivered `worker_done` in the pending-reports queue already speaks for
      *  (`reportedDispatchIdsOf` in core/orchestration/pendingReports.ts).
      *
@@ -463,7 +467,7 @@ export class OrchestrationStore {
     let staleReviews = 0
     // An external agent's work (Phase 5 A1) that was closed above is put to a person: its agent was this app's child
     const cutOff = dispatches.filter((d, i) => d.externalAgent && d !== st.dispatches[i]).map((d) => d.id)
-    let withGates: OrchState = gateCutOffExternalWork({ ...st, dispatches }, cutOff, now)
+    let withGates: OrchState = gateCutOffExternalWork(withoutRechecks({ ...st, dispatches }), cutOff, now, a?.lang)
     // convergence Run 의 validating·reviewing Task 들. **판정은 이 파일 밖이 아니라 이 파일 안의
     // 한 함수에 있다**(interruptedResumes, 위) — 앱도 같은 판정을 해야 하기 때문이고, 왜 그런지는
     // 그 함수의 주석에 있다. load() 는 여전히 아무것도 시작하지 않는다: 목록을 그대로 돌려주면,
@@ -484,7 +488,7 @@ export class OrchestrationStore {
     // things to change the next time either half moves. What stays here is which Tasks to ask
     // about and what to count, which is this boot's business and not the rule's.
     for (const t of st.tasks) {
-      const r = interruptStalledTask(withGates, { taskId: t.id, unstartedReview: 'resume' }, now)
+      const r = interruptStalledTask(withGates, { taskId: t.id, unstartedReview: 'resume', lang: a?.lang }, now)
       // resume 은 위 interruptedResumes 가 이미 판정하고 세었다 — 여기서 다시 보면 두 벌이 된다.
       if (r.resume !== null) continue
       if (r.stuck) {

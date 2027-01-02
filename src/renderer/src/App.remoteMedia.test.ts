@@ -15,11 +15,14 @@ describe('App, remote media tabs', () => {
     expect(outside).toBeGreaterThan(-1)
     expect(outside).toBeLessThan(app.indexOf('if (mediaKindOf(rel) !== null) {'))
   })
-  it('a second open asks the viewer to look again', () =>
-    expect(app).toMatch(/const openServerMedia = [\s\S]{0,400}placeRemoteMediaTab\([\s\S]{0,400}setMediaNonces\(/))
+  it('a second open asks the viewer to look again, for a project\'s file and for a Task\'s', () => {
+    expect(app).toMatch(/const openServerMedia = [^\n]*\n\s+showPlacedMedia\(placeRemoteMediaTab\(/)
+    expect(app).toMatch(/const openTaskMedia = [^\n]* showPlacedMedia\(placeTaskMediaTab\(/)
+    expect(app).toMatch(/const showPlacedMedia = [\s\S]{0,300}setMediaNonces\(/)
+  })
   it('closing follows the tab, and Ctrl+W closes it', () => {
-    expect(app).toMatch(/ref\.kind === 'media' \|\| ref\.kind === 'rmedia'/)
-    expect(app).toMatch(/closableTabIdRef\.current =[^\n]*\n[^\n]*activeTab\?\.kind === 'rmedia'/)
+    expect(app).toMatch(/ref\.kind === 'media' \|\| ref\.kind === 'rmedia' \|\| ref\.kind === 'tmedia'/)
+    expect(app).toMatch(/closableTabIdRef\.current =[^\n]*\n[^\n]*activeTab\?\.kind === 'rmedia' \|\| activeTab\?\.kind === 'tmedia'/)
   })
   it('a rename moves the tab, with its nonce, even when no file tab moved', () => {
     expect(app).toMatch(/const handleServerRenamed = [\s\S]{0,1600}remoteMediaTabsUnder\(/)

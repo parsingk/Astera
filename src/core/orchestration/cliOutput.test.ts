@@ -424,6 +424,12 @@ describe('nextStepsFor — 무엇을 치면 되는가', () => {
     for (const r of ['busy', 'not-repairable']) expect(steps(r), r).toEqual(['astera tasks list'])
   })
 
+  it('points a refused recheck at the Tasks, and at the attempts of one that has no folder left', () => {
+    const steps = (reason: string): readonly string[] => nextStepsFor({ code: 'CONFLICT', cmd: 'tasks-recheck', details: { reason } })
+    for (const r of ['not-over', 'busy', 'no-checks', 'elsewhere', 'github']) expect(steps(r), r).toEqual(['astera tasks list'])
+    expect(steps('folder-gone')).toEqual(['astera jobs create --objective <text>'])
+  })
+
   /**
    * **3 만은 순서가 뒤집힌다.** Host 에 닿지 못한 것이 그 코드의 뜻이고, 영수증을 묻는 명령도 Host 가
    * 있어야 답한다 — 목록을 위에서부터 따르는 에이전트는 "모르겠다" 를 한 번 더 받고 나서야 그것을

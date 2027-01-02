@@ -101,13 +101,17 @@ export interface ApprovalLine {
   tone?: 'sub' | 'add' | 'del'
 }
 
+/** What a person allows, in the order it runs in: a character that would turn the text after it around is drawn as its
+ *  escape, for the line would read as another one. */
+export const inOrder = (text: string): string => text.replace(/[\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16)}`)
+
 /** A request's lines as its card draws them: the command or the path stands out, and an edit's two sides are marked. */
 export function approvalLinesOf(about: ToolRequestSummary): ApprovalLine[] {
   const { tool, lines } = about
   // A command's own description (describeToolRequest), and the title an ACP file request puts above its paths
   const sub = tool === 'Bash' || tool === 'PowerShell' ? 1 : ['edit', 'read', 'delete', 'move'].includes(tool) && lines.length > 1 ? 0 : -1
   const marked = tool === 'Edit' || tool === 'apply_patch'
-  return lines.map((text, i): ApprovalLine => {
+  return lines.map(inOrder).map((text, i): ApprovalLine => {
     if (i === sub) return { text, tone: 'sub' }
     if (marked && text.startsWith('-')) return { text, tone: 'del' }
     if (marked && text.startsWith('+')) return { text, tone: 'add' }

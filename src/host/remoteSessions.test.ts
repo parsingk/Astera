@@ -12,6 +12,7 @@ import { ProcRegistry, type RegistryProc } from './procRegistry'
 import { registrySessions } from './sessions'
 import { createRemoteSessions } from './remoteSessions'
 import { emptyState } from '../core/orchestration/state'
+import type { HostSession } from '../core/orchestration/command'
 import type { ControllerPrincipal, OrchCaller } from '../core/host/orchProtocol'
 import { UNSAID_CLI_NOTE } from '../core/host/controllerGate'
 import type { Account } from '../core/types'
@@ -56,7 +57,9 @@ type Turn = { alive: boolean; state: 'working' | 'waiting' | 'unknown'; prompt: 
 type Who = Pick<ControllerPrincipal, 'kind' | 'surface'>
 const PERSON: Who = { kind: 'person', surface: 'desktop' }
 
-const rig = async (o: { held?: boolean | null; transcript?: string; hostWrites?: boolean; app?: boolean; turn?: Turn; appSays?: unknown; answering?: () => Promise<void> } = {}) => {
+/** What a chat answers of its model. */
+const SAID = { model: 'opus', effort: 'high', models: [{ id: 'opus', name: 'Opus 5.6', efforts: ['low', 'high'] }, { id: 'haiku', name: 'Haiku 4.5' }] }
+const rig = async (o: { held?: boolean | null; transcript?: string; hostWrites?: boolean; app?: boolean; turn?: Turn; appSays?: unknown; answering?: () => Promise<void>; stopping?: () => Promise<{ outcome: 'confirmed' | 'not-running' }>; picking?: (model: string) => Promise<void> } = {}) => {
   const pty = fakePty()
   const ptys = new PtyRegistry({ spawn: () => pty as unknown as RegistryPty, log: () => {}, bootId: 'b' })
   const procs = new ProcRegistry({ spawn: fakeProc, log: () => {} })
@@ -67,6 +70,8 @@ const rig = async (o: { held?: boolean | null; transcript?: string; hostWrites?:
   const killed: string[] = []
   const acts: unknown[] = []
   const logged: string[] = []
+  const stopped: string[] = []
+  const picked: unknown[] = []
   /** The chat's open card, offering two of the three decisions. */
   const card = { id: 'r1', kind: 'approval' as const, about: { tool: 'Bash' }, decisions: ['accept', 'decline'] }
   const remote = createRemoteSessions({
@@ -90,7 +95,10 @@ const rig = async (o: { held?: boolean | null; transcript?: string; hostWrites?:
       answerCard: async (id: string, req: string, answer: unknown) => {
         await o.answering?.()
         answered.push([id, req, answer])
-      }
+      },
+      interrupt: async (id: string) => (stopped.push(id), (await o.stopping?.()) ?? { outcome: 'confirmed' }),
+      models: async () => SAID,
+      pickModel: async (id: string, model: string, effort: string | null) => (await o.picking?.(model), picked.push([id, model, effort]), { ...SAID, model, effort })
     } as never
   })
   const orch = createHostOrch({
@@ -111,7 +119,8 @@ const rig = async (o: { held?: boolean | null; transcript?: string; hostWrites?:
     ({ role: 'controller', principal: { clientId, name: 'laptop', permission, ...who }, toOthers: () => {} }) as OrchCaller
   const ask = (cmd: string, args: Record<string, unknown>, permission: 'read-only' | 'full-control' = 'full-control', request?: string, clientId?: string, who?: Who) =>
     orch.call({ cmd, args, sessionId: '', from: as(permission, clientId, who), ...(request ? { request } : {}) })
-  return { pty, ptys, ask, answered, killed, acts, remote, logged }
+  const row = async (id: string) => (await sessions.listSessions()).find((s) => s.id === id)
+  return { pty, ptys, ask, answered, killed, stopped, picked, acts, remote, logged, row }
 }
 
 describe('remote sessions through the Host (Phase 9a)', () => {
@@ -227,7 +236,18 @@ describe('remote sessions through the Host (Phase 9a)', () => {
     expect(withApp.acts).toEqual([['slackChatAnswer', ['chat-1', 'r1', answer]]])
     expect(withApp.answered).toEqual([])
     const none = await rig({ hostWrites: false, app: false })
-    expect((await none.ask('sessions-answer', { id: 'chat-1', request: 'r1', answer })).status).toBe(503)
+    // Said as busy, for it can be asked again
+    expect(await none.ask('sessions-answer', { id: 'chat-1', request: 'r1', answer })).toMatchObject({ status: 503, body: { code: 'BUSY' } })
+  })
+
+  // Codex counts its requests from 0 in each process: after the session went on in another, `0` is another request
+  it('an answer to a request of an earlier process of the session is to none that is open', async () => {
+    const h = await rig()
+    const answer = { kind: 'approval', decision: 'accept' }
+    expect(await h.ask('sessions-answer', { id: 'chat-1', request: 'r1', answer, proc: 'an earlier one' })).toMatchObject({ status: 409, body: { reason: 'not-open' } })
+    expect(h.answered).toEqual([])
+    const facts = await h.ask('sessions-facts', { id: 'chat-1' })
+    expect(await h.ask('sessions-answer', { id: 'chat-1', request: 'r1', answer, proc: (facts.body as { proc: string }).proc })).toMatchObject({ status: 200 })
   })
 
   // Remote verification design F4: a card is found closed in three places, and each says so by the word the app knows
@@ -363,6 +383,104 @@ describe('remote sessions through the Host (Phase 9a)', () => {
   })
 
   // Phase 9a review M1: when the Host cannot tell whether a local app holds the pty, the resize is not applied.
+  // Mobile M3b design §4.2: the turn of a chat, in the words an ACP session's cancel answers with
+  it('sessions-cancel stops the turn of a chat the Host writes', async () => {
+    const h = await rig()
+    expect(await h.ask('sessions-cancel', { id: 'chat-1' })).toMatchObject({ status: 200, body: { outcome: 'confirmed' } })
+    expect(h.stopped).toEqual(['chat-1'])
+    expect(h.acts).toEqual([])
+  })
+  it('sessions-cancel of a chat the app on that machine writes is asked of the app; with no app it is 503', async () => {
+    const withApp = await rig({ hostWrites: false, app: true, appSays: { outcome: 'confirmed' } })
+    expect(await withApp.ask('sessions-cancel', { id: 'chat-1' })).toMatchObject({ status: 200, body: { outcome: 'confirmed' } })
+    expect(withApp.acts).toEqual([['chatInterrupt', ['chat-1']]])
+    expect(withApp.stopped).toEqual([])
+    const none = await rig({ hostWrites: false, app: false })
+    expect(await none.ask('sessions-cancel', { id: 'chat-1' })).toMatchObject({ status: 503, body: { code: 'BUSY' } })
+    // An app from before this one does not know the act, and one that could not stop it says why
+    const older = await rig({ hostWrites: false, app: true, appSays: { reason: 'the pipe is gone' } })
+    const r = await older.ask('sessions-cancel', { id: 'chat-1' })
+    expect([r.status, (r.body as { error: string }).error]).toEqual([409, expect.stringContaining('the pipe is gone')])
+  })
+  it('sessions-cancel of a chat with no turn is not-running, wherever it is held, and leaves no receipt mark', async () => {
+    let marks = 0
+    const marked = (): void => void marks++
+    const here = await rig({ stopping: async () => ({ outcome: 'not-running' }) })
+    expect(await here.remote.change('sessions-cancel', { id: 'chat-1' }, marked)).toEqual({ status: 200, body: { outcome: 'not-running' } })
+    const there = await rig({ hostWrites: false, app: true, appSays: { outcome: 'not-running' } })
+    expect(await there.remote.change('sessions-cancel', { id: 'chat-1' }, marked)).toEqual({ status: 200, body: { outcome: 'not-running' } })
+    expect(marks).toBe(0)
+    await (await rig()).remote.change('sessions-cancel', { id: 'chat-1' }, marked)
+    expect(marks).toBe(1)
+  })
+  it('a chat whose turn could not be stopped is 409 with the reason', async () => {
+    const h = await rig({ stopping: async () => Promise.reject(new Error('the CLI did not answer')) })
+    const r = await h.ask('sessions-cancel', { id: 'chat-1' })
+    expect([r.status, (r.body as { error: string }).error]).toEqual([409, 'the CLI did not answer'])
+  })
+  it('sessions-cancel of a terminal is refused as before, and an agent stops no turn of a chat', async () => {
+    const h = await rig()
+    expect((await h.ask('sessions-cancel', { id: 'ses-1' })).status).toBe(400)
+    expect((await h.ask('sessions-cancel', { id: 'chat-1' }, 'read-only')).status).toBe(403)
+    const agent = await h.ask('sessions-cancel', { id: 'chat-1' }, 'full-control', undefined, undefined, { kind: 'agent', surface: 'mcp' })
+    expect(agent.status).toBe(403)
+    expect(h.stopped).toEqual([])
+  })
+
+  // Mobile model design: read and picked by whoever writes the chat, in the order an answer is
+  const AGENT: Who = { kind: 'agent', surface: 'mcp' }
+  const models = (h: Awaited<ReturnType<typeof rig>>, id = 'chat-1') => h.remote.read('sessions-models', { id })!
+  const pick = (h: Awaited<ReturnType<typeof rig>>, args: Record<string, unknown> = {}, marked: () => void = () => {}) =>
+    h.remote.change('sessions-model', { id: 'chat-1', model: 'haiku', ...args }, marked)!
+  it('whoever writes the chat is asked for its models: the Host, or the app on that machine', async () => {
+    const here = await rig()
+    expect(await models(here)).toEqual({ status: 200, body: SAID })
+    let marks = 0
+    expect(await pick(here, { model: 'opus', effort: 'low' }, () => void marks++)).toEqual({ status: 200, body: { ...SAID, effort: 'low' } })
+    expect([here.picked, marks, here.acts]).toEqual([[['chat-1', 'opus', 'low']], 1, []])
+    const there = await rig({ hostWrites: false, app: true, appSays: SAID })
+    expect(await models(there)).toEqual({ status: 200, body: SAID })
+    expect(await pick(there, {}, () => void marks++)).toEqual({ status: 200, body: SAID })
+    expect(there.acts).toEqual([['chatModels', ['chat-1']], ['chatSetModel', ['chat-1', 'haiku', null]]])
+    expect([there.picked, marks]).toEqual([[], 2])
+  })
+  it('with nobody who writes it now, both are 503', async () => {
+    const h = await rig({ hostWrites: false, app: false })
+    expect(await models(h)).toMatchObject({ status: 503, body: { code: 'BUSY' } })
+    expect(await pick(h)).toMatchObject({ status: 503, body: { code: 'BUSY' } })
+  })
+  it('a model that is not on its list is 400, and a refusal of its own is 409 with the reason; neither leaves a mark', async () => {
+    let marks = 0
+    const marked = (): void => void marks++
+    const unlisted = await rig({ picking: async () => Promise.reject(new RangeError('not on its list')) })
+    expect(await pick(unlisted, {}, marked)).toEqual({ status: 400, body: { error: 'not on its list' } })
+    const refused = await rig({ picking: async () => Promise.reject(new Error('no access')) })
+    expect(await pick(refused, {}, marked)).toEqual({ status: 409, body: { error: 'no access' } })
+    const there = await rig({ hostWrites: false, app: true, appSays: { reason: 'not on its list', unlisted: true } })
+    expect((await pick(there, {}, marked)).status).toBe(400)
+    const older = await rig({ hostWrites: false, app: true, appSays: { reason: 'no such act' } })
+    expect([(await pick(older, {}, marked)).status, (await models(older)).status]).toEqual([409, 409])
+    expect(marks).toBe(0)
+  })
+  it('a pick names a model, and an effort only as text', async () => {
+    const h = await rig()
+    for (const args of [{ model: undefined }, { model: '' }, { model: 7 }, { effort: 7 }, { effort: '' }]) expect((await pick(h, args)).status, JSON.stringify(args)).toBe(400)
+    expect(h.picked).toEqual([])
+  })
+  it('a terminal’s model is read with its facts and changed on its own screen', async () => {
+    const h = await rig()
+    expect((await models(h, 'ses-1')).status).toBe(400)
+    expect((await pick(h, { id: 'ses-1' })).status).toBe(400)
+    expect((await models(h, 'nobody')).status).toBe(404)
+    expect((await pick(h, { id: 'nobody' })).status).toBe(404)
+  })
+  it('an agent changes no model of a person’s chat', async () => {
+    const h = await rig()
+    const by = { clientId: 'c1', name: 'laptop', permission: 'full-control', ...AGENT } as ControllerPrincipal
+    expect((await h.remote.change('sessions-model', { id: 'chat-1', model: 'haiku' }, () => {}, undefined, by))!.status).toBe(403)
+    expect(h.picked).toEqual([])
+  })
+
   it('a resize when the Host cannot say who holds the pty is not applied', async () => {
     const h = await rig({ held: null })
     expect(await h.ask('sessions-resize', { id: 'ses-1', cols: 100, rows: 30 })).toMatchObject({ status: 200, body: { applied: false, reason: 'unknown' } })
@@ -396,6 +514,70 @@ describe('remote sessions through the Host (Phase 9a)', () => {
     // Phase 9a review M7: not readable yet says so, apart from an empty conversation.
     expect(await h.ask('sessions-conversation', { id: 'ses-1' }, 'read-only')).toEqual({ status: 200, body: { turns: [], from: 0, more: false, available: false } })
     expect((await h.ask('sessions-conversation', { id: 'nope' }, 'read-only')).status).toBe(404)
+  })
+})
+
+// What a phone's list says of a session (Mobile M3a design §4)
+describe('the last thing said in a session', () => {
+  const line = (type: string, text: string): string => JSON.stringify({ type, uuid: `${type}-${text}`, timestamp: NOW, message: { role: type, content: [{ type: 'text', text }] } }) + String.fromCharCode(10)
+  const row = async (h: Awaited<ReturnType<typeof rig>>, id: string): Promise<HostSession> => (await h.row(id))!
+
+  it('is one line of its conversation, read again only when the file changed', async () => {
+    const file = path.join(dir, 'transcript.jsonl')
+    await fs.writeFile(file, line('user', 'fix it') + line('assistant', '## Done\n\n- **All** 14 tests pass'), 'utf8')
+    await fs.utimes(file, new Date(NOW), new Date(NOW))
+    const h = await rig({ transcript: file })
+    const s = await row(h, 'ses-1')
+    expect(await h.remote.glance(s)).toEqual({ last: 'Done All 14 tests pass', lastAt: NOW })
+    const { size } = await fs.stat(file)
+    await fs.writeFile(file, 'x'.repeat(size), 'utf8')
+    await fs.utimes(file, new Date(NOW), new Date(NOW))
+    expect(await h.remote.glance(s)).toEqual({ last: 'Done All 14 tests pass', lastAt: NOW })
+    const later = '2026-10-08T00:10:00.000Z'
+    await fs.writeFile(file, line('user', 'thanks'), 'utf8')
+    await fs.utimes(file, new Date(later), new Date(later))
+    expect(await h.remote.glance(s)).toEqual({ last: 'thanks', lastAt: later })
+  })
+
+  it('is kept while its file ends in work alone, but not for the next conversation in the same terminal', async () => {
+    const o = { transcript: path.join(dir, 'first.jsonl') }
+    const h = await rig(o)
+    const s = await row(h, 'ses-1')
+    const now = new Date(NOW)
+    const write = async (file: string, text: string): Promise<void> => {
+      await fs.writeFile(file, text, 'utf8')
+      await fs.utimes(file, now, now)
+    }
+    await write(o.transcript, line('assistant', 'the first one'))
+    expect(await h.remote.glance(s)).toEqual({ last: 'the first one', lastAt: NOW })
+    await write(o.transcript, 'work'.repeat(9))
+    expect(await h.remote.glance(s)).toEqual({ last: 'the first one', lastAt: NOW })
+    o.transcript = path.join(dir, 'second.jsonl')
+    await write(o.transcript, '')
+    expect(await h.remote.glance(s)).toEqual({ lastAt: NOW })
+  })
+
+  it('is nothing for a session whose conversation the Host cannot read', async () => {
+    const h = await rig()
+    expect(await h.remote.glance(await row(h, 'ses-1'))).toEqual({})
+    expect(await h.remote.glance(await row(h, 'chat-1'))).toEqual({})
+  })
+
+  it('keeps no list waiting: what takes long is there for the next one', async () => {
+    let read = (_: { text: string; at: string }): void => {}
+    const slow = createRemoteSessions({
+      ...({} as Parameters<typeof createRemoteSessions>[0]),
+      chats: null,
+      sessions: { listSessions: async () => [] },
+      agentTerminals: { has: () => true, lastSaid: () => new Promise((r) => (read = r)) } as never
+    })
+    const s = { id: 'agt_1', kind: 'terminal' } as HostSession
+    const began = Date.now()
+    expect(await slow.glance(s)).toEqual({})
+    expect(Date.now() - began).toBeLessThan(1_000)
+    read({ text: 'said', at: NOW })
+    await new Promise((r) => setTimeout(r))
+    expect(await slow.glance(s)).toEqual({ last: 'said', lastAt: NOW })
   })
 })
 
@@ -474,6 +656,7 @@ describe('agent terminal sessions through remoteSessions (S5b Task 6)', () => {
       statusPollMs: 60_000,
       watch: () => ({ close: () => {}, on: () => undefined }),
       launch: OPEN_GATE,
+      homedir: () => dir,
       log: () => {}
     })
     await agentTerminals.boot()
@@ -517,6 +700,7 @@ describe('agent terminal sessions through remoteSessions (S5b Task 6)', () => {
     return {
       remote,
       agentTerminals,
+      rowOf: async (id: string) => (await sessions.listSessions()).find((s) => s.id === id),
       opened,
       killed,
       exit,
@@ -644,6 +828,24 @@ describe('agent terminal sessions through remoteSessions (S5b Task 6)', () => {
     expect(h.opened).toEqual([])
     // An agt_ id this Host does not hold is no session here
     expect((await h.remote.change('sessions-cancel', { id: 'agt_0000000000ff' }, () => {}))!.status).toBe(404)
+  })
+
+  it('sessions-conversation reads the conversation of its agent, and an agent only those it started', async () => {
+    for (const conv of ['conv-1', 'conv-4']) {
+      const logs = path.join(dir, '.gemini', 'antigravity-cli', 'brain', conv, '.system_generated', 'logs')
+      await fs.mkdir(logs, { recursive: true })
+      await fs.writeFile(path.join(logs, 'transcript.jsonl'), JSON.stringify({ source: 'MODEL', type: 'PLANNER_RESPONSE', content: `said in ${conv}`, created_at: NOW }), 'utf8')
+    }
+    const h = await agentRig()
+    const read = (id: string, from: OrchCaller, args = {}) => h.call('sessions-conversation', { id, ...args }, from)
+    const person = h.controller('c3', 'person')
+    expect(await read(THEIRS, person)).toMatchObject({ status: 200, body: { turns: [{ role: 'assistant', parts: [{ kind: 'text', text: 'said in conv-4' }] }], from: 0, more: false, available: true } })
+    expect((await read(NO_CONV, person)).body).toEqual({ turns: [], from: 0, more: false, available: false })
+    expect((await read(MINE, person, { before: -1 })).status).toBe(400)
+    const agent = h.controller('c1', 'agent')
+    expect((await read(MINE, agent)).status).toBe(200)
+    expect((await read(THEIRS, agent)).status).toBe(403)
+    expect(await h.remote.glance((await h.rowOf(THEIRS))!)).toEqual({ last: 'said in conv-4', lastAt: NOW })
   })
 
   it('an agent caller reaches only the agent terminal sessions it started', async () => {

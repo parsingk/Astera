@@ -77,6 +77,16 @@ describe('buildDiagnostics (remote logs and diagnosis design §5.5)', () => {
     expect(a.sha256).toBe(createHash('sha256').update(bytes).digest('hex'))
     expect(parseDiagnostics(JSON.parse(JSON.stringify(a)))).toEqual(a)
   })
+  // Mobile M1 design §5: the port is open for phones too, so "off" would be wrong to whoever reads the report
+  it('says who the port is open for', async () => {
+    const said = async (remote: Extract<ReportFacts['remote'], { enabled: boolean }>): Promise<string> =>
+      (opened(await build({ facts: async () => ({ ...FACTS, remote }) })).get('report.txt') ?? '').split('\n').find((l) => l.startsWith('Remote')) ?? ''
+    const at = { port: 47831, beyond: true, paired: 2 }
+    expect(await said({ enabled: true, ...at })).toMatch(/on, port 47831, listens beyond this computer, 2 paired$/)
+    expect(await said({ enabled: true, phones: true, ...at })).toMatch(/on, port 47831, listens beyond this computer, 2 paired; phones too$/)
+    expect(await said({ enabled: false, phones: true, ...at })).toMatch(/off for computers, on for phones: port 47831, listens beyond this computer$/)
+    expect(await said({ enabled: false, ...at })).toMatch(/off$/)
+  })
   it('with every log asked for, the others are in it, and still no transcript', async () => {
     await put('host/host.log', `${AT}${foreignLine('gateway: echo', 'const x = 1')}\n`)
     await put('plugins/logs/@lee+notes.log', `${AT}plugin words\n`)

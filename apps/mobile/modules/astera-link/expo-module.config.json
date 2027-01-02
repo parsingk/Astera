@@ -1,0 +1,5 @@
+{
+  "platforms": ["android", "apple"],
+  "android": { "modules": ["run.astera.link.AsteraLinkModule"] },
+  "apple": { "modules": ["AsteraLinkModule"], "appDelegateSubscribers": ["AsteraLinkDelegate"] }
+}

@@ -82,16 +82,16 @@ const FREE_TEXT = new Set([
   'externalUrl'
 ])
 
-/** Every object in a `checks` array, at any depth, without its `outputTail`: raw validator output
- *  (up to 4000 characters of a log) does not leave through MCP. Status and exit code stay. */
-const dropCheckOutput = (v: unknown, inChecks = false): unknown =>
+/** Every object in a `checks` array, at any depth, without its `outputTail` and the `detail` of its findings: raw validator
+ *  output (up to 4000 characters of a log, and what each test failed with) does not leave through MCP. Status and exit code stay. */
+const dropCheckOutput = (v: unknown, raw?: 'outputTail' | 'detail'): unknown =>
   Array.isArray(v)
-    ? v.map((x) => dropCheckOutput(x, inChecks))
+    ? v.map((x) => dropCheckOutput(x, raw))
     : v !== null && typeof v === 'object'
       ? Object.fromEntries(
           Object.entries(v)
-            .filter(([k]) => !(inChecks && k === 'outputTail'))
-            .map(([k, x]) => [k, dropCheckOutput(x, k === 'checks')])
+            .filter(([k]) => k !== raw)
+            .map(([k, x]) => [k, dropCheckOutput(x, k === 'checks' ? 'outputTail' : raw === 'outputTail' && k === 'diagnostics' ? 'detail' : undefined)])
         )
       : v
 

@@ -297,7 +297,16 @@ export interface CheckDiagnostic {
   readonly file?: string
   readonly line?: number
   readonly message: string
+  /** What the test failed with, from the check's test report: its first 400 characters. */
+  readonly detail?: string
   readonly severity?: 'error' | 'warning'
+}
+
+/** How many tests of a check's report came to what; one that broke before it could fail is `failed`. */
+export interface CheckTests {
+  readonly passed: number
+  readonly failed: number
+  readonly skipped: number
 }
 
 export interface CheckResult {
@@ -310,6 +319,8 @@ export interface CheckResult {
   readonly exitCode?: number
   /** The last 4000 characters of the check's output. */
   readonly outputTail?: string
+  /** From the test report the check's run configuration names, whether it passed or not. */
+  readonly tests?: CheckTests
   readonly startedAt?: string
   readonly endedAt?: string
   readonly unstable?: true
@@ -381,6 +392,11 @@ export interface Task {
   readonly validateConfigId?: string
   readonly validateConfigIds?: readonly string[]
   readonly checks?: readonly CheckResult[]
+  /** Its checks are running again, at a person's word (`astera tasks recheck`), since `at`. `status` and `checks` stay as
+   *  they are until they end. */
+  readonly recheck?: { readonly at: string }
+  /** Why the last such run could not be made, one line: `checks` are still the ones before it. Until the next one. */
+  readonly recheckFailed?: string
   readonly reviewIssues?: readonly ReviewIssue[]
   /** Its last review ran with Claude Code's file-tool protection only: the work was sandboxed, and Claude Code has no
    *  sandbox on Windows, so the reviewer's shell ran outside one. */
@@ -434,6 +450,13 @@ export interface CollaborationResult {
   readonly observed: {
     readonly baseCommit?: string
     readonly resultCommit?: string
+    /** The commit `checks` ran on. */
+    readonly checkedCommit?: string
+    /** The commit that work is at now, or was at when the next attempt began in its folder. Read only where the work had a
+     *  worktree of its own, never in the project's folder; absent when it could not be. */
+    readonly currentCommit?: string
+    /** The code is not what the checks ran on any more: another commit, or edits in none. */
+    readonly changedSinceChecks?: true
     readonly changedPaths: readonly string[]
     readonly checks: readonly { readonly evidenceId: string; readonly configId: string; readonly exitCode?: number; readonly status: string }[]
     /** `independence` is the label recorded when the Task's own reviewer took the review (`tasks.review`, a delegation's
@@ -717,6 +740,7 @@ export interface CompletionCheckDetail {
   readonly status: 'passed' | 'failed' | 'timed-out' | 'not-run' | 'error'
   readonly exitCode?: number
   readonly outputTail?: string
+  readonly tests?: CheckTests
   readonly unstable?: true
   readonly summary?: string
   readonly diagnostics?: readonly CheckDiagnostic[]
@@ -859,11 +883,13 @@ export interface ListResult<T> {
 
 /** What the Host's public event log records (SDK spec §6, the session events of plugin Phase 3, and the GitHub
  *  lifecycle's `github.*` from Astera 1.4.15). `run.cancelled` and `runtime.*` are not produced: a Run has no cancel (a
- *  stop pauses), and a Runtime's presence does not move the state. */
+ *  stop pauses: `run.paused`), and a Runtime's presence does not move the state. */
 export type EventType =
   | 'job.created'
   | 'job.updated'
   | 'run.started'
+  | 'run.paused'
+  | 'run.resumed'
   | 'run.completed'
   | 'run.failed'
   | 'task.started'
@@ -877,6 +903,7 @@ export type EventType =
   | 'completion.converged'
   | 'completion.exhausted'
   | 'session.input_needed'
+  | 'session.turn_ended'
   | 'session.limit_waiting'
   | 'session.account_switched'
   | 'github.pr_bound'
@@ -916,13 +943,14 @@ export interface SessionAgent {
 }
 
 /** Where the Host reads each fact of a session from; `none` means it cannot say. An agent terminal session reads its status
- *  and prompt from the agent's own OSC 7501 records (`osc7501`) or OpenCode's status plugin (`plugin`), and Antigravity's
- *  usage from its statusLine (`agent-statusline`). */
+ *  and prompt from the agent's own OSC 7501 records (`osc7501`) or OpenCode's status plugin (`plugin`), Antigravity's
+ *  usage from its statusLine (`agent-statusline`), and its conversation from where the agent keeps it (`store`).
+ *  A Codex terminal's prompt is its own OSC 7501 record too. */
 export interface SessionSources {
   readonly status: 'hooks' | 'rollout' | 'chat' | 'osc7501' | 'plugin' | 'none'
   readonly prompt: 'hooks' | 'chat' | 'osc7501' | 'plugin' | 'none'
   readonly usage: 'statusline' | 'rollout' | 'chat' | 'agent-statusline' | 'none'
-  readonly conversation: 'transcript' | 'rollout' | 'chat' | 'none'
+  readonly conversation: 'transcript' | 'rollout' | 'chat' | 'store' | 'none'
 }
 
 /** The model profile an OpenCode agent session was started on, as it was then: the profile's id, name and revision, the
@@ -984,6 +1012,12 @@ export interface SessionInputNeeded {
   readonly prompt: 'permission' | 'question' | null
 }
 
+/** `session.turn_ended`: the session came to the end of a turn and asks nothing. A turn that a usage limit or an error
+ *  ended is not told where the Host can tell it from another. */
+export interface SessionTurnEnded {
+  readonly session: EventSession
+}
+
 /** `session.limit_waiting`: the session stopped at a usage limit and waits for it to reset; `scope` and `nextRetryAt`
  *  when the Host knows them. */
 export interface SessionLimitWaiting {
@@ -1006,6 +1040,8 @@ export interface EventPayloads {
   readonly 'job.created': Job
   readonly 'job.updated': Job
   readonly 'run.started': Run
+  readonly 'run.paused': Run
+  readonly 'run.resumed': Run
   readonly 'run.completed': Run
   readonly 'run.failed': Run
   readonly 'task.started': Task
@@ -1019,6 +1055,7 @@ export interface EventPayloads {
   readonly 'completion.converged': TaskCompletion
   readonly 'completion.exhausted': TaskCompletion
   readonly 'session.input_needed': SessionInputNeeded
+  readonly 'session.turn_ended': SessionTurnEnded
   readonly 'session.limit_waiting': SessionLimitWaiting
   readonly 'session.account_switched': SessionAccountSwitched
   readonly 'github.pr_bound': Run

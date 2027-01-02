@@ -1,7 +1,7 @@
 // The paired computers as a Job may use them (several-remotes design §9, §16): which of them holds the same repository, with
 // which accounts and run configurations, and the rules by which one is named and a Task placed on it. What a computer says of
 // itself is read by the Host over its own links (host/remoteComputers.ts); everything else here is pure.
-import type { TaskPlacement } from './types'
+import type { RemoteWork, TaskPlacement } from './types'
 
 type Reply = { status: number; body: unknown }
 
@@ -32,6 +32,9 @@ export interface ComputersPort {
   /** What one offers a Job in the project folder `root`; of the project `projectId` there when the Job has chosen one. Null for
    *  a pairing that is gone. Throws when `root` has no commit to compare. */
   read(root: string, runtimeId: string, projectId?: string): Promise<Computer | null>
+  /** The videos and images a Task made on another computer, or a piece of one, as that computer answers. One that could not be
+   *  asked (`RUNTIME_OFFLINE`), or whose Astera is from before this (`NOT_OFFERED`), is named in `on`. */
+  media(work: Pick<RemoteWork, 'key' | 'runtimeId' | 'computer'>, cmd: 'placements-media' | 'placements-media-chunk', args: Record<string, unknown>): Promise<Reply>
   /** Whether an app from before several remotes keeps the placing of Tasks to itself now. */
   keptByApp(): boolean
 }

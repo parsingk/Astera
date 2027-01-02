@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { Account, AccountUsage, RateLimitUsage } from '../core/types'
-import { AccountUsageStore, type RememberedUsage } from './accountUsageStore'
+import { AccountUsageStore, type RememberedUsage } from '../core/usage/accountUsageStore'
 import { createAccountUsage } from './accountUsage'
 import { TTL_OK_MS } from '../core/usage/usageCache'
 

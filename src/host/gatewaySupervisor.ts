@@ -7,7 +7,8 @@ import { spawn as nodeSpawn } from 'node:child_process'
 import path from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import { hostWorkerBaseEnv, type HostCliPaths } from '../core/host/spawn'
-import { remoteOpen, type RemoteSettings } from '../core/remote/settings'
+import { gatewayAddresses } from '../core/remote/addresses'
+import { computersOpen, phonesOpen, remoteOpen, type RemoteSettings } from '../core/remote/settings'
 import { redactSecrets } from '../core/remote/redact'
 import type { GatewayLinkFrame } from '../core/remote/frames'
 import type { GatewayState } from '../core/remote/gatewayState'
@@ -25,6 +26,8 @@ const STOP_GRACE_MS = 5_000
 const CLOSE_GRACE_MS = 1_000
 
 export type { GatewayState }
+
+const OFF: GatewayState = { state: 'disabled' }
 
 export interface GatewayChild {
   pid?: number
@@ -45,7 +48,7 @@ export interface GatewaySpawnOptions {
 
 /** What the Host's link gives back for one Gateway generation. */
 export interface GatewayLinkLike {
-  closeConns(conns: Array<{ linkGen: number; conn: string }>): void
+  closeConns(conns: Array<{ linkGen: number; conn: string }>, code?: string): void
   detach(): void
 }
 
@@ -53,7 +56,12 @@ export interface GatewaySupervisor {
   /** Reads the settings again and applies them. A failed Gateway with the same settings is left to its retry cadence
    *  unless `now` (the person's own `runtime start`): an app greeting reloads too, and must not cut it short. */
   reload(o?: { now?: boolean }): Promise<void>
+  /** How it stands for computers: disabled while they may not connect, though it runs for phones (Mobile M1 design §5). */
   status(): GatewayState
+  /** How it stands for phones: ready when it listens at one of their addresses, and not before each has said how it went. */
+  phonesStatus(): GatewayState
+  /** Those of their addresses it listens at, in the settings' order. */
+  phonesAt(): string[]
   /** The live generation's link, for revocation; null while none runs. */
   link(): GatewayLinkLike | null
   /** The hard-cap path (DC-2): kill the Gateway now and let the backoff start a new one. */
@@ -69,6 +77,7 @@ export function createGatewaySupervisor(d: {
   spawn?(exec: string, args: string[], opts: GatewaySpawnOptions): GatewayChild
   now?(): number
   setTimer?(fn: () => void, ms: number): () => void
+  /** `status()`, each time it changes. */
   push(state: GatewayState): void
   /** Connects one Gateway generation's pipes to the Host (gatewayLink.ts). */
   attach(
@@ -77,6 +86,7 @@ export function createGatewaySupervisor(d: {
     events: {
       ready(f: Extract<GatewayLinkFrame, { t: 'gateway-ready' }>): void
       failed(f: Extract<GatewayLinkFrame, { t: 'gateway-failed' }>): void
+      phones(f: Extract<GatewayLinkFrame, { t: 'gateway-phones-ready' | 'gateway-phones-failed' }>): void
       hardCap(): void
     }
   ): GatewayLinkLike
@@ -101,13 +111,18 @@ export function createGatewaySupervisor(d: {
     link: GatewayLinkLike | null
     stopping: boolean
     readyAt: number | null
-    failure: { code: string; message: string } | null
+    failure: { code: string; message: string; at: number } | null
     ended: boolean
     onEnd: Array<() => void>
     finish(code: number | null, signal: NodeJS.Signals | null, spawnError?: string): void
   }
 
-  let state: GatewayState = { state: 'disabled' }
+  /** How it stands at the first address, and at each of the phones' that is another. */
+  let own: GatewayState = OFF
+  let ofPhones: ReadonlyMap<string, GatewayState> = new Map()
+  /** The settings `own` and `ofPhones` are about. */
+  let asked: RemoteSettings | null = null
+  let shown: GatewayState = OFF
   let applied: RemoteSettings | null = null
   let child: Running | null = null
   let cancelRetry: (() => void) | null = null
@@ -116,14 +131,41 @@ export function createGatewaySupervisor(d: {
   let left = false
   let queue: Promise<void> = Promise.resolve()
 
-  const set = (next: GatewayState): void => {
-    if (JSON.stringify(next) === JSON.stringify(state)) return
-    state = next
+  const forComputers = (): GatewayState => (asked !== null && computersOpen(asked) ? own : OFF)
+  /** How it stands at each of the phones' addresses, in the settings' order. */
+  const eachForPhones = (): Array<Exclude<GatewayState, { state: 'disabled' }>> => {
+    if (asked === null || !phonesOpen(asked)) return []
+    const apart = gatewayAddresses(asked).phones
+    return (asked.phonesListen ?? []).flatMap((listen) => {
+      // Served at the computers' address: what became of that is what became of theirs
+      const s = apart.includes(listen) ? (ofPhones.get(listen) ?? OFF) : own
+      return s.state === 'disabled' ? [] : [{ ...s, listen }]
+    })
+  }
+  const forPhones = (): GatewayState => {
+    if (asked !== null && phonesOpen(asked) && asked.phonesListen === undefined)
+      return { state: 'failed', code: 'BIND_ADDRESS', message: 'no address for phones is set; run `astera phones on`' }
+    const each = eachForPhones()
+    return each.find((s) => s.state === 'starting') ?? each.find((s) => s.state === 'ready') ?? each[0] ?? OFF
+  }
+  const set = (next: { own?: GatewayState; phones?: ReadonlyMap<string, GatewayState> }): void => {
+    own = next.own ?? own
+    ofPhones = next.phones ?? ofPhones
+    const now = forComputers()
+    if (JSON.stringify(now) === JSON.stringify(shown)) return
+    shown = now
     try {
-      d.push(next)
+      d.push(now)
     } catch (e) {
       d.log(`remote: the Gateway state could not be pushed: ${String(e)}`)
     }
+  }
+  /** The same at every address, each with its own. */
+  const setAll = (at: (where: { listen: string; port: number }) => GatewayState): void => {
+    if (!applied) return
+    const { listen, phones } = gatewayAddresses(applied)
+    const { port } = applied
+    set({ own: at({ listen, port }), phones: new Map(phones.map((a) => [a, at({ listen: a, port })])) })
   }
   const serial = (fn: () => Promise<void>): Promise<void> => {
     const run = queue.then(fn).catch((e) => d.log(`remote: ${String(e)}`))
@@ -138,13 +180,15 @@ export function createGatewaySupervisor(d: {
   }
   let namedFailures = 0
   const nextNamedWait = (): number => GATEWAY_NAMED_RETRY_MS[Math.min(namedFailures++, GATEWAY_NAMED_RETRY_MS.length - 1)]
-  const argsFor = (s: RemoteSettings): string[] => ['runtime', 'gateway', '--listen', s.listen, '--port', String(s.port)]
+  const argsFor = (s: RemoteSettings): string[] => {
+    const { listen, phones } = gatewayAddresses(s)
+    return ['runtime', 'gateway', '--listen', listen, '--port', String(s.port), ...(phones.length > 0 ? ['--phones', phones.join(',')] : [])]
+  }
 
   const failed = (code: string, message: string, retryMs: number): void => {
-    const s = applied
-    if (!s) return
+    if (!applied) return
     d.log(`remote: the Gateway failed (${code}); trying again in ${retryMs / 1000} s`)
-    set({ state: 'failed', code, message, listen: s.listen, port: s.port })
+    setAll((where) => ({ state: 'failed', code, message, ...where }))
     cancelRetry?.()
     cancelRetry = setTimer(() => {
       cancelRetry = null
@@ -156,6 +200,7 @@ export function createGatewaySupervisor(d: {
 
   const watch = (proc: GatewayChild, s: RemoteSettings): void => {
     let cancelCloseWait: (() => void) | null = null
+    const { listen, phones } = gatewayAddresses(s)
     const gen = ++linkGen
     const r: Running = {
       proc,
@@ -177,7 +222,8 @@ export function createGatewaySupervisor(d: {
         if (r.stopping || left) return
         if (r.readyAt !== null && now() - r.readyAt >= STABLE_MS) failures = 0
         // A failure the Gateway named (a bind or identity problem) does not get better in a second: the 30 s cadence.
-        if (r.failure) return failed(r.failure.code, r.failure.message, nextNamedWait())
+        // One that went on without that address and ended much later ended of something else
+        if (r.failure && now() - r.failure.at < STOP_GRACE_MS) return failed(r.failure.code, r.failure.message, nextNamedWait())
         failed('GATEWAY_EXITED', spawnError ? `could not start the Gateway: ${spawnError}` : `the Gateway ${how}`, nextBackoff())
       }
     }
@@ -188,11 +234,28 @@ export function createGatewaySupervisor(d: {
           if (r.ended || r.stopping) return
           r.readyAt = now()
           namedFailures = 0
+          r.failure = null
           d.log(`remote: the Gateway listens on ${f.address}:${f.port} (pid ${proc.pid ?? '?'})`)
-          set({ state: 'ready', listen: s.listen, port: f.port, fingerprint: f.fingerprint })
+          set({ own: { state: 'ready', listen, port: f.port, fingerprint: f.fingerprint } })
         },
+        // It leaves on this only when it listens nowhere, and then `finish` says so again with the wait before the next one
         failed: (f) => {
-          r.failure = { code: f.code, message: f.message }
+          if (r.ended || r.stopping) return
+          r.failure = { code: f.code, message: f.message, at: now() }
+          d.log(`remote: the Gateway cannot listen on ${listen}:${s.port} (${f.code})`)
+          set({ own: { state: 'failed', code: f.code, message: f.message, listen, port: s.port } })
+        },
+        phones: (f) => {
+          const listen = f.address
+          if (r.ended || r.stopping || !phones.includes(listen)) return
+          const say = (state: GatewayState): void => set({ phones: new Map(ofPhones).set(listen, state) })
+          if (f.t === 'gateway-phones-failed') {
+            d.log(`remote: the Gateway cannot listen for phones on ${listen}:${s.port} (${f.code})`)
+            return say({ state: 'failed', code: f.code, message: f.message, listen, port: s.port })
+          }
+          r.readyAt ??= now()
+          d.log(`remote: the Gateway listens for phones on ${listen}:${f.port} (pid ${proc.pid ?? '?'})`)
+          say({ state: 'ready', listen, port: f.port, fingerprint: f.fingerprint })
         },
         hardCap: () => {
           d.log('remote: the Gateway stopped reading its link; killing it')
@@ -237,7 +300,7 @@ export function createGatewaySupervisor(d: {
     if (!s || !d.cli) return
     cancelRetry?.()
     cancelRetry = null
-    set({ state: 'starting', listen: s.listen, port: s.port })
+    setAll((where) => ({ state: 'starting', ...where }))
     let proc: GatewayChild
     try {
       proc = spawn(d.cli.exec, [d.cli.entry, ...argsFor(s)], {
@@ -249,7 +312,7 @@ export function createGatewaySupervisor(d: {
     } catch (e) {
       return failed('GATEWAY_EXITED', `could not start the Gateway: ${String(e)}`, nextBackoff())
     }
-    err(`started pid ${proc.pid ?? '?'} on ${s.listen}:${s.port}`)
+    err(`started pid ${proc.pid ?? '?'}: ${argsFor(s).slice(2).join(' ')}`)
     watch(proc, s)
   }
 
@@ -286,19 +349,28 @@ export function createGatewaySupervisor(d: {
           d.log(`remote: remote-runtime.json could not be read; keeping what runs: ${e instanceof Error ? e.message : String(e)}`)
           return
         }
-        // Off, or shut down from another computer (remote status design §7.10): closed either way
+        // Off for computers and phones alike, or shut down from another computer (remote status design §7.10): closed
         if (!remoteOpen(s)) {
           await stopChild()
           applied = null
-          return set({ state: 'disabled' })
+          asked = null
+          return set({ own: OFF, phones: new Map() })
         }
+        asked = s
         if (!d.cli) {
           applied = null
-          return set({ state: 'failed', code: 'NO_CLI_PATHS', message: 'this Host was started without the CLI paths, so it cannot start the Gateway' })
+          const none: GatewayState = { state: 'failed', code: 'NO_CLI_PATHS', message: 'this Host was started without the CLI paths, so it cannot start the Gateway' }
+          return set({ own: none, phones: new Map(gatewayAddresses(s).phones.map((a) => [a, none])) })
         }
-        if (applied && applied.listen === s.listen && applied.port === s.port && child) return
-        // Failed with these settings and a retry already set (Phase 3 minor): the cadence decides, unless asked now.
-        if (applied && applied.listen === s.listen && applied.port === s.port && cancelRetry && o.now !== true) return
+        const same = applied !== null && argsFor(applied).join(' ') === argsFor(s).join(' ')
+        if (same) {
+          applied = s
+          // A switch turned at an address both use changes only who is told of it
+          set({})
+          const failing = own.state === 'failed' || [...ofPhones.values()].some((p) => p.state === 'failed')
+          // Failed with these settings: its own tries, or the retry already set (Phase 3 minor), decide unless asked now
+          if ((child || cancelRetry) && !(failing && o.now === true)) return
+        }
         cancelRetry?.()
         cancelRetry = null
         await stopChild()
@@ -308,7 +380,9 @@ export function createGatewaySupervisor(d: {
         namedFailures = 0
         await start()
       }),
-    status: () => state,
+    status: forComputers,
+    phonesStatus: forPhones,
+    phonesAt: () => eachForPhones().flatMap((s) => (s.state === 'ready' ? [s.listen] : [])),
     link: () => child?.link ?? null,
     kill: () => {
       if (child) killNow(child)
@@ -318,7 +392,8 @@ export function createGatewaySupervisor(d: {
       return serial(async () => {
         await stopChild()
         applied = null
-        set({ state: 'disabled' })
+        asked = null
+        set({ own: OFF, phones: new Map() })
       })
     }
   }

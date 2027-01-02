@@ -5,7 +5,7 @@
 // machine comes through `RuntimeCommandDeps`, so each one is tested without a Host or a network.
 import type { HostCommandResult } from '../host'
 import { codeForStatus, type CliError } from '../../core/orchestration/cliOutput'
-import type { RemoteSettings } from '../../core/remote/settings'
+import { computersOpen, remoteOpen, type RemoteSettings } from '../../core/remote/settings'
 import type { GatewayState } from '../../core/remote/gatewayState'
 import { formatPairing } from '../../core/remote/pairing'
 import { limitsRead } from '../../core/remote/overview'
@@ -95,7 +95,7 @@ const report = (local: LocalProbe, host: Record<string, unknown> | null): { inst
 
 /** `runtime start` and `runtime pair` from an agent session (security audit SEC-10). A speed bump, as every role check
  *  in this CLI: an agent that clears ASTERA_SESSION reads as a shell. */
-const agentRefusal = (cmd: string): HostCommandResult => ({
+export const agentRefusal = (cmd: string): HostCommandResult => ({
   ok: false,
   error: {
     code: 'PERMISSION_DENIED',
@@ -141,7 +141,7 @@ const runningOf = (v: unknown): Record<(typeof RUNNING_KINDS)[number][0], number
 /** `1 job, 2 sessions and 3 terminals`. */
 const listed = (parts: string[]): string => (parts.length <= 1 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`)
 
-const failure = (code: CliError['code'], message: string, details?: Record<string, unknown>): HostCommandResult => ({
+export const failure = (code: CliError['code'], message: string, details?: Record<string, unknown>): HostCommandResult => ({
   ok: false,
   error: { code, message, ...(details ? { details } : {}) }
 })
@@ -150,10 +150,72 @@ const hostDown = (): HostCommandResult =>
   failure('HOST_NOT_RUNNING', 'no Host is running for this profile; run `astera runtime start` first')
 
 /** The Host's answer as a result: 2xx is the body, anything else its error with the exit code its status means. */
-const answered = (r: { status: number; body: unknown }): HostCommandResult => {
+export const answered = (r: { status: number; body: unknown }): HostCommandResult => {
   if (r.status >= 200 && r.status < 300) return { ok: true, body: (r.body ?? {}) as Record<string, unknown> }
   const b = (r.body ?? {}) as { error?: string }
   return failure(codeForStatus(r.status), b.error ?? `the Host answered ${r.status}`)
+}
+
+/** Writes the switches and waits until the Gateway listens for those it was turned on for: `runtime start`, and `phones on`
+ *  (Mobile M1 design §5). Answers where it listens for them. */
+export async function bringUp(d: RuntimeCommandDeps, patch: Partial<RemoteSettings>, who: 'computers' | 'phones' = 'computers'): Promise<HostCommandResult> {
+  const at = (s: Partial<RemoteSettings>): string | string[] | undefined => (who === 'phones' ? s.phonesListen : s.listen)
+  // A profile the app never ran gets ask mode, Job Continuity and the migration marker before its Host reads them
+  // (headless runtime design §1). An existing file is the app's, or a person's, and stays as it is.
+  const settingsCreated = await d.ensureHeadlessSettings()
+  // A start that fails after writing the file still says so: the retry finds it there and would not.
+  const started = await (async (): Promise<HostCommandResult> => {
+    // The identity first (Phase 3 minor): a start that cannot make one must not leave Remote on with no key to serve.
+    const id = await d.ensureIdentity([at(patch) ?? []].flat()[0] ?? (await d.readSettings()).listen)
+    const s = await d.writeSettings(patch)
+    // **An active service starts the Host, not this command** (design §7.10): then it runs inside the unit, with the
+    // unit's PATH, and the two do not race a start. The service reads the settings just written within seconds;
+    // with no Host after the wait, this starts one as it always has.
+    let viaService = false
+    let startedByService = false
+    if ((await d.unitActive?.().catch(() => false)) === true) {
+      for (let waited = 0; ; waited += POLL_MS) {
+        const seen = await d.hostCall('runtime-status', {}, { start: false })
+        if ('error' in seen) return { ok: false, error: seen.error }
+        if (!('down' in seen)) {
+          viaService = true
+          // One that answered at the first look ran before this: whose it is, nobody here saw
+          startedByService = waited > 0
+          break
+        }
+        if (waited >= SERVICE_WAIT_MS) break
+        await d.sleep(POLL_MS)
+      }
+    }
+    const reload = await d.hostCall('runtime-reload', {}, { start: !viaService })
+    if ('error' in reload) return { ok: false, error: reload.error }
+    if ('down' in reload) return failure('HOST_NOT_RUNNING', 'a Host could not be started for this profile')
+    // A Host that was already running read Job Continuity off at its own start, and runtime-reload reloads only the
+    // Gateway: the file just written reaches it here (the permission mode and the migration marker are read on use).
+    if (settingsCreated) {
+      const j = await d.hostCall('journal-reload', {}, { start: false })
+      if (!('status' in j) || j.status !== 200)
+        return failure('FAILED', 'the settings file was written, but the running Host did not read Job Continuity again: run astera host stop, then this command again')
+    }
+    let r: { status: number; body: unknown } = reload
+    for (let waited = 0; ; waited += POLL_MS) {
+      if (r.status !== 200) return answered(r)
+      const body = r.body as Partial<Record<'gateway' | 'phonesGateway', { state?: string; code?: string; message?: string }>>
+      const g = who === 'phones' ? body.phonesGateway : body.gateway
+      if (g?.state === 'ready')
+        return { ok: true, body: { listen: at(s), port: s.port, fingerprint: id.spkiSha256, ...(settingsCreated ? { settingsCreated: true } : {}), ...(startedByService ? { startedByService: true } : {}), ...(r.body as object) } }
+      if (g?.state === 'failed')
+        return failure('FAILED', `the Gateway failed: ${g.code ?? '?'}: ${g.message ?? ''}`, { gateway: g.code ?? 'FAILED' })
+      if (waited >= START_WAIT_MS) return failure('TIMEOUT', `the Gateway was not ready after ${START_WAIT_MS / 1000} s`)
+      await d.sleep(POLL_MS)
+      const next = await d.hostCall('runtime-status', {}, { start: false })
+      if ('error' in next) return { ok: false, error: next.error }
+      if ('down' in next) return failure('HOST_NOT_RUNNING', 'the Host went away while the Gateway was starting')
+      r = next
+    }
+  })()
+  if (!settingsCreated || started.ok) return started
+  return { ok: false, error: { ...started.error, details: { ...(started.error.details ?? {}), settingsCreated: true } } }
 }
 
 export async function runRuntimeCommand(cmd: string, args: Record<string, unknown>, d: RuntimeCommandDeps): Promise<HostCommandResult> {
@@ -172,61 +234,8 @@ export async function runRuntimeCommand(cmd: string, args: Record<string, unknow
         if (!Number.isInteger(port) || port < 1 || port > 65535) return failure('INVALID_ARGUMENTS', '--port needs a whole number from 1 to 65535')
         patch.port = port
       }
-      // A profile the app never ran gets ask mode, Job Continuity and the migration marker before its Host reads them
-      // (headless runtime design §1). An existing file is the app's, or a person's, and stays as it is.
-      const settingsCreated = await d.ensureHeadlessSettings()
-      // A start that fails after writing the file still says so: the retry finds it there and would not.
-      const started = await (async (): Promise<HostCommandResult> => {
-        // The identity first (Phase 3 minor): a start that cannot make one must not leave Remote on with no key to serve.
-        const id = await d.ensureIdentity(patch.listen ?? (await d.readSettings()).listen)
-        const s = await d.writeSettings(patch)
-        // **An active service starts the Host, not this command** (design §7.10): then it runs inside the unit, with the
-        // unit's PATH, and the two do not race a start. The service reads the settings just written within seconds;
-        // with no Host after the wait, this starts one as it always has.
-        let viaService = false
-        let startedByService = false
-        if ((await d.unitActive?.().catch(() => false)) === true) {
-          for (let waited = 0; ; waited += POLL_MS) {
-            const seen = await d.hostCall('runtime-status', {}, { start: false })
-            if ('error' in seen) return { ok: false, error: seen.error }
-            if (!('down' in seen)) {
-              viaService = true
-              // One that answered at the first look ran before this: whose it is, nobody here saw
-              startedByService = waited > 0
-              break
-            }
-            if (waited >= SERVICE_WAIT_MS) break
-            await d.sleep(POLL_MS)
-          }
-        }
-        const reload = await d.hostCall('runtime-reload', {}, { start: !viaService })
-        if ('error' in reload) return { ok: false, error: reload.error }
-        if ('down' in reload) return failure('HOST_NOT_RUNNING', 'a Host could not be started for this profile')
-        // A Host that was already running read Job Continuity off at its own start, and runtime-reload reloads only the
-        // Gateway: the file just written reaches it here (the permission mode and the migration marker are read on use).
-        if (settingsCreated) {
-          const j = await d.hostCall('journal-reload', {}, { start: false })
-          if (!('status' in j) || j.status !== 200)
-            return failure('FAILED', 'the settings file was written, but the running Host did not read Job Continuity again: run astera host stop, then astera runtime start')
-        }
-        let r: { status: number; body: unknown } = reload
-        for (let waited = 0; ; waited += POLL_MS) {
-          if (r.status !== 200) return answered(r)
-          const g = (r.body as { gateway?: { state?: string; code?: string; message?: string } }).gateway
-          if (g?.state === 'ready')
-            return { ok: true, body: { enabled: true, listen: s.listen, port: s.port, fingerprint: id.spkiSha256, ...(settingsCreated ? { settingsCreated: true } : {}), ...(startedByService ? { startedByService: true } : {}), ...(r.body as object) } }
-          if (g?.state === 'failed')
-            return failure('FAILED', `the Gateway failed: ${g.code ?? '?'}: ${g.message ?? ''}`, { gateway: g.code ?? 'FAILED' })
-          if (waited >= START_WAIT_MS) return failure('TIMEOUT', `the Gateway was not ready after ${START_WAIT_MS / 1000} s`)
-          await d.sleep(POLL_MS)
-          const next = await d.hostCall('runtime-status', {}, { start: false })
-          if ('error' in next) return { ok: false, error: next.error }
-          if ('down' in next) return failure('HOST_NOT_RUNNING', 'the Host went away while the Gateway was starting')
-          r = next
-        }
-      })()
-      if (!settingsCreated || started.ok) return started
-      return { ok: false, error: { ...started.error, details: { ...(started.error.details ?? {}), settingsCreated: true } } }
+      const r = await bringUp(d, patch)
+      return r.ok ? { ok: true, body: { enabled: true, ...r.body } } : r
     }
     // Remote short resources design §5.5: what this Runtime keeps free, shown and changed on the computer itself
     case 'runtime-limits': {
@@ -319,19 +328,22 @@ export async function runRuntimeCommand(cmd: string, args: Record<string, unknow
       // A person asked for the checks: the Host tries the worktrees it gave up removing once more (design §5.8)
       const [r, local] = await Promise.all([d.hostCall('runtime-status', { retryLeftover: true }, { start: false }), d.probe?.() ?? null])
       if ('error' in r) return { ok: false, error: r.error }
-      const base = { enabled: s.enabled, ...(s.shutDown === true ? { shutDown: true } : {}), listen: s.listen, port: s.port, ...identity }
+      const base = { enabled: s.enabled, ...(s.phones === true ? { phones: true, phonesListen: s.phonesListen } : {}), ...(s.shutDown === true ? { shutDown: true } : {}), listen: s.listen, port: s.port, ...identity }
       // The Gateway that runs says whether it got its port; with no Host the port is tried here
       const gateway = async (g: GatewayState | undefined): Promise<{ port: number; inUse: boolean } | 'no answer' | null> => {
-        if (!local || !s.enabled || s.shutDown === true) return null
+        if (!local || !remoteOpen(s)) return null
         if (g !== undefined) return g.state === 'disabled' ? null : { port: s.port, inUse: g.state === 'failed' && g.code === 'BIND_IN_USE' }
         if (d.hostHangs) return 'no answer'
-        return d.portTaken ? { port: s.port, inUse: await d.portTaken(s.listen, s.port).catch(() => false) } : null
+        const { portTaken } = d
+        if (!portTaken) return null
+        const taken = await Promise.all((computersOpen(s) ? [s.listen] : (s.phonesListen ?? [s.listen])).map((a) => portTaken(a, s.port).catch(() => false)))
+        return { port: s.port, inUse: taken.includes(true) }
       }
       // Exit stays 0 whatever the checks say: status is a report, and a script reads `checks`.
       if ('down' in r) return { ok: true, body: { ...base, host: 'not running', ...(local ? report({ ...local, gateway: await gateway(undefined) }, null) : {}) } }
       const done = answered(r)
       if (!done.ok) return done
-      const held = await gateway((done.body as { gateway?: GatewayState }).gateway ?? { state: 'disabled' })
+      const held = await gateway(done.body[computersOpen(s) ? 'gateway' : 'phonesGateway'] as GatewayState | undefined ?? { state: 'disabled' })
       return { ok: true, body: { ...base, host: 'running', ...done.body, ...(local ? report({ ...local, gateway: held }, done.body) : {}) } }
     }
     case 'runtime-pair': {

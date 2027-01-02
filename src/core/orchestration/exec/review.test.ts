@@ -196,6 +196,7 @@ function rig(o: RigOpts) {
       state = next
     },
     now: () => NOW,
+    lang: () => 'en',
     log: (m) => logs.push(m),
     accounts: () => o.accounts,
     loginStatus: async (id) => {
@@ -285,6 +286,7 @@ describe('createReviewStarter — the lifecycle Task', () => {
       getState: () => state,
       setState: async (next) => void (state = next),
       now: () => NOW,
+      lang: () => 'en',
       log: () => {},
       accounts: () => [claude('c1'), codex('x1')],
       loginStatus: async () => true,

@@ -256,7 +256,7 @@ describe('공개 표면 — 두 낱말 명령', () => {
   // 플래그가 동사 자리에 오면 동사를 안 준 것이다 — `--json` 을 동사로 읽으면 엉뚱한 오류가 난다
   it('플래그를 동사로 읽지 않는다', () => {
     expect(parseArgs(['tasks', '--json'])).toEqual({
-      error: 'tasks needs one of: list, add, delegate, result, revise, move, review, cancel, dispatch, repair, findings, dismiss, undismiss'
+      error: 'tasks needs one of: list, add, delegate, result, revise, move, review, cancel, dispatch, repair, recheck, findings, dismiss, undismiss'
     })
   })
 
@@ -267,6 +267,10 @@ describe('공개 표면 — 두 낱말 명령', () => {
       args: { task: 't1', finding: ['check:t1:aaaaaaaaaaaa', 'review:t1:bbbbbbbbbbbb'], dryRun: true }
     })
     expect(parseArgs(['tasks', 'repair', '--task', 't1'])).toMatchObject({ cmd: 'tasks-repair', args: { task: 't1' } })
+  })
+
+  it('reads tasks recheck with its task', () => {
+    expect(parseArgs(['tasks', 'recheck', '--task', 't1'])).toMatchObject({ cmd: 'tasks-recheck', args: { task: 't1' } })
   })
 
   it('phase C 의 세 동사', () => {
@@ -582,6 +586,11 @@ describe('--flag=value', () => {
 
   it('appends a repeatable flag given twice inline', () => {
     expect(parseArgs(['check', '--check=a', '--check=b'])).toMatchObject({ args: { check: ['a', 'b'] } })
+  })
+
+  it('gives jobs computers the text of its --set, which is said once', () => {
+    expect(parseArgs(['jobs', 'computers', '--job', 'job_1', '--set', 'here,build-box'])).toMatchObject({ cmd: 'jobs-computers', args: { set: 'here,build-box' } })
+    expect(parseArgs(['plugins', 'configure', '--id', 'p', '--set', 'a=1'])).toMatchObject({ args: { set: ['a=1'] } })
   })
 
   it('reads an inline JSON array, with the same error', () => {

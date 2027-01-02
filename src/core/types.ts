@@ -1,6 +1,8 @@
 import type { DiagnosticsReply, LogAsk, LogList, LogPage } from './diagnostics/types'
 import type { PanelAnswer, PanelAsk } from './plugins/broker'
 import type { Hold } from './remote/limits'
+import type { PhoneGrant } from './remote/phoneGrant'
+import type { PhoneOfferState, PhoneRow, PhonesStatus } from './remote/phoneStatus'
 import type { ModelBillingKind } from './modelProfiles/types'
 import type { RerunScope, RerunWhy, TestRunResult } from './tests/model'
 import type { LanguageServerSettings, LspInstalled, LspOpenFile, LspServerStatus } from './lsp/model'
@@ -87,6 +89,7 @@ import type { Hiding } from './credentials/types'
 import type { RuntimeFacts, RuntimeSnapshot } from './controlPlane/report'
 import type { ComparisonRow } from './controlPlane/compare'
 import type { ConvTurn } from './history/convTypes'
+import type { TaskFileTarget } from './panes/tabId'
 export type { ConvTurn } from './history/convTypes'
 // The Jobs sidebar shows a Task's status, so the orchestration domain's own enum comes in here. Only
 // orchestration/types.ts is safe to reach for on its own: its single import is a type-only
@@ -98,9 +101,9 @@ export type { ConvTurn } from './history/convTypes'
 // incidental. Either way the wrong fix for a genuinely missing import is "types": ["node"] — it hands
 // the renderer typecheck every Node global, which is the guard this note stands to protect.
 import type { CheckResult, GateKind, JobSourceRef, MessageType, Outcome, RepairReason, TaskStatus } from './orchestration/types'
-import type { CompletionDetail } from './orchestration/completion'
+import type { CompletionView } from './orchestration/completion'
 import type { McpHttpState, WorkspaceEvent, WorkspaceSummary } from './host/protocol'
-export type { CompletionDetail, CompletionCheckDetail } from './orchestration/completion'
+export type { CompletionDetail, CompletionCheckDetail, CompletionView } from './orchestration/completion'
 export type { MessageType, TaskStatus } from './orchestration/types'
 
 // providers/meta.ts owns Provider. It is re-exported here so that the files which already imported
@@ -746,6 +749,9 @@ export interface JobTask {
   /** A round a person let go on without a check (plugin Phase 5 C9 skip-check) runs the checks after it: the one it
    *  runs now, or null when the skipped check was the round's last. Absent when no such round is live. */
   resumeAt?: string | null
+  /** Its checks run again since then though it is over (Task.recheck): the completion block reads them anew when that
+   *  begins and when it ends. */
+  recheckAt?: string
   /** 자동 수정 정책이 있는 Run 의 Task 만 갖는다(`policyOf !== null`). 검사가 없는 Task 도 Run 에 정책이 있으면
    *  갖는다 — 검토만 걸린 Task 의 라운드를 그리기 위해서다. 없는 Run 에 실으면 의미 없는 3/2 가 모든 카드를
    *  따라다닌다. */
@@ -2158,6 +2164,9 @@ export interface CoreApi {
   media: {
     /** null when the file is gone or was never resolved. mtimeMs busts the viewer's cache. */
     stat(path: string): Promise<{ mtimeMs: number; size: number } | null>
+    /** `tasks-media-chunk` for a Task's file on another computer (mobile outputs design §6), asked of its Run's Runtime or,
+     *  for `local`, through this computer's Host. */
+    task(runtimeId: string, args: Record<string, unknown>): Promise<{ status: number; body: unknown }>
     /** Opens the file in the OS's default app. */
     openExternal(path: string): Promise<void>
     /** Shows the file in the OS file manager. */
@@ -2679,6 +2688,8 @@ export interface OrchApi {
   /** `runtimeId` (remote runtime design §2.7, D1.1): a paired Runtime instead of this machine's Host, `'local'` or
    *  absent for this one. The same on `runDetail`, `completion` and `command`. */
   list(projectPath: string, runtimeId?: string): Promise<OrchSnapshot>
+  /** A person opened this project of this machine, which registers it: with the Jobs view closed `list` is never called. */
+  opened(projectPath: string): Promise<void>
   /** Why the Jobs sidebar has nothing to draw, when the Host is the reason — null in the ordinary
    *  case. **Its own call rather than a field on `list`** (ruling F41): `list` names a project and is
    *  only ever made with one open, while this is one fact about the app's Host — and the window with
@@ -2695,7 +2706,7 @@ export interface OrchApi {
    *
    *  `null` 은 둘 중 하나다 — 보여 줄 것이 없거나, 이 프로젝트가 볼 수 없는 Run·Task 다.
    *  구분해 주지 않는 것이 의도다(ipc.ts 의 orch.completion). */
-  completion(projectPath: string, runId: string, taskId: string, runtimeId?: string): Promise<CompletionDetail | null>
+  completion(projectPath: string, runId: string, taskId: string, runtimeId?: string): Promise<CompletionView | null>
   /** UI 가 오케스트레이션 상태를 바꾸는 유일한 통로 — server.ts 의 명령 표면을 그대로 부른다.
    *  cmd 는 CLI 와 같은 이름이고(`task-create`, `worker-start`, …) args 도 같은 키를 쓴다.
    *
@@ -2996,7 +3007,8 @@ export type DownloadRow = {
 }
 /** Server file downloads: main asks where, downloads in checked pieces and tells the strip how each goes. */
 export interface ServerFilesApi {
-  download(a: { runtimeId: string; projectId: string; rel: string }): Promise<{ id: string } | { cancelled: true }>
+  /** A file of a remote project, or a Task's on another computer (mobile outputs design §6). */
+  download(a: { runtimeId: string; projectId: string; rel: string } | TaskFileTarget): Promise<{ id: string } | { cancelled: true }>
   cancel(id: string): Promise<void>
   /** Shows a finished download in its folder. */
   reveal(id: string): Promise<void>
@@ -3075,6 +3087,28 @@ export interface RemoteApi {
 
 /** An answer from This computer's controls (main/remote/thisMachineControl.ts). */
 export type RemoteControlAnswer = { ok: true; body: Record<string, unknown> } | { ok: false; code: string; message: string }
+
+/** An answer from Settings › Phones' controls (main/remote/phonesControl.ts). `gateway`: why it could not listen. */
+export type PhonesAnswer<T = Record<string, unknown>> = { ok: true; body: T } | { ok: false; code: string; message: string; gateway?: string }
+
+/** Settings › Phones (Mobile M1 design §11): letting phones connect to this computer, pairing one, and what each may do. */
+export interface PhonesApi {
+  /** Whether this Astera names phones at all (core/remote/phonesReleased.ts). */
+  shown(): Promise<boolean>
+  /** `listen`: where phones connect, none before they ever were let in. `addresses`: the ones a phone could reach. */
+  status(): Promise<PhonesAnswer<PhonesStatus & { listen: string[]; addresses: Array<{ address: string; iface: string }> }>>
+  /** Lets phones connect, at `listen` when it is given. */
+  on(listen?: string[]): Promise<PhonesAnswer>
+  off(): Promise<PhonesAnswer>
+  /** A new QR code. `text` is what it holds: shown to the person and kept nowhere. */
+  offer(): Promise<PhonesAnswer<{ id: string; text: string; expiresAt: string }>>
+  /** What became of it, once that is another than `seen`, or after a while. */
+  offerWait(id: string, seen: PhoneOfferState['state']): Promise<PhonesAnswer<PhoneOfferState>>
+  cancel(id: string): Promise<PhonesAnswer>
+  answer(a: { id: string; digits: string; accept: false } | { id: string; digits: string; accept: true; grant: PhoneGrant }): Promise<PhonesAnswer<{ phone?: PhoneRow }>>
+  set(id: string, to: { name?: string; grant?: Partial<PhoneGrant> }): Promise<PhonesAnswer<{ phone: PhoneRow }>>
+  revoke(id: string): Promise<PhonesAnswer>
+}
 
 /** A remote session tab's pty stream (Phase 9b): its output arrives on the session bus under the tab's key. */
 export interface RemoteSessionsApi {
@@ -3186,6 +3220,7 @@ export type RendererApi = CoreApi & {
   orch: OrchApi
   /** Remote Runtimes (remote runtime design Phase 6): Settings › Remote Runtimes and the Jobs view's selectors. */
   remote: RemoteApi
+  phones: PhonesApi
   /** Server file downloads (server file operations design). */
   serverFiles: ServerFilesApi
   plugins: PluginsApi & PluginPanelsApi

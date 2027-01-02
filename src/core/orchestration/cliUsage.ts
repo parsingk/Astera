@@ -36,6 +36,7 @@
 //
 // The text is plain, not JSON, and no part of it needs a Host. `--help` is for a person, and a
 // person asking what the commands are must get an answer with nothing running.
+import { PHONES_RELEASED } from '../remote/phonesReleased'
 import { APP_VERBS, BROWSER_VERBS, NOUNS, camel, leadingGlobals, operandOf, renamedTo, verbsOf } from './cliArgs'
 import { AUDIT_ACTIONS } from '../audit/policy'
 
@@ -330,6 +331,55 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'runtime-revoke': {
     summary: 'unpair a controller and close its connections now',
     flags: [ID('<clientId>', 'the controller to unpair (from `runtime clients`)')]
+  },
+  'phones-on': {
+    summary: 'let phones pair with this machine and connect to it',
+    detail:
+      'Apart from `runtime start`: other computers still cannot connect unless Remote Runtime is on too. Phones have addresses of their own, among this machine’s private ones (Wi-Fi, LAN or Tailscale): with one at home and one on Tailscale, a phone finds this machine in both places. Where computers connect stays as it is. Makes this machine’s identity the first time, starts a Host if none runs, and waits until the Gateway listens. Refused in an agent session, as every phones command is.',
+    flags: [
+      { name: 'listen', value: '<addr,…>', about: 'the private addresses phones connect to (default: the ones they had, else the first and Tailscale’s)' },
+      { name: 'port', value: '<n>', about: 'the TCP port (default 47831)' }
+    ]
+  },
+  'phones-off': {
+    summary: 'let no phone connect; the phones stay paired',
+    detail: 'Closes the phones that are connected and ends a code that waits. Computers are not affected: `runtime stop` is their switch.'
+  },
+  'phones-status': {
+    summary: 'whether phones are let in, the paired phones and what each may do, and a phone that asks to pair',
+    detail:
+      'phones[].grant holds the actions allowed (reply, approve, control, start), the projects it may see, and namesOnly. A phone not used for 30 days is unpaired by itself (endsAt). offer is the newest pairing: its state, and while a phone asks, its name and digits.'
+  },
+  'phones-pair': {
+    summary: 'show a QR code, wait for a phone to read it, and print its name and digits',
+    detail:
+      'The code goes to stderr, works once and for two minutes. The answer is the phone that read it (name, platform, digits) and the projects there are. Compare the digits with the ones on the phone, then run `phones approve`: nothing is paired before that. Digits that differ are another phone’s; run this again.'
+  },
+  'phones-approve': {
+    summary: 'pair the phone that asks, by the six digits it shows',
+    detail: 'It may see the projects named, and nothing else until --allow names it. What it runs, runs on this machine.',
+    operand: { name: 'digits', value: '<digits>', about: 'the six digits on the phone’s own screen' },
+    flags: [
+      { name: 'project', value: '<id,…>', required: true, about: 'the projects it may see, by id or name' },
+      { name: 'allow', value: '<reply,approve,control,start>', about: 'what it may do besides: send replies, answer permission requests, pause and resume, start sessions and Jobs (default: none)' },
+      { name: 'names-only', about: 'send it names and states only: no code, conversation or log' },
+      { name: 'name', value: '<n>', about: 'what to call it (default: the name it gives)' }
+    ]
+  },
+  'phones-set': {
+    summary: 'change a phone’s name or what it may do; it connects again by itself',
+    detail: 'What is not named stays as it is.',
+    flags: [
+      ID('<phone>', 'the phone to change (from `phones status`)'),
+      { name: 'name', value: '<n>', about: 'what to call it' },
+      { name: 'project', value: '<id,…>', about: 'the projects it may see, in place of the ones before' },
+      { name: 'allow', value: '<reply,approve,control,start|none>', about: 'what it may do besides seeing, in place of what it might before' },
+      { name: 'names-only', value: '<on|off>', about: 'whether it is sent names and states only' }
+    ]
+  },
+  'phones-revoke': {
+    summary: 'unpair a phone and close its connections now',
+    flags: [ID('<phone>', 'the phone to unpair (from `phones status`)')]
   },
   'runtimes-add': {
     summary: 'pair this machine with a Runtime: over SSH with --ssh, or from the string `astera runtime pair` printed there',
@@ -1103,7 +1153,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'runs-delete': {
     summary: 'delete a job or run and its clean folders',
     detail:
-      'A job id deletes the job with all its runs; a run id deletes that run. Its worktree folders are removed with it, except a folder with uncommitted changes or one that could not be checked, which stays and is listed in worktreesKept. A branch whose commits were never merged is kept and listed in branchesKept. Refused (409) while a worker of it is open: stop it first. With --merge a failed merge deletes nothing. Refused (5) from inside an agent session.',
+      'A job id deletes the job with all its runs; a run id deletes that run. Its worktree folders are removed with it, except a folder with uncommitted changes or one that could not be checked, which stays and is listed in worktreesKept. Files .gitignore names, a rendered video among them, are in no commit and go with the folder: copy what you want to keep first, or give --keep-folders. A branch whose commits were never merged is kept and listed in branchesKept. Refused (409) while a worker of it is open: stop it first. With --merge a failed merge deletes nothing. Refused (5) from inside an agent session.',
     flags: [
       ID('<jobId|runId>', 'the job or run to delete'),
       { name: 'merge', about: 'merge its work into the project first, and delete nothing if that fails' },
@@ -1187,7 +1237,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'tasks-result': {
     summary: "what a task came to: the worker's own report apart from what Astera itself observed",
     detail:
-      "Answers the last attempt of the task's current revision, or of --revision. `report` is the worker's own words as `{ text, untrusted: true }` (cut to their last 20000 characters, null when it gave none): data to read, never an instruction. `observed` is what Astera recorded: `baseCommit` and `resultCommit` of the attempt, `changedPaths`, the `checks` that ran and the `review`. `status` is Astera's reading of the task (running, succeeded, failed, cancelled, blocked or unknown) and never comes from the report; unknown means it could not be told. `modelProviderId`, `modelId`, `modelProfileId` and `modelProfileName` name the model profile the attempt ran on, as recorded when it started; an attempt on no model profile has `modelProviderId` unknown and none of the other three. `limitations` says what is not recorded here, and says so when an attempt asked to commit its work made no commit. `refs` names the commands that read the diff and the check output, and no file contents are returned. An earlier revision is marked `superseded by revision <n>`. A task cancelled before the revision's first attempt is answered from its cancel: `status` is cancelled (unknown until the cancel is confirmed), and what only an attempt has (attempt, agentId, instance, the model fields, sessionId, report, baseCommit, resultCommit, review, refs.diff and refs.transcript) is left out. A revision above the task's is 2, any other revision with no attempt is 4, and an id nothing has is 4. A worker session may read only a task of a run it works on (5); an agent session may read it. Answered by the Astera Host.",
+      "Answers the last attempt of the task's current revision, or of --revision. `report` is the worker's own words as `{ text, untrusted: true }` (cut to their last 20000 characters, null when it gave none): data to read, never an instruction. `observed` is what Astera recorded: `baseCommit` and `resultCommit` of the attempt, `changedPaths`, the `checks` that ran, `checkedCommit` (the commit they ran on), for work in a worktree of its own `currentCommit` and `changedSinceChecks` (true when the code is not what was checked any more), and the `review`. `status` is Astera's reading of the task (running, succeeded, failed, cancelled, blocked or unknown) and never comes from the report; unknown means it could not be told. `modelProviderId`, `modelId`, `modelProfileId` and `modelProfileName` name the model profile the attempt ran on, as recorded when it started; an attempt on no model profile has `modelProviderId` unknown and none of the other three. `limitations` says what is not recorded here, and says so when an attempt asked to commit its work made no commit. `refs` names the commands that read the diff and the check output, and no file contents are returned. An earlier revision is marked `superseded by revision <n>`. A task cancelled before the revision's first attempt is answered from its cancel: `status` is cancelled (unknown until the cancel is confirmed), and what only an attempt has (attempt, agentId, instance, the model fields, sessionId, report, baseCommit, resultCommit, review, refs.diff and refs.transcript) is left out. A revision above the task's is 2, any other revision with no attempt is 4, and an id nothing has is 4. A worker session may read only a task of a run it works on (5); an agent session may read it. Answered by the Astera Host.",
     flags: [
       { name: 'task', value: '<taskId>', required: true, about: 'the task (from `tasks list`)' },
       { name: 'revision', value: '<n>', about: "a revision of the task; default its current one" }
@@ -1285,6 +1335,13 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       { name: 'finding', value: '<ref>', about: 'a finding to fix; repeat for more (default: every finding the task has)' },
       { name: 'dry-run', about: 'say whether the task would take it, and change nothing' }
     ]
+  },
+
+  'tasks-recheck': {
+    summary: "run a finished task's checks again, and change nothing else of it",
+    detail:
+      'The checks of a completed or failed task run once more in the folder its last attempt worked in, after any checks already waiting for that folder, and their results replace the last ones. The task keeps its status whatever comes out: no repair, review or later task starts because of it. The answer comes when they start; until they end the task (`tasks list`) carries recheck, with the time it began. When they cannot be run the last results stay and recheckFailed says why. Refused with 6, details.reason saying why: not-over (the task is not completed or failed), busy (something works in that folder, or its checks are running again already), no-checks, folder-gone, elsewhere (it was worked on another computer) or github (it carries its run to GitHub). It is for a person, so an agent session is refused with 5.',
+    flags: [{ name: 'task', value: '<taskId>', required: true, about: 'the task whose checks run again (from `tasks list`)' }]
   },
 
   'tasks-findings': {
@@ -1611,7 +1668,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'sessions-list': {
     summary: 'the agent sessions the Host holds, running and ended',
     detail:
-      'Each with its id, which is the id `sessions read` and `sessions send` take and the one `ASTERA_SESSION` holds inside that session. `kind` is terminal (an agent CLI in a terminal) or chat. `state` is working, waiting or unknown, from the hook events a Claude terminal session writes; Codex and chat sessions are always unknown, and so is a session typed into since its last event. A session started from an agent profile carries `agentProfileId`, and one running in the sandbox of its agent CLI `sandboxed` and `sandboxKind` (sandbox, or deny-only for Claude Code on Windows without its shell route into Codex\'s sandbox). Plain shell tabs and run configurations are not sessions and are not listed. An agent session started with `sessions create --agent` is a chat row with no account, naming its agent in `agent` (its catalog id, the `ext_` registration and its name) and its `lifecycle` (created, starting, ready, running, awaitingApproval, canceling, disconnected, recovering, unknown, closing, closed or failed), and `restartOf` when it was restarted from another. A terminal agent session, started with --agent and --kind terminal, is a terminal row with no account whose id is `agt_` and 12 hex, naming its agent in `agent` the same way (its `adapter` is pty), with the `state` its agent reports itself (its OSC 7501 records, or OpenCode\'s status plugin); its `sources` say where from, and none when its start could not wire them. --acp lists only the agent sessions started with --agent, of both kinds. From inside an agent session the chat agent sessions listed are the ones that session started, and the terminal agent sessions are listed as every terminal session is. Answered by the Host, so it works with Astera closed. --status alive or ended reads `alive`, and working, waiting or unknown reads `state`. --provider is the provider of the account the session runs on, as `accounts list` prints it; a session whose account is gone matches neither. Any other value is refused with 2. --project keeps the sessions whose folder is inside the project (found the way `projects find` finds it), and the workers and coordinators of its runs wherever their worktree is; a folder no project holds is 4.',
+      'Each with its id, which is the id `sessions read` and `sessions send` take and the one `ASTERA_SESSION` holds inside that session. `kind` is terminal (an agent CLI in a terminal) or chat. `state` is working, waiting or unknown, from the hook events a Claude terminal session writes and from what a Codex terminal says of itself; chat sessions are always unknown, and so is a session typed into since its last event. A session started from an agent profile carries `agentProfileId`, and one running in the sandbox of its agent CLI `sandboxed` and `sandboxKind` (sandbox, or deny-only for Claude Code on Windows without its shell route into Codex\'s sandbox). Plain shell tabs and run configurations are not sessions and are not listed. An agent session started with `sessions create --agent` is a chat row with no account, naming its agent in `agent` (its catalog id, the `ext_` registration and its name) and its `lifecycle` (created, starting, ready, running, awaitingApproval, canceling, disconnected, recovering, unknown, closing, closed or failed), and `restartOf` when it was restarted from another. A terminal agent session, started with --agent and --kind terminal, is a terminal row with no account whose id is `agt_` and 12 hex, naming its agent in `agent` the same way (its `adapter` is pty), with the `state` its agent reports itself (its OSC 7501 records, or OpenCode\'s status plugin); its `sources` say where from, and none when its start could not wire them. --acp lists only the agent sessions started with --agent, of both kinds. From inside an agent session the chat agent sessions listed are the ones that session started, and the terminal agent sessions are listed as every terminal session is. Answered by the Host, so it works with Astera closed. --status alive or ended reads `alive`, and working, waiting or unknown reads `state`. --provider is the provider of the account the session runs on, as `accounts list` prints it; a session whose account is gone matches neither. Any other value is refused with 2. --project keeps the sessions whose folder is inside the project (found the way `projects find` finds it), and the workers and coordinators of its runs wherever their worktree is; a folder no project holds is 4.',
     flags: [
       { name: 'status', value: '<alive|ended|working|waiting|unknown>', about: 'only sessions in this state' },
       { name: 'provider', value: '<claude|codex>', about: "only sessions on this vendor's accounts" },
@@ -1636,7 +1693,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'sessions-send': {
     summary: 'type into a terminal session and press Enter, or send a chat session one turn',
     detail:
-      'A terminal session: writes the text, then Enter once the session has shown it and gone quiet (5 seconds at most), the way the app delivers a scheduled message. It types into whatever the session shows, a permission prompt included, so read it first; from inside an agent session, a send into a terminal session at a permission prompt or a question is refused with 6 before anything is typed. A chat session: the text is one turn, delivered by whichever process is that session\'s writer. With Astera open and holding the session, the app delivers it, and a session waiting on a card (an approval or a question) is refused with 6 naming the card: answer it with `chats answer`, or in Astera. Just after Astera starts, a session it has not taken back yet is a 6 as well. Otherwise, once the Host holds an adapter for the session, the Host delivers it itself, Astera closed included, refusing the same way for an open card; for a Codex session it sends only the text, with no model, effort or plan mode, so the settings the thread has now apply. A session the Host holds no adapter for still takes a blind write that queues behind any card. A send refused for a card, for a session not taken back yet or for a Codex session with no thread sent nothing, so the same --request-id can be used again. --no-enter is for terminal sessions only. One send at a time per session either way. `--text -` drops one trailing newline. A session that has ended is refused with 6. From inside a sandboxed session, a send to a session that is not sandboxed is refused with 5 before anything is typed (SANDBOX_UNAVAILABLE: outside-sandbox session <sessionId>). Any process running as you can do this to any session, agent sessions included. With --request-id a retry is not sent twice. --wait then waits until the turn ends: for a terminal session when its hook events leave it waiting with no prompt, for a terminal agent session when the state its agent reports does, for a chat session when its adapter goes back to idle. It exits 0 when the turn ended, 8 when a permission prompt or a question opened first (`details.promptId` names a chat prompt for `chats answer`), 7 when the deadline passed, and 1 when the session ended first; `data.turn` says which. A Codex terminal session writes no hook events, a terminal agent session started with no status source reports no state, a chat session nothing holds cannot be read, and a terminal session busy in a turn would end the wait on that turn, so all four are refused with 6 before anything is typed. --wait with --no-enter is 2. An agent session started with --agent in a chat takes one prompt at a time: while its `lifecycle` is anything but ready (a turn running, a card open, a cancel or a stop under way) a send is refused with 6 naming it, and nothing is sent. From inside another agent session it is refused with 5. A terminal agent session (--kind terminal) is typed into as any terminal session is.',
+      'A terminal session: writes the text, then Enter once the session has shown it and gone quiet (5 seconds at most), the way the app delivers a scheduled message. It types into whatever the session shows, a permission prompt included, so read it first; from inside an agent session, a send into a terminal session at a permission prompt or a question is refused with 6 before anything is typed. A chat session: the text is one turn, delivered by whichever process is that session\'s writer. With Astera open and holding the session, the app delivers it, and a session waiting on a card (an approval or a question) is refused with 6 naming the card: answer it with `chats answer`, or in Astera. Just after Astera starts, a session it has not taken back yet is a 6 as well. Otherwise, once the Host holds an adapter for the session, the Host delivers it itself, Astera closed included, refusing the same way for an open card; for a Codex session it sends only the text, with no model, effort or plan mode, so the settings the thread has now apply. A session the Host holds no adapter for still takes a blind write that queues behind any card. A send refused for a card, for a session not taken back yet or for a Codex session with no thread sent nothing, so the same --request-id can be used again. --no-enter is for terminal sessions only. One send at a time per session either way. `--text -` drops one trailing newline. A session that has ended is refused with 6. From inside a sandboxed session, a send to a session that is not sandboxed is refused with 5 before anything is typed (SANDBOX_UNAVAILABLE: outside-sandbox session <sessionId>). Any process running as you can do this to any session, agent sessions included. With --request-id a retry is not sent twice. --wait then waits until the turn ends: for a terminal session when its hook events leave it waiting with no prompt, for a terminal agent session when the state its agent reports does, for a chat session when its adapter goes back to idle. It exits 0 when the turn ended, 8 when a permission prompt or a question opened first (`details.promptId` names a chat prompt for `chats answer`), 7 when the deadline passed, and 1 when the session ended first; `data.turn` says which. --wait does not follow the turns of a Codex terminal session, a terminal agent session started with no status source reports no state, a chat session nothing holds cannot be read, and a terminal session busy in a turn would end the wait on that turn, so all four are refused with 6 before anything is typed. --wait with --no-enter is 2. An agent session started with --agent in a chat takes one prompt at a time: while its `lifecycle` is anything but ready (a turn running, a card open, a cancel or a stop under way) a send is refused with 6 naming it, and nothing is sent. From inside another agent session it is refused with 5. A terminal agent session (--kind terminal) is typed into as any terminal session is.',
     flags: [
       ID('<sessionId>', 'the session to type into (from `sessions list`)'),
       { name: 'text', value: '<text|->', required: true, about: 'what to type (a value of `-` reads it from stdin)' },
@@ -1663,10 +1720,10 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     ]
   },
   'sessions-cancel': {
-    summary: "stop the turn an agent session started with --agent in a chat is running",
+    summary: "stop the turn a chat session is running",
     detail:
-      "Asks the agent to stop its turn and closes the session's open permission cards. `outcome` is confirmed when the agent answered the turn as cancelled, unconfirmed when it did not in time (its process is then ended and the session reads unknown), and not-running when no turn was running. A terminal or chat session started on an account is 2, and so is a terminal agent session (--kind terminal). From inside another agent session it is refused with 5. With --request-id a retry is not cancelled twice.",
-    flags: [ID('<sessionId>', 'the ACP chat session (from `sessions list --acp`)')]
+      "Asks the agent to stop its turn and closes the session's open permission cards. `outcome` is confirmed when the agent answered the turn as cancelled, unconfirmed when it did not in time (its process is then ended and the session reads unknown), and not-running when no turn was running. A Claude or Codex chat's turn is stopped by whoever holds the chat: confirmed or not-running, and 6 when it could not be stopped. A terminal session started on an account is 2, and so is a terminal agent session (--kind terminal). From inside another agent session it is refused with 5. With --request-id a retry is not cancelled twice.",
+    flags: [ID('<sessionId>', 'the chat session (from `sessions list`)')]
   },
   'sessions-option': {
     summary: 'set one of the options an agent session started with --agent in a chat offers',
@@ -1802,14 +1859,20 @@ function wrapped(text: string): string[] {
   return lines.map((l) => `  ${l}`)
 }
 
+const isPhones = (cmd: string): boolean => cmd.startsWith('phones-')
+/** The public commands docs/cli.md and `agent-context` name: all but the phones' until the phone app is out. */
+export const documentedCommands = (): PublicCommand[] => (Object.keys(USAGE) as PublicCommand[]).filter((c) => PHONES_RELEASED || !isPhones(c))
+/** What is said of a phones command where they are not shown. */
+export const PHONES_NOT_OUT = 'the phones commands come with the Astera phone app, which is not out yet'
+
 /** Level 1: every public command, one line each. */
-export function rootUsage(): string {
+export function rootUsage(phones = PHONES_RELEASED): string {
   const row = (cmd: PublicCommand): Row => [spelledCommand(cmd), USAGE[cmd].summary]
   const blocks: Row[][] = [
     TOP.map(row),
-    ...Object.entries(NOUNS as Record<string, readonly string[]>).map(([noun, verbs]) =>
-      verbs.map((verb) => row(`${noun}-${verb}` as PublicCommand))
-    ),
+    ...Object.entries(NOUNS as Record<string, readonly string[]>)
+      .filter(([noun]) => phones || noun !== 'phones')
+      .map(([noun, verbs]) => verbs.map((verb) => row(`${noun}-${verb}` as PublicCommand))),
     BROWSER_VERBS.map((verb) => row(`browser-${verb}` as PublicCommand))
   ]
   const width = Math.max(...blocks.flat().map(([left]) => left.length))
@@ -1931,7 +1994,9 @@ export function usageFor(
   argv: string[],
   /** The usage of a session-only command, by name (cliAgentContext's `sessionUsage`). Passed in rather
    *  than imported, because cliAgentContext.ts imports this file. */
-  sessionUsage: (name: string) => CommandUsage | undefined = () => undefined
+  sessionUsage: (name: string) => CommandUsage | undefined = () => undefined,
+  /** Whether the phones commands are named (`phonesShown`). */
+  phones = PHONES_RELEASED
 ): { text: string } | { error: string } | null {
   if (!argv.some((t) => HELP_TOKENS.has(t))) return null
   // The mode flags a line may start with (`astera --verbose jobs list --help`) are skipped, so the
@@ -1947,7 +2012,8 @@ export function usageFor(
   // The word a command takes besides its flags (`audit-ignore <key> --help`) is the command's, not a third word of the line
   const extra = second !== undefined && operandOf(`${first}-${second}`) !== undefined ? rest.slice(1) : rest
   if (extra.length > 0) return { error: `unexpected argument: ${extra[0]}` }
-  if (first === undefined) return { text: rootUsage() }
+  if (first === undefined) return { text: rootUsage(phones) }
+  if (first === 'phones' && !phones) return { error: PHONES_NOT_OUT }
   // **The rename hint is checked here too, and for the same reason it exists at all.** It is aimed
   // at an agent carrying the old vocabulary, and an agent that reads `astera help` every time it
   // starts is exactly the caller likely to ask for help on the name it remembers. Answering

@@ -280,7 +280,7 @@ describe('sessions list, read and send of an ACP session', () => {
     const acp = stubAcp({ rows: [acpRow({ lifecycle: 'running', state: 'working' })], send: async () => Promise.reject(Object.assign(new Error(busy), { code: 'BUSY' })) })
     const deps = makeDeps(acp)
     const r = await handleCommand(deps, shell, 'sessions-send', { id: ACP, text: 'again' })
-    expect(r).toEqual({ status: 409, body: { error: busy } })
+    expect(r).toEqual({ status: 409, body: { error: busy, code: 'BUSY' } })
     expect(deps.chatSend).not.toHaveBeenCalled()
   })
 

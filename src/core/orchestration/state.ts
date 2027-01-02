@@ -18,6 +18,7 @@ import {
   type JobSourceRef,
   type Delivery,
   type Dispatch,
+  type FolderState,
   type Gate,
   type GateKind,
   type GitHubGateKind,
@@ -40,7 +41,7 @@ import {
 import type { Provider } from '../providers/meta'
 import type { ScheduleRule } from '../scheduler/rule'
 import { GITHUB_CI_CHECK, type GitHubLifecyclePolicy } from '../github/lifecycle'
-import { t, type Lang } from '../i18n'
+import { LANGS, t, type Lang } from '../i18n'
 import {
   appendHistory,
   checkConfigIdsOf,
@@ -234,14 +235,22 @@ const gone = <T>(error: string): Res<T> => ({ ok: false, error, missing: true })
 const replace = <T extends { id: string }>(xs: T[], next: T): T[] =>
   xs.map((x) => (x.id === next.id ? next : x))
 
-/** Task `t` as it leaves `failed` for `to` (universal agents Task 14, rulings round C5): a cancel's record is its
- *  failure's, so a Task set going again in any way is no longer cancelled, and `tasks result` reads what it comes to
- *  next. `t` itself when it is not leaving `failed` or carries no record. moveTask asks it for every move in the table,
- *  and task-update for its moves past the table. */
-export function leavingFailed(t: Task, to: Task['status']): Task {
-  if (t.status !== 'failed' || to === 'failed' || t.cancelled === undefined) return t
-  const { cancelled: _over, ...rest } = t
-  return rest
+/** Task `t` as it leaves where it ended for `to`: a second look at its checks (recheck.ts), under way or failed to be
+ *  made, was of work that now goes on, so its round finds no mark and records nothing. Leaving `failed`, a cancel's record
+ *  goes too (universal agents Task 14, rulings round C5): it is its failure's, so a Task set going again in any way is no
+ *  longer cancelled, and `tasks result` reads what it comes to next. `t` itself when it carries none of these. moveTask
+ *  asks it for every move in the table, and task-update for its moves past the table. */
+export function leavingEnd(t: Task, to: Task['status']): Task {
+  const looked = t.status !== to && (t.recheck !== undefined || t.recheckFailed !== undefined)
+  const cancelled = t.status === 'failed' && to !== 'failed' && t.cancelled !== undefined
+  if (!looked && !cancelled) return t
+  const left = { ...t }
+  if (looked) {
+    delete left.recheck
+    delete left.recheckFailed
+  }
+  if (cancelled) delete left.cancelled
+  return left
 }
 
 /** A Task's reviewer for a Run's copy of it: its own arrays, and the model profile an agent reviews on (universal agents
@@ -253,7 +262,7 @@ const reviewerCopy = (r: NonNullable<Task['reviewer']>): NonNullable<Task['revie
 function moveTask(t: Task, to: Task['status'], now: string): Task | null {
   if (t.status === to) return t
   if (!canTransition(t.status, to)) return null
-  const left = leavingFailed(t, to)
+  const left = leavingEnd(t, to)
   // A skipped round goes with its round (plugin Phase 5 C9; 5a final review C1): out of `validating`, it is over. So
   // does a lifecycle round handed to the Host (GitHub lifecycle G3a final review I1): the next round is handed fresh.
   if (to !== 'validating' && (left.checkResume !== undefined || left.ciWait !== undefined)) {
@@ -1064,6 +1073,29 @@ export function applyWorkerDone(
   return ok(state, 'accepted')
 }
 
+/** A round's results as the Task keeps them, with its history of them. A passed check keeps neither its output (UI 설계 U2:
+ *  툴팁에 쓸모없고 용량의 대부분이다) nor its findings (5d): its summary and link say what it found. The keys are left out,
+ *  not set undefined, which a comparison of Tasks in memory would see. The first `carried` results are in the history
+ *  already. */
+export function roundOf(task: Task, results: CheckResult[], carried = 0): { checks: CheckResult[]; checkHistory: NonNullable<Task['checkHistory']> } {
+  const checkHistory = appendHistory(task.checkHistory, results.slice(carried))
+  const unstable = new Set(unstableChecks(checkHistory))
+  const checks = results.map((r): CheckResult => {
+    const { outputTail, diagnostics, diagnosticsTotal, ...rest } = r
+    const kept: CheckResult =
+      r.status === 'passed'
+        ? rest
+        : {
+            ...rest,
+            ...(outputTail !== undefined ? { outputTail } : {}),
+            ...(diagnostics !== undefined ? { diagnostics } : {}),
+            ...(diagnosticsTotal !== undefined ? { diagnosticsTotal } : {})
+          }
+    return unstable.has(r.configId) ? { ...kept, unstable: true } : kept
+  })
+  return { checks, checkHistory }
+}
+
 /** 검증 결과를 Task 에 반영한다. check 별 결과가 판정이다.
  *
  *  **convergence 가 없는 Run 도 문구는 지금까지와 같다**(설계 §5.3): 실패는 failed 가 되고 consecutiveFailures
@@ -1085,6 +1117,8 @@ export function applyValidationResult(
     taskId: string
     /** 순서대로. 첫 실패 뒤의 것은 not-run 이다(validator.ts) */
     results: CheckResult[]
+    /** What the folder is at now, that the results are of. Absent: git could not say, or nobody read it */
+    checked?: FolderState
     /** applyWorkerDone 의 canReview 와 같은 판정이다 — 배선이 검토기를 주입하지 않았으면 서버가 false 로 넘긴다 */
     canReview?: boolean
     /** convergence Run 에서 필수. 없으면 거절한다 — 조용히 옛 경로로 떨어지지 않는다 */
@@ -1117,35 +1151,17 @@ export function applyValidationResult(
   const reviewing = passed && !!task.reviewRequested && a.canReview !== false
 
   // ---- 기록 — 정책이 있든 없든 ---- 화면이 어느 검사가 깨졌는지 그리려면 상태에 있어야 한다(UI 설계 U2; Plan 1
-  // 설계 §18-11 이 "수렴 Run 에만 기록" 을 뒤집은 자리다). 통과한 검사의 outputTail 은 싣지 않는다: 툴팁에 쓸모없고
-  // 용량의 대부분이다. **여기서 벗긴다, validator 가 아니라** — 아래 status 메시지의 body 는 a.results 에서 앞서
-  // 계산한 output 을 그대로 실어 코디네이터가 읽던 문구가 바뀌지 않는다. checkHistory 는 판정('passed'|'failed')만
-  // 들고 있어 손댈 것이 없다. 키를 아예 빼는 이유: undefined 값은 JSON 에 안 남지만 메모리의 Task 비교에 남는다.
+  // 설계 §18-11 이 "수렴 Run 에만 기록" 을 뒤집은 자리다). 아래 status 메시지의 body 는 a.results 에서 앞서 계산한
+  // output 을 그대로 실어 코디네이터가 읽던 문구가 바뀌지 않는다.
   // A resumed round carries results its first verdict recorded already (plugin Phase 5 C9; 5a final review M4)
-  const carried = liveCheckResume(s, task)?.done.length ?? 0
-  const history = appendHistory(task.checkHistory, a.results.slice(carried))
-  const unstable = new Set(unstableChecks(history))
-  const checks: CheckResult[] = a.results.map((r) => {
-    // A passed check keeps neither its output (U2) nor its findings (5d): its summary and link say what it found
-    const { outputTail, diagnostics, diagnosticsTotal, ...rest } = r
-    const kept: CheckResult =
-      r.status === 'passed'
-        ? rest
-        : {
-            ...rest,
-            ...(outputTail !== undefined ? { outputTail } : {}),
-            ...(diagnostics !== undefined ? { diagnostics } : {}),
-            ...(diagnosticsTotal !== undefined ? { diagnosticsTotal } : {})
-          }
-    return unstable.has(r.configId) ? { ...kept, unstable: true } : kept
-  })
+  const round = roundOf(task, a.results, liveCheckResume(s, task)?.done.length ?? 0)
   const failedRound = failedChecksSummary(a.results)
   // The skipped round's bookkeeping ends with its verdict (plugin Phase 5 C9)
-  const { checkResume: _resume, ...settled } = task
+  const { checkResume: _resume, checked: _lastRound, ...settled } = task
   const recorded: Task = {
     ...settled,
-    checks,
-    checkHistory: history,
+    ...round,
+    ...(a.checked !== undefined ? { checked: a.checked } : {}),
     ...(failedRound !== null ? { lastFailure: failedRound } : {})
   }
 
@@ -1698,10 +1714,10 @@ export function answerGitHubGate(s: OrchState, a: { gateId: string; resolution: 
  *  정할 일이 아니므로 Gate 를 열어 사람에게 넘긴다. */
 export function blockForValidation(
   s: OrchState,
-  a: { taskId: string; reason: string },
+  a: { taskId: string; reason: string; lang?: Lang },
   now: string
 ): Res<Gate> {
-  return createGate(s, { taskId: a.taskId, question: `검증을 실행할 수 없습니다: ${a.reason}` }, now)
+  return createGate(s, { taskId: a.taskId, question: t(a.lang ?? 'en', 'jobs.gate.validationBlocked', { reason: a.reason }) }, now)
 }
 
 /** `openReviewDispatch` 가 "이 Task 에는 이미 열린 Dispatch 가 있다" 를 말할 때의 머리말.
@@ -1874,7 +1890,7 @@ export function applyReviewResult(
   if (a.issues === 'malformed') {
     // 검토 Dispatch 는 닫혔으므로 createGate 의 "열린 Dispatch" 검사를 지난다. 조용히 통과시키지
     // 않는다 — 깨진 판정을 "이슈 없음" 으로 읽으면 검토가 통과한 것이 된다(설계 §8.2).
-    const g = blockForReview(closed, { taskId: task.id, reason: 'reviewer output could not be parsed (review.json)' }, now)
+    const g = blockForReview(closed, { taskId: task.id, reason: 'reviewer output could not be parsed (review.json)', lang }, now)
     if (!g.ok) return err(g.error)
     return ok(g.state, 'accepted')
   }
@@ -1949,7 +1965,9 @@ export function applyReviewResult(
 }
 
 /** What the question of a review that cannot run says of the way out: a command for the computer the Task is on. */
-export const CLOSE_WITHOUT_REVIEW = '\n끝난 일을 버리지 않고 이 Task 를 닫으려면 task-update --status completed 를 쓰세요.'
+const wayOut = (lang: Lang): string => `\n${t(lang, 'jobs.gate.closeWithoutReview')}`
+/** A question without it, in whichever language it was asked. */
+export const withoutWayOut = (question: string): string => LANGS.reduce((q, lang) => q.replace(wayOut(lang), ''), question)
 
 /** 검토를 아예 돌릴 수 없을 때. blockForValidation 과 같은 판단이다 — 조용히 통과시키면 "검토됨"과
  *  "검토 못 함"이 화면에서 같아지고, 실패시키면 인프라 문제로 멀쩡한 작업이 재시도 세 번 끝에 회로
@@ -1958,19 +1976,18 @@ export const CLOSE_WITHOUT_REVIEW = '\n끝난 일을 버리지 않고 이 Task �
  *  **질문이 빠져나갈 길을 말한다.** resolveGate 는 Task 를 pending 으로 돌리므로, 그것으로 풀면
  *  이미 끝나고 검증까지 통과한 일이 버려질 수 있다(코디네이터가 구현 워커를 새로 띄운다).
  *  task-update 는 전이표를 일부러 우회하므로 그 일을 버리지 않고 Task 를 닫는다.
- *
- *  문장이 한국어인 것은 blockForValidation 과 같다 — Gate 질문의 하드코딩된 언어는 그 슬라이스가
- *  남긴 후속이고 여기서 새로 풀지 않는다. */
+ */
 export function blockForReview(
   s: OrchState,
-  a: { taskId: string; reason: string; chosenReviewer?: string },
+  a: { taskId: string; reason: string; chosenReviewer?: string; lang?: Lang },
   now: string
 ): Res<Gate> {
+  const lang = a.lang ?? 'en'
   const r = createGate(
     s,
     {
       taskId: a.taskId,
-      question: `검토를 실행할 수 없습니다: ${a.reason}${CLOSE_WITHOUT_REVIEW}`
+      question: `${t(lang, 'jobs.gate.reviewBlocked', { reason: a.reason })}${wayOut(lang)}`
     },
     now
   )
@@ -2077,7 +2094,7 @@ export const endedUnproven = (d: Dispatch, now: string): Dispatch => ({
  *  which nothing else would move on, is put to a person (a Gate): answered, it is ready and the agent works it again. */
 export function closeOrphanedExternalReviews(
   s: OrchState,
-  a: { owned: ReadonlySet<string>; startedBefore?: number },
+  a: { owned: ReadonlySet<string>; startedBefore?: number; lang?: Lang },
   now: string
 ): { state: OrchState; closed: string[] } {
   const closed: string[] = []
@@ -2089,14 +2106,14 @@ export function closeOrphanedExternalReviews(
     return endedUnproven(d, now)
   })
   if (closed.length === 0) return { state: s, closed }
-  return { state: gateCutOffExternalWork({ ...s, dispatches }, closed, now), closed }
+  return { state: gateCutOffExternalWork({ ...s, dispatches }, closed, now, a.lang), closed }
 }
 
 /** The Tasks of the external agents' work in `closedIds` (Phase 5 A1), each still `dispatched` under a Dispatch just closed
  *  because the process that ran its agent is gone, put to a person: nothing else would move them on, since a recovery pass
  *  does not restart an external agent (core/recovery/candidates.ts). Answered, the Task is ready and the agent works it
  *  again. Two callers: the orphan close above, and the restart cleanup of `OrchestrationStore.load`. */
-export function gateCutOffExternalWork(s: OrchState, closedIds: readonly string[], now: string): OrchState {
+export function gateCutOffExternalWork(s: OrchState, closedIds: readonly string[], now: string, lang: Lang = 'en'): OrchState {
   let state = s
   for (const d of s.dispatches) {
     if (!d.externalAgent || !closedIds.includes(d.id)) continue
@@ -2104,7 +2121,7 @@ export function gateCutOffExternalWork(s: OrchState, closedIds: readonly string[
     state = gateOrFail(
       state,
       d.taskId,
-      `외부 에이전트 ${d.externalAgent.name || d.externalAgent.id}의 작업이 끊겼습니다: 그 에이전트를 돌리던 Astera 가 다시 시작되어 결과를 받을 수 없습니다.\n이 질문에 답하면 Task 가 다시 준비 상태가 되고 같은 에이전트가 다시 맡습니다. 끝난 일을 그대로 닫으려면 task-update --status completed 를 쓰세요.`,
+      `${t(lang, 'jobs.gate.externalWorkCutOff', { agent: d.externalAgent.name || d.externalAgent.id })}\n${t(lang, 'jobs.gate.externalWorkAnswer')}`,
       now
     )
   }
@@ -2146,6 +2163,8 @@ export function interruptStalledTask(
      *  sweep say so, since a start follows theirs. A live Host that finds nothing checking the Task does not, and
      *  asks a person as before: there the start already failed to happen. */
     unstartedReview?: 'resume'
+    /** What the question is asked in; English when it is not given */
+    lang?: Lang
   },
   now: string
 ): {
@@ -2174,14 +2193,11 @@ export function interruptStalledTask(
   // 에는 그것이 꼭 필요하다: 구현이 끝나고 검증까지 통과했을 수 있는 일인데 resolveGate 는 Task 를
   // pending 으로 돌려보내 그 일을 버린다. 문장을 여기 옮겨 적으면 같은 안내가 두 곳에 생겨
   // 갈라진다. 검증 쪽 질문은 그대로 둔다.
+  const lang = a.lang ?? 'en'
   const r =
     task.status === 'validating'
-      ? createGate(
-          s,
-          { taskId: task.id, question: '앱이 재시작되어 검증이 중단되었습니다. 다시 검증할까요?' },
-          now
-        )
-      : blockForReview(s, { taskId: task.id, reason: '앱이 재시작되어 검토가 중단되었습니다' }, now)
+      ? createGate(s, { taskId: task.id, question: t(lang, 'jobs.gate.validationInterrupted') }, now)
+      : blockForReview(s, { taskId: task.id, reason: t(lang, 'jobs.gate.reviewInterrupted'), lang }, now)
   // 전이가 막히면 그 Task 는 그대로 둔다 — 잃는 것보다 낫다
   if (!r.ok) return { state: s, interrupted: null, resume: null, stuck: true }
   return {
@@ -2232,7 +2248,7 @@ function reviewNeverStarted(s: OrchState, taskId: string): boolean {
  *  Dispatch that never existed. */
 export function writeOffDispatch(
   s: OrchState,
-  a: { dispatchId: string },
+  a: { dispatchId: string; lang?: Lang },
   now: string
 ): {
   state: OrchState
@@ -2249,7 +2265,7 @@ export function writeOffDispatch(
     ...s,
     dispatches: replace(s.dispatches, endedUnproven(dispatch, now))
   }
-  const r = interruptStalledTask(ended, { taskId: dispatch.taskId }, now)
+  const r = interruptStalledTask(ended, { taskId: dispatch.taskId, lang: a.lang }, now)
   return { state: r.state, closed: true, interrupted: r.interrupted, resume: r.resume, stuck: r.stuck }
 }
 
@@ -2582,6 +2598,28 @@ export function applyReply(
     now
   ).state
   return ok(state, 'accepted')
+}
+
+/** The permission requests of agents that work on Tasks (Phase 5 A1), each as the question a person answers it as: the
+ *  message it was asked with, open while its attempt goes on and nobody answered it. */
+export function permissionQuestions(s: OrchState): { question: Gate; open: boolean }[] {
+  const asking = new Map(s.dispatches.filter((d) => d.externalAgent && !d.review).map((d) => [d.id, d]))
+  return s.messages.flatMap((m) => {
+    const d = m.type === 'question' && m.dispatchId !== undefined ? asking.get(m.dispatchId) : undefined
+    if (!d) return []
+    const question: Gate = {
+      id: m.id,
+      runId: m.runId,
+      taskId: d.taskId,
+      question: m.body,
+      ...(m.options ? { options: m.options } : {}),
+      status: m.answered ? 'resolved' : 'open',
+      // One its attempt left behind was closed with an empty answer
+      ...(m.answered && m.answerBody ? { resolution: m.answerBody } : {}),
+      createdAt: m.createdAt
+    }
+    return [{ question, open: !m.answered && !d.outcome && !d.endedAt }]
+  })
 }
 
 export function createGate(

@@ -14,6 +14,7 @@
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import type { Account } from '../../types'
+import type { Lang } from '../../i18n'
 import type { ProcFactory } from '../../sessions/proc'
 import type { LaunchGate } from '../../agents/launchGate'
 import { chosenReviewer, type ExternalReviewer, type ReviewerSettings } from '../../settings/externalReviewers'
@@ -86,6 +87,8 @@ export interface ReviewContext {
   getState(): OrchState
   setState(next: OrchState): Promise<void>
   now(): string
+  /** The app's language, which a person is asked in */
+  lang(): Lang
   log(m: string): void
   accounts(): Account[] | Promise<Account[]>
   loginStatus(accountId: string): Promise<boolean>
@@ -163,6 +166,7 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
     getState: () => c.getState(),
     setState: (next) => c.setState(next),
     now: () => c.now(),
+    lang: () => c.lang(),
     log: (m) => c.log(m),
     // Read when a Gate removes an open external review Dispatch, after both are made (universal agents Task 14)
     externalLive: (id) => externalReviews?.inFlight().has(id) ?? false

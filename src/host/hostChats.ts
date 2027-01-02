@@ -9,6 +9,7 @@
 // Imports nothing outside core and this folder: this bundles into the Host.
 import type { PtyEntry } from '../core/host/protocol'
 import type { Account, SessionInfo } from '../core/types'
+import type { SessionModels } from '../core/models/sessionModels'
 import { makeDescriptors } from '../core/providers/descriptor'
 import { ChatSessionManager, type ChatManagerDeps, type ChatOrchEnv } from '../core/chat/manager'
 import { chatSpawnOptsOf, type ChatRollSpawn } from '../core/chat/respawn'
@@ -127,10 +128,17 @@ export interface HostChats {
    *  for a card already closed). The unattended policy's timer re-reads the open list when it fires, so
    *  an answer that landed first wins. */
   answerCard(sessionId: string, requestId: string, answer: ChatAnswer): Promise<void>
+  /** Stops the turn that runs (ChatSessionManager.stopTurn). Rejects when the Host is not the writer. */
+  interrupt(sessionId: string): Promise<{ outcome: 'confirmed' | 'not-running' }>
   unattendedOf(sessionId: string): UnattendedPermission
   /** The note's `answered` ids (the app writes them, both adapters on every answer). */
   answeredOf(sessionId: string): string[]
   chosenModelOf(sessionId: string): string | null
+  chosenEffortOf(sessionId: string): string | null
+  /** The model a chat is on and what may be picked, and a pick (ChatSessionManager.modelsOf, pickModel). Each rejects when
+   *  the Host is not the writer. */
+  models(sessionId: string): Promise<SessionModels>
+  pickModel(sessionId: string, model: string, effort: string | null): Promise<SessionModels>
   bypassedOf(sessionId: string): boolean
   subscribe(fn: (sessionId: string, e: ChatEvent) => void): () => void
   onWriterChange(fn: () => void): () => void
@@ -274,6 +282,17 @@ export function createHostChats(d: HostChatsDeps): HostChats {
     const v = noteOf(id).chosenModel
     return typeof v === 'string' ? v : manager.chosenModelOf(id)
   }
+  /** With the note's pick, also when that pick named no effort. */
+  const chosenEffortOf = (id: string): string | null => {
+    const n = noteOf(id)
+    if (typeof n.chosenModel !== 'string') return manager.chosenEffortOf(id)
+    return typeof n.chosenEffort === 'string' ? n.chosenEffort : null
+  }
+  /** Before this side speaks for the chat: the app may have picked a model while it was the writer. */
+  const takePick = (id: string): void => {
+    const model = chosenModelOf(id)
+    if (model !== null) manager.takePick(id, model, chosenEffortOf(id))
+  }
   const answeredOf = (id: string): string[] => {
     const a = noteOf(id).answered
     return Array.isArray(a) ? a.filter((v): v is string => typeof v === 'string') : []
@@ -352,6 +371,7 @@ export function createHostChats(d: HostChatsDeps): HostChats {
 
   const send = async (id: string, text: string, wrote?: () => void, by?: { person: true }): Promise<void> => {
     if (!isWriter(id)) throw new Error('not the writer')
+    takePick(id)
     await markIfWritten(procOf(id), () => manager.send(id, text, by), wrote)
   }
 
@@ -458,6 +478,7 @@ export function createHostChats(d: HostChatsDeps): HostChats {
     forget,
     deliver(id, text) {
       if (isWriter(id)) {
+        takePick(id)
         void (async () => manager.send(id, text))().catch((err: unknown) => d.log(`chat ${id}: a turn failed: ${errText(err)}`))
         return
       }
@@ -514,9 +535,24 @@ export function createHostChats(d: HostChatsDeps): HostChats {
       if (answeredOf(id).includes(requestId)) throw new Error(`no open request: ${requestId} (answered already)`)
       await manager.answer(id, requestId, answer)
     },
+    async interrupt(id) {
+      if (!isWriter(id)) throw new Error('not the writer')
+      return manager.stopTurn(id)
+    },
     unattendedOf,
     answeredOf,
     chosenModelOf,
+    chosenEffortOf,
+    async models(id) {
+      if (!isWriter(id)) throw new Error('not the writer')
+      takePick(id)
+      return manager.modelsOf(id)
+    },
+    async pickModel(id, model, effort) {
+      if (!isWriter(id)) throw new Error('not the writer')
+      takePick(id)
+      return manager.pickModel(id, model, effort)
+    },
     bypassedOf: (id) => manager.bypassedOf(id),
     subscribe: (fn) => manager.subscribe(fn),
     onWriterChange: (fn) => d.holders.onChange(fn),

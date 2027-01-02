@@ -399,6 +399,14 @@ describe('createDispatchLoop', () => {
     expect(h.state().tasks.filter((t) => t.status === 'blocked')).toHaveLength(1)
     expect(h.startWorker).toHaveBeenCalledTimes(2)
     // The question is a sentence, not the reply it came in (remote verification design, RW-25)
+    expect(h.state().gates.map((g) => g.question)).toEqual(['This Task could not be started: failed to start worker: spawn 0 failed'])
+  })
+
+  it('asks in the language the app is in as the Gate is opened', async () => {
+    const h = rig({ startFailsFor: 0 })
+    h.ctx.lang = () => 'ko'
+    await h.loop.run()
+    await h.settle()
     expect(h.state().gates.map((g) => g.question)).toEqual(['이 Task 를 시작하지 못했습니다: failed to start worker: spawn 0 failed'])
   })
 
@@ -599,6 +607,28 @@ describe('createDispatchLoop', () => {
     await h.loop.nudge()
     expect(at.map(([, t]) => t)).toEqual([expect.stringMatching(/unread message/), '\r'])
     expect(at[1][0] - typedAt!).toBeGreaterThanOrEqual(300 + ENTER_QUIET_MS)
+  })
+
+  // Mobile M3b design §4.1: the nudge's Enter would pick the first choice of a menu the coordinator shows
+  it('types no nudge into a coordinator that asks a person something, and types it once it was answered', async () => {
+    const h = rig({ coordinatorMail: true })
+    let asks = true
+    h.ctx.asks = async () => asks
+    await h.loop.nudge()
+    expect(h.typed).toEqual([])
+    asks = false
+    await h.loop.nudge()
+    expect(h.typed).toEqual([expect.stringMatching(/unread message/), '\r'])
+  })
+
+  it('a menu that opened over the nudge gets no Enter, and the nudge is not typed again on the next tick', async () => {
+    const h = rig({ coordinatorMail: true })
+    h.ctx.asks = async () => h.typed.length > 0
+    await h.loop.nudge()
+    expect(h.typed).toEqual([expect.stringMatching(/unread message/)])
+    h.ctx.asks = async () => false
+    await h.loop.nudge()
+    expect(h.typed).toHaveLength(1)
   })
 
   it('forks the Run worktree lazily and records it before the first worker', async () => {
@@ -2252,7 +2282,9 @@ describe('a conflict ahead of a Task an external agent works', () => {
     h.ctx.integrate = async () => ({ kind: 'agent', reason: 'conflict in a.ts', worktrees: [{ path: '/wt-a', branch: 'a' }] }) as never
     await h.loop.run()
     await h.settle()
-    expect(h.state().tasks.find((t) => t.parentId === 'tsk_x')).toMatchObject({ accountIds: ['accA'], deps: ['tsk_a'] })
+    const made = h.state().tasks.find((t) => t.parentId === 'tsk_x')
+    expect(made).toMatchObject({ accountIds: ['accA'], deps: ['tsk_a'] })
+    expect(made?.title).toMatch(/^Merge worktrees: /)
     expect(h.handled()).not.toContain('external-work-start')
   })
 
@@ -2265,7 +2297,7 @@ describe('a conflict ahead of a Task an external agent works', () => {
     expect(h.state().tasks.some((t) => t.parentId === 'tsk_x')).toBe(false)
     const q = h.state().gates.find((g) => g.taskId === 'tsk_x')?.question ?? ''
     expect(q).toContain('conflict in a.ts')
-    expect(q).toContain('계정이 없습니다')
+    expect(q).toContain('there is no account to run it')
   })
 })
 

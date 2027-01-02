@@ -21,9 +21,10 @@ const made = []
 afterAll(() => made.forEach((d) => rmSync(d, { recursive: true, force: true })))
 
 describe('the macOS part of CI on a person’s own Mac', () => {
-  it('GitHub keeps two macOS jobs: the release’s build, and the app on a remote in a run started by hand', () => {
+  it('GitHub keeps two macOS jobs: the release’s build, and the app on a remote when a run started by hand asks for it', () => {
     expect(macJobs('ci')).toEqual(['app-macos'])
-    expect(workflow('ci').jobs['app-macos'].if).toBe("github.event_name == 'workflow_dispatch'")
+    expect(workflow('ci').jobs['app-macos'].if).toBe('inputs.mac_app')
+    expect(workflow('ci').on.workflow_dispatch.inputs.mac_app).toMatchObject({ type: 'boolean', default: false })
     expect(macJobs('plugin-compat')).toEqual([])
     expect(macJobs('release')).toEqual(['macos'])
   })

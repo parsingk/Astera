@@ -87,6 +87,7 @@ async function host(bootId: string, port = 0) {
     log: () => {},
     onReady: () => {},
     onFailed: () => {},
+    onPhones: () => {},
     onHardCap: () => {}
   })
   const started = await startGateway({ identity, listen: '127.0.0.1', port, link: { input: fromHost, output: toHost } })

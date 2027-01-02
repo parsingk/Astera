@@ -4,9 +4,9 @@
 // The remote look has a third answer the local one never gives: the Runtime could not be asked, which is not the same
 // as the file being gone, and must not take what is on screen away.
 
-import { mediaUrl, remoteMediaUrl, type MediaLook, type MediaStat } from '../../../core/files/media'
+import { mediaUrl, remoteMediaUrl, taskMediaUrl, type MediaLook, type MediaStat } from '../../../core/files/media'
 import { parentDir } from '../../../core/files/paths'
-import type { RemoteFileTarget } from '../../../core/panes/tabId'
+import { taskMediaTab, type RemoteFileTarget, type TaskFileTarget } from '../../../core/panes/tabId'
 import { mediaFactsOf, type MediaFacts } from '../../../core/remote/outputs'
 import { reasonOf, remoteCall } from './remoteSessions'
 import { DISCONNECTED_CODE, noteServerAnswer, noteServerCode } from './serverLinks'
@@ -46,7 +46,8 @@ type Answer = { status: number; body: unknown }
 /** The codes that mean the Runtime could not be reached or did not answer in time, and a bare 503/504 (the rule the
  *  remote explorer reads its answers by, lib/serverSource.ts). */
 // A Runtime this computer disconnected from could not be asked either (remote status design §7.8)
-const OFFLINE_CODES = new Set(['RUNTIME_OFFLINE', 'REMOTE_TIMEOUT', DISCONNECTED_CODE])
+// This computer's own Host is a link too, to the computer a Task of its Runs was given to (main/host/hostRoute.ts)
+const OFFLINE_CODES = new Set(['RUNTIME_OFFLINE', 'REMOTE_TIMEOUT', DISCONNECTED_CODE, 'HOST_NOT_RUNNING', 'HOST_LOST', 'TIMEOUT'])
 
 const codeOf = (r: Answer): string | undefined => {
   const code = typeof r.body === 'object' && r.body !== null ? (r.body as Record<string, unknown>).code : undefined
@@ -87,6 +88,22 @@ export function remoteMediaSource(t: RemoteFileTarget, call: (runtimeId: string,
       return look
     },
     url: (version, retry) => remoteMediaUrl(t, version, retry)
+  }
+}
+
+/** A Task's file on another computer (mobile outputs design §6), looked at and loaded by its Task. */
+export function taskMediaSource(
+  t: TaskFileTarget,
+  call: (runtimeId: string, args: Record<string, unknown>) => Promise<Answer> = (runtimeId, args) => window.api.media.task(runtimeId, args)
+): MediaSource {
+  const slash = t.file.lastIndexOf('/')
+  return {
+    key: taskMediaTab(t),
+    path: t.file,
+    title: t.file.slice(slash + 1),
+    folder: slash < 0 ? '' : t.file.slice(0, slash),
+    stat: () => call(t.runtimeId, { id: t.taskId, file: t.file, offset: 0, length: 0 }).then(remoteLookOf, () => 'unknown' as const),
+    url: (version, retry) => taskMediaUrl(t, version, retry)
   }
 }
 

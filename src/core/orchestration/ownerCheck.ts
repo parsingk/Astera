@@ -43,6 +43,7 @@ export const TASK_ID_ARG: Record<string, string[]> = {
   'worker-start': ['taskId', 'task'],
   // Phase 3 Part 1 (final review M4): a person's repair request and dismissals name their Task
   'tasks-repair': ['task'],
+  'tasks-recheck': ['task'],
   'tasks-dismiss': ['task'],
   'tasks-undismiss': ['task'],
   // Several-remotes design §12: a person starts a Task over on another computer

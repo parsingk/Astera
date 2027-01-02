@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { REMOTE_DEFAULTS, readRemoteSettings, remoteOpen, writeLimits, writeRemoteSettings } from './settings'
+import { REMOTE_DEFAULTS, computersOpen, phonesOpen, readRemoteSettings, remoteOpen, writeLimits, writeRemoteSettings } from './settings'
 import { LIMIT_DEFAULTS, limitsOf } from './limits'
 
 let profile: string
@@ -70,6 +70,50 @@ describe('remote-runtime.json (remote runtime design §2.9, §4.6)', () => {
       await fs.writeFile(file(), '{"enabled":true,"listen":"127.0.0.1","port":47831,"shutDown":"yes"}')
       await writeRemoteSettings(profile, { port: 50001 })
       expect(JSON.parse(await fs.readFile(file(), 'utf8'))).toEqual({ enabled: true, listen: '127.0.0.1', port: 50001 })
+    })
+  })
+  // Mobile M1 design §5: phones have a switch of their own, apart from the one for computers
+  describe('the switch for phones', () => {
+    const file = (): string => path.join(profile, 'remote-runtime.json')
+    it('is off in a file from before phones, and in none', async () => {
+      expect(phonesOpen(await readRemoteSettings(profile))).toBe(false)
+      await fs.writeFile(file(), '{"enabled":true,"listen":"127.0.0.1","port":47831}')
+      const s = await readRemoteSettings(profile)
+      expect(s).not.toHaveProperty('phones')
+      expect(phonesOpen(s)).toBe(false)
+      expect(computersOpen(s)).toBe(true)
+    })
+    it('is on only by true: a hand-edited "yes" opens nothing', async () => {
+      for (const odd of ['"yes"', '1', 'null', '{}', '"true"']) {
+        await fs.writeFile(file(), `{"enabled":false,"listen":"127.0.0.1","port":47831,"phones":${odd}}`)
+        const s = await readRemoteSettings(profile)
+        expect(phonesOpen(s), odd).toBe(false)
+        expect(remoteOpen(s), odd).toBe(false)
+      }
+    })
+    it('opens the Gateway without letting computers in, and a shut-down Runtime lets nobody in', async () => {
+      const s = await writeRemoteSettings(profile, { phones: true, phonesListen: ['192.168.0.10', '100.64.0.5'] })
+      expect(s).toEqual({ enabled: false, phones: true, phonesListen: ['192.168.0.10', '100.64.0.5'], listen: '127.0.0.1', port: 47831 })
+      expect([remoteOpen(s), computersOpen(s), phonesOpen(s)]).toEqual([true, false, true])
+      const shut = { ...s, enabled: true, shutDown: true }
+      expect([remoteOpen(shut), computersOpen(shut), phonesOpen(shut)]).toEqual([false, false, false])
+    })
+    it('stays as it is while the switch for computers is turned, and leaves the file when it is turned off', async () => {
+      await writeRemoteSettings(profile, { phones: true })
+      expect(await writeRemoteSettings(profile, { enabled: true })).toMatchObject({ enabled: true, phones: true })
+      expect(await writeRemoteSettings(profile, { enabled: false })).toMatchObject({ enabled: false, phones: true })
+      await writeRemoteSettings(profile, { phones: false })
+      expect(JSON.parse(await fs.readFile(file(), 'utf8'))).toEqual({ enabled: false, listen: '127.0.0.1', port: 47831 })
+    })
+    it('refuses an address for phones that is no text, and a list with none', async () => {
+      for (const odd of ['7', '""', '[]', '[""]', '["192.168.0.10",7]', '{}']) {
+        await fs.writeFile(file(), `{"enabled":false,"listen":"127.0.0.1","port":47831,"phones":true,"phonesListen":${odd}}`)
+        await expect(readRemoteSettings(profile), odd).rejects.toThrow('phonesListen')
+      }
+    })
+    it('reads the one address a file from before there could be more has', async () => {
+      await fs.writeFile(file(), '{"enabled":false,"listen":"127.0.0.1","port":47831,"phones":true,"phonesListen":"192.168.0.10"}')
+      expect(await readRemoteSettings(profile)).toMatchObject({ phones: true, phonesListen: ['192.168.0.10'] })
     })
   })
   it('refuses a broken file by name rather than reading it as off', async () => {

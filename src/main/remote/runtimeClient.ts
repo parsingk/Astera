@@ -11,7 +11,7 @@
 import { OVERVIEW_CAPABILITY } from '../../core/remote/overview'
 import { randomUUID } from 'node:crypto'
 import { SERVER_LSP_CAPABILITY, SERVER_LSP_CONTROLS, SERVER_LSP_READS } from '../../core/remote/serverLsp'
-import { SERVER_LINK_CAPABILITY, SERVER_LINK_READS, SERVER_MEDIA_CAPABILITY, SERVER_MEDIA_READS } from '../../core/remote/outputs'
+import { SERVER_LINK_CAPABILITY, SERVER_LINK_READS, SERVER_MEDIA_CAPABILITY, SERVER_MEDIA_READS, TASK_MEDIA_CAPABILITY, TASK_MEDIA_READS } from '../../core/remote/outputs'
 import { CONSOLES_WATCH_MAX, SERVER_RUN_CAPABILITY, SERVER_RUN_CONTROLS, SERVER_RUN_READS, SERVER_TESTS_CAPABILITY, SERVER_TESTS_CONTROLS, SERVER_TESTS_READS } from '../../core/remote/serverRuns'
 import { RemoteError } from '../../core/remote/client'
 import type { PtyStreamHandlers, RemoteLink } from '../../core/remote/link'
@@ -23,8 +23,8 @@ import { DIAGNOSTICS_CAPABILITY } from '../../core/diagnostics/types'
 import { resolveRunId, type OrchState } from '../../core/orchestration/state'
 import { layersOf } from '../../core/orchestration/graph'
 import { timelineFor } from '../../core/orchestration/timeline'
-import { completionForTaskOf } from '../../core/orchestration/completion'
-import type { CompletionDetail, OrchSnapshot, RunDetail, RuntimeView } from '../../core/types'
+import { completionViewOf } from '../../core/orchestration/completionView'
+import type { CompletionView, OrchSnapshot, RunDetail, RuntimeView } from '../../core/types'
 
 export interface RemoteMirror {
   state: OrchState | null
@@ -60,7 +60,7 @@ export interface RemoteRuntimeClient {
   /** A reply to a call made on this client's link from outside it (the report read, remote governance design §5.4),
    *  noted as this client's own calls are, so status() and last seen agree with it (ruling R16-1). */
   noteReply(reply: unknown): void
-  completion(runId: string, taskId: string): Promise<CompletionDetail | null>
+  completion(runId: string, taskId: string): Promise<CompletionView | null>
   command(cmd: string, args: Record<string, unknown>): Promise<{ status: number; body: unknown }>
   /** A pty's output on the Runtime (Phase 9b), kept going across gaps and reconnects by the link. Returns the
    *  unsubscribe. */
@@ -152,7 +152,8 @@ const CAPABILITY_OF: Record<string, string> = {
   ...Object.fromEntries([...SERVER_TESTS_READS, ...SERVER_TESTS_CONTROLS].map((cmd) => [cmd, SERVER_TESTS_CAPABILITY])),
   // Remote render and outputs (design §7.5): each its own, so a Host from before them is asked for neither
   ...Object.fromEntries(SERVER_MEDIA_READS.map((cmd) => [cmd, SERVER_MEDIA_CAPABILITY])),
-  ...Object.fromEntries(SERVER_LINK_READS.map((cmd) => [cmd, SERVER_LINK_CAPABILITY]))
+  ...Object.fromEntries(SERVER_LINK_READS.map((cmd) => [cmd, SERVER_LINK_CAPABILITY])),
+  ...Object.fromEntries(TASK_MEDIA_READS.map((cmd) => [cmd, TASK_MEDIA_CAPABILITY]))
 }
 
 /** The git writes, which the Host lets run ten minutes (a first push of a large branch, a slow hook, a write queued
@@ -351,7 +352,7 @@ export function createRemoteRuntimeClient(a: {
       const state = m.state
       if (!state) return null
       const id = resolveRunId(state, runId)
-      return id === undefined ? null : completionForTaskOf(state.tasks, id, taskId)
+      return id === undefined ? null : completionViewOf(state, id, taskId)
     },
     command: async (cmd, args) => {
       // What a Runtime does not offer is refused here, as the CLI and MCP refuse it (review M-4).

@@ -58,6 +58,8 @@ export function createCodexAdapter(deps: CodexAdapterDeps): ChatAdapter {
   let threadId: string | null = mode.mode === 'adopt' ? mode.threadId : null
   let rolloutPath: string | null = mode.mode === 'adopt' ? mode.rolloutPath : null
   let threadModel: string | null = null
+  /** The effort the thread began with. Not read off `state.model`, which says plan mode's while that is on. */
+  let threadEffort: string | null = null
   let planEffort: string | null = null
   /** What `collaborationMode/list` answered, for the composer's mode menu. Filled at startup, or on
    *  first use for a session that had no startup to fill it (see doListPermissionModes). */
@@ -220,6 +222,7 @@ export function createCodexAdapter(deps: CodexAdapterDeps): ChatAdapter {
       threadId = info.threadId
       rolloutPath = info.rolloutPath
       threadModel = info.model
+      threadEffort = info.effort
       // Seeded from the thread itself rather than left blank until the first thread/settings/updated:
       // the pane's model pill would otherwise read "unknown" for a fresh session, and picking an
       // effort off it would send the list's default model instead of the one the thread is on.
@@ -258,7 +261,7 @@ export function createCodexAdapter(deps: CodexAdapterDeps): ChatAdapter {
       'turn/start',
       turnStartParams({
         threadId, text, model: picked.model, effort: picked.effort,
-        planMode: core.state.model.permissionMode === 'plan', planEffort, threadModel
+        planMode: core.state.model.permissionMode === 'plan', planEffort, threadModel, threadEffort
       })
     )
     const tid = turnIdOf(result)

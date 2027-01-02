@@ -221,14 +221,14 @@ const HOST_ROLLS = ['unregisterRolling'] as const
  *
  * **Receipts** keep the rule the other local groups keep: a name that acts marks its effect before
  * it runs (`startValidation`, `startReview`, `startRepair`), and the two reads mark nothing.
- * **Except `repairOnce`, marked only once it opened the repair**: its `{ ok: false }` answers all
+ * **Except `repairOnce` and `recheck`, marked only once they opened the repair or began the checks**: their `{ ok: false }` answers all
  * come before its commit (`repair.ts`: an unknown Task, no implementation Dispatch, a Dispatch that
  * could not open), so marking one would keep a receipt over a refusal that did nothing, the case
  * `MARKS_AFTER_ACTING` exists for below. A throw is marked, since it may have come after the commit.
  * The three void calls are bare statements in `handleCommand`, so each runs inside a try/catch that
  * logs: it must never throw into the command.
  */
-const HOST_DRIVES = ['startValidation', 'startReview', 'startRepair', 'startExternalWork', 'repairTargetFor', 'repairOnce', 'lang'] as const satisfies readonly (keyof HostChecks)[]
+const HOST_DRIVES = ['startValidation', 'startReview', 'startRepair', 'startExternalWork', 'repairTargetFor', 'repairOnce', 'recheck', 'lang'] as const satisfies readonly (keyof HostChecks)[]
 type HostDrivesName = (typeof HOST_DRIVES)[number]
 
 /** The route each HOST_DRIVES name takes while the Host does not drive: the one it had before S5. */
@@ -240,6 +240,7 @@ const HOST_DRIVES_FALLBACK: Record<HostDrivesName, 'forgetful' | ((why: string) 
   startExternalWork: 'forgetful',
   repairTargetFor: () => null,
   repairOnce: (why: string) => ({ ok: false as const, error: why }),
+  recheck: (why: string) => ({ ok: false as const, error: why }),
   lang: () => 'en'
 }
 
@@ -474,6 +475,7 @@ const NOT_FORWARDED = [
   'files',
   'readExternalLog',
   'auditWrites',
+  'resultFiles',
   'jobSources',
   'pluginTools',
   'completionChecks',
@@ -572,6 +574,7 @@ const EFFECTFUL: Record<Classified, boolean> = {
   startExternalWork: true,
   repairTargetFor: false,
   repairOnce: true,
+  recheck: true,
   lang: false,
   // NESTED, **by group and not by method**: `handoffs.save` writes the memo, and the three
   // `sessionTasks.*` each record a work unit. A method added to either object inherits its group's
@@ -671,6 +674,8 @@ const EFFECTFUL: Record<Classified, boolean> = {
   // NOT_FORWARDED as well (Phase 3 Part 4): a read of this Host's observe audit, never the app's. It leaves nothing
   // outside the call.
   auditWrites: false,
+  // NOT_FORWARDED as well (Mobile M3d): this machine's files, read where the Tasks ran, never the app's.
+  resultFiles: false,
   // NOT_FORWARDED as well (plugin Phase 4 J10): this Host's job-source plugins, asked for their items, never the app's.
   // A question to a plugin leaves nothing outside the call; the Job a person makes from an item is a commit.
   jobSources: false,
@@ -873,6 +878,8 @@ export function hostOrchDeps(a: {
   readExternalLog?: OrchServerDeps['readExternalLog']
   /** The files this Host's observe audit saw a Task write (Phase 3 Part 4). Absent: no attribution is confirmed by it. */
   auditWrites?: OrchServerDeps['auditWrites']
+  /** What this Host's Tasks made (Mobile M3d design). */
+  resultFiles?: OrchServerDeps['resultFiles']
   /** This Host's job-source plugins (plugin Phase 4 J10). Absent: the sources are GitHub's alone. */
   jobSources?: OrchServerDeps['jobSources']
   /** This Host's plugins that offer agent tools (plugin agent tools design §2). Absent: both commands answer 409. */
@@ -1050,8 +1057,8 @@ export function hostOrchDeps(a: {
       const checks = driving()
       if (!checks) return fallback(...args)
       const call = checks[name] as (...xs: unknown[]) => unknown
-      if (name !== 'repairOnce') return await call(...args)
-      // Marked once it opened the repair, or once it threw (it may have been past its commit), and
+      if (name !== 'repairOnce' && name !== 'recheck') return await call(...args)
+      // Marked once it opened the repair or began the recheck, or once it threw (it may have been past its commit), and
       // never over a `{ ok: false }`, which it answers only before acting (see HOST_DRIVES).
       let result: unknown
       try {
@@ -1323,6 +1330,17 @@ export function hostOrchDeps(a: {
       if (EFFECTFUL[name]) a.onEffect?.()
       return fn(...args)
     }) as HostSessions[K]
+  }
+
+  /** A send with a guard (a phone's) acts only once the guard let it through: a refusal typed nothing and leaves no receipt. */
+  const sendSession: HostSessions['sendSession'] = (...sent) => {
+    const [id, text, enter, by, guard] = sent
+    if (!guard) return own('sendSession')(...sent)
+    return a.sessions.sendSession(id, text, enter, by, async (typed) => {
+      const held = await guard(typed)
+      if (!held) a.onEffect?.()
+      return held
+    })
   }
 
   /** HOST_LOCAL: the spawner's answer when it owns this call, otherwise the route the name had before
@@ -1693,7 +1711,7 @@ export function hostOrchDeps(a: {
     backup: a.backup,
     listSessions: own('listSessions'),
     readSession: own('readSession'),
-    sendSession: own('sendSession'),
+    sendSession,
     readChat: own('readChat'),
     ...(a.sessions.sessionTurn ? { sessionTurn: own('sessionTurn') } : {}),
     discardRunWorktree,
@@ -1720,6 +1738,7 @@ export function hostOrchDeps(a: {
     ...(a.files ? { files: filesMarked(a.files, () => a.onEffect?.()) } : {}),
     ...(a.readExternalLog ? { readExternalLog: a.readExternalLog } : {}),
     ...(a.auditWrites ? { auditWrites: a.auditWrites } : {}),
+    ...(a.resultFiles ? { resultFiles: a.resultFiles } : {}),
     ...(a.jobSources ? { jobSources: a.jobSources } : {}),
     ...(a.pluginTools ? { pluginTools: a.pluginTools } : {}),
     ...(a.completionChecks ? { completionChecks: a.completionChecks } : {}),

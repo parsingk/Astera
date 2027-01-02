@@ -10,6 +10,7 @@ import { PassThrough } from 'node:stream'
 import { generateKeyPairSync } from 'node:crypto'
 import { PtyRegistry, type RegistryPty } from './registry'
 import { ProcRegistry, type RegistryProc } from './procRegistry'
+import { attachCodexTurns } from './codexTurns'
 import { registrySessions } from './sessions'
 import { createRemoteSessions } from './remoteSessions'
 import { createHostOrch } from './orch'
@@ -114,7 +115,7 @@ async function runtime(o: { chats?: ReturnType<typeof hostChat>['chats']; log?: 
     { id: 'cx', label: 'Codex', configDir: path.join(dir, 'cx'), color: '#000', createdAt: 'x', provider: 'codex' }
   ]
   const transcript = path.join(dir, 'transcript.jsonl')
-  const sessions = registrySessions({ ptys, procs, hookEventsDir: hooks, accounts: async () => accounts })
+  const sessions = registrySessions({ ptys, procs, hookEventsDir: hooks, accounts: async () => accounts, codexTurns: attachCodexTurns({ registry: ptys, blockOf: () => null }) })
   let held = false
   const remote = createRemoteSessions({
     ptys,
@@ -155,6 +156,7 @@ async function runtime(o: { chats?: ReturnType<typeof hostChat>['chats']; log?: 
     log: () => {},
     onReady: () => {},
     onFailed: () => {},
+    onPhones: () => {},
     onHardCap: () => {},
     ptys
   })

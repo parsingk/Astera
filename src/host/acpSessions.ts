@@ -96,6 +96,7 @@ import { hermesAsksNever } from '../core/agents/hermesHome'
 import type { VersionCheck } from '../core/acp/version'
 import { JOURNAL_SEGMENT_MAX_BYTES, openSessionJournal, readJournal, type SessionJournal } from '../core/acpSessions/journal'
 import { chatTurnsOf, conversationOf } from '../core/acpSessions/conversation'
+import { conversationPage } from '../core/agentHistory/conversation'
 import {
   CHECKPOINT_FROM,
   chatStatusOf,
@@ -257,8 +258,6 @@ export interface AcpSessionManager {
 type PortOf<T extends AcpSessionsPort> = T
 export type AcpSessionManagerPort = PortOf<AcpSessionManager>
 
-/** How many turns one `conversation` page holds; `before` pages back from a page's `from`. */
-export const CONVERSATION_PAGE_TURNS = 100
 /** The events the in-memory conversation keeps, by their serialized size: the journal's own two segments. Past it the
  *  oldest go and the conversation reads as trimmed, as the journal does. */
 const CONVERSATION_MEMORY_MAX = 2 * JOURNAL_SEGMENT_MAX_BYTES
@@ -2106,10 +2105,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     async conversation(id, before) {
       const s = sessions.get(id)
       if (s === undefined) return null
-      const turns = await turnsOf(s)
-      const end = before === undefined ? turns.length : Math.max(0, Math.min(Math.floor(before), turns.length))
-      const from = Math.max(0, end - CONVERSATION_PAGE_TURNS)
-      return { turns: turns.slice(from, end), from, more: from > 0, available: true, version: versionOf(s) }
+      return { ...conversationPage(await turnsOf(s), before), available: true, version: versionOf(s) }
     },
 
     async chatTurns(id, last) {

@@ -4,6 +4,7 @@
 import type { ControllerKind, ControllerPrincipal } from './orchProtocol'
 import type { ClientInfo } from '../remote/frames'
 import { PLACEMENT_CONTROLS, PLACEMENT_READS } from '../remote/placements'
+import { phoneRefusal, type PhoneRefused } from './phoneGate'
 
 export const CONTROLLER_READ_COMMANDS = [
   'projects-list',
@@ -15,6 +16,8 @@ export const CONTROLLER_READ_COMMANDS = [
   'runs-get',
   // A finished Run's report: the state a controller reads carries none, so it asks for it here (run report design C12).
   'runs-report',
+  // What deleting it would take besides its record
+  'runs-kept',
   'tasks-list',
   'tasks-get',
   // Headless runtime design §6: what a Task came to, read where the Run ran; an external agent's command line, arguments
@@ -24,6 +27,9 @@ export const CONTROLLER_READ_COMMANDS = [
   'runs-completion',
   'runs-checks',
   'tasks-check-output',
+  // The videos and images a Task made, and one by the piece; a person's (command.ts)
+  'tasks-media',
+  'tasks-media-chunk',
   'tasks-output',
   'runs-follow',
   // Long-poll reads (Phase 4 ruling): §3.1 counts them among a connection's in-flight calls.
@@ -203,12 +209,15 @@ const denied = (error: string): { status: 403; body: { error: string; code: 'RUN
   body: { error, code: 'RUNTIME_PERMISSION_DENIED' }
 })
 
+/** A phone is judged by its own table (phoneGate.ts), which reads the arguments too. */
 export function controllerRefusal(
   cmd: string,
-  principal: ControllerPrincipal | undefined
-): { status: 401 | 403; body: { error: string; code: 'RUNTIME_AUTH_FAILED' | 'RUNTIME_PERMISSION_DENIED' } } | null {
+  principal: ControllerPrincipal | undefined,
+  args: Record<string, unknown> = {}
+): { status: 401 | 403; body: { error: string; code: 'RUNTIME_AUTH_FAILED' | 'RUNTIME_PERMISSION_DENIED' } } | PhoneRefused | null {
   if (principal === undefined)
     return { status: 401, body: { error: 'this controller is not paired with this Runtime', code: 'RUNTIME_AUTH_FAILED' } }
+  if (principal.phone) return phoneRefusal(cmd, args, principal.phone)
   const level = principal.permission
   if (level !== 'read-only' && level !== 'full-control') return denied(`unknown permission level for ${principal.name}`)
   if (READ.has(cmd)) return null

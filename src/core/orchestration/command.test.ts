@@ -3480,6 +3480,19 @@ describe('검토 Dispatch 가 스스로 끝나지 못했을 때 — handleExit �
     expect(deps.getState().tasks[0].consecutiveFailures).toBeLessThan(FAILURE_LIMIT)
   })
 
+  it('asks in the app’s language, and in English when that cannot be read', async () => {
+    const asked = async (lang?: OrchServerDeps['lang']): Promise<string> => {
+      const { deps, reviewId } = await seedReviewing()
+      if (lang) deps.lang = lang
+      await handleExit(deps, { sessionId: 'sess_review', exitCode: 1 })
+      return deps.getState().gates[0].question.replace(reviewId, 'dsp')
+    }
+    const en = /^The review could not be run: the reviewer's session ended without a report \(dispatch=dsp\)\n/
+    expect(await asked()).toMatch(en)
+    expect(await asked(async () => { throw new Error('the app is gone') })).toMatch(en)
+    expect(await asked(() => 'ko')).toMatch(/^검토를 실행할 수 없습니다: 검토자의 세션이 보고 없이 끝났습니다\(dispatch=dsp\)\n/)
+  })
+
   // 구현 Dispatch 의 종료는 한 글자도 달라지지 않는다 — Task 는 dispatched 에 남고(--retry-of 가
   // 집어 간다) 카운터는 올라간다.
   it('구현 Dispatch 가 죽으면 Gate 를 열지 않고 기존 동작 그대로다', async () => {
@@ -3812,6 +3825,108 @@ describe('worker_done → 검증 실행 → 결과 (배선 통합)', () => {
 
 // 자동 정리(store.ts 의 TTL)는 **끝난** Run 만, 그것도 30일 뒤에 버린다. 끝나지 않은 Run 은 영원히
 // 남으므로 사람이 물러나게 할 길이 있어야 한다 — 이 명령이 그 자리다.
+describe('tasks-media and tasks-media-chunk', () => {
+  const seeded = (): ReturnType<typeof makeDeps> & { asked: unknown[] } => {
+    const tried = { id: 'd1', taskId: 't1', sessionId: 's', accountId: 'acc1', provider: 'codex', cwd: 'D:/wt/a', startedAt: NOW, endedAt: NOW, outcome: 'succeeded' }
+    const deps = makeDeps({
+      ...emptyState(),
+      tasks: [{ id: 't1', title: 't', spec: 's', status: 'completed', deps: [], createdAt: NOW, updatedAt: NOW }, { id: 't2', title: 'u', spec: 's', status: 'ready', deps: [], createdAt: NOW, updatedAt: NOW }] as never,
+      dispatches: [tried] as never
+    })
+    const asked: unknown[] = []
+    deps.resultFiles = {
+      kept: async () => ({ files: 0, bytes: 0 }),
+      list: async (span) => (asked.push(span), { total: 1, cut: false, files: [{ rel: 'a.mp4', kind: 'video', size: 6, mtimeMs: 1, dir: 'D:/wt/a' }] }),
+      chunk: async (span, file, a) => (asked.push([span, file, a]), { refused: { status: 409, code: 'FILE_REPLACED', message: 'again' } })
+    }
+    return Object.assign(deps, { asked })
+  }
+  const span = { folder: 'D:/wt/a', since: Date.parse(NOW), until: Date.parse(NOW) }
+  const person = { role: 'controller', sessionId: '', principal: { clientId: 'c', name: 'laptop', permission: 'read-only', kind: 'person' } } as never
+  it('lists what the Task made, with its folder for this computer’s own window only', async () => {
+    const deps = seeded()
+    expect((await call(deps, 'tasks-media', { id: 't1' })).body).toMatchObject({ files: [{ rel: 'a.mp4', dir: 'D:/wt/a' }] })
+    const afar = await handleCommand(deps, person, 'tasks-media', { id: 't1' })
+    expect(afar.body).toEqual({ total: 1, cut: false, files: [{ rel: 'a.mp4', kind: 'video', size: 6, mtimeMs: 1 }] })
+    expect(deps.asked).toEqual([span, span])
+    expect((await call(deps, 'tasks-media', { id: 't2' })).body).toEqual({ total: 0, cut: false, files: [] })
+  })
+  it('reads a piece, and says why not in the port’s own code', async () => {
+    const deps = seeded()
+    const since = { identity: '1:2', size: 6 }
+    const r = await call(deps, 'tasks-media-chunk', { id: 't1', file: 'a.mp4', offset: 2, length: 4, since })
+    expect(deps.asked).toEqual([[span, 'a.mp4', { offset: 2, length: 4, since }]])
+    expect(r).toMatchObject({ status: 409, body: { code: 'FILE_REPLACED' } })
+    expect((await call(deps, 'tasks-media-chunk', { id: 't1', offset: 0, length: 1 })).status).toBe(400)
+    expect((await call(deps, 'tasks-media-chunk', { id: 't1', file: 'a.mp4', offset: 0, length: 1, since: 3 })).status).toBe(400)
+    expect((await call(deps, 'tasks-media-chunk', { id: 't2', file: 'a.mp4', offset: 0, length: 1 })).status).toBe(404)
+  })
+  it('asks the computer the Task ran on, and says which one could not answer', async () => {
+    const deps = seeded()
+    const remote = { key: 'plc_1', runtimeId: 'rt_box', computer: 'build-box', base: 'b0', phase: 'placed' }
+    const s = deps.getState()
+    await deps.setState({ ...s, dispatches: s.dispatches.map((d) => ({ ...d, remote })) as never })
+    expect((await call(deps, 'tasks-media', { id: 't1' })).status).toBe(409)
+    const sent: unknown[] = []
+    let answer: { status: number; body: unknown } = { status: 200, body: { total: 0, cut: false, files: [] } }
+    deps.computers = { media: async (...a: unknown[]) => (sent.push(a), answer) } as never
+    expect(await call(deps, 'tasks-media', { id: 't1' })).toEqual(answer)
+    const piece = { file: 'a.mp4', offset: 2, length: 4 }
+    answer = { status: 503, body: { error: 'off', code: 'RUNTIME_OFFLINE', on: 'build-box' } }
+    expect(await call(deps, 'tasks-media-chunk', { id: 't1', ...piece })).toEqual(answer)
+    expect(sent).toEqual([[remote, 'placements-media', {}], [remote, 'placements-media-chunk', piece]])
+    expect(deps.asked).toEqual([])
+    // Its record there was deleted, or it was never handed over whole
+    answer = { status: 404, body: { error: 'no', code: 'PLACEMENT_UNKNOWN' } }
+    expect((await call(deps, 'tasks-media', { id: 't1' })).body).toEqual({ total: 0, cut: false, files: [] })
+    expect(await call(deps, 'tasks-media-chunk', { id: 't1', ...piece })).toMatchObject({ status: 404, body: { code: 'FILE_NOT_FOUND' } })
+  })
+  it('is for a person, of a Task that exists and a revision it had, where its files are', async () => {
+    const deps = seeded()
+    for (const cmd of ['tasks-media', 'tasks-media-chunk']) {
+      expect((await handleCommand(deps, { role: 'cli', sessionId: 'sess1' }, cmd, { id: 't1', file: 'a.mp4' })).status, cmd).toBe(403)
+      expect((await call(deps, cmd, { id: 'nope', file: 'a.mp4' })).status, cmd).toBe(404)
+      expect((await call(deps, cmd, { file: 'a.mp4' })).status, cmd).toBe(400)
+      expect((await call(deps, cmd, { id: 't1', file: 'a.mp4', revision: 0 })).status, cmd).toBe(400)
+    }
+    delete deps.resultFiles
+    expect((await call(deps, 'tasks-media', { id: 't1' })).status).toBe(409)
+  })
+})
+
+describe('runs-kept', () => {
+  const at = (runId: string, cwd: string): OrchState['dispatches'][number] =>
+    ({ id: `d_${runId}_${cwd}`, taskId: `t_${runId}`, sessionId: 's', accountId: 'acc1', provider: 'codex', attempt: 1, startedAt: NOW, endedAt: NOW, cwd }) as never
+  const two = async (): Promise<ReturnType<typeof makeDeps> & { asked: string[][]; ids: string[] }> => {
+    const deps = makeDeps()
+    const ids: string[] = []
+    for (const objective of ['a', 'b']) ids.push(((await call(deps, 'run-create', { objective, cwd: 'D:/p' })).body as { id: string }).id)
+    const s = deps.getState()
+    await deps.setState({
+      ...s,
+      tasks: ids.map((runId) => ({ id: `t_${runId}`, runId, title: 't', spec: 's', status: 'completed', deps: [], createdAt: NOW, updatedAt: NOW }) as never),
+      dispatches: [at(ids[0], 'D:/wt/a'), at(ids[0], 'D:/wt/a'), at(ids[0], 'D:/wt/shared'), at(ids[1], 'D:/wt/shared')]
+    })
+    const asked: string[][] = []
+    deps.resultFiles = { kept: async (folders: readonly string[]) => (asked.push([...folders]), { files: 3, bytes: 70 }) } as never
+    return Object.assign(deps, { asked, ids })
+  }
+  it('says what goes with a Run, of the folders no other Run names, and deletes nothing', async () => {
+    const deps = await two()
+    expect(await call(deps, 'runs-kept', { id: deps.ids[0] })).toEqual({ status: 200, body: { files: 3, bytes: 70 } })
+    expect(deps.asked).toEqual([['D:/wt/a']])
+    expect(deps.getState().runs).toHaveLength(2)
+  })
+  it('is for a person, of a Run that exists, where the files are', async () => {
+    const deps = await two()
+    expect((await handleCommand(deps, { role: 'cli', sessionId: 'sess1' }, 'runs-kept', { id: deps.ids[0] })).status).toBe(403)
+    expect((await call(deps, 'runs-kept', { id: 'run_nope' })).status).toBe(404)
+    expect((await call(deps, 'runs-kept', {})).status).toBe(400)
+    delete deps.resultFiles
+    expect((await call(deps, 'runs-kept', { id: deps.ids[0] })).status).toBe(409)
+  })
+})
+
 describe('run-delete', () => {
   it('없는 Run 은 거절한다', async () => {
     const deps = makeDeps()
@@ -5426,7 +5541,7 @@ describe('run-merge', () => {
     expect(deps.getState().runs[0].mergedAt).toBe(NOW)
     expect(await handleCommand(deps, { sessionId: '', role: 'cli' }, 'tasks-revise', { task: 'tsk_w', instruction: 'x' })).toEqual({
       status: 409,
-      body: { error: `run ${runId} was merged into its project folder at ${NOW}: its work has moved on, so a completed Task of it is not revised` }
+      body: { error: `run ${runId} was merged into its project folder at ${NOW}: its work has moved on, so a completed Task of it is not revised`, reason: 'merged' }
     })
     const none = await withFinishedWorktree()
     Object.assign(none.deps, { mergeWorktrees: async () => ({ ok: true as const, merged: [] as string[], uncommitted: 0, notMerged: ['D:/wt/a'] }) })
@@ -7697,6 +7812,8 @@ describe('sessions list / read / send', () => {
     )
     expect(r.status).toBe(409)
     expect(JSON.stringify(r.body)).toMatch(/waiting on an approval: Bash: rm -rf out.*Astera/)
+    // What a phone says of it: nothing was sent
+    expect(r.body).toMatchObject({ code: 'SESSION_NOT_WAITING', reason: 'prompt' })
     const q = await call(
       { ...deps, chatSend: async () => ({ sent: false, pending: { kind: 'question', summary: '어느 쪽?' } }) },
       'sessions-send',
@@ -7712,6 +7829,7 @@ describe('sessions list / read / send', () => {
     const r = await call({ ...deps, chatSend: async () => ({ sent: false, reason: 'not-held' }) }, 'sessions-send', { id: 'chat-1', text: 'x' }, '')
     expect(r.status).toBe(409)
     expect(JSON.stringify(r.body)).toMatch(/Astera .*chat-1.*try again in a moment/)
+    expect(r.body).toMatchObject({ code: 'BUSY' })
   })
 
   it('끝난 대화 세션에는 치지 않는다 — 409 다', async () => {
@@ -8084,6 +8202,8 @@ describe('stopping a worker that is still starting', () => {
   const refusedAsStarting = (r: { status: number; body: unknown }): void => {
     expect(r.status).toBe(409)
     expect((r.body as { error: string }).error).toContain('the worker is still starting; try again in a moment')
+    // What a caller with words of its own goes by
+    expect(r.body).toMatchObject({ code: 'BUSY' })
   }
 
   it('worker-stop refuses and writes nothing', async () => {
@@ -9829,6 +9949,7 @@ describe('runs stop and runs resume with a coordinator', () => {
     const r = await call(deps, 'runs-resume', { id: runId })
     expect(r.status).toBe(409)
     expect(JSON.stringify(r.body)).toContain('the coordinator is still stopping; try again in a moment')
+    expect(r.body).toMatchObject({ code: 'BUSY' })
     expect(deps.getState().runs.find((x) => x.id === runId)).toEqual(before)
     expect(deps.startCoordinator).toHaveBeenCalledTimes(1)
   })
@@ -12396,6 +12517,33 @@ describe('a Task that ran on another computer, afterwards', () => {
     expect((await as('tasks-findings')).body).toMatchObject({ findings: [{ text: 'error npm test: expected 1 to be 2' }, { text: expect.stringContaining('a.ts:3 Review: the flag is lost') }] })
   })
 
+  it('has the files it changed there, read here from the branch it came back as', async () => {
+    const { deps, taskId } = await setup()
+    const asked: unknown[] = []
+    Object.assign(deps, {
+      changes: {
+        read: async (repo: string, base: string, head: string | null) => {
+          asked.push([repo, base, head])
+          return [{ id: 'f1', path: 'a.ts', status: 'modified', additions: 2, deletions: 1 }]
+        },
+        isAncestor: async () => true
+      }
+    })
+    const run = deps.getState().runs[0].id
+    const range = { base: result.base, head: result.head }
+    expect((await call(deps, 'runs-changed-files', { id: run, taskId, attribution: true }, APP_CALLER)).body).toMatchObject({
+      git: { files: [{ path: 'a.ts', additions: 2 }], live: false, total: 1 },
+      ranges: [range],
+      attribution: { [`f1~${taskId}`]: { kind: 'agent', evidence: [{ dispatchId: 'dsp_r', computer: 'build-box', ...range }] } }
+    })
+    expect(asked[0]).toEqual([dir, result.base, result.head])
+    const told = (await call(deps, 'tasks-result', { id: taskId }, APP_CALLER)).body as { observed: object; limitations: string[] }
+    // It was checked there, at the commit it came back with, and the branch here is nobody's to move
+    expect(told.observed).toMatchObject({ baseCommit: result.base, resultCommit: result.head, changedPaths: ['a.ts'], checkedCommit: result.head })
+    expect(told.observed).not.toHaveProperty('currentCommit')
+    expect(told.limitations.join()).not.toContain('changed paths')
+  })
+
   it('is repaired by another attempt there, on its own commits, that is told what is wrong', async () => {
     const { deps, as, task, taskId } = await setup()
     expect((await as('tasks-repair', { dryRun: true })).body).toEqual({ taskId, via: 'revision', asked: 2 })
@@ -12508,6 +12656,32 @@ describe('external-work-start', () => {
     // A person on a paired computer answers it as a person here does
     expect((await handleCommand(deps, controller('person'), 'reply', { id: q.id, body: 'Yes' })).status).toBe(200)
     expect((await asked).body).toMatchObject({ answered: true, answer: 'Yes' })
+  })
+
+  // Mobile M3b: a phone answers what a Task asks with one command, whoever asks it
+  it('its permission question is answered as any question is: by a person, with an option it offers, once', async () => {
+    const { deps, taskId } = await setup()
+    const r = await call(deps, 'external-work-start', { task: taskId }, HOST_CALLER)
+    const dispatchId = (r.body as { dispatchId: string }).dispatchId
+    const asked = call(deps, 'ask', { taskId, dispatchId, question: 'Edit a?', options: 'Yes,No', timeoutMs: 2_000 }, HOST_CALLER)
+    await vi.waitFor(() => expect(deps.getState().messages.some((m) => m.type === 'question')).toBe(true))
+    const { id } = deps.getState().messages.find((m) => m.type === 'question')!
+    expect((await call(deps, 'questions-answer', { id, answer: 'Yes' }, 'coord-session')).status).toBe(403)
+    expect(await call(deps, 'questions-answer', { id, answer: 'Maybe' }, '')).toMatchObject({ status: 400, body: { error: 'answer one of Yes, No' } })
+    expect(await call(deps, 'questions-answer', { id, answer: 'No' }, '')).toMatchObject({ status: 200, body: { id, taskId, question: 'Edit a?', status: 'resolved', resolution: 'No' } })
+    expect((await asked).body).toMatchObject({ answered: true, answer: 'No' })
+    // The first answer stands, and a second is told it
+    expect(await call(deps, 'questions-answer', { id, answer: 'Yes' }, '')).toMatchObject({ status: 200, body: { resolution: 'No' } })
+  })
+  it('its permission question is not open once its attempt is over', async () => {
+    const { deps, taskId } = await setup()
+    const r = await call(deps, 'external-work-start', { task: taskId }, HOST_CALLER)
+    const dispatchId = (r.body as { dispatchId: string }).dispatchId
+    void call(deps, 'ask', { taskId, dispatchId, question: 'Edit a?', options: 'Yes,No', timeoutMs: 100 }, HOST_CALLER)
+    await vi.waitFor(() => expect(deps.getState().messages.some((m) => m.type === 'question')).toBe(true))
+    const { id } = deps.getState().messages.find((m) => m.type === 'question')!
+    await call(deps, 'send', { type: 'worker_done', taskId, dispatchId, outcome: 'failed', subject: 'FAILED: no', body: 'b' }, HOST_CALLER)
+    expect(await call(deps, 'questions-answer', { id, answer: 'Yes' }, '')).toMatchObject({ status: 409, body: { reason: 'not-open' } })
   })
 
   // Final review C2: an external agent runs outside any sandbox, so sandboxed work never reaches one
@@ -13959,6 +14133,44 @@ describe('tasks-result (task-result)', () => {
     })
   })
 
+  // The commit the checks ran on, and whether the code went on since (mobile results, design 3)
+  describe('observed.checkedCommit', () => {
+    const checked = (over: Partial<Dispatch> = {}): OrchState => ({
+      ...state(),
+      tasks: state().tasks.map((t) => (t.id === 'tB' ? { ...t, checks: [{ configId: 'c1', name: 'unit', status: 'passed', endedAt: NOW }], checked: { head: 'aaa', clean: true } } : t)),
+      dispatches: state().dispatches.map((d) => (d.id === 'dB1' ? { ...d, cwd: 'D:/trees/b', ...over } : d))
+    })
+    const observedOf = async (s: OrchState, folder?: (f: string) => Promise<{ head: string; clean: boolean | null } | null>, args: Record<string, unknown> = { task: 'tB' }) => {
+      const deps = makeDeps(s)
+      deps.changes = { read: async () => null, diff: async () => null, ...(folder ? { state: folder } : {}) }
+      return ((await handleCommand(deps, person, 'tasks-result', args)).body as { observed: Record<string, unknown> }).observed
+    }
+
+    it('says both commits, and that the code went on, of a worktree that did', async () => {
+      const asked: string[] = []
+      expect(await observedOf(checked(), async (f) => (asked.push(f), { head: 'bbb', clean: true }))).toMatchObject({ checkedCommit: 'aaa', currentCommit: 'bbb', changedSinceChecks: true })
+      expect(asked).toEqual(['D:/trees/b'])
+      expect(await observedOf(checked(), async () => ({ head: 'aaa', clean: false }))).toMatchObject({ currentCommit: 'aaa', changedSinceChecks: true })
+      const same = await observedOf(checked(), async () => ({ head: 'aaa', clean: true }))
+      expect(same).toMatchObject({ checkedCommit: 'aaa', currentCommit: 'aaa' })
+      expect(same).not.toHaveProperty('changedSinceChecks')
+    })
+
+    it('says only the commit that was checked when git cannot read the folder, or this caller cannot read git', async () => {
+      for (const folder of [async () => null, async () => Promise.reject(new Error('gone')), undefined]) {
+        const observed = await observedOf(checked(), folder)
+        expect(observed).toMatchObject({ checkedCommit: 'aaa' })
+        for (const k of ['currentCommit', 'changedSinceChecks']) expect(observed).not.toHaveProperty(k)
+      }
+    })
+
+    it('does not read the project’s own folder', async () => {
+      const observed = await observedOf(checked({ cwd: 'D:/p' }), async () => Promise.reject(new Error('never asked')))
+      expect(observed).toMatchObject({ checkedCommit: 'aaa' })
+      expect(observed).not.toHaveProperty('currentCommit')
+    })
+  })
+
   it('a worker session reads its own Run and is refused 403 for another, naming the id and nothing of it', async () => {
     const worker = { sessionId: 'workB', role: 'cli' as const }
     expect((await read(worker, { task: 'tB' })).status).toBe(200)
@@ -14068,10 +14280,10 @@ describe('tasks-revise (task-revise)', () => {
 
   it('refuses while a Task built on it has started, and the sixth revision', async () => {
     const started = setup({ ...seeded(), tasks: seeded().tasks.map((t) => (t.id === 'tB' ? { ...t, status: 'dispatched' as const } : t)) })
-    expect(await started.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: 'task tB (B) already started on its result' } })
+    expect(await started.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: 'task tB (B) already started on its result', reason: 'built-on' } })
     const five = Array.from({ length: 5 }, (_, i) => ({ revision: i + 2, instruction: `change ${i + 2}`, by: 'person', at: NOW }))
     const capped = setup(seeded({}, { revision: 6, revisionRequests: five }))
-    expect(await capped.as(person, { task: 'tA', instruction: 'once more' })).toEqual({ status: 409, body: { error: 'this Task has had 5 revisions' } })
+    expect(await capped.as(person, { task: 'tA', instruction: 'once more' })).toEqual({ status: 409, body: { error: 'this Task has had 5 revisions', reason: 'no-more' } })
   })
 
   // Fix round 1, Important 1: a revision nobody would place is refused; the Host's session registry says who runs
@@ -14099,18 +14311,18 @@ describe('tasks-revise (task-revise)', () => {
 
     it('refuses a Task its coordinator places once that coordinator ended, and while its stop is pending', async () => {
       const ended = withSessions(coordinated(), [])
-      expect(await ended.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: waits } })
+      expect(await ended.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: waits, reason: 'nobody' } })
       expect(ended.task().revision).toBeUndefined()
       const exited = withSessions(coordinated('coordV'), [session('coordV', false)])
-      expect(await exited.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: waits } })
+      expect(await exited.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: waits, reason: 'nobody' } })
       const stopping = coordinated('coordV')
       const pending = withSessions({ ...stopping, runs: stopping.runs.map((r) => (r.id === 'rV' ? { ...r, coordinatorStopPending: NOW } : r)) }, [session('coordV', true)])
-      expect(await pending.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: waits } })
+      expect(await pending.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: waits, reason: 'nobody' } })
     })
 
     it('refuses in a run-create Run whose outside session is gone, a failed Task too', async () => {
       const gone = withSessions(seeded({ external: 'sess-drv' }, { status: 'failed' }), [session('sess-drv', false)])
-      expect(await gone.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: waits } })
+      expect(await gone.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: waits, reason: 'nobody' } })
     })
 
     it('takes it while the coordinator runs, for a delegated Task whatever the driver, and in a Run Astera drives', async () => {
@@ -14159,7 +14371,7 @@ describe('tasks-revise (task-revise)', () => {
   it('refuses when the folder its next attempt works in is gone', async () => {
     const gone = path.join(dir, 'gone')
     const { as, task } = setup({ ...seeded(), jobs: seeded().jobs.map((j) => ({ ...j, cwd: gone })) })
-    expect(await as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: `the folder its next attempt works in is gone: ${gone}` } })
+    expect(await as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: `the folder its next attempt works in is gone: ${gone}`, reason: 'folder-gone' } })
     expect(task().revision).toBeUndefined()
   })
 
@@ -14430,6 +14642,7 @@ describe('tasks-review (task-review)', () => {
       getState: () => x.deps.getState(),
       setState: (n) => x.deps.setState(n),
       now: () => NOW,
+      lang: () => 'en',
       log: () => {},
       accounts: () => [
         { id: 'c1', label: 'c1', configDir: '/cfg/c1', color: '#000', createdAt: NOW, provider: 'claude' },
@@ -14534,7 +14747,12 @@ describe('tasks-review (task-review)', () => {
     const gone = path.join(dir, 'gone')
     const moved = setup({ ...seeded(), dispatches: seeded().dispatches.map((d) => ({ ...d, cwd: gone })) })
     expect(await moved.as(person, { task: 'tA', reviewer: 'x1' })).toEqual({ status: 409, body: { error: `the folder its work was done in is gone: ${gone}` } })
-    for (const x of [started, merged, paused, moved]) {
+    const checking = setup({ ...seeded(), tasks: seeded().tasks.map((t) => (t.id === 'tA' ? { ...t, recheck: { at: NOW } } : t)) })
+    expect(await checking.as(person, { task: 'tA', reviewer: 'x1' })).toEqual({
+      status: 409,
+      body: { error: 'the checks of task tA are running again: it can be reviewed again once they end' }
+    })
+    for (const x of [started, merged, paused, moved, checking]) {
       expect(x.task().status).toBe('completed')
       expect(x.started).toEqual([])
     }

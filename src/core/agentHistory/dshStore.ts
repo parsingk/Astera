@@ -4,9 +4,8 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as zlib from 'node:zlib'
-import type { TranscriptMessage } from '../types'
 import type { AgentConversation } from './types'
-import { contentText, folderOf, isConversationId, isObj, linesOf, namesIn, oneLine, readOne, twoDown, type HomeStore, type Obj } from './storeFiles'
+import { contentText, folderOf, homeStore, isObj, jsonIn, linesOf, namesIn, oneLine, readOne, said, toolsIn, twoDown, type Entry, type Obj } from './storeFiles'
 
 /** The newest generation this reads (`session.v4.jsonl.zstd`); a conversation whose newest is later is left out. */
 const DSH_FORMAT = 4
@@ -55,20 +54,16 @@ async function eventsOf(file: string): Promise<Obj[]> {
 
 const timeOf = (e: Obj): string | undefined => (typeof e.time === 'number' ? new Date(e.time).toISOString() : undefined)
 
-/** The person's words and the model's answers; what DeepSeek puts in itself (its runtime context, a skill catalog) says
- *  where it came from, and a step that only calls a tool has no words. */
-function messageIn(e: Obj): TranscriptMessage | null {
-  if (!isObj(e.data)) return null
-  if (e.type === 'user/message') {
-    if (!isObj(e.data.source) || e.data.source.kind !== 'user') return null
-    const text = contentText(e.data.content)
-    return text ? { role: 'user', text, timestamp: timeOf(e) } : null
-  }
-  if (e.type === 'assistant/message' && isObj(e.data.message)) {
-    const text = contentText(e.data.message.content)
-    return text ? { role: 'assistant', text, timestamp: timeOf(e) } : null
-  }
-  return null
+/** The person's words, the model's answers and the tools it called; what DeepSeek puts in itself (its runtime context, a
+ *  skill catalog) says where it came from, and a step that only calls a tool has no words. */
+function entriesIn(e: Obj): Entry[] {
+  if (!isObj(e.data)) return []
+  if (e.type === 'user/message') return isObj(e.data.source) && e.data.source.kind === 'user' ? said('user', contentText(e.data.content), timeOf(e)) : []
+  const m = e.data.message
+  if (!isObj(m)) return []
+  if (e.type === 'tool/result') return typeof m.toolCallId === 'string' ? [{ kind: 'result', id: m.toolCallId, ok: m.isError !== true }] : []
+  if (e.type !== 'assistant/message') return []
+  return [...said('assistant', contentText(m.content), timeOf(e)), ...toolsIn(m.content, timeOf(e), (p) => (p.type === 'tool-call' ? { id: p.id, name: p.name, input: jsonIn(p.arguments) } : null))]
 }
 
 /** A conversation of the person's own: a sub-agent's is DeepSeek's, made in one of theirs. */
@@ -87,9 +82,9 @@ async function rowOf(dir: string, platform: NodeJS.Platform | undefined): Promis
   if (known?.stamp === stamp) return known.row
   const events = await eventsOf(file)
   const head = events.at(0)
-  const asked = events.map(messageIn).find((m) => m?.role === 'user')
+  const asked = events.flatMap(entriesIn).find((e) => e.kind === 'said' && e.role === 'user')
   let row: AgentConversation | null = null
-  if (isOwn(head) && asked) {
+  if (isOwn(head) && asked?.kind === 'said') {
     const titled = events.filter((e) => e.type === 'session/title' && isObj(e.data) && typeof e.data.title === 'string').at(-1)
     const title = isObj(titled?.data) ? oneLine(titled.data.title as string) : ''
     row = { kind: 'deepseek-harness', store: 'dsh', id: head.id as string, title: title || oneLine(asked.text), folder: folderOf(head.cwd as string, platform), updatedAt: mtime.toISOString(), ...(typeof head.createdAt === 'number' ? { createdAt: new Date(head.createdAt).toISOString() } : {}) }
@@ -98,20 +93,18 @@ async function rowOf(dir: string, platform: NodeJS.Platform | undefined): Promis
   return row
 }
 
-export const dshStore: HomeStore = {
+export const dshStore = homeStore({
   async list(home, o = {}) {
     const all = await Promise.all((await twoDown(path.join(home, 'sessions'))).map((dir) => readOne(`the DeepSeek conversation ${path.basename(dir)}`, o.log, () => rowOf(dir, o.platform))))
     return all.filter((c) => c !== null)
   },
-  async messages(home, id, o = {}) {
-    if (!isConversationId(id)) return []
+  async fileOf(home, id) {
     const dir = (await twoDown(path.join(home, 'sessions'))).find((d) => path.basename(d) === id)
-    if (dir === undefined) return []
-    const events = await readOne(`the DeepSeek conversation ${id}`, o.log, async () => {
-      const file = await newestIn(dir)
-      return file === null ? null : eventsOf(file)
-    })
-    return events !== null && isOwn(events.at(0)) ? events.flatMap((e) => messageIn(e) ?? []) : []
+    return dir === undefined ? null : newestIn(dir)
+  },
+  async entries(file) {
+    const events = await eventsOf(file)
+    return isOwn(events.at(0)) ? events.flatMap(entriesIn) : []
   },
   watch: (home) => [{ dir: path.join(home, 'sessions'), names: /(^|[\\/])session(\.v\d+)?\.jsonl(\.zstd)?$/, recursive: true }]
-}
+})

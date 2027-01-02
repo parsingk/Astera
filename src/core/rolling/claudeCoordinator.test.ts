@@ -3124,6 +3124,7 @@ describe('chat chains', () => {
       // placed after the kill comes back null here exactly as it would in the app, so this catches
       // the ordering and not just the plumbing.
       chosenModelOf: (id) => (killed.has(id) ? null : 'opus'),
+      chosenEffortOf: (id) => (killed.has(id) ? null : 'high'),
       kill: (id) => void killed.add(id)
     })
     h.chatIds.add('c1')
@@ -3132,7 +3133,7 @@ describe('chat chains', () => {
     h.coord.onChatLimit('c1', rejected)
     await flush()
     await flush()
-    expect(h.spawnedOpts[0]).toMatchObject({ kind: 'chat', model: 'opus' })
+    expect(h.spawnedOpts[0]).toMatchObject({ kind: 'chat', model: 'opus', effort: 'high' })
   })
 
   // design F5 fix round 1 (Important 3): a chain a person already granted the toolchain bypass to

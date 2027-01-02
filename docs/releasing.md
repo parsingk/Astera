@@ -31,6 +31,10 @@ Releases, and installed apps then update themselves through `electron-updater`.
    even when step 2 is skipped: in that case `<tag>.md` holds only what `next.md` held, which replaces
    the generated `## New features` and `## Fixes`, so write those two as well.
 
+   **If the release carries work that no one can see yet**, give the file a first line that names it, in words its commits'
+   subjects have: `<!-- not out yet: phone|mobile -->`. The line itself is not published, and the collapsed list counts
+   those commits without naming them.
+
    **Skipping this step is allowed.** With no file the notes generate themselves from the branches
    (see below): correct, but named after branches rather than written.
 
@@ -523,8 +527,8 @@ Nothing is attached to a release page until every job here is green. A failure s
 macOS files with it, and there is no switch past one: fix what it found, or take a wrong check out in a commit.
 
 The Linux packages ([linux-package.yml](../.github/workflows/linux-package.yml)), on every CI run as well as at a release.
-A CI run also plays the app itself on a remote, from Linux and Windows, and from macOS when it was started by hand
-(`app-macos`, `scripts/app-check/flow.mjs`); a release does not do that again, since it is built from what CI passed.
+A CI run also plays the app itself on a remote, from Linux and Windows (`scripts/app-check/flow.mjs`), and from macOS
+only when it is asked to (`app-macos`: `gh workflow run ci.yml --ref <branch> -f mac_app=true`); a release does not do that again, since it is built from what CI passed.
 
 | Job | What it holds the packages to |
 |---|---|

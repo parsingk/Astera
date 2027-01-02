@@ -177,7 +177,7 @@ a waiting change off.
 
 - **What it waits for.** Work of Jobs (work agents, checks, repairs, reviewers), a session or chat in the middle of an
   answer or stopped at a permission prompt, and every run. A session whose state cannot be read, such as Codex in a
-  terminal, counts as at work until its screen has been still for a minute. A run that never ends, such as a dev server,
+  terminal after a turn that failed, counts as at work until its screen has been still for a minute. A run that never ends, such as a dev server,
   keeps it waiting: the block names it, and stopping it or **Change now** lets the change go on. A Task that waits for
   checks on GitHub does not hold the change; that wait goes on after it.
 - **Meanwhile** new Job work waits, its Tasks stay ready and start on the new version. What you start yourself is not
@@ -270,7 +270,8 @@ astera --runtime office runs delete --id <jobId> --merge
 ```
 
 The Run's record goes with its clean folders. A folder with uncommitted changes stays (`worktreesKept`), and a branch
-whose commits were never merged stays (`branchesKept`). `--keep-folders` deletes the record only; `--merge` merges the
+whose commits were never merged stays (`branchesKept`). The videos and images Astera kept from its folders are deleted
+with it. `--keep-folders` deletes the record only; `--merge` merges the
 work into the project first and deletes nothing if that fails. A Run with a worker still open is refused: stop it first.
 A kept folder is yours to look at; once you have what you need from it, `git worktree remove` in the project removes it.
 
@@ -818,7 +819,12 @@ of it, with **Open** and **Download**. A run that failed or was stopped says its
   searched whole.
 - A link to a folder or a file is not followed, and a file the project's read rules keep from an agent is not listed.
 - Only a run started from the Run tab has the list. A command typed in a terminal, and what an agent session writes,
-  have none: open those files from the explorer or by the path they print.
+  have none: open those files from the explorer or by the path they print. A Task's have a list of their own.
+
+**What a Task made.** Choose a Task in a Run's window, and **Result files** lists the videos and images written in its
+work folder while it worked. It is there for a Run of a paired Runtime, and for a Task of a Run here that another computer
+ran. **Open** plays one as above. Astera keeps up to twenty of them when it removes the work folder, for as long as the Run
+is there and 30 days at most after it ended.
 
 **Length, size and codec.** The remote reads them with `ffprobe` when it is on the `PATH` of the account Astera runs
 as. Astera does not install it. Without it a row in the list shows the file's size on disk only, and an open tab shows
@@ -1005,6 +1011,66 @@ controller you no longer trust.
   credentials.
 - It reads nothing in the background: a report is read when you open Settings › Remote Runtimes or Findings, press
   Refresh, or run `astera runtimes get`.
+
+## Phones (not released yet)
+
+The Astera phone app is not released yet. The computer's side of it is here first: until the app is out, a release shows
+no page for it in Settings, and `astera phones` answers only with `ASTERA_PHONES=1` in the environment. What follows may
+still change.
+
+A phone connects straight to the computer that does the work, over the same private network and the same port as a
+controller. There is no Astera server between them, so away from home the phone needs a VPN or Tailscale.
+
+It has a switch and addresses of its own. Letting phones in lets no computer in: other computers still cannot connect
+unless Remote is on too, and then only at their own address, which stays as it was. A phone cannot reach `127.0.0.1`, so
+phones get the computer's private addresses (Wi-Fi, LAN or Tailscale). When one address is gone, because a laptop is on
+another network, the others are served all the same, `127.0.0.1` for computers paired over SSH among them, and Astera
+tries that one again.
+
+Choose two of them, the one at home and Tailscale's, and a phone finds the computer in both places. The first time phones
+are let in, Astera takes the first private address and Tailscale's when there is one; change them in Settings or with
+`astera phones on --listen 192.168.0.10,100.64.0.5`. The QR code names them all, and a phone learns them again at every
+sign-in, so one you add later needs no new QR code. The phone goes first to the address that worked last, and tries the
+next beside it when that one says nothing for a moment.
+
+```text
+astera phones on
+astera phones pair
+astera phones approve 482190 --project shop-api --allow reply,approve
+astera phones status
+astera phones set --id <phone> --allow none
+astera phones revoke --id <phone>
+astera phones off
+```
+
+`pair` draws a QR code that works once and for two minutes. The phone that reads it shows six digits, and so does this
+computer. **Compare them before you approve**: other digits are another phone's. Nothing is paired until a person
+approves it here, in Settings or with `approve`.
+
+The phone makes its key in its own secure store and sends only the public half. It pins this computer's key from the QR
+code and signs a fresh challenge at every sign-in, so nothing kept on the computer can be used to sign in as the phone. A
+phone that is not used for 30 days is unpaired.
+
+A phone sees the projects you choose and no others: their Jobs, Runs, sessions, changes and results. It may do nothing
+else until you allow it.
+
+You choose among the projects you have opened in Astera on this computer, whether or not they have a Job. One whose folder
+is gone is marked in Settings: nothing can be started in it, so it can only be taken away from a phone.
+
+| `--allow` | What the phone may do |
+|---|---|
+| `reply` | Send a message to a session. A Claude or a Codex terminal takes one only while it waits for its next message. There, a message that starts with `!` or `/` is a command and needs `approve` too |
+| `approve` | Answer permission requests and questions. A command it allows runs at once on this computer |
+| `control` | Stop and resume a Run, stop a session or its turn |
+| `start` | Start a session in a chosen project, or a Job that is there |
+
+`--names-only` sends the phone names and states only: no code, conversation or log. A phone never gets a terminal, never
+edits a file (it reads pictures and videos only), and never changes settings, accounts or other pairings. It cannot name
+a folder, nor ask for a session without permission checks: whether a session asks first is this computer's own setting.
+
+A change to what a phone may do closes its connection, and it signs in again with the new rules. `revoke` closes it for
+good. What a phone asked to change is in the Host's log, by phone, command and result, never with a text. `astera phones`
+is refused inside an agent session, and to MCP clients and paired computers: letting a phone in is for a person.
 
 ## Keep it running: OS recipes
 

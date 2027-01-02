@@ -178,7 +178,7 @@ describe('sessions create --agent --kind terminal (S5b Task 7)', () => {
       cwd: h.cwd,
       alive: true,
       agent: { id: 'google-antigravity', instanceId: AGY.id, name: 'Google Antigravity', adapter: 'pty' },
-      sources: { status: 'osc7501', prompt: 'osc7501', usage: 'agent-statusline', conversation: 'none' }
+      sources: { status: 'osc7501', prompt: 'osc7501', usage: 'agent-statusline', conversation: 'store' }
     })
     expect(row.id).toMatch(/^agt_[0-9a-f]{12}$/)
     // Its pty is the Host's, under its `agent` note, and found by its session id

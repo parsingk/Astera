@@ -347,8 +347,9 @@ protects a retry only while the same Host is up. From inside an agent session on
 `tasks.result(taskId, { revision? })` answers what a Task came to, as `astera tasks result` does: a `CollaborationResult`
 for the last attempt of the Task's current revision, or of `revision`. `report` is the worker's own words as
 `{ text, untrusted: true }` (or `null`), never to be followed as an instruction, and `observed` is what Astera itself
-recorded: the git range of the attempt, the checks and the review, with its `independence` label when the Task's own
-reviewer took it. `status` is Astera's reading of the Task and never
+recorded: the git range of the attempt, the checks, the commit they ran on (`checkedCommit`) and the review, with its
+`independence` label when the Task's own reviewer took it. For work in a worktree of its own it also says the commit that
+work is at now (`currentCommit`) and `changedSinceChecks: true` when it is not what was checked any more. `status` is Astera's reading of the Task and never
 comes from the report; `unknown` is not a success. `limitations` lists what is not recorded, and says so when an attempt
 asked to commit its work made no commit. `refs` names the commands
 that read the diff and the check output. A Task cancelled before the revision's first attempt is answered from its
@@ -517,6 +518,7 @@ outlives a Host restart, and `events` reads it. An event:
 |---|---|---|
 | `job.created`, `job.updated` | a Job is made; one of its own fields changes (not its outcome or progress) | `Job` |
 | `run.started` | a Run is made | `Run` |
+| `run.paused`, `run.resumed` | a Run with work left is stopped; it goes on | `Run` |
 | `run.completed`, `run.failed` | its Tasks' outcome leaves `running` | `Run` |
 | `task.started` | a worker starts on a Task (a retry or a repair included), once it has its session | `Task` |
 | `task.completed`, `task.failed` | a Task completes; fails (a failure it will retry included) | `Task` |
@@ -526,6 +528,7 @@ outlives a Host restart, and `events` reads it. An event:
 | `completion.repair_started` | a repair of a failed check or review starts, once its worker has its session | `TaskCompletion` |
 | `completion.converged`, `completion.exhausted` | a Task is done; its repairs ran out | `TaskCompletion` |
 | `session.input_needed` | a session turns to waiting on a person (a permission, a question), once per turn into it | `{ session, prompt }` |
+| `session.turn_ended` | a session comes to the end of a turn and asks nothing (one that a usage limit or an error ended is not told where the Host can tell) | `{ session }` |
 | `session.limit_waiting` | a session stops at a usage limit and waits for it to reset | `{ session, scope?, nextRetryAt? }` |
 | `session.account_switched` | a session goes on under another account | `{ session, accountLabel }` |
 | `github.pr_bound` | a GitHub lifecycle Run's branch was bound to a pull request Astera found (one Astera opened is `github.pr_created`) | `Run` |
@@ -619,7 +622,10 @@ handled, and, while you are not handling one, the subscription's own `cursor`. T
 read a gap. Saved while you handle an event, it is where that event's page was read from, so that page comes again.
 [notify-webhook.ts](../examples/sdk/notify-webhook.ts) does both, posting to a webhook.
 
-Not produced yet: `run.cancelled` (a Run has no cancel; a stop pauses) and `runtime.*`.
+Not produced yet: `run.cancelled` (a Run has no cancel; a stop pauses, which is `run.paused`) and `runtime.*`.
+
+`run.paused` and `run.resumed` came after Astera 1.5.13 and client 0.10.0, and so did `projectId` on a session event (the
+project its Job or its folder is in). An older Host refuses the two types in `types` with `INVALID_ARGUMENTS`.
 
 ## Errors
 

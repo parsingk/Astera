@@ -267,6 +267,13 @@ describe('humanFor', () => {
     expect(humanFor('runtime-status', { enabled: true, listen: '100.64.0.5', port: 47831, host: 'not running', checks: [] })).not.toContain('shut down')
   })
 
+  // Mobile M1 design §5: the port is open for phones, which "off" alone would hide
+  it('runtime-status says that phones are let in, with Remote off or on', () => {
+    const at = { listen: '127.0.0.1', phonesListen: ['192.168.0.10', '100.64.0.5'], port: 47831, host: 'running', phones: true, checks: [] }
+    expect(humanFor('runtime-status', { enabled: false, ...at })?.split('\n')).toEqual(['remote: off for computers; phones connect at 192.168.0.10:47831, 100.64.0.5:47831', 'host: running'])
+    expect(humanFor('runtime-status', { enabled: true, ...at })?.split('\n')[0]).toBe('remote: on, listening on 127.0.0.1:47831; phones connect at 192.168.0.10:47831, 100.64.0.5:47831')
+  })
+
   it('runtime-status from an older body with no checks keeps the envelope', () => {
     expect(humanFor('runtime-status', { enabled: false, host: 'not running' })).toBeNull()
   })
@@ -397,6 +404,11 @@ describe('humanFor', () => {
     expect(humanFor('tasks-repair', { taskId: 't1', via: 'reopen' })).toBe('task t1 can take a repair: it is completed and nothing has moved on from it')
     expect(humanFor('tasks-repair', { taskId: 't1', via: 'exhausted-gate' })).toBe('task t1 can take a repair: through its exhausted repairs question')
     expect(humanFor('tasks-repair', { taskId: 't1', via: 'failed', asked: 20 })).toBe('task t1 can take a repair: it failed (20 findings would go)')
+  })
+
+  it('tasks recheck says how many checks run again', () => {
+    expect(humanFor('tasks-recheck', { taskId: 't1', checks: 2 })).toBe('running the 2 checks of task t1 again')
+    expect(humanFor('tasks-recheck', { taskId: 't1', checks: 1 })).toBe('running the check of task t1 again')
   })
 
   // Phase 3 Part 1b
@@ -1622,6 +1634,40 @@ describe('humanFor — agent-profiles audit', () => {
     expect(humanFor('agent-profiles-audit-ignore', { key: 'stale-runtime:rt_1' })).toBe('ignored stale-runtime:rt_1')
     expect(humanFor('agent-profiles-audit-unignore', { key: 'stale-runtime:rt_1', removed: true })).toBe('brought back stale-runtime:rt_1')
     expect(humanFor('agent-profiles-audit-unignore', { key: 'x', removed: false })).toBe('x was not ignored')
+  })
+})
+
+// Mobile M1 design §11: what a person reads while they pair a phone from a shell
+describe('phones', () => {
+  const phone = { id: 'ph_1', name: 'Pixel 9', connected: true, lastSeenAt: null, endsAt: '2027-01-28T00:00:00.000Z', grant: { actions: ['reply', 'control'], projects: ['p1', 'gone'], namesOnly: true } }
+  const projects = [{ id: 'p1', name: 'astera' }, { id: 'p2', name: 'web' }]
+  it('on says where', () => {
+    expect(humanFor('phones-on', { phones: true, enabled: false, listen: ['192.168.0.10'], port: 47831 })).toBe('phones: on, listening on 192.168.0.10:47831\npair one: astera phones pair')
+  })
+  it('off says that computers still connect, and where', () => {
+    expect(humanFor('phones-off', { phones: false, enabled: false, listen: '192.168.0.10', port: 47831, host: 'running' })).toBe('phones: off')
+    expect(humanFor('phones-off', { phones: false, enabled: true, listen: '192.168.0.10', port: 47831, host: 'running' })).toBe('phones: off\nother computers still connect at 192.168.0.10:47831 (astera runtime stop)')
+  })
+  it('pair says the digits and the line that approves them', () => {
+    const text = humanFor('phones-pair', { name: 'Pixel 9', platform: 'android', digits: '482190', until: 'T', projects })
+    expect(text).toContain('Pixel 9 asks to pair: 482 190')
+    expect(text).toContain('astera phones approve 482190 --project ')
+    expect(text).toMatch(/p1 +astera\np2 +web/)
+  })
+  it('status has a line for each phone, and the one that asks', () => {
+    const base = { on: true, gateway: { state: 'ready' }, listen: ['192.168.0.10'], at: ['192.168.0.10'], port: 47831, host: 'running', name: 'desk', projects, unsaved: [], offer: null }
+    expect(humanFor('phones-status', { on: false, listen: '127.0.0.1', port: 47831, host: 'not running' })).toBe('phones: off\nhost: not running')
+    expect(humanFor('phones-status', { ...base, phones: [] })).toBe('phones: on, listening on 192.168.0.10:47831\nhost: running, gateway ready\nnone paired')
+    // A laptop away from home: a phone finds it at the other address only
+    expect(humanFor('phones-status', { ...base, listen: ['192.168.0.10', '100.64.0.5'], at: ['100.64.0.5'], phones: [] })?.split('\n')[0]).toBe('phones: on, listening on 192.168.0.10:47831 (not now), 100.64.0.5:47831')
+    const text = humanFor('phones-status', { ...base, phones: [phone], offer: { id: 'o', state: 'asked', name: 'Thief', digits: '000111' } })
+    expect(text).toContain('asks to pair now: Thief, 000 111')
+    expect(text).toMatch(/ph_1 +Pixel 9 +connected +sees, reply, control \(names only\) +astera, gone/)
+  })
+  it('a change and a removal name the phone', () => {
+    expect(humanFor('phones-approve', { phone })).toContain('paired Pixel 9 (ph_1)')
+    expect(humanFor('phones-set', { phone })).toContain('changed Pixel 9 (ph_1)')
+    expect(humanFor('phones-revoke', { removed: true, id: 'ph_1', name: 'Pixel 9' })).toBe('unpaired Pixel 9 (ph_1)')
   })
 })
 

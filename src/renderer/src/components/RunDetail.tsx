@@ -26,7 +26,10 @@ import { mergeCountOf, runIdToMerge } from '../../../core/orchestration/snapshot
 import { useI18n } from '../i18n/I18nProvider'
 import { mergeFailure, replyNote, type CheckPluginRow, type OrchDoor } from '../lib/orchDoor'
 import { confirmModal } from '../lib/confirm'
+import type { TaskFileTarget } from '../../../core/panes/tabId'
 import { ChangedFilesBlock } from './ChangedFilesBlock'
+import { TaskOutputs } from './TaskOutputs'
+import { workingOn } from '../lib/changesView'
 import { CompletionBlock } from './CompletionBlock'
 import { GateAnswer } from './GateAnswer'
 import { PermissionAsk } from './PermissionAsk'
@@ -259,6 +262,9 @@ export function RunDetail({
   canOpenSession,
   onOpenSession,
   onOpenRemote,
+  onOpenMedia,
+  onOpenTaskMedia,
+  runtimeName,
   onShowOlderJournal,
   onClose,
   runtimeId,
@@ -284,6 +290,12 @@ export function RunDetail({
   /** Opens a session of a worker on another computer, in a tab of that Runtime. Absent for a paired Runtime's Run: the
    *  computers it names are paired with it, not with this one. */
   onOpenRemote?: (runtimeId: string, sessionId: string) => void
+  /** Opens a video or an image a Task made in the media viewer: one of this computer by its path, one of another through
+   *  its Task (mobile outputs design §6). */
+  onOpenMedia: (path: string) => void
+  onOpenTaskMedia: (target: TaskFileTarget) => void
+  /** What the paired Runtime of `runtimeId` is called here. */
+  runtimeName?: string
   /** "이전 저널 기록 더 보기" — 저널 줄을 한 쪽 더 읽게 한다(stage 3 T1). 쪽 수는 App.tsx 가 든다 */
   onShowOlderJournal: () => void
   onClose: () => void
@@ -1333,11 +1345,15 @@ export function RunDetail({
                     <PermissionAsk key={tk.permissionAsk!.id} task={tk} door={door} />
                   ))}
                 {selectedTask && (
-                  <CompletionBlock projectPath={projectPath} runId={runId} taskId={selectedTask.id} runtimeId={runtimeId} />
+                  <CompletionBlock projectPath={projectPath} runId={runId} taskId={selectedTask.id} completed={selectedTask.status === 'completed'} recheckAt={selectedTask.recheckAt} runtimeId={runtimeId} />
+                )}
+                {/* The videos and images the Task made (mobile outputs design §6) */}
+                {selectedTask && (
+                  <TaskOutputs door={door} task={selectedTask} {...(runtimeName !== undefined ? { runtimeName } : {})} onOpenMedia={onOpenMedia} onOpenTaskMedia={onOpenTaskMedia} />
                 )}
                 {/* What the Task, or with none chosen the whole Run, changed (Phase 10): from git where the Run lives,
                     beside what its workers reported. */}
-                <ChangedFilesBlock door={door} runId={runId} {...(selectedTask ? { taskId: selectedTask.id } : {})} reviewOn={reviewOn} onDraftRepair={onDraftRepair} taskTitleOf={(id) => tasks.find((tk) => tk.id === id)?.title} onFixFinding={onFixFinding ? (f, path) => onFixFinding(f, path, { job: run ? jobName(run) : runId, task: tasks.find((tk) => tk.id === f.taskId)?.title ?? f.taskId }) : undefined} />
+                <ChangedFilesBlock door={door} runId={runId} {...(selectedTask ? { taskId: selectedTask.id } : {})} away={workingOn(tasks, selectedTask?.id ?? null)} reviewOn={reviewOn} onDraftRepair={onDraftRepair} taskTitleOf={(id) => tasks.find((tk) => tk.id === id)?.title} onFixFinding={onFixFinding ? (f, path) => onFixFinding(f, path, { job: run ? jobName(run) : runId, task: tasks.find((tk) => tk.id === f.taskId)?.title ?? f.taskId }) : undefined} />
                 <JournalBusy journal={detail?.journal} />
                 <div className="detail-list">
                   {/* 목록은 오래된 것이 위다 — 더 오래된 저널 줄을 부르는 자리도 맨 위다 */}

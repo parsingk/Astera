@@ -34,8 +34,9 @@
 // `turn/start`). Whether the Host writes it at all, or the app does, is orchDeps' decision (`chatSend`).
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
-import type { AgentTerminalsPort, HostSession, SessionScreen, SessionSources } from '../core/orchestration/command'
+import type { AgentTerminalsPort, HostSession, SendGuard, SessionScreen, SessionSources } from '../core/orchestration/command'
 import { TERMINAL_PRESETS } from '../core/agentTerminals/ids'
+import { isAgentHistoryKind } from '../core/agentHistory/types'
 import type { TerminalLaunch } from '../core/agentTerminals/launch'
 import type { PresetKey } from '../core/settings/externalReviewers'
 import { hookEventsFileIn, latestEventLine, latestEventPrompt, sessionStateOf, type SessionState } from '../core/hooks/sessionState'
@@ -43,6 +44,9 @@ import { hookEventAt } from '../core/hooks/eventTime'
 import type { PtyEntry } from '../core/host/protocol'
 import type { Account } from '../core/types'
 import { ptyDriver } from '../core/sessions/sessionDriver'
+import type { CodexTurns } from '../core/sessions/codexTurn'
+import { codexAskOf, type CodexAsk } from '../core/sessions/codexAsk'
+import { tailLines } from '../core/rolling/tailLines'
 import { agentProfileIdOf, sandboxedOf } from '../core/sessions/noteInfo'
 import { readChatTurns, type ChatTurn } from '../core/sessions/chatRead'
 import { findClaudeTranscript } from '../core/history/strategies/claude'
@@ -60,8 +64,9 @@ export interface HostSessions {
   sessionById?(id: string): Promise<HostSession | null>
   readSession(id: string, lines: number): Promise<SessionScreen>
   /** `by.person`: a person sent it (a person's `sessions send`), written as a person's, so its Enter is a person's
-   *  prompt (observe deferred fix round 2, Minor b); otherwise it is the Host's own typing. */
-  sendSession(id: string, text: string, enter: boolean, by?: { person: true }): Promise<void>
+   *  prompt (observe deferred fix round 2, Minor b); otherwise it is the Host's own typing. `guard` is asked when the
+   *  sends before this one are done, right before the first byte: what it answers is given back and nothing is typed. */
+  sendSession(id: string, text: string, enter: boolean, by?: { person: true }, guard?: SendGuard): ReturnType<SendGuard>
   /** A chat session's last `turns` turns, oldest first; `[]` when there is no file to read yet. */
   readChat(id: string, turns: number): Promise<ChatTurn[]>
   /** One turn written to a chat session's process, in the bytes the app's adapter writes. **Not
@@ -80,7 +85,9 @@ export interface HostSessions {
    *  (`hookEventPrompt`). `since` (epoch ms) is when the send began: an event stamped before it is from
    *  the turn before, however late it landed, and reads `unknown`. null for a session this Host does not
    *  hold. Optional so a Host double that never waits need not have it. */
-  sessionTurn?(id: string, since?: number): Promise<SessionTurn | null>
+  sessionTurn?(id: string, since?: number, typed?: true): Promise<SessionTurn | null>
+  /** What a Codex terminal asks a permission for, where that is known (core/sessions/codexAsk.ts); null for any other. */
+  askingOf?(id: string): Promise<CodexAsk | null>
 }
 
 /** One terminal session's turn, as `sessionTurn` reads it. */
@@ -97,8 +104,8 @@ const NO_SOURCES: SessionSources = { status: 'none', prompt: 'none', usage: 'non
 
 /** X1-06's matrix: where the Host reads each fact, by provider and kind. An unknown provider has no source. An agent
  *  terminal session (S5b, `agent`) has no provider: its status and prompt come from agy's OSC 7501 records or OpenCode's
- *  status plugin, unless its launch could not wire them (`status: 'none'`), and agy's usage from its statusLine. No
- *  conversation is read from either. */
+ *  status plugin, unless its launch could not wire them (`status: 'none'`), and agy's usage from its statusLine. Its
+ *  conversation is where the agent keeps it (core/agentHistory), which of a plugin's agent nothing says. */
 export function sourcesOf(
   kind: HostSession['kind'],
   provider: 'claude' | 'codex' | undefined,
@@ -106,21 +113,22 @@ export function sourcesOf(
 ): SessionSources {
   if (agent !== undefined) {
     const wired = agent.status !== 'none'
+    const conversation = isAgentHistoryKind(agent.preset) ? 'store' : 'none'
     if (agent.preset === 'antigravity')
-      return { status: wired ? 'osc7501' : 'none', prompt: wired ? 'osc7501' : 'none', usage: 'agent-statusline', conversation: 'none' }
+      return { status: wired ? 'osc7501' : 'none', prompt: wired ? 'osc7501' : 'none', usage: 'agent-statusline', conversation }
     if (agent.preset === 'opencode') {
       // 2.x says its state in OSC 7501 itself; 1.x through Astera's plugin
       const source = agent.status === 'osc7501' ? 'osc7501' : 'plugin'
-      return { status: wired ? source : 'none', prompt: wired ? source : 'none', usage: 'none', conversation: 'none' }
+      return { status: wired ? source : 'none', prompt: wired ? source : 'none', usage: 'none', conversation }
     }
     // Every other agent that opens in a terminal says its state there itself
-    return wired && (agent.preset === 'plugin' || TERMINAL_PRESETS.has(agent.preset)) ? { status: 'osc7501', prompt: 'osc7501', usage: 'none', conversation: 'none' } : { ...NO_SOURCES }
+    return { ...NO_SOURCES, ...(wired && (agent.preset === 'plugin' || TERMINAL_PRESETS.has(agent.preset)) ? { status: 'osc7501', prompt: 'osc7501' } : {}), conversation }
   }
   if (provider === undefined) return { ...NO_SOURCES }
   if (kind === 'chat') return { status: 'chat', prompt: 'chat', usage: provider === 'claude' ? 'chat' : 'none', conversation: 'chat' }
   return provider === 'claude'
     ? { status: 'hooks', prompt: 'hooks', usage: 'statusline', conversation: 'transcript' }
-    : { status: 'rollout', prompt: 'none', usage: 'rollout', conversation: 'rollout' }
+    : { status: 'rollout', prompt: 'osc7501', usage: 'rollout', conversation: 'rollout' }
 }
 
 const rowOf = (e: PtyEntry, kind: HostSession['kind'], state: SessionState, providers: ReadonlyMap<string, 'claude' | 'codex'>): HostSession => {
@@ -243,7 +251,9 @@ export function registrySessions(a: {
   /** The Host's agent terminal sessions (S5b): their rows are listed after the registries', and found by id; their turn
    *  is the manager's. */
   agentTerminals?: Pick<AgentTerminalsPort, 'list' | 'turnOf'>
-}): HostSessions & Required<Pick<HostSessions, 'sessionTurn'>> {
+  /** What a Codex terminal is doing (codexTurns.ts); without it a Codex session's state is unknown. */
+  codexTurns?: Pick<CodexTurns, 'turnOf' | 'asking'>
+}): HostSessions & Required<Pick<HostSessions, 'sessionTurn' | 'askingOf'>> {
   const mintId = a.mintId ?? (() => `astera-host-${randomUUID()}`)
   /** The pty behind an agent session's id — only an agent session's, so a shell tab's id is nobody: an agent CLI's on an
    *  account (`session`), or an agent terminal session's (`agent`, S5b), read and typed into the same way. */
@@ -278,24 +288,70 @@ export function registrySessions(a: {
     })
     return p
   }
-  const deliver = async (id: string, value: string, enter: boolean, by?: { person: true }): Promise<void> => {
+  const deliver = async (id: string, value: string, enter: boolean, by?: { person: true }, guard?: SendGuard): Promise<Awaited<ReturnType<SendGuard>>> => {
     const pty = ptyOf(id)
-    if (pty === null) return
+    if (pty === null) return null
     const write = (_: string, data: string): void => a.ptys.write(pty, data, by)
     // 붙여 넣고 Enter — 앱의 스케줄러·롤링·Slack 이 쓰는 그 약속 그대로다(ptyDriver). Enter 는 에이전트가 글자를 다
     // 그리고 조용해진 뒤에 간다: Codex 는 긴 글자의 끝 120ms 안에 온 Enter 를 삼킨다(openai/codex#56982).
-    if (enter) await ptyDriver({ write, lastOutputAt: () => a.ptys.lastOutput(pty) }).deliver(id, value)
+    let held: Awaited<ReturnType<SendGuard>> = null
+    const mayEnter = guard && (async () => !(held = (await guard(await turnOf(id, { typed: true }))) ?? null))
+    if (enter) await ptyDriver({ write, lastOutputAt: () => a.ptys.lastOutput(pty), ...(mayEnter ? { mayEnter } : {}) }).deliver(id, value)
     else write(id, value)
+    return held
   }
 
-  /** A live terminal session's state. Only a pty session has hooks at all — and only a Claude one:
-   *  Codex runs without the settings file that installs them, so it never has a file. A chat session
-   *  is a line process whose status is in its protocol, read by the app's adapter, not in a file. */
-  const stateOf = async (e: PtyEntry): Promise<SessionState> => {
-    if (!e.alive) return 'unknown'
-    const last = await latestEvent(hookEventsFileIn(a.hookEventsDir, e.meta!.id))
-    return sessionStateOf({ lastLine: last?.line ?? null, eventAt: last?.at ?? null, lastInputAt: a.ptys.lastWrite(e.id) })
+  /** Of each account asked about, whether it is a Codex account: an account's vendor never changes. */
+  const codexAccounts = new Map<string, boolean>()
+  const isCodex = async (e: PtyEntry): Promise<boolean> => {
+    const accountId = text(e.meta?.restore?.accountId)
+    if (accountId === null) return false
+    const known = codexAccounts.get(accountId)
+    if (known !== undefined) return known
+    const account = (await a.accounts().catch(() => [] as Account[])).find((x) => x.id === accountId)
+    if (account) codexAccounts.set(accountId, account.provider === 'codex')
+    return account?.provider === 'codex'
   }
+
+  /** A live terminal session's turn: a Codex one's from what it says and writes itself, every other's from its hook
+   *  events. A Codex session's hook file holds only what it asks (core/sessions/codexHooks.ts). */
+  const liveTurnOf = async (e: PtyEntry, o: { since?: number; typed?: true } = {}): Promise<Omit<SessionTurn, 'alive'>> => {
+    const { since } = o
+    const lastInputAt = o.typed ? null : a.ptys.lastWrite(e.id)
+    if (a.codexTurns && (await isCodex(e))) {
+      const { state, prompt, at } = await a.codexTurns.turnOf(e.id, lastInputAt)
+      // A turn that ended before the send is not the one it started
+      return since !== undefined && at !== null && at < since ? { state: 'unknown', prompt: null } : { state, prompt }
+    }
+    const last = await latestEvent(hookEventsFileIn(a.hookEventsDir, e.meta!.id))
+    let state = sessionStateOf({ lastLine: last?.line ?? null, eventAt: last?.at ?? null, lastInputAt })
+    let payload: unknown = null
+    try {
+      payload = last ? JSON.parse(last.line) : null
+    } catch {
+      payload = null
+    }
+    // The capture's own stamp says when the hook ran. One from before the send belongs to the turn
+    // before, even when it landed after the input (the async hooks land out of order).
+    const at = hookEventAt(payload)
+    if (since !== undefined && at !== null && at < since) state = 'unknown'
+    return { state, prompt: state === 'waiting' ? (last?.prompt ?? null) : null }
+  }
+
+  /** How a terminal session's turn stands. `typed`: a text was just typed into it, and what it said for itself is asked,
+   *  where any typing after its last event leaves it unknown. */
+  const turnOf = async (id: string, o: { since?: number; typed?: true } = {}): Promise<SessionTurn | null> => {
+    const all = a.ptys.list().filter((e) => e.meta?.kind === 'session' && e.meta.id === id)
+    const e = all.find((x) => x.alive) ?? all[0]
+    // Not a hook session: an agent terminal's, read from its manager by the same rule for `since`, or nobody's
+    if (!e) return a.agentTerminals?.turnOf(id, o.since) ?? null
+    if (!e.alive) return { alive: false, state: 'unknown', prompt: null }
+    return { alive: true, ...(await liveTurnOf(e, o)) }
+  }
+
+  /** A terminal session's state. A chat session is a line process whose status is in its protocol, read by the app's
+   *  adapter, not here. */
+  const stateOf = async (e: PtyEntry): Promise<SessionState> => (e.alive ? (await liveTurnOf(e)).state : 'unknown')
 
   return {
     // One session's row, building nothing for the others (performance audit H4: a remote keystroke names one).
@@ -341,26 +397,16 @@ export function registrySessions(a: {
             return entry?.meta?.kind === 'agent' ? redactedScreen(screen) : screen
           })
     },
-    sendSession: (id, value, enter, by) => serial(id, () => deliver(id, value, enter, by)),
-    sessionTurn: async (id, since) => {
-      const all = a.ptys.list().filter((e) => e.meta?.kind === 'session' && e.meta.id === id)
-      const e = all.find((x) => x.alive) ?? all[0]
-      // Not a hook session: an agent terminal's, read from its manager by the same rule for `since`, or nobody's
-      if (!e) return a.agentTerminals?.turnOf(id, since) ?? null
-      if (!e.alive) return { alive: false, state: 'unknown', prompt: null }
-      const last = await latestEvent(hookEventsFileIn(a.hookEventsDir, id))
-      let state = sessionStateOf({ lastLine: last?.line ?? null, eventAt: last?.at ?? null, lastInputAt: a.ptys.lastWrite(e.id) })
-      let payload: unknown = null
-      try {
-        payload = last ? JSON.parse(last.line) : null
-      } catch {
-        payload = null
-      }
-      // The capture's own stamp says when the hook ran. One from before the send belongs to the turn
-      // before, even when it landed after the input (the async hooks land out of order).
-      const at = hookEventAt(payload)
-      if (since !== undefined && at !== null && at < since) state = 'unknown'
-      return { alive: true, state, prompt: state === 'waiting' ? (last?.prompt ?? null) : null }
+    sendSession: (id, value, enter, by, guard) =>
+      serial(id, async () => {
+        const held = guard ? ((await guard()) ?? null) : null
+        return held ?? (await deliver(id, value, enter, by, guard))
+      }),
+    sessionTurn: (id, since, typed) => turnOf(id, { since, typed }),
+    askingOf: async (id) => {
+      const e = a.ptys.list().find((x) => x.alive && x.meta?.kind === 'session' && x.meta.id === id)
+      const asking = e && a.codexTurns?.asking(e.id)
+      return asking ? codexAskOf((await tailLines(hookEventsFileIn(a.hookEventsDir, id))) ?? [], asking) : null
     },
     readChat: async (id, turns) => {
       const e = chatOf(id)
@@ -403,7 +449,8 @@ export function registrySessions(a: {
           effort: null,
           planMode: false,
           planEffort: null,
-          threadModel: null
+          threadModel: null,
+          threadEffort: null
         })
         beforeWrite?.()
         a.procs.write(e.id, encodeRequest(mintId(), 'turn/start', params), by)

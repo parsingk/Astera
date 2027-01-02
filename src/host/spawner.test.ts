@@ -1,3 +1,4 @@
+import { hookEventsDirIn, hookEventsFileIn } from '../core/hooks/sessionState'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { promises as fs, realpathSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
@@ -57,6 +58,7 @@ const rig = (over: {
   codexVersion?: HostSpawnerDeps['codexVersion']
   checkRunnerPath?: string
   requireCli?: HostSpawnerDeps['requireCli']
+  asks?: HostSpawnerDeps['asks']
 } & LocateHooks = {}) => {
   const spawned: Spawned[] = []
   const logs: string[] = []
@@ -88,6 +90,7 @@ const rig = (over: {
     ...(over.claudeVersion ? { claudeVersion: over.claudeVersion } : {}),
     ...(over.checkRunnerPath ? { checkRunnerPath: over.checkRunnerPath } : {}),
     ...(over.requireCli ? { requireCli: over.requireCli } : {}),
+    ...(over.asks ? { asks: over.asks } : {}),
     // codex at the sandbox's floor unless a case says otherwise: the real probe runs the codex on this machine
     codexVersion: over.codexVersion ?? Object.assign(() => '0.160.0', { warm: async () => {} }),
     // A sandboxed Claude start makes npm's cache in the temp folder and asks git for the excludes file: the fixture's
@@ -810,6 +813,18 @@ describe('createHostSpawner — the loop’s session doors', () => {
     expect(drewAt).toBeGreaterThan(at[0][0])
     expect(at[1][0] - drewAt).toBeGreaterThanOrEqual(ENTER_QUIET_MS)
   })
+  // Mobile M3b design §4.1: the prompt would go into the menu that session shows, and its Enter pick the first choice
+  it('a prompt typed into a session waits for a question it asks a person to be answered', async () => {
+    const { s, taskId, dispatchId } = seeded()
+    let asked = 0
+    const h = rig({ state: () => s, asks: async (id) => id === 'ses_1' && ++asked <= 2 })
+    h.registry.open({ id: 'pty_1', file: 'x', args: [], opts: { cwd: repo, cols: 80, rows: 24, env: {} }, meta: { kind: 'session', id: 'ses_1', restore: { accountId: 'acc1' } } })
+    const at: number[] = []
+    vi.spyOn(h.registry, 'write').mockImplementation(() => void at.push(asked))
+    await h.spawner!.startWorker({ ...startArgs(taskId, dispatchId), terminal: 'ses_1', terminalCwd: repo, terminalProvider: 'claude', terminalAccountId: 'acc1' })
+    expect(at).toHaveLength(2)
+    expect(at[0]).toBeGreaterThanOrEqual(3)
+  })
   it('says it is retiring from the moment closeAndSettle is called', async () => {
     const h = rig()
     expect(h.spawner!.isRetiring()).toBe(false)
@@ -954,6 +969,22 @@ describe('the roll spawn (S6 R5, R6)', () => {
     await h.spawner.prepareRollSpawn(account, h.cwd, 'ap_bypass')
     h.spawner.rollSpawn({ account, cwd: h.cwd, rollAccountIds: [account.id], agentProfileId: 'ap_bypass', bypassPermissions: false })
     expect(last()).not.toMatch(SKIP)
+  })
+  // Mobile M3b design §4.1: Codex tells nobody but a hook that it asks for a permission. The hook runs in a shared daemon's
+  // environment where there is one, which is another session's
+  it('a Codex terminal that may ask takes the hook that says when, unless its tools would run in a shared daemon', async () => {
+    await fs.writeFile(path.join(profile, 'accounts.json'), JSON.stringify({ accounts: [
+      { id: 'acc2', label: 'two', configDir: path.join(dir, 'cfg2'), color: '#888', createdAt: NOW, provider: 'codex' }
+    ] }))
+    for (const [mode, daemonless] of [['manual', true], ['manual', false], ['yolo', true]] as const) {
+      await fs.writeFile(path.join(profile, 'app-settings.json'), JSON.stringify({ agentPermissionMode: mode }))
+      const h = rig({ codexNoDaemon: Object.assign(() => daemonless, { warm: async () => {} }) })
+      const { id } = await h.spawner!.createSession({ accountId: 'acc2', cwd: repo, rollAccountIds: [] })
+      const told = mode === 'manual' && daemonless
+      const args = (h.spawned[0].args as string[]).filter((a) => a.startsWith('hooks.')).map((a) => a.split('=')[0])
+      expect(args).toEqual(told ? ['hooks.PermissionRequest', 'hooks.state'] : [])
+      expect(h.spawned[0].opts.env.ASTERA_HOOK_OUT).toBe(told ? hookEventsFileIn(hookEventsDirIn(profile), id) : undefined)
+    }
   })
   // Sandbox design §6: a roll's successor stays in the sandbox its chain started in. The coordinator carries the flag
   // (codexCoordinator.test.ts); the prepare reads the folder for it before the kill, and the respawn starts in it

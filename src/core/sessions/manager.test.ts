@@ -353,26 +353,26 @@ describe('SessionManager', () => {
   })
 
   // 모든 codex 명령의 앞머리 — 업데이트 확인을 끈다 (commands.ts 의 buildCodexCommand).
-  const NO_UPDATE = ['-c', 'check_for_update_on_startup=false']
+  const OPENS = ['-c', 'check_for_update_on_startup=false', '-c', 'notice.hide_rate_limit_model_nudge=true']
 
   it('buildCodexCommand는 resume·bypass를 codex 인자로 매핑한다', () => {
-    expect(buildCodexCommand('win32', shim)({})).toEqual({ file: 'cmd.exe', args: ['/d', '/c', 'call', shim('codex'), ...NO_UPDATE] })
+    expect(buildCodexCommand('win32', shim)({})).toEqual({ file: 'cmd.exe', args: ['/d', '/c', 'call', shim('codex'), ...OPENS] })
     expect(buildCodexCommand('darwin')({ resumeSessionId: 'abc' })).toEqual({
-      file: 'codex', args: [...NO_UPDATE, 'resume', 'abc']
+      file: 'codex', args: [...OPENS, 'resume', 'abc']
     })
     expect(buildCodexCommand('darwin')({ bypassPermissions: true })).toEqual({
-      file: 'codex', args: [...NO_UPDATE, '--dangerously-bypass-approvals-and-sandbox']
+      file: 'codex', args: [...OPENS, '--dangerously-bypass-approvals-and-sandbox']
     })
     // settingsFile(Claude statusLine 전용)은 무시된다
-    expect(buildCodexCommand('darwin')({ settingsFile: 's.json' })).toEqual({ file: 'codex', args: NO_UPDATE })
+    expect(buildCodexCommand('darwin')({ settingsFile: 's.json' })).toEqual({ file: 'codex', args: OPENS })
   })
 
   it('buildCodexCommand는 resumePrompt를 resume 뒤 인자로 붙인다', () => {
     expect(
       buildCodexCommand('darwin')({ resumeSessionId: 'abc', resumePrompt: '이어서 작업 진행해 줘' })
-    ).toEqual({ file: 'codex', args: [...NO_UPDATE, 'resume', 'abc', '이어서 작업 진행해 줘'] })
+    ).toEqual({ file: 'codex', args: [...OPENS, 'resume', 'abc', '이어서 작업 진행해 줘'] })
     // resume 없이 프롬프트만 오면 무시한다 (새 세션에 프롬프트를 꽂지 않는다)
-    expect(buildCodexCommand('darwin')({ resumePrompt: 'x' })).toEqual({ file: 'codex', args: NO_UPDATE })
+    expect(buildCodexCommand('darwin')({ resumePrompt: 'x' })).toEqual({ file: 'codex', args: OPENS })
   })
 
   // 리뷰 지적: win32는 cmd.exe /c 래퍼라 node-pty의 MSVCRT 인용(\")이 cmd에는 통하지 않는다.
@@ -382,7 +382,7 @@ describe('SessionManager', () => {
       resumeSessionId: 'abc',
       resumePrompt: '계속"하기" & 정리 | 끝 > out < in ^esc'
     })
-    expect(meta.args).toEqual(['/d', '/c', 'call', shim('codex'), ...NO_UPDATE, 'resume', 'abc', '계속 하기 정리 끝 out in esc'])
+    expect(meta.args).toEqual(['/d', '/c', 'call', shim('codex'), ...OPENS, 'resume', 'abc', '계속 하기 정리 끝 out in esc'])
     // 공백 없이 붙은 메타문자도 분리 실행 경로가 사라진다
     expect(
       buildCodexCommand('win32', shim)({ resumeSessionId: 'abc', resumePrompt: '계속&정리' }).args.at(-1)
@@ -410,9 +410,9 @@ describe('SessionManager', () => {
   it('buildCodexCommand는 정상 프롬프트를 그대로 싣고, 메타문자만 남으면 인자를 빼버린다', () => {
     expect(
       buildCodexCommand('darwin')({ resumeSessionId: 'abc', resumePrompt: '이어서 작업 진행해 줘' }).args
-    ).toEqual([...NO_UPDATE, 'resume', 'abc', '이어서 작업 진행해 줘'])
+    ).toEqual([...OPENS, 'resume', 'abc', '이어서 작업 진행해 줘'])
     expect(buildCodexCommand('win32', shim)({ resumeSessionId: 'abc', resumePrompt: ' && ' }).args).toEqual([
-      '/d', '/c', 'call', shim('codex'), ...NO_UPDATE, 'resume', 'abc'
+      '/d', '/c', 'call', shim('codex'), ...OPENS, 'resume', 'abc'
     ])
   })
 
@@ -1558,7 +1558,10 @@ describe('observe mode at spawn', () => {
     manager.observeHooks = observeHooks
     const enforceHooks = vi.fn(async () => (filesWritten ? ('ok' as const) : ('no-interpreter' as const)))
     manager.enforceHooks = enforceHooks
-    manager.enforce = { args: (provider) => (filesWritten && provider === 'codex' ? ['-c', 'hooks.PreToolUse=[x]', '-c', 'hooks.state={y}'] : null) }
+    manager.codexHooks = (id, o) =>
+      o.enforce && !filesWritten
+        ? null
+        : { args: ['-c', `hooks.state={${[...(o.enforce ? ['blocks'] : []), ...(o.asks ? ['asks'] : [])].join()}}`], hookOutPath: `/h/${id}.jsonl` }
     return { manager, spawned, argv, asked, observeHooks, enforceHooks }
   }
 
@@ -1589,6 +1592,20 @@ describe('observe mode at spawn', () => {
     expect(o.spawned).toHaveLength(1)
   })
 
+  it('a Codex terminal says when it asks for a permission, in every mode, and a Claude one takes no Codex hook', async () => {
+    const c = rig(null)
+    const { id } = c.manager.spawn({ account: codexAccount, cwd: '/work' })
+    expect(c.argv[0]).toContain('hooks.state={asks}')
+    expect(c.spawned[0].env.ASTERA_HOOK_OUT).toBe(`/h/${id}.jsonl`)
+    c.manager.spawn({ account, cwd: '/work' })
+    expect(argsText(c.argv[1])).not.toContain('hooks.state')
+    // No hook can be given: the session starts as before, with nowhere to write
+    c.manager.codexHooks = () => ({ args: [], hookOutPath: '/h/x.jsonl' })
+    c.manager.spawn({ account: codexAccount, cwd: '/work' })
+    expect(argsText(c.argv[2])).not.toContain('hooks.')
+    expect(c.spawned[2].env).not.toHaveProperty('ASTERA_HOOK_OUT')
+  })
+
   it('a Codex session started in enforce carries the hook args, an observe one does not', async () => {
     const e = rig('enforce')
     await e.manager.prepare({ account: codexAccount, cwd: '/work' })
@@ -1596,13 +1613,14 @@ describe('observe mode at spawn', () => {
     e.manager.spawn({ account: codexAccount, cwd: '/work', initialPrompt: 'go' })
     const a = e.argv[0] as string[]
     // Root options, ahead of the prompt, so they reach `resume` too
-    expect(a.slice(a.indexOf('hooks.PreToolUse=[x]') - 1, a.indexOf('hooks.PreToolUse=[x]') + 3)).toEqual(['-c', 'hooks.PreToolUse=[x]', '-c', 'hooks.state={y}'])
-    expect(a.indexOf('hooks.PreToolUse=[x]')).toBeLessThan(a.indexOf('go'))
+    const at = a.indexOf('hooks.state={blocks,asks}')
+    expect(a[at - 1]).toBe('-c')
+    expect(at).toBeLessThan(a.indexOf('go'))
     expect(e.spawned[0].meta?.restore).toMatchObject({ observed: true, enforced: true })
     const o = rig('observe')
     await o.manager.prepare({ account: codexAccount, cwd: '/work' })
     o.manager.spawn({ account: codexAccount, cwd: '/work' })
-    expect(o.argv[0]).not.toContain('hooks.PreToolUse=[x]')
+    expect(o.argv[0]).toContain('hooks.state={asks}')
     expect(o.spawned[0].meta?.restore).not.toHaveProperty('enforced')
     // No hook: refused at the prepare, and at the spawn
     const n = rig('enforce', false)
@@ -1931,7 +1949,7 @@ describe('the sandbox at spawn', () => {
       await manager.prepare({ account: codexAccount, cwd, sandbox: true })
       const info = manager.spawn({ account: codexAccount, cwd, sandbox: true, bypassPermissions: true, initialPrompt: 'go' })
       const want = await expected(platform, cwd)
-      expect(codexArgs(argv[0]), platform).toEqual(['-c', 'check_for_update_on_startup=false', '--no-daemon', ...want.args, 'go'])
+      expect(codexArgs(argv[0]), platform).toEqual(['-c', 'check_for_update_on_startup=false', '-c', 'notice.hide_rate_limit_model_nudge=true', '--no-daemon', ...want.args, 'go'])
       expect(argv[0]).not.toContain('--dangerously-bypass-approvals-and-sandbox')
       // The E6 list and the OS credential store come from the session's own environment and home
       const profile = want.args[3]
@@ -1970,6 +1988,27 @@ describe('the sandbox at spawn', () => {
     plain.manager.capabilities = { get: () => caps, refresh: async () => {} }
     plain.manager.spawn({ account: codexAccount, cwd, bypassPermissions: true })
     expect(codexArgs(plain.argv[0])).not.toContain(approve)
+  })
+
+  // A hash Codex computes otherwise one day opens "Hooks need review" as the session starts (measured), where nobody may be
+  it('a Codex session that asks nobody anything is given no hook to tell of it', async () => {
+    const asked: boolean[] = []
+    const cwd = repo()
+    const { manager } = rig('linux')
+    manager.codexHooks = (_id, o) => (asked.push(o.asks), { args: [], hookOutPath: '/h/x.jsonl' })
+    await manager.prepare({ account: codexAccount, cwd, sandbox: true })
+    manager.spawn({ account: codexAccount, cwd, sandbox: true })
+    manager.spawn({ account: codexAccount, cwd, bypassPermissions: true })
+    manager.spawn({ account: codexAccount, cwd })
+    expect(asked).toEqual([false, false, true])
+  })
+
+  it('a win32 Codex start whose command line would not fit gives up the hook that tells of a question', async () => {
+    const { manager, spawned, argv } = rig('win32')
+    manager.codexHooks = (_id, o) => ({ args: o.asks ? ['-c', 'x'.repeat(40_000)] : [], hookOutPath: '/h/x.jsonl' })
+    manager.spawn({ account: codexAccount, cwd: repo() })
+    expect(argsText(argv[0])).not.toContain('xxx')
+    expect(spawned[0].env).not.toHaveProperty('ASTERA_HOOK_OUT')
   })
 
   // Final fix pass (minor 4): on Windows the profile names every worktree's git files, and with enough of them the command
@@ -2432,7 +2471,7 @@ describe('the sandbox at spawn', () => {
       const { manager, argv, spawned } = rig('win32')
       await manager.prepare({ account: codexAccount, cwd, ...(sandbox === undefined ? {} : { sandbox }) })
       const info = manager.spawn({ account: codexAccount, cwd, bypassPermissions: true, initialPrompt: 'go', ...(sandbox === undefined ? {} : { sandbox }) })
-      expect(codexArgs(argv[0])).toEqual(['-c', 'check_for_update_on_startup=false', '--no-daemon', '--dangerously-bypass-approvals-and-sandbox', 'go'])
+      expect(codexArgs(argv[0])).toEqual(['-c', 'check_for_update_on_startup=false', '-c', 'notice.hide_rate_limit_model_nudge=true', '--no-daemon', '--dangerously-bypass-approvals-and-sandbox', 'go'])
       const env = spawned[0].env ?? {}
       expect(env.npm_config_cache).toBeUndefined()
       expect(env.GIT_CONFIG_COUNT).toBeUndefined()
@@ -2527,11 +2566,11 @@ describe('the sandbox at spawn', () => {
       refresh: async () => {}
     }
     manager.enforceHooks = async () => 'ok'
-    manager.enforce = { args: () => ['-c', 'hooks.PreToolUse=[x]', '-c', 'hooks.state={y}'] }
+    manager.codexHooks = () => ({ args: ['-c', 'hooks.PreToolUse=[x]', '-c', 'hooks.state={y}'], hookOutPath: '/h/x.jsonl' })
     await manager.prepare({ account: codexAccount, cwd, sandbox: true })
     manager.spawn({ account: codexAccount, cwd, sandbox: true, initialPrompt: 'go' })
     const want = await expected('linux', cwd)
-    expect(argv[0]).toEqual(['-c', 'check_for_update_on_startup=false', '-c', 'hooks.PreToolUse=[x]', '-c', 'hooks.state={y}', '--no-daemon', ...want.args, 'go'])
+    expect(argv[0]).toEqual(['-c', 'check_for_update_on_startup=false', '-c', 'notice.hide_rate_limit_model_nudge=true', '-c', 'hooks.PreToolUse=[x]', '-c', 'hooks.state={y}', '--no-daemon', ...want.args, 'go'])
     expect(spawned[0].meta?.restore).toMatchObject({ enforced: true, sandboxed: true })
   })
 
@@ -2636,7 +2675,7 @@ describe('the sandbox at spawn', () => {
     const { manager, argv, spawned } = rig('win32')
     await manager.prepare({ account: codexAccount, cwd, sandbox: true })
     manager.spawn({ account: codexAccount, cwd, sandbox: true })
-    expect(codexArgs(argv[0])).toEqual(['-c', 'check_for_update_on_startup=false', '--no-daemon', ...(await expected('win32', cwd)).args])
+    expect(codexArgs(argv[0])).toEqual(['-c', 'check_for_update_on_startup=false', '-c', 'notice.hide_rate_limit_model_nudge=true', '--no-daemon', ...(await expected('win32', cwd)).args])
     expect(codexArgs(argv[0]).join(' ')).not.toMatch(/\.git"=|\.git\/|:workspace_roots/)
     expect(spawned[0].env?.GIT_CONFIG_COUNT).toBeUndefined()
   })

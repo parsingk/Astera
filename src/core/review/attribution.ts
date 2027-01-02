@@ -12,6 +12,7 @@
 // The person's decision (2026-11-27): only recorded data says "mixed". Commits a person made in the same folder during an
 // attempt are not told apart; the screen says so. Pure.
 import { isSamePath } from '../files/tree'
+import { rangeOf } from '../orchestration/changedFiles'
 import type { Dispatch } from '../orchestration/types'
 import type { AttemptEvidence, FileAttribution } from './types'
 
@@ -33,6 +34,9 @@ export interface AttemptChanges {
 
 const evidenceOf = (a: AttemptChanges): AttemptEvidence => {
   const d = a.dispatch
+  const range = rangeOf(d)
+  if (d.remote !== undefined)
+    return { dispatchId: d.id, taskId: d.taskId, provider: d.provider, computer: d.remote.computer, cwd: d.cwd, base: range?.base ?? '', head: range?.head ?? null }
   return {
     dispatchId: d.id,
     taskId: d.taskId,
@@ -41,8 +45,8 @@ const evidenceOf = (a: AttemptChanges): AttemptEvidence => {
     sessionId: d.sessionId,
     ...(d.nativeSessionId !== undefined ? { nativeSessionId: d.nativeSessionId } : {}),
     cwd: d.cwd,
-    base: d.git?.base ?? '',
-    head: d.endedAt === undefined ? null : (d.git?.head ?? null)
+    base: range?.base ?? '',
+    head: d.endedAt === undefined ? null : (range?.head ?? null)
   }
 }
 
@@ -67,7 +71,9 @@ export function attributeFiles(
     if (v === undefined) {
       const s = at(d.startedAt)
       const e = end(d)
-      v = workers.some((w) => w.id !== d.id && at(w.startedAt) < e && s < end(w) && isSamePath(w.cwd, d.cwd, platform))
+      // One on another computer worked in no folder here
+      const here = (x: Dispatch): boolean => x.remote === undefined
+      v = here(d) && workers.some((w) => w.id !== d.id && here(w) && at(w.startedAt) < e && s < end(w) && isSamePath(w.cwd, d.cwd, platform))
       overlapOf.set(d.id, v)
     }
     return v

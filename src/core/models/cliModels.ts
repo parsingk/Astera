@@ -27,8 +27,8 @@ export function modelChoicesOf(models: readonly ModelDescriptor[]): CliModelChoi
  *
  * Per model, because they genuinely differ: Haiku takes none at all, and gpt-5.5 stops at xhigh
  * where gpt-6-astra goes to ultra (both measured 2026-09-12). `current` is what the CLI reports it is
- * running, which is a display name on one side (`Opus 5 (1M context)`) and an id on the other
- * (`gpt-5.6-sol`), so both are compared. A model the list does not carry falls back to the one the
+ * running: a display name (`Opus 5 (1M context)`), an id (`gpt-5.6-sol`), or the model a Claude row
+ * stands for (`claude-haiku-4-5`), so all three are compared. A model the list does not carry falls back to the one the
  * CLI calls its default, and then to nothing — an empty list draws no effort rows rather than rows
  * that would be refused.
  *
@@ -44,7 +44,7 @@ export function effortChoicesOf(
 ): CliModelChoice[] {
   const wanted = current?.trim().toLowerCase() ?? ''
   const match =
-    models.find((m) => m.id.toLowerCase() === wanted || m.name.toLowerCase() === wanted) ??
+    models.find((m) => [m.id, m.name, m.resolvedModel].some((n) => n?.toLowerCase() === wanted)) ??
     models.find((m) => m.isDefault === true)
   const levels = match?.effortLevels ?? []
   const reachable = cli === 'codex' ? levels.filter((l) => l in CODEX_EFFORT_ROWS) : levels

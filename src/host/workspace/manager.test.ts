@@ -123,6 +123,8 @@ afterEach(async () => {
 // (vitest.config.ts; load-sensitive tests, 2026-10-14: a budget under the suite's default only shortened it).
 const SCRIPT_START_MS = 15_000
 const reachesHelper = { timeout: SCRIPT_START_MS, interval: 20 }
+/** The record goes with a real unlink: under a busy disk that took longer than waitFor's 1 s too (2026-12-30). */
+const reachesDisk = { timeout: SCRIPT_START_MS, interval: 20 }
 const STARTS_A_SCRIPT = { timeout: SCRIPT_START_MS + 30_000 }
 
 const rig = async (over: Partial<WorkspaceManagerDeps> = {}) => {
@@ -357,7 +359,7 @@ describe('Stop, Close, the session, the helper, idleness', () => {
       await vi.waitFor(() => expect(FakeDesk.made[0].closed).toBe(true))
       expect(FakeDesk.made[0].kills).toEqual([501])
       expect(m.list()).toEqual([])
-      await vi.waitFor(async () => expect(await fs.stat(deps.recordFile).then(() => true, () => false)).toBe(false))
+      await vi.waitFor(async () => expect(await fs.stat(deps.recordFile).then(() => true, () => false)).toBe(false), reachesDisk)
       expect(events.at(-1)).toMatchObject({ kind: 'state', sessionId: 's1', open: false })
       await settle()
       expect(unhandled).not.toHaveBeenCalled()
@@ -440,7 +442,7 @@ describe('Stop, Close, the session, the helper, idleness', () => {
     expect(FakeDesk.made[0].launches).toEqual([])
     expect(m.list()).toEqual([])
     expect(events.at(-1)).toMatchObject({ kind: 'state', sessionId: 's1', open: false })
-    await vi.waitFor(async () => expect(await fs.stat(deps.recordFile).then(() => true, () => false)).toBe(false))
+    await vi.waitFor(async () => expect(await fs.stat(deps.recordFile).then(() => true, () => false)).toBe(false), reachesDisk)
   })
 
   it('the session ending while the desktop is being created closes it once and launches nothing (ruling F1)', STARTS_A_SCRIPT, async () => {
@@ -646,7 +648,7 @@ describe('Stop, Close, the session, the helper, idleness', () => {
     expect(FakeDesk.made.every((k) => k.closed)).toBe(true)
     const launched = FakeDesk.made.flatMap((k) => k.launches)
     if (launched.length > 0) expect(FakeDesk.made.flatMap((k) => k.kills)).toContain(501)
-    await vi.waitFor(async () => expect(await fs.stat(deps.recordFile).then(() => true, () => false)).toBe(false))
+    await vi.waitFor(async () => expect(await fs.stat(deps.recordFile).then(() => true, () => false)).toBe(false), reachesDisk)
   })
 
   // The script runs in a worker (scriptWorker.ts): a busy loop after an await is cut off at the
@@ -725,7 +727,7 @@ describe('Stop, Close, the session, the helper, idleness', () => {
       await settle()
       expect(m.list()).toEqual([])
       // Removed after the app has ended, as in the tests above: a slow Windows runner had not removed it 20 ms later
-      await vi.waitFor(async () => expect(await fs.stat(deps.recordFile).then(() => true, () => false)).toBe(false))
+      await vi.waitFor(async () => expect(await fs.stat(deps.recordFile).then(() => true, () => false)).toBe(false), reachesDisk)
     })
 
   it('the session ending before the desktop exists opens none (ruling F1)', STARTS_A_SCRIPT, async () => {

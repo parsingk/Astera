@@ -9,6 +9,7 @@ import { controllerKind } from '../core/host/controllerGate'
 import type { ClientInfo } from '../core/remote/frames'
 import type { SecretStore } from '../core/secrets/secretStore'
 import { LAST_SEEN_EVERY_MS } from '../core/runtimes/registry'
+import { createRecordSaves } from './recordSaves'
 
 /** 32 symbols, so 10 of them are 50 bits (DC-11). */
 const CODE_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
@@ -52,6 +53,8 @@ export function controllerRecordsFile(store: SecretStore): ControllerRecordsFile
 export interface ControllerRegistry {
   /** Reads the records file into memory. Writes wait for it, so none can save a set missing the loaded clients. */
   load(): Promise<void>
+  /** Lets every connection go and names them, to be closed: Remote is turned off while the Gateway runs on for phones. */
+  closeAll(): Array<{ linkGen: number; conn: string }>
   /** The load that is running, settling either way; null when none is (second pass RR-7). */
   loading(): Promise<void> | null
   /** A one-time code for `astera runtime pair`. Only its hash is kept; the code itself goes to the caller alone. `id`
@@ -86,14 +89,14 @@ export interface ControllerRegistry {
   health(): { burnedCodes: number; unsavedRevocations: string[] }
 }
 
+/** A name reaches error text and the client list, so it is one printable line. */
+export const cleanName = (n: string): string => n.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 64)
+
 const sameHash = (a: string, b: string): boolean => {
   const x = Buffer.from(a)
   const y = Buffer.from(b)
   return x.length === y.length && timingSafeEqual(x, y)
 }
-
-/** The waits before a revocation that could not be saved is saved again (security audit SEC-3); the last repeats. */
-export const REVOKE_RETRY_MS = [1_000, 5_000, 30_000, 2 * 60_000, 10 * 60_000]
 
 export function createControllerRegistry(
   deps: { now?: () => number; random?: (bytes: number) => Buffer; records?: ControllerRecordsFile } = {}
@@ -106,44 +109,21 @@ export function createControllerRegistry(
   let loading: Promise<void> | null = null
   /** A failed load, kept: every later write fails the same way instead of saving a set missing what it could not read. */
   let loadFailed: unknown = null
-  /** The saves, one after another. The store's lock is not a queue, so two saves let run together could land in
-   *  either order; chained, each takes memory as it is when it starts, and the last to start is the last to land. */
-  let saving: Promise<void> = Promise.resolve()
-  /** Clients revoked here whose revocation no save has landed yet: a Host start would read them back from the file. */
-  const unsaved = new Set<string>()
-  const persist = (): Promise<void> => {
-    const next = saving.then(async () => {
-      if (loadFailed !== null) throw loadFailed
-      if (deps.records) await deps.records.save([...records.values()])
-      // Every save writes memory whole, so any save that lands carries the revocations made before it.
-      unsaved.clear()
-    })
-    saving = next.catch(() => {})
-    return next
-  }
+  const saves = createRecordSaves(async () => {
+    if (loadFailed !== null) throw loadFailed
+    if (deps.records) await deps.records.save([...records.values()])
+  })
+  const persist = saves.save
   /** Pending pairing codes by hash: what a redeem needs, and the attempts wrong guesses have spent. */
   const codes = new Map<string, { id: string; expiresAt: number; attempts: number; permission: ControllerPermission; name?: string }>()
   /** Codes wrong guesses used up, since this Host started. */
   let burnedCodes = 0
-  // A name reaches error text and the client list, so it is one printable line.
-  const cleanName = (n: string): string => n.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 64)
   /** `${linkGen}\u0000${conn}` to its client and what that client said when this connection signed in. */
   const bindings = new Map<string, { clientId: string; client?: ClientInfo }>()
   const bindKey = (linkGen: number, conn: string): string => `${linkGen}\u0000${conn}`
-
-  /** Saves again until a save lands (security audit SEC-3), with waits that grow to REVOKE_RETRY_MS's last. */
-  let retrying = false
-  const saveAgain = (attempt: number): void => {
-    if (retrying && attempt === 0) return
-    retrying = true
-    const wait = REVOKE_RETRY_MS[Math.min(attempt, REVOKE_RETRY_MS.length - 1)]
-    setTimeout(() => {
-      if (unsaved.size === 0) return void (retrying = false)
-      persist().then(
-        () => void (retrying = false),
-        () => saveAgain(attempt + 1)
-      )
-    }, wait).unref?.()
+  const connOf = (k: string): { linkGen: number; conn: string } => {
+    const [gen, conn] = k.split('\u0000')
+    return { linkGen: Number(gen), conn }
   }
 
   const newCode = (): string => {
@@ -261,6 +241,11 @@ export function createControllerRegistry(
         ...(b.client?.version !== undefined ? { clientVersion: b.client.version } : {})
       }
     },
+    closeAll: () => {
+      const conns = [...bindings.keys()].map(connOf)
+      bindings.clear()
+      return conns
+    },
     stillBound: (linkGen, conn, clientId) => bindings.get(bindKey(linkGen, conn))?.clientId === clientId && records.has(clientId),
     unbind: (linkGen, conn) => {
       bindings.delete(bindKey(linkGen, conn))
@@ -276,8 +261,7 @@ export function createControllerRegistry(
       for (const [k, b] of [...bindings]) {
         if (b.clientId !== clientId) continue
         bindings.delete(k)
-        const [gen, conn] = k.split('\u0000')
-        conns.push({ linkGen: Number(gen), conn })
+        conns.push(connOf(k))
       }
       // The connections to close are answered even when the file could not be written: the client is already refused
       // for this Host's life, and its open connections must still go (design §3.3).
@@ -285,13 +269,12 @@ export function createControllerRegistry(
         try {
           await persist()
         } catch (e) {
-          unsaved.add(clientId)
-          saveAgain(0)
+          saves.retry(clientId)
           return { revoked, conns, saveError: e instanceof Error ? e.message : String(e) }
         }
       return { revoked, conns }
     },
     list: () => [...records.values()].map(({ tokenHash: _hidden, ...rest }) => rest),
-    health: () => ({ burnedCodes, unsavedRevocations: [...unsaved] })
+    health: () => ({ burnedCodes, unsavedRevocations: saves.unsaved() })
   }
 }

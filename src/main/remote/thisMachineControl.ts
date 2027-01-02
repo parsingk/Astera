@@ -9,7 +9,7 @@ import { listenChoices, privateIPv4s } from '../../core/remote/addresses'
 
 export type ThisMachineDeps = Pick<RuntimeCommandDeps, 'readSettings' | 'writeSettings' | 'ensureIdentity' | 'loadIdentity'> & {
   /** One command to this profile's Host (the app's `orchCall`); throws when no Host answers. */
-  call(cmd: string, args: Record<string, unknown>): Promise<{ status: number; body: unknown }>
+  call(cmd: string, args: Record<string, unknown>, o?: { timeoutMs?: number }): Promise<{ status: number; body: unknown }>
   interfaces(): Record<string, NetworkInterfaceInfo[] | undefined>
   hostname(): string
   sleep?(ms: number): Promise<void>
@@ -22,32 +22,35 @@ const NAME_MAX = 64
 
 const refused = (code: string, message: string): ThisMachineAnswer => ({ ok: false, code, message })
 
+/** What the CLI's runtime commands need, from the app. Settings › Phones runs its two with the same. */
+export const appRuntimeDeps = (d: ThisMachineDeps): RuntimeCommandDeps => ({
+  readSettings: d.readSettings,
+  writeSettings: d.writeSettings,
+  // Settings turns this computer on and off and pairs it; the limits are changed with `astera runtime limits`
+  writeLimits: async () => {
+    throw new Error('the limits of this computer are changed with astera runtime limits')
+  },
+  ensureIdentity: d.ensureIdentity,
+  loadIdentity: d.loadIdentity,
+  // The app keeps its own Host running, so there is no Host to start here: one that does not answer is down.
+  hostCall: async (cmd, args) => {
+    try {
+      return await d.call(cmd, args)
+    } catch {
+      return { down: true }
+    }
+  },
+  sleep: d.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
+  privateAddress: () => privateIPv4s(d.interfaces())[0]?.address ?? null,
+  hostname: d.hostname,
+  agentSession: false,
+  // The app owns app-settings.json (headless runtime design §1 is for a profile no app runs): its store's next write
+  // would replace a file written beside it.
+  ensureHeadlessSettings: async () => false
+})
+
 export function createThisMachineControl(d: ThisMachineDeps) {
-  const deps: RuntimeCommandDeps = {
-    readSettings: d.readSettings,
-    writeSettings: d.writeSettings,
-    // Settings turns this computer on and off and pairs it; the limits are changed with `astera runtime limits`
-    writeLimits: async () => {
-      throw new Error('the limits of this computer are changed with astera runtime limits')
-    },
-    ensureIdentity: d.ensureIdentity,
-    loadIdentity: d.loadIdentity,
-    // The app keeps its own Host running, so there is no Host to start here: one that does not answer is down.
-    hostCall: async (cmd, args) => {
-      try {
-        return await d.call(cmd, args)
-      } catch {
-        return { down: true }
-      }
-    },
-    sleep: d.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
-    privateAddress: () => privateIPv4s(d.interfaces())[0]?.address ?? null,
-    hostname: d.hostname,
-    agentSession: false,
-    // The app owns app-settings.json (headless runtime design §1 is for a profile no app runs): its store's next write
-    // would replace a file written beside it.
-    ensureHeadlessSettings: async () => false
-  }
+  const deps = appRuntimeDeps(d)
   /** One command at a time: a second click waits for the first rather than racing it (review focus 5). */
   let queue: Promise<unknown> = Promise.resolve()
   const run = (cmd: string, args: Record<string, unknown>): Promise<ThisMachineAnswer> => {

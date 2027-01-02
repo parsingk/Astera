@@ -3,6 +3,7 @@
 // (core/orchestration/pluginChecks.ts judgeRevision). Read again at each ask: the commit an attempt recorded is written
 // after an asynchronous read and is absent for a lifecycle Task, so it cannot stand in (spec "the current commit is
 // read when Astera asks").
+import type { FolderState } from '../core/orchestration/types'
 import { git } from '../core/worktrees/git'
 
 /** One git read's limit: CHECK_ASK_OVERHEAD_MS counts two of them in a row. */
@@ -23,4 +24,10 @@ export async function folderClean(root: string): Promise<boolean | null> {
   const r = await git(['--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal'], { cwd: root, timeoutMs: FOLDER_READ_MS, trim: false })
   if (!r.ok) return null
   return r.stdout.trim() === ''
+}
+
+/** Both of `root`, or null when it is at no commit git can name. */
+export async function folderState(root: string): Promise<FolderState | null> {
+  const [head, clean] = await Promise.all([folderHead(root), folderClean(root)])
+  return head === null ? null : { head, clean }
 }

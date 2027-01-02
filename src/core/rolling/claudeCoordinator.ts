@@ -118,8 +118,10 @@ export interface RollingDeps {
      *  latter has the default already resolved, and writing a resolved default into the note pins the
      *  language it was resolved in. */
     rollPrompt?: string
-    /** Chat only, Claude only: start the next process on this model. See `chosenModelOf` below. */
+    /** Chat only: start the next process on this model. See `chosenModelOf` below. */
     model?: string | null
+    /** How hard it thinks, with `model`. */
+    effort?: string | null
     /** design F5 fix round 1 (Important 3, the roll-inheritance fix): start the respawned process
      *  with the toolchain bypass already applied, because the chain being rolled had already been
      *  granted it. See `bypassedOf` below for the read and why it has to happen before the kill.
@@ -156,12 +158,14 @@ export interface RollingDeps {
    *  A roll has to carry it because Claude's model is argv and nothing about it survives the process —
    *  `--resume` restores the conversation, not a mid-session `set_model` — so a respawn without it puts
    *  the next account's process on the CLI's own default. Someone who picked Opus watched it turn into
-   *  the default partway through a chain, which is how this was found. codex needs nothing here: its
-   *  model lives on the thread and `thread/resume` reports it back.
+   *  the default partway through a chain, which is how this was found. codex keeps its model on the
+   *  thread, which `thread/resume` reports back, and carries it only for the roll that starts a new one.
    *
    *  Optional, so a wiring that predates this (and every terminal chain, which has no such choice to
    *  make) behaves exactly as before. */
   chosenModelOf?(sessionId: string): string | null
+  /** How hard they picked it to think, read with it. */
+  chosenEffortOf?(sessionId: string): string | null
   /** design F5 fix round 1 (Important 3): whether the session being rolled away from had already been
    *  granted the toolchain bypass — read the same way `chosenModelOf` is, and for the same reason:
    *  "read before the kill, not after" (the manager drops the session together with its process, and
@@ -1794,6 +1798,7 @@ export class RollingCoordinator {
         return
       }
       const chosenModel = this.deps.chosenModelOf?.(chain.liveId) ?? null
+      const chosenEffort = this.deps.chosenEffortOf?.(chain.liveId) ?? null
       // design F5 fix round 1 (Important 3): same "read before the kill" rule, for the toolchain
       // bypass a person already consented to for this chain.
       const wasBypassed = this.deps.bypassedOf?.(chain.liveId) ?? false
@@ -1821,6 +1826,7 @@ export class RollingCoordinator {
         // Carried so the chain keeps running on what the person chose. The respawned session records it
         // as its own choice, so the roll after this one reads it back the same way.
         model: chosenModel,
+        effort: chosenEffort,
         startWithBypass: wasBypassed,
         ...(chain.liveInfo.startedBy ? { startedBy: chain.liveInfo.startedBy } : {}),
         ...(chain.liveInfo.agentProfileId ? { agentProfileId: chain.liveInfo.agentProfileId } : {}),

@@ -10,7 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createTaskValidation, type ValidationContext } from './validation'
 import { applyWorkerDone, createJob, createTask, emptyState, openDispatch, startJobRun, type OrchState } from '../state'
-import { CHECK_TIMEOUT_MS, type CheckResult } from '../types'
+import { CHECK_TIMEOUT_MS, type CheckResult, type FolderState } from '../types'
 import type { StartOpts } from '../../run/runManager'
 import type { RunConfig } from '../../run/config'
 import type { CompletionCheckInput, PluginCheckAnswer } from '../pluginChecks'
@@ -60,6 +60,9 @@ interface RigOpts {
   output?: string
   /** ValidationContext's platform; this process's when left out */
   platform?: NodeJS.Platform
+  folderState?: ValidationContext['folderState']
+  /** The commit an earlier round of the Task recorded */
+  checked?: FolderState
 }
 
 function rig(o: RigOpts = {}) {
@@ -123,6 +126,7 @@ function rig(o: RigOpts = {}) {
     const checkResume = { ...o.checkResume, dispatchId: o.checkResume.dispatchId ?? d.value.id }
     state = { ...state, tasks: state.tasks.map((x) => (x.id === taskId ? { ...x, checkResume } : x)) }
   }
+  if (o.checked) state = { ...state, tasks: state.tasks.map((x) => (x.id === taskId ? { ...x, checked: o.checked } : x)) }
   const pluginAsks: Array<{ plugin: string; input: CompletionCheckInput; opts?: { timeoutMs?: number } }> = []
 
   const logs: string[] = []
@@ -169,7 +173,8 @@ function rig(o: RigOpts = {}) {
     ...(o.checkEnv ? { checkEnv: o.checkEnv } : {}),
     ...(o.accountName ? { accountName: o.accountName } : {}),
     ...(o.sandboxedCheck ? { sandboxedCheck: o.sandboxedCheck } : {}),
-    ...(o.platform ? { platform: o.platform } : {})
+    ...(o.platform ? { platform: o.platform } : {}),
+    ...(o.folderState ? { folderState: o.folderState } : {})
   }
   const validation = createTaskValidation(ctx)
 
@@ -374,6 +379,41 @@ describe('createTaskValidation', () => {
     )
     await h.finish(1)
     expect(h.task().checks?.[0]?.diagnostics).toEqual([expect.objectContaining({ file: 'src/a.test.ts', message: expect.stringContaining('adds'), severity: 'error' })])
+  })
+
+  it('names a check the round stopped before by its configuration, and by its id once that is gone', async () => {
+    const stored: RunConfig[] = [{ id: 'cfg-types', name: 'Type check', type: 'npm', script: 'types' }]
+    const h = rig({ stored, checks: ['seed:npm:test', 'cfg-types', 'cfg-gone'] })
+    h.validation.startValidation({ taskId: h.taskId, cwd: h.cwd })
+    await h.finish(1)
+    expect(h.task().checks?.slice(1)).toEqual([
+      { configId: 'cfg-types', name: 'Type check', status: 'not-run' },
+      { configId: 'cfg-gone', name: 'cfg-gone', status: 'not-run' }
+    ])
+  })
+
+  it('records the commit the folder was at with the verdict, whether it passed or not', async () => {
+    for (const exitCode of [0, 1]) {
+      const asked: string[] = []
+      const h = rig({ folderState: async (cwd) => (asked.push(cwd), { head: 'c'.repeat(40), clean: false }) })
+      h.validation.startValidation({ taskId: h.taskId, cwd: h.cwd })
+      await h.started()
+      expect(asked).toEqual([])
+      await h.finish(exitCode)
+      expect(h.task().checked).toEqual({ head: 'c'.repeat(40), clean: false })
+      expect(asked).toEqual([h.cwd])
+    }
+  })
+
+  it('gives the verdict without a commit when the folder’s cannot be read, the last round’s gone with its checks', async () => {
+    for (const folderState of [async () => null, async () => Promise.reject(new Error('git is gone')), undefined]) {
+      const h = rig({ folderState, checked: { head: 'a'.repeat(40), clean: true } })
+      h.validation.startValidation({ taskId: h.taskId, cwd: h.cwd })
+      await h.started()
+      await h.finish(0)
+      expect(h.task().status).toBe('completed')
+      expect(h.task()).not.toHaveProperty('checked')
+    }
   })
 
   it('a passing check commits the Task completed and asks for nothing else (no review, no repair)', async () => {
@@ -982,5 +1022,118 @@ describe('createTaskValidation — the sandbox of a sandboxed Task (Task K)', ()
     await h.finish(0)
     expect(h.task().checks?.[0]).not.toHaveProperty('outsideSandbox')
     expect(h.task().checks?.[0]).toMatchObject({ hiddenEnv: ['NPM_TOKEN', 'KUBECONFIG'] })
+  })
+})
+
+// A finished Task's checks run again (recheck.ts): through the same queue and runner, and nothing but the results moves
+describe('createTaskValidation — a recheck', () => {
+  const AT = '2026-12-30T05:41:00.000Z'
+  const OLD: CheckResult[] = [{ configId: 'seed:npm:test', name: 'Test', status: 'passed', endedAt: NOW }]
+  /** The rig with its Task completed on OLD, and a second look at its checks begun at AT. */
+  const begun = (o: RigOpts = {}) => {
+    const h = rig(o)
+    const s = h.state()
+    Object.assign(s, { tasks: s.tasks.map((x) => (x.id === h.taskId ? { ...x, status: 'completed' as const, checks: OLD, recheck: { at: AT } } : x)) })
+    h.validation.startRecheck({ taskId: h.taskId, cwd: h.cwd, at: AT })
+    return h
+  }
+  const over = (h: ReturnType<typeof rig>) => vi.waitFor(() => expect(h.task()).not.toHaveProperty('recheck'))
+
+  it('records its results and moves nothing else', async () => {
+    const h = begun({ convergence: true, review: true, folderState: async () => ({ head: 'c'.repeat(40), clean: true }) })
+    await h.started()
+    h.validation.validator.onRunExit({ runId: h.lastRunId(), exitCode: 1 })
+    await over(h)
+    expect(h.task()).toMatchObject({ status: 'completed', checks: [{ configId: 'seed:npm:test', status: 'failed', exitCode: 1 }], checked: { head: 'c'.repeat(40), clean: true } })
+    expect(h.task()).not.toHaveProperty('recheckFailed')
+    expect(h.state().gates).toEqual([])
+    expect(h.state().dispatches).toHaveLength(1)
+    expect(h.startReview).not.toHaveBeenCalled()
+    expect(h.startRepair).not.toHaveBeenCalled()
+  })
+
+  it('a folder that went is no failed check', async () => {
+    const h = begun()
+    await h.started()
+    fs.rmSync(h.cwd, { recursive: true, force: true })
+    h.validation.validator.onRunExit({ runId: h.lastRunId(), exitCode: 1 })
+    await over(h)
+    expect(h.task()).toMatchObject({ status: 'completed', checks: OLD, recheckFailed: t('en', 'jobs.recheck.folderGone') })
+  })
+
+  it('nor is a result made while other work began in the folder', async () => {
+    const h = begun()
+    await h.started()
+    const s = h.state()
+    Object.assign(s, { dispatches: [...s.dispatches, { ...s.dispatches[0], id: 'd_other', taskId: 'tsk_other', outcome: undefined, endedAt: undefined }] })
+    h.validation.validator.onRunExit({ runId: h.lastRunId(), exitCode: 1 })
+    await over(h)
+    expect(h.task()).toMatchObject({ status: 'completed', checks: OLD, recheckFailed: t('en', 'jobs.recheck.folderBusy') })
+  })
+
+  it('nor while other work began there and was over before the checks were', async () => {
+    const h = begun()
+    await h.started()
+    const s = h.state()
+    const other = { ...s.dispatches[0], id: 'd_other', taskId: 'tsk_other', startedAt: '2026-12-30T05:42:00.000Z', endedAt: '2026-12-30T05:43:00.000Z', outcome: 'succeeded' as const }
+    Object.assign(s, { dispatches: [...s.dispatches, other] })
+    h.validation.validator.onRunExit({ runId: h.lastRunId(), exitCode: 1 })
+    await over(h)
+    expect(h.task()).toMatchObject({ checks: OLD, recheckFailed: t('en', 'jobs.recheck.folderBusy') })
+  })
+
+  it('work that ended there before, or began in another folder, is no other work', async () => {
+    const h = begun()
+    await h.started()
+    const s = h.state()
+    const other = { ...s.dispatches[0], taskId: 'tsk_other', outcome: 'succeeded' as const }
+    const late = '2026-12-30T05:42:00.000Z'
+    Object.assign(s, { dispatches: [...s.dispatches, { ...other, id: 'd_before', startedAt: NOW, endedAt: late }, { ...other, id: 'd_beside', cwd: `${h.cwd}-2`, startedAt: late, endedAt: late }] })
+    h.validation.validator.onRunExit({ runId: h.lastRunId(), exitCode: 1 })
+    await over(h)
+    expect(h.task()).not.toHaveProperty('recheckFailed')
+  })
+
+  it('a check that could not be made leaves the results', async () => {
+    const refused = begun({ guard: async () => Promise.reject(new Error('not an allowed path')) })
+    await over(refused)
+    expect(refused.task()).toMatchObject({ status: 'completed', checks: OLD, recheckFailed: expect.stringContaining('not an allowed path') })
+    // A plugin that could not tell settles its round: that is no result of the code either
+    const unsaid = begun({ checks: ['plugin:d'], pluginCheck: async () => ({ name: 'D', status: 'error', summary: 'no token\nset one' }) })
+    await over(unsaid)
+    expect(unsaid.task()).toMatchObject({ status: 'completed', checks: OLD, recheckFailed: 'D: no token set one' })
+    for (const h of [refused, unsaid]) expect(h.state().gates).toEqual([])
+  })
+
+  it('says it was stopped, or that a check ran out of time, in the words of the app', async () => {
+    const h = begun()
+    await h.started()
+    h.validation.validator.markStopped(h.lastRunId())
+    h.validation.validator.onRunExit({ runId: h.lastRunId(), exitCode: 1 })
+    await over(h)
+    expect(h.task().recheckFailed).toBe(t('en', 'jobs.recheck.stopped'))
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const slow = begun()
+      for (const n of [1, 2]) {
+        await vi.waitFor(() => expect(slow.runsStarted()).toBe(n))
+        await vi.advanceTimersByTimeAsync(CHECK_TIMEOUT_MS)
+        slow.validation.validator.onRunExit({ runId: slow.lastRunId(), exitCode: 1 })
+      }
+      await over(slow)
+      expect(slow.task().recheckFailed).toBe(t('en', 'jobs.recheck.timedOut', { check: 'test' }))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('runs nothing for a Task that was set going again while it waited', async () => {
+    const h = rig()
+    h.validation.startRecheck({ taskId: h.taskId, cwd: h.cwd, at: AT })
+    await h.settle()
+    await h.settle()
+    expect(h.runsStarted()).toBe(0)
+    expect(h.validation.validator.holds(h.taskId)).toBe(false)
+    expect(h.task().status).toBe('validating')
   })
 })

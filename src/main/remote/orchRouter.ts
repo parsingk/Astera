@@ -3,13 +3,13 @@
 // local fallbacks all live there. Any other id goes to that Runtime's client and nowhere else, so for a remote Runtime
 // no local guard, fallback or write can run, and a Runtime that fails answers on its own without touching the local
 // Host.
-import type { CompletionDetail, OrchSnapshot, RunDetail } from '../../core/types'
+import type { CompletionView, OrchSnapshot, RunDetail } from '../../core/types'
 import type { RemoteRuntimeClient, RuntimeView } from './runtimeClient'
 
 export interface OrchHandlers {
   list(projectPath: string, runtimeId?: string): Promise<OrchSnapshot>
   runDetail(projectPath: string, runId: string, opts?: { journalPages?: unknown }, runtimeId?: string): Promise<RunDetail>
-  completion(projectPath: string, runId: string, taskId: string, runtimeId?: string): Promise<CompletionDetail | null>
+  completion(projectPath: string, runId: string, taskId: string, runtimeId?: string): Promise<CompletionView | null>
   command(projectPath: string, cmd: string, args: Record<string, unknown>, runtimeId?: string): Promise<{ status: number; body: unknown }>
 }
 
@@ -72,7 +72,7 @@ export function createOrchRouter(a: {
     completion: (projectPath, runId, taskId, runtimeId) =>
       isLocalRuntime(runtimeId)
         ? a.local.completion(projectPath, runId, taskId)
-        : guarded<CompletionDetail | null>(runtimeId!, 'completion', null, (c) => c.completion(runId, taskId), () => null),
+        : guarded<CompletionView | null>(runtimeId!, 'completion', null, (c) => c.completion(runId, taskId), () => null),
     command: (projectPath, cmd, args, runtimeId) =>
       isLocalRuntime(runtimeId)
         ? a.local.command(projectPath, cmd, args)

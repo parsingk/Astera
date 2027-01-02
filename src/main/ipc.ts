@@ -23,7 +23,9 @@ import { accountDirOf } from '../core/agents/agentAccount'
 import { programLine } from '../core/agents/programLine'
 import { HOME_PRESETS } from '../core/agents/homeAgents'
 import { homeOf } from '../core/agents/homeSignIn'
-import { createThisMachineControl } from './remote/thisMachineControl'
+import { createThisMachineControl, type ThisMachineDeps } from './remote/thisMachineControl'
+import { createPhonesControl } from './remote/phonesControl'
+import { phonesShown } from '../core/remote/phonesReleased'
 import { readRemoteSettings, writeRemoteSettings } from '../core/remote/settings'
 import { loadIdentity, loadOrCreateIdentity } from '../core/remote/identity'
 import { openSecretStore } from '../core/secrets/secretStore'
@@ -63,7 +65,9 @@ import { executableProbe, parseExecutablePath, hostKillPlan, killHostCommand } f
 import { hostPidFilePath, parseHostPidFile } from '../core/host/pidFile'
 import { ensureAppKey, readHostKey } from '../core/host/hostKey'
 import { hostAddress, retireOlderHosts } from '../host/address'
-import { folderHead } from '../host/folderCommit'
+import { folderHead, folderState } from '../host/folderCommit'
+import { createMediaProbe, findFfprobe } from '../host/media/probe'
+import { isFolder } from '../core/files/isFolder'
 import { createHostPtyFactory } from './host/ptyFactory'
 import { createHostProcFactory } from './host/procFactory'
 import { APP_CALLER } from '../core/host/driver'
@@ -108,6 +112,8 @@ import { createAppPullRequests } from './host/appPullRequests'
 import { createSourcesRoute } from './host/sourcesRoute'
 import { createHostGitHubRoute } from './host/hostGitHubRoute'
 import { createHostRoute } from './host/hostRoute'
+import { hostSessionAsks } from './host/sessionAsks'
+import type { Asks } from '../core/sessions/sessionDriver'
 import { hostWritesFinding, stampFindings } from '../core/problems/findingStates'
 import { stampResultMessages } from '../core/orchestration/inbox'
 import { rememberedFolders } from '../core/orchestration/integrate'
@@ -118,7 +124,7 @@ import { buildRunContext } from '../core/run/build'
 import { needsHostGitHub } from '../core/orchestration/hostGitHub'
 import { needsHostAgents } from '../core/orchestration/hostAgents'
 import { needsHostAgentCoordinator } from '../core/orchestration/hostAgentCoordinator'
-import { COMPUTERS_ROUTE_MS, needsHostComputers } from '../core/orchestration/hostComputers'
+import { COMPUTERS_ROUTE_MS, mediaIsAway, needsHostComputers } from '../core/orchestration/hostComputers'
 import { needsHostModelProfiles } from '../core/orchestration/hostModelProfiles'
 import { createAgentCoordinatorRoute, loopHandle } from './host/agentCoordinatorRoute'
 import { isAgentTerminalId } from '../core/agentTerminals/ids'
@@ -132,12 +138,12 @@ import { exactGithubLifecycleDefaults } from '../core/github/lifecycleDefaults'
 import { createAppCompletionChecks } from './host/pluginChecksRoute'
 import { createHostGitOps } from '../core/workUnit/hostGitOps'
 import { appPathInUse } from './host/localPathInUse'
-import { HOST_PROTOCOL, HOST_ACT_PATH_IN_USE, HOST_ACT_SLACK_ANSWER, type ClientMessage, type HostMessage, type PtyEntry } from '../core/host/protocol'
+import { HOST_PROTOCOL, HOST_ACT_PATH_IN_USE, HOST_ACT_SLACK_ANSWER, HOST_ACT_CHAT_INTERRUPT, HOST_ACT_CHAT_MODELS, HOST_ACT_CHAT_SET_MODEL, type ClientMessage, type HostMessage, type PtyEntry } from '../core/host/protocol'
 import { hostRollConfigPath, readRollConfigKey } from '../core/rolling/config'
 import { DataBatcher } from '../core/sessions/batcher'
 import { BusyScanner } from '../core/terminal/busy'
 import { isOnlyTerminalReports } from '../core/terminal/reports'
-import type { Account, CoreEvents, HistoryPageRequest, HistoryProjectsPageRequest, HostHoldings, HostStatus, OrchHostGate, OrchSnapshot, RunDetail, CompletionDetail, Provider, RateLimitWindow, ResumeStrategy, RollStateEvent, RunConfig, RunStatus, ScheduleConfig, SessionInfo } from '../core/types'
+import type { Account, CoreEvents, HistoryPageRequest, HistoryProjectsPageRequest, HostHoldings, HostStatus, OrchHostGate, OrchSnapshot, RunDetail, CompletionView, Provider, RateLimitWindow, ResumeStrategy, RollStateEvent, RunConfig, RunStatus, ScheduleConfig, SessionInfo } from '../core/types'
 import { providerOf } from '../core/providers/meta'
 import { orchAccountsFor } from '../core/accounts/accountsFile'
 import { descriptorOf } from '../core/providers/descriptor'
@@ -149,7 +155,7 @@ import { addToProfile, findAfterInstall, locateCli, runInstallCommand } from './
 import { mcpClientsStatus, registerMcpClientNow } from './mcpClients'
 import { mcpServerFor, shimPathFor } from '../core/install/mcpRegistration'
 import { prependToPath } from '../core/sessions/manager'
-import { listClaudeModels, listCodexModels } from './models/discover'
+import { listClaudeModels, listCodexModels } from '../core/models/discover'
 import { UnderstandingPipeline } from '../core/understanding/pipeline'
 import { copyTranscript, samePath } from '../core/rolling/transcript'
 import { argvSafePointer } from '../core/sessions/commands'
@@ -234,14 +240,16 @@ import {
 import { PTY_LOST_SIGHT_EXIT_CODE } from '../core/sessions/pty'
 import { chatAnswerFailureOf, chatPendingOf, chatPromptsOf } from '../core/sessions/chatRead'
 import { answerSlackCard } from './slackAnswer'
+import { interruptChat } from './chatInterrupt'
+import { chatModels, setChatModel } from './chatModels'
 import type { ChatAnswer, ChatContextUsage, RateLimitInfo } from '../core/chat/types'
 import { chatSessionUsage } from '../core/usage/chatSession'
 import { isPermissionMode, isUnattendedPermission } from '../core/chat/types'
 import { performRepair, repairOnce, repairTargetFor, type RepairDeps } from '../core/orchestration/exec/repair'
 import { snapshotFor, jobsForProject, outcomeOf } from '../core/orchestration/view'
 import { archivedProfilesOfJob } from '../core/orchestration/archivedProfiles'
+import { createOpenProjects } from './openProjects'
 import { createOrchPush } from './orchPush'
-import { ensureProject } from '../core/orchestration/projects'
 import { resolveRunId } from '../core/orchestration/state'
 import { runRecordInputOf } from '../core/orchestration/runRecord'
 import type { CliInstallStatus, PreviewJoinAnswer, WorktreeInfo } from '../core/types'
@@ -259,7 +267,7 @@ function idsOfProject(
 }
 import { timelineFor } from '../core/orchestration/timeline'
 import { layersOf } from '../core/orchestration/graph'
-import { completionForTaskOf } from '../core/orchestration/completion'
+import { completionViewOf } from '../core/orchestration/completionView'
 import { repoPathOf } from '../core/worktrees/repo'
 import type { OrchState } from '../core/orchestration/state'
 import { makeLimitProbe } from '../core/orchestration/exec/limitProbe'
@@ -305,6 +313,7 @@ import { extractStatusLineModel, extractStatusLineSession } from '../core/usage/
 import { listCodexMentions } from './codexMentions'
 import { createFileIndex } from '../core/files/fileIndex'
 import { createFilesPort } from '../core/files/filesPort'
+import { createResultFiles } from '../core/files/resultFiles'
 import { createQuickOpen } from './quickOpen'
 import { createTextSearch } from './textSearch'
 import { completionProducer, createProblems, createProblemsPing, lspProducer, statMtime, testProducer } from './problems'
@@ -473,6 +482,9 @@ export interface OrchWiring {
   /** Hands index.ts the app's route to the Host for `agent-send` (`hostAcpSessions`), once registerIpc has built it: the
    *  scheduler's driver for an `agt_`/`acp_` session sends through it. Called before any schedule can fire. */
   onAgentSendReady?: (call: (cmd: 'agent-send', args: { id: string; text: string; by: 'schedule' | 'slack' }) => Promise<{ status: number; body: unknown }>) => void
+  /** Hands index.ts the Host's word on whether a terminal session asks a person something (host/sessionAsks.ts), for what it
+   *  types itself: a schedule, a Slack reply, a Codex roll's carry-on line. */
+  onAsksReady?: (asks: Asks) => void
 }
 
 /** The index.ts side of the Astera Host (design §4). Its own wiring rather than a member of
@@ -1213,6 +1225,9 @@ export function registerIpc(
   // ── Agent orchestration ────────────────────────────────────────────
   // The pure layers, the store, the server, the coordinator, and the CLI are first connected here.
   const orchLog = orchWiring?.log ?? ((): void => {})
+  // The lengths and sizes of a Task's videos and images: this app answers for its own Runs, and the ffprobe it reads them
+  // with is on the PATH it already took from the person's login shell (main/loginPath.ts)
+  const mediaProbe = createMediaProbe({ find: () => findFfprobe({ loginPath: { fresh: async () => null }, env: process.env, platform: process.platform }), log: (m) => orchLog(`media: ${m}`) })
   /** The file `orchLog` writes to, for the one surface that names it — the Jobs view's "cannot reach
    *  the Host" state. Empty when there is no orchestration wiring, which is also when that state can
    *  never be reached (`bootOrch` does not run). */
@@ -1436,6 +1451,9 @@ export function registerIpc(
         reject(new Error(NO_HOST_CONNECTION))
       }
     })
+  // Asked before Astera types into a terminal session: a menu it shows would lose the text and take its Enter
+  const asks = hostSessionAsks((cmd, args) => orchCall({ cmd, args, sessionId: '' }))
+  orchWiring?.onAsksReady?.(asks)
   // The credential uses of the secret values main's launch gate hands a registered agent go to the Host through it
   core.credentialUseCall.use((m) => orchCall(m))
   // A Job's Antigravity or OpenCode coordinator, and any of a Job with other computers: started and stopped by the Host (release step 2,
@@ -1720,6 +1738,14 @@ export function registerIpc(
       localNeedsPersonOf({ attention, prompted })
     )
   }
+  const openProjects = createOpenProjects({
+    allowed: (p) => assertAllowedPath(p),
+    repoOf: (p) => repoPathOf(core.worktrees.list(), p),
+    state: () => orch?.deps.getState() ?? null,
+    save: async (state) => orch?.deps.setState(state),
+    now: () => new Date().toISOString(),
+    log: orchLog
+  })
   // The push is a notification hung off the awaited setState (below). It folds later in the tick, so a fold that
   // throws (it reads fields the store does not validate on load) can no longer reject a write already persisted;
   // orchPush logs it rather than swallowing it, because a fold that throws is a real defect and has to be findable.
@@ -3497,6 +3523,7 @@ export function registerIpc(
       },
       writeToSession: (id, data) => core.sessions.write(id, data),
       lastOutputAt: (id) => core.sessions.lastOutput(id),
+      asks,
       isBusy: orchIsBusy,
       isAlive: (id) => core.sessions.list().some((s) => s.id === id && s.status === 'running'),
       // A worker the Host started is not the app's until `pty-opened` has been answered, and
@@ -3575,6 +3602,7 @@ export function registerIpc(
       startRepair: (a) => performRepair(repairDeps, a),
       firstCheckpointHead: (dispatchId) => appJournal.firstCheckpointHead(dispatchId),
       diffNames: (cwd, fromHead) => changedNames((args, o) => git(args, o), cwd, fromHead),
+      folderState,
       // Plugins run in the Host: the app asks it (plugin Phase 5 C8). `deps` is defined below and read at the call.
       pluginCheck: (plugin, input, opts) =>
         deps.completionChecks?.run(plugin, input, opts) ?? Promise.resolve({ name: plugin, ...unavailable('plugin checks cannot run here') }),
@@ -3604,6 +3632,7 @@ export function registerIpc(
       getState: () => store.get(),
       setState: (next) => deps.setState(next),
       now: () => new Date().toISOString(),
+      lang: () => core.lang,
       log: orchLog,
       accounts: () => core.accounts.list(),
       loginStatus: (accountId) => core.accounts.loginStatus(accountId),
@@ -3638,6 +3667,7 @@ export function registerIpc(
       getState: () => store.get(),
       setState: (next) => deps.setState(next),
       now: () => new Date().toISOString(),
+      lang: () => core.lang,
       log: orchLog,
       specsDir,
       external: {
@@ -3680,6 +3710,7 @@ export function registerIpc(
     /** The three things integrateWorktrees needs from the app (core/orchestration/exec/integrateGit.ts). */
     const gitCtx: IntegrateContext = {
       log: orchLog,
+      lang: () => core.lang,
       // Through appWorkUnits: in front of a work-units Host the merge is registered on the Host's
       // collector (`work-units-git-op`), which is the one watching HEAD; otherwise on this app's.
       gitOp: {
@@ -3726,6 +3757,7 @@ export function registerIpc(
           .some((x) => x.id === id && x.status === 'exited' && x.exitCode !== undefined && x.exitCode !== PTY_LOST_SIGHT_EXIT_CODE),
       sessionBusy: (id) => busyState.get(id) ?? null,
       typeInto: (id, text) => core.sessions.write(id, text),
+      asks,
       // An Antigravity or OpenCode coordinator (release step 2) is an agent terminal session the Host holds: its pty is the
       // terminal manager's here, never core.sessions', so busyState never reads it, the write above and the stop
       // (killWorkerSession, which asks the Host for a `session` pty) never reach it. The loop leaves it to the Host.
@@ -3795,7 +3827,8 @@ export function registerIpc(
         read: (repo, base, head) => readChanges(repo, base, head),
         diff: (repo, base, head, f) => readFileDiff(repo, base, head, f),
         // Phase 3 Part 4: a range that is not a fast-forward is attributed to no one
-        isAncestor: (repo, base, head) => isAncestorOf(repo, base, head)
+        isAncestor: (repo, base, head) => isAncestorOf(repo, base, head),
+        state: folderState
       },
       // The files commands (remote files design), from this machine's disk and git as the Host answers them, searching over
       // the index the editor's own search keeps
@@ -3804,6 +3837,7 @@ export function registerIpc(
       files: createFilesPort(fileIndex, { history: core.localHistory }),
       // The files this profile's observe audit saw a Task write (Phase 3 Part 4): "confirmed by observe audit"
       auditWrites: (a) => auditWriteTargets(app.getPath('userData'), a),
+      resultFiles: createResultFiles({ probe: (real) => mediaProbe.probe(real) }),
       // Passed in a form that is definitely awaited — the caller's await contract stays. save() itself
       // now serialises writes too, but what that prevents is inversion when two flows overlap; within a
       // single flow, waiting for the previous write before re-reading is still the caller's
@@ -4304,6 +4338,8 @@ export function registerIpc(
     )
     const cliPath = await writeShuttle({ dir, execPath: process.execPath, entryPath, link: sessionLink, hfShims: true })
     orch = { deps, cliPath, skillsPath, profileDir }
+    // What a person opened while this was on its way here
+    await openProjects.started()
     core.chat.setOrchEnv(orchEnvOf)
     // Nobody is waiting on the Host any more, so the Jobs view goes back to meaning what it says.
     // Before `pushOrchState` below, which is what redraws it.
@@ -4387,7 +4423,7 @@ export function registerIpc(
             if (!heldOnlyByReport.has(dispatchId)) return
             const res = writeOffDispatch(
               deps.getState(),
-              { dispatchId },
+              { dispatchId, lang: core.lang },
               new Date().toISOString()
             )
             if (!res.closed) return
@@ -5252,6 +5288,7 @@ export function registerIpc(
   // renderer only asks for with a project open cannot carry it (ruling F41). `orch.hostGate` answers
   // it instead, and is answered whether or not anything here has ever run.
   ipcMain.handle('orch.hostGate', () => orchHostGate)
+  ipcMain.handle('orch.opened', (_e, projectPath: string) => openProjects.opened(projectPath))
   const orchLocalList = async (projectPath: string): Promise<OrchSnapshot> => {
     const request = ++orchRequest
     // The guard runs on the path as sent — it decides what the renderer is allowed to name, and the
@@ -5264,18 +5301,8 @@ export function registerIpc(
     // renderer because the registry is main's (core.worktrees), and applied to orchProject as well
     // so the push path folds for the same project this reply did.
     const project = repoPathOf(core.worktrees.list(), projectPath)
-    // **여기가 프로젝트가 등록되는 자리다.** 이 핸들러는 사람이 프로젝트를 열 때마다 불리고, 그
-    // 경로는 방금 저장소로 되돌려졌다 — 앱이 "프로젝트" 라고 부르는 값 그 자체다. 따로 등록 화면을
-    // 두지 않는 이유가 이것이다: 사람에게 이미 한 일을 다시 시키지 않는다.
-    //
-    // **읽기 핸들러가 쓰기를 한다.** 그래도 되는 것은 ensureProject 가 이미 있는 프로젝트에는
-    // 같은 state 를 그대로 돌려주기 때문이다 — 그래서 저장은 저장소마다 딱 한 번이고, 그 뒤로는
-    // 이 줄이 배열 조회 하나로 끝난다.
-    if (orch) {
-      const before = orch.deps.getState()
-      const { state } = ensureProject(before, { path: project, now: new Date().toISOString() })
-      if (state !== before) await orch.deps.setState(state)
-    }
+    // Registered here too: the window tells of it (`orch.opened`) in a call of its own, which may come after this one
+    await openProjects.opened(projectPath)
     // The archived profiles as they are now, so a project opened after an archive made elsewhere shows it at once
     await archivedProfiles.refresh()
     const snapshot: OrchSnapshot = orch
@@ -5329,7 +5356,7 @@ export function registerIpc(
    *  **Task 가 그 Run 의 것인지 한 번 더 본다** — Run 소유만 보고 taskId 를 믿으면 이 문이 남의
    *  Run 의 Task 를 읽는 우회로가 된다. 두 판정 중 하나라도 어긋나면 null 이다: 이유를 구분해 돌려
    *  주면 그 차이가 "그 Task 는 있다" 를 알려 주는 신호가 된다. */
-  const orchLocalCompletion = async (projectPath: string, runId: string, taskId: string): Promise<CompletionDetail | null> => {
+  const orchLocalCompletion = async (projectPath: string, runId: string, taskId: string): Promise<CompletionView | null> => {
     await assertAllowedPath(projectPath)
     if (!orch) return null
     const project = repoPathOf(core.worktrees.list(), projectPath)
@@ -5340,7 +5367,7 @@ export function registerIpc(
     }
     const completionRunId = resolveRunId(state, runId)
     if (completionRunId === undefined) return null
-    return completionForTaskOf(state.tasks, completionRunId, taskId)
+    return completionViewOf(state, completionRunId, taskId, { now: new Date().toISOString(), folderExists: isFolder, folderState })
   }
   // The check itself is core's ownerMismatchOf (orchestration/ownerCheck.ts), its tables and their reasons with it
   const orchOwnerMismatch = (state: OrchState, project: string, cmd: string, args: Record<string, unknown>): string | null =>
@@ -5362,6 +5389,10 @@ export function registerIpc(
   const hostFindings = createHostRoute({
     call: (m) => orchCall(m),
     notRunning: "The Astera Host is not running, and it keeps the findings' states. Start it and try again."
+  })
+  const hostChecks = createHostRoute({
+    call: (m) => orchCall(m),
+    notRunning: 'The Astera Host is not running, and it runs the checks. Start it and try again.'
   })
   // Who may review a Task, and a Task made with its own reviewer (universal agents Task 18, `needsHostAgents`): the agents
   // are the Host's, and this process's copy of the command layer answered both 409.
@@ -5452,12 +5483,14 @@ export function registerIpc(
       if (needsHostGitHub(orch.deps.getState(), cmd, args ?? {})) return hostGitHub(cmd, args ?? {})
       if (needsHostAgents(cmd, args ?? {})) return hostAgents(cmd, args ?? {})
       if (needsHostAgentCoordinator(orch.deps.getState(), cmd, args ?? {})) return hostAgentCoordinator(cmd, args ?? {})
-      if (needsHostComputers(cmd, args ?? {})) return hostComputers(cmd, args ?? {})
+      if (needsHostComputers(cmd, args ?? {}) || mediaIsAway(orch.deps.getState(), cmd, args ?? {})) return hostComputers(cmd, args ?? {})
       if (needsHostModelProfiles(cmd, args ?? {})) return hostModelProfiles(cmd, args ?? {})
       // A start on a past conversation waits as long as a resume: it may open it by session/load (round 3, R10)
       if (needsHostAcpSessions(cmd, args ?? {})) return (cmd === 'sessions-resume' || opensPastConversation(cmd, args ?? {}) ? hostAcpResume : cmd === 'sessions-create' ? hostAcpStart : hostAcpSessions)(cmd, args ?? {})
       // A person's dismissals are the Host's records: written there, then pushed here (Phase 3 Part 1b)
       if (hostWritesFinding(cmd)) return hostFindings(cmd, args ?? {})
+      // Finished work checked again (mobile results, design 4): the checks run in the Host
+      if (cmd === 'tasks-recheck') return hostChecks(cmd, args ?? {})
       try {
         return await orchHandleCommand(orch.deps, { sessionId: UI_CALLER }, cmd, args ?? {})
       } catch (err) {
@@ -5951,7 +5984,7 @@ export function registerIpc(
   })
   // This computer as a Runtime, switched from Settings (thisMachineControl.ts): the CLI's own runtime commands, on this
   // profile's settings and identity and its Host. A person's clicks: never an agent session.
-  const thisMachine = createThisMachineControl({
+  const thisMachineDeps: ThisMachineDeps = {
     readSettings: () => readRemoteSettings(app.getPath('userData')),
     writeSettings: (p) => writeRemoteSettings(app.getPath('userData'), p),
     ensureIdentity: (san) =>
@@ -5960,18 +5993,31 @@ export function registerIpc(
         ...(san === '0.0.0.0' || san === '::' ? {} : { san })
       }),
     loadIdentity: () => loadIdentity(openSecretStore({ dir: path.join(app.getPath('userData'), 'remote'), profileDir: app.getPath('userData') })),
-    call: async (cmd, args) => {
-      const r = await orchCall({ cmd, args, sessionId: '' })
+    call: async (cmd, args, o) => {
+      const r = await orchCall({ cmd, args, sessionId: '', ...o })
       return { status: r.status, body: r.body }
     },
     interfaces: () => os.networkInterfaces(),
     hostname: () => os.hostname()
-  })
+  }
+  const thisMachine = createThisMachineControl(thisMachineDeps)
   ipcMain.handle('remote.addresses', () => thisMachine.addresses())
   ipcMain.handle('remote.start', (_e, listen: unknown) => thisMachine.start(listen))
   ipcMain.handle('remote.stop', () => thisMachine.stop())
   ipcMain.handle('remote.pair', (_e, o: unknown) => thisMachine.pair(o))
   ipcMain.handle('remote.revoke', (_e, id: unknown) => thisMachine.revoke(id))
+  // Settings › Phones (Mobile M1 design §11), on the same settings, identity and Host. A person's clicks, as above.
+  const phones = createPhonesControl(thisMachineDeps)
+  ipcMain.handle('phones.shown', () => phonesShown({ env: process.env, packaged: app.isPackaged }))
+  ipcMain.handle('phones.status', () => phones.status())
+  ipcMain.handle('phones.on', (_e, listen?: unknown) => phones.on(listen))
+  ipcMain.handle('phones.off', () => phones.off())
+  ipcMain.handle('phones.offer', () => phones.offer())
+  ipcMain.handle('phones.offerWait', (_e, id: unknown, seen: unknown) => phones.offerWait(id, seen))
+  ipcMain.handle('phones.cancel', (_e, id: unknown) => phones.cancel(id))
+  ipcMain.handle('phones.answer', (_e, a: unknown) => phones.answer(a))
+  ipcMain.handle('phones.set', (_e, id: unknown, to: unknown) => phones.set(id, to))
+  ipcMain.handle('phones.revoke', (_e, id: unknown) => phones.revoke(id))
   // This computer as a Runtime: the local Host's own answer (runtime-status), or null when it cannot say.
   ipcMain.handle('remote.thisMachine', async () => {
     try {
@@ -6018,10 +6064,23 @@ export function registerIpc(
   ipcMain.handle('orch.command', (_e, projectPath: string, cmd: string, args: Record<string, unknown>, runtimeId?: string) =>
     orchRouter.command(projectPath, cmd, args, runtimeId)
   )
+  // A Task's video or image on another computer (mobile outputs design §6), for the viewer and a download: asked of its
+  // Run's Runtime, or, for a Run here whose Task ran elsewhere, of this computer's Host, which has the link there. Never a
+  // file of this computer: those are the local reader's, behind its allowlist
+  const taskMedia = (runtimeId: string, args: Record<string, unknown>): Promise<{ status: number; body: unknown }> =>
+    !isLocalRuntime(runtimeId)
+      ? orchRouter.command('', 'tasks-media-chunk', args, runtimeId)
+      : orch && mediaIsAway(orch.deps.getState(), 'tasks-media-chunk', args)
+        ? hostComputers('tasks-media-chunk', args)
+        : Promise.resolve({ status: 404, body: { code: 'FILE_NOT_FOUND', error: 'no Task of this computer has its files on another one by that name' } })
+  ipcMain.handle('media.task', (_e, runtimeId: unknown, args: unknown) => {
+    if (typeof runtimeId !== 'string' || typeof args !== 'object' || args === null) throw new Error('a look at a Task’s file names its Run’s computer and the file')
+    return taskMedia(runtimeId, args as Record<string, unknown>)
+  })
   // Server file downloads (server file operations design): main asks where, downloads in checked pieces over the
   // Runtime's link and sends the strip its rows; quitting cancels them (index.ts)
   const serverDownloads = createServerDownloads({
-    call: (runtimeId, cmd, args) => orchRouter.command('', cmd, args, runtimeId),
+    call: (runtimeId, cmd, args) => (cmd === 'tasks-media-chunk' ? taskMedia(runtimeId, args) : orchRouter.command('', cmd, args, runtimeId)),
     askDest: async (p) => {
       // Linux's dialog asks before replacing only when told to; the others always ask
       const r = await dialog.showSaveDialog(win, { defaultPath: p, properties: ['showOverwriteConfirmation'] })
@@ -6036,7 +6095,11 @@ export function registerIpc(
   // remote reader asks the file's Runtime for pieces with `files-chunk`. Never this computer's own Host (A2): the
   // router runs a call for `local` here, and this computer's files are the local reader's, behind its allowlist.
   registerRemoteMediaCall((runtimeId, cmd, args) =>
-    isLocalRuntime(runtimeId) ? Promise.resolve({ status: 404, body: { code: 'RUNTIME_NOT_FOUND', error: 'this computer is not a remote Runtime' } }) : orchRouter.command('', cmd, args, runtimeId)
+    cmd === 'tasks-media-chunk'
+      ? taskMedia(runtimeId, args)
+      : isLocalRuntime(runtimeId)
+        ? Promise.resolve({ status: 404, body: { code: 'RUNTIME_NOT_FOUND', error: 'this computer is not a remote Runtime' } })
+        : orchRouter.command('', cmd, args, runtimeId)
   )
   ipcMain.handle('serverFiles.download', (_e, a: unknown) => serverDownloads.download(a as Parameters<typeof serverDownloads.download>[0]))
   ipcMain.handle('serverFiles.cancel', (_e, id: unknown) => {
@@ -7980,6 +8043,14 @@ export function registerIpc(
         void answerSlackCard(core.chat, m.args)
           .then((value) => client.send({ t: 'orch-acted', call: m.call, ok: true, value }))
           .catch((err: unknown) => client.send({ t: 'orch-acted', call: m.call, ok: false, error: err instanceof Error ? err.message : String(err) }))
+        return
+      }
+      if (m.act === HOST_ACT_CHAT_INTERRUPT) {
+        void interruptChat(core.chat, m.args).then((value) => client.send({ t: 'orch-acted', call: m.call, ok: true, value }))
+        return
+      }
+      if (m.act === HOST_ACT_CHAT_MODELS || m.act === HOST_ACT_CHAT_SET_MODEL) {
+        void (m.act === HOST_ACT_CHAT_MODELS ? chatModels(core.chat, m.args) : setChatModel(core.chat, m.args)).then((value) => client.send({ t: 'orch-acted', call: m.call, ok: true, value }))
         return
       }
       // One thing the Host cannot do itself — spawn a session, touch a worktree (design §5). The

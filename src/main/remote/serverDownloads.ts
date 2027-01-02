@@ -6,6 +6,7 @@ import { rmSync } from 'node:fs'
 import { rename, rm, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { downloadInChunks, partPathOf } from '../../core/files/download'
+import type { TaskFileTarget } from '../../core/panes/tabId'
 import type { DownloadRow } from '../../core/types'
 
 /** The strip is told at most this often while a download runs (its last row always goes). */
@@ -40,7 +41,9 @@ const abortableSleep = (ms: number, signal: AbortSignal): Promise<void> =>
   })
 
 export type ServerDownloads = {
-  download(a: { runtimeId: string; projectId: string; rel: string }): Promise<{ id: string } | { cancelled: true }>
+  /** A file of a remote project, or a Task's on another computer (mobile outputs design §6), which ends with the computer it
+   *  is on. */
+  download(a: { runtimeId: string; projectId: string; rel: string } | TaskFileTarget): Promise<{ id: string } | { cancelled: true }>
   /** Writes a file the Runtime makes (its diagnostic file, remote logs and diagnosis design §5.6) where the person picks:
    *  the same dialog and the same row, with no total while it is being made. `make` gives the whole file; one that throws
    *  with a `reason` of its own is said by it. */
@@ -51,6 +54,18 @@ export type ServerDownloads = {
    *  failed for that reason, its part file removed as a cancel removes it. */
   cancelRuntime(runtimeId: string): void
   reveal(id: string): void
+}
+
+/** What a download asks for, from what the window sent: null when it names no file. `on`: the computer whose disconnecting
+ *  ends it. */
+type AskedDownload = { runtimeId: string; on: string; cmd?: 'tasks-media-chunk'; args: Record<string, string>; rel: string }
+function downloadOf(a: unknown): AskedDownload | null {
+  const o = (typeof a === 'object' && a !== null ? a : {}) as Record<string, unknown>
+  const has = (...keys: string[]): boolean => keys.every((k) => typeof o[k] === 'string' && o[k] !== '')
+  const s = o as Record<string, string>
+  if (has('runtimeId', 'computer', 'taskId', 'file')) return { runtimeId: s.runtimeId, on: s.computer, cmd: 'tasks-media-chunk', args: { id: s.taskId, file: s.file }, rel: s.file }
+  if (has('runtimeId', 'projectId', 'rel')) return { runtimeId: s.runtimeId, on: s.runtimeId, args: { root: s.projectId, path: s.rel }, rel: s.rel }
+  return null
 }
 
 export function createServerDownloads(d: {
@@ -113,10 +128,10 @@ export function createServerDownloads(d: {
       return { id }
     },
     async download(a) {
-      if (typeof a !== 'object' || a === null || typeof a.runtimeId !== 'string' || typeof a.projectId !== 'string' || typeof a.rel !== 'string' || a.rel === '')
-        throw new Error('a download names a runtime, a project and a file')
+      const file = downloadOf(a)
+      if (file === null) throw new Error('a download names a runtime, a project or a task, and a file')
       // Electron throws when the OS cannot say where Downloads is (a profile without one): the download goes on
-      const dest = await d.askDest(defaultSavePath(tried(d.downloadsDir), a.rel))
+      const dest = await d.askDest(defaultSavePath(tried(d.downloadsDir), file.rel))
       if (!dest) return { cancelled: true }
       const id = nextId()
       const name = basename(dest)
@@ -126,15 +141,15 @@ export function createServerDownloads(d: {
         return { id }
       }
       const ac = new AbortController()
-      running.set(id, { ac, dest, runtimeId: a.runtimeId })
+      running.set(id, { ac, dest, runtimeId: file.on })
       row({})
       // A part file no running download writes is one a crash left: the app runs once, so it is replaced
       await rm(partPathOf(dest), { force: true }).catch(() => {})
       let last = 0
       void downloadInChunks({
-        call: (cmd, args) => d.call(a.runtimeId, cmd, args),
-        root: a.projectId,
-        rel: a.rel,
+        call: (cmd, { root: _, path: __, ...piece }) => d.call(file.runtimeId, file.cmd ?? cmd, { ...file.args, ...piece }),
+        root: '',
+        rel: file.rel,
         dest,
         signal: ac.signal,
         onProgress: (done, total) => {

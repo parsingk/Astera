@@ -46,6 +46,8 @@ import { writeAgentProfiles } from '../core/agentProfiles/store'
 import { PtyRegistry } from './registry'
 import { ProcRegistry } from './procRegistry'
 import { registrySessions } from './sessions'
+import { attachCodexTurns } from './codexTurns'
+import type { Account } from '../core/types'
 import { encodeUserTurn } from '../core/chat/claudeProtocol'
 import { PTY_LOST_SIGHT_EXIT_CODE } from '../core/sessions/pty'
 import { HostRetiring } from '../core/host/hostRetiring'
@@ -53,6 +55,7 @@ import { pendingReportFileName, pendingReportsDirIn, serializePendingReport } fr
 import { createHostProjectRoots } from './projectRoots'
 import { createHostExits } from './exits'
 import { ensureProject } from '../core/orchestration/projects'
+import { keepOutputs, keptDirOf } from '../core/worktrees/keepOutputs'
 import { createHostRollTap } from './rollTapHost'
 import { EXIT_DEFER_MS } from '../core/orchestration/exec/exitOwner'
 import type { HostJournal } from './hostJournal'
@@ -2392,6 +2395,34 @@ describe('요청 영수증', () => {
     expect(shown.body).toMatchObject({ state: 'absent' })
   })
 
+  // Mobile M3b design §4.1: a Codex terminal says what it asks, so the rule that kept an agent from answering a Claude
+  // session's prompt keeps it from a Codex one's
+  it("an agent's sessions send is refused at a Codex question, and typed once it is answered", async () => {
+    const written: string[] = []
+    let say: (d: string) => void = () => {}
+    const ptys = new PtyRegistry({
+      spawn: () => ({ pid: 1, onData: (cb) => void (say = cb), onExit: () => {}, write: (d) => void written.push(d), resize: () => {}, kill: () => {}, pause: () => {}, resume: () => {} }),
+      log: () => {}
+    })
+    const codexTurns = attachCodexTurns({ registry: ptys, blockOf: () => null })
+    ptys.open({ id: 'pty-1', file: 'codex', args: [], opts: { cwd: 'D:/p', cols: 80, rows: 24, env: {} }, meta: { kind: 'session', id: 'ses-1', restore: { accountId: 'cx', cwd: 'D:/p' } } })
+    const procs = new ProcRegistry({
+      spawn: () => {
+        throw new Error('no line processes here')
+      },
+      log: () => {}
+    })
+    const accounts = async (): Promise<Account[]> => [{ id: 'cx', label: 'cx', configDir: 'D:/cx', color: '#000', createdAt: NOW, provider: 'codex' }]
+    const orch = orchOver({ hasApp: () => false, sessions: registrySessions({ ptys, procs, hookEventsDir: path.join(os.tmpdir(), 'astera-orch-test-no-hook-events'), accounts, codexTurns }) })
+    const send = () => orch.call({ cmd: 'sessions-send', args: { id: 'ses-1', text: 'go on' }, sessionId: 'ses-other' })
+    say('\u001b]7501;state=blocked:app=codex:kind=permission\u001b\\')
+    expect(await send()).toMatchObject({ status: 409, body: { error: expect.stringContaining('waiting on a permission prompt') } })
+    expect(written).toEqual([])
+    say('\u001b]7501;state=working:app=codex\u001b\\')
+    expect((await send()).status).toBe(200)
+    expect(written).toEqual(['go on', '\r'])
+  }, 15_000)
+
   /**
    * **대화 세션에 치는 것도 한 번만이다 — 두 길 모두**(CLI phase D4). 앱이 없으면 Host 가 줄 프로세스에
    * 어댑터의 바이트를 쓰고, 앱이 있으면 앱에 넘긴다. 어느 쪽이든 같은 요청 id 의 재시도는 첫 답을
@@ -4207,7 +4238,7 @@ describe('Host-local spawn (S2)', () => {
   /** The six HOST_DRIVES names as no-ops, and the rest of HostChecks beside them so the type holds. */
   const noChecks = (): HostChecks => ({
     startValidation: vi.fn(), startReview: vi.fn(), startRepair: vi.fn(), startExternalWork: vi.fn(),
-    repairTargetFor: vi.fn(() => null), repairOnce: vi.fn(async () => ({ ok: true as const })), lang: vi.fn(async () => 'en' as const),
+    repairTargetFor: vi.fn(() => null), repairOnce: vi.fn(async () => ({ ok: true as const })), recheck: vi.fn(async () => ({ ok: true as const })), lang: vi.fn(async () => 'en' as const),
     stopValidation: vi.fn(() => false), stopForeignValidations: vi.fn(async () => 0), closeOrphanedExternalReviews: vi.fn(async () => {}), externalInFlight: vi.fn(() => new Set<string>()), dispose: vi.fn(), checking: vi.fn(() => false), retryHeld: vi.fn(async () => {}), resumeSweep: vi.fn(), langNow: vi.fn(() => 'en' as const),
     accounts: vi.fn(async () => []), loginStatus: vi.fn(async () => false), settleHandedOff: vi.fn(async () => {})
   })
@@ -4247,6 +4278,20 @@ describe('Host-local spawn (S2)', () => {
     // Nobody drives, so nothing runs the check or fakes one: logged as not forwarded.
     expect(logs.some((l) => l.startsWith('startValidation was not forwarded'))).toBe(true)
     expect(checks.startValidation).not.toHaveBeenCalled()
+  })
+  it('asks about a check its start finds cut off in the language of the settings, as they are then', async () => {
+    const job = createJob(emptyState(), { objective: 'o', cwd: 'D:/p' }, NOW); if (!job.ok) throw new Error(job.error)
+    const run = startJobRun(job.state, job.value.id, NOW); if (!run.ok) throw new Error(run.error)
+    const task = createTask(run.state, { runId: run.value.id, title: 't', spec: 's', deps: [] }, NOW); if (!task.ok) throw new Error(task.error)
+    const left = { ...task.state, tasks: task.state.tasks.map((x) => (x.id === task.value.id ? { ...x, status: 'validating' } : x)) }
+    const asked = async (drive?: Parameters<typeof createHostOrch>[0]['drive']): Promise<string[]> => {
+      await fs.writeFile(path.join(dir, 'orchestration.json'), JSON.stringify(left))
+      const orch = orchOver({ hasApp: () => false, ...(drive ? { drive } : {}) })
+      await orch.loadUnattended()
+      return orch.state().gates.map((g) => g.question)
+    }
+    expect(await asked({ owns: () => true, checks: { ...noChecks(), lang: vi.fn(async () => 'ja' as const) } })).toEqual(['アプリが再起動したため、検査が中断されました。もう一度検査しますか?'])
+    expect(await asked()).toEqual(['The app restarted and the checks were cut off. Run them again?'])
   })
   it('answers validation-stop for the app only', async () => {
     const validationStop = vi.fn(() => true)
@@ -5076,6 +5121,28 @@ describe('the driver’s hooks (R3–R6)', () => {
     expect(await orch.drainOnce()).toBe(true)
     expect(orch.state().tasks.find((t) => t.id === taskId)?.status).toBe('completed')
     expect(await orch.drainOnce()).toBe(false) // once per Host life (C6)
+  })
+  // A folder that could not be removed after its renders were moved out: the person is told it is still there
+  it.each([['is gone', true], ['is still there', false]])('a Run past its thirty days: what was kept goes where the work folder %s', async (_, gone) => {
+    await seed()
+    const file = path.join(dir, 'orchestration.json')
+    const s = JSON.parse(await fs.readFile(file, 'utf8')) as OrchState
+    const wt = path.join(dir, 'wt', 'p', 'a')
+    await fs.mkdir(path.join(wt, 'out'), { recursive: true })
+    await fs.writeFile(path.join(wt, 'out', 'intro.mp4'), 'a film')
+    await keepOutputs(wt, { since: 0 })
+    if (gone) await fs.rm(wt, { recursive: true })
+    const old = '2020-01-01T00:00:00.000Z'
+    const task = s.tasks[0]
+    const over = { ...s, runs: s.runs.map((r) => ({ ...r, createdAt: old })), messages: [], tasks: s.tasks.map((t) => ({ ...t, status: 'completed', updatedAt: old })) }
+    await fs.writeFile(file, JSON.stringify({ ...over, dispatches: [{ id: 'd1', taskId: task.id, sessionId: 's1', accountId: 'a', provider: 'claude', attempt: 1, startedAt: old, endedAt: old, outcome: 'succeeded', cwd: wt }] }), 'utf8')
+    const lines: string[] = []
+    const orch = orchOver({ log: (m: string) => void lines.push(m) })
+    await orch.handle('jobs-list', {})
+    expect(orch.state().runs).toEqual([])
+    if (gone) return vi.waitFor(async () => expect(await fs.stat(keptDirOf(wt)).catch(() => null)).toBeNull())
+    await vi.waitFor(() => expect(lines.join('\n')).toContain(keptDirOf(wt)))
+    expect(await fs.readFile(path.join(keptDirOf(wt), 'out', 'intro.mp4'), 'utf8')).toBe('a film')
   })
   it('calls onLoaded once, after the drain, with loaded() already true (B2)', async () => {
     await seed()

@@ -4,9 +4,8 @@
 // demand, so it runs whether or not Slack or Account Rolling is on.
 //
 // - Claude terminal: status and prompt from its hook events (`sessionTurn`), usage and model from its statusline.
-// - Codex terminal: status from the end of its rollout (a turn started is working; a turn completed or interrupted is
-//   waiting; input written after that is unknown, since a few keys are not a turn and the rollout has not said), no
-//   prompt source, usage and model from the rollout.
+// - Codex terminal: status and prompt from what it says of itself and its rollout (`sessionTurn`, codexTurns.ts), usage and
+//   model from the rollout.
 // - Chat: status from the chat's turn, prompt from its open request, model from the chat, usage from the last usage
 //   event it sent (Claude; Codex chats send none). Only events seen since these facts began count: a chat whose last
 //   turn ended before (a Host restarted under it) has no usage until its next turn ends, rather than a stale figure.
@@ -20,6 +19,7 @@ import type { SessionUsage } from '../core/types'
 import type { ChatContextUsage, ChatRequest } from '../core/chat/types'
 import type { HostChats } from './hostChats'
 import type { SessionTurn } from './sessions'
+import type { CodexAsk } from '../core/sessions/codexAsk'
 import { parseStatusLinePayload, extractStatusLineModel } from '../core/usage/statusline'
 import { contextFromLines, sessionUsageOf } from '../core/usage/codex'
 import { limitStateFromLines } from '../core/rolling/codexSignal'
@@ -38,6 +38,10 @@ export interface SessionFacts {
   sources: SessionSources
   /** A chat's open approval or question cards, for a controller to show and answer (sessions-answer). */
   requests?: ChatRequest[]
+  /** Which process of the session those are of: Codex counts its requests from 0 in each, so an answer names it too. */
+  proc?: string
+  /** What a Codex terminal asks a permission for, to be answered at the terminal. Absent when it asks none, or nobody can tell. */
+  asking?: CodexAsk
   /** An OpenCode session's usage by model (model profiles design 3.9). Absent for every other session, and when none is known. */
   modelUsage?: ModelUsageTotal[]
   /** The model OpenCode reports the session runs on (design 3.6). Absent for every other session, and when none is known. */
@@ -48,11 +52,11 @@ export interface SessionFactsDeps {
   /** The one session asked about (performance audit H4: never the whole list for one id). */
   sessionById(id: string): Promise<HostSession | null>
   sessionTurn(id: string): Promise<SessionTurn | null>
+  /** What a Codex terminal asks a permission for (host/sessions.ts `askingOf`). */
+  askingOf?(id: string): Promise<CodexAsk | null>
   statusLinePayload(sessionId: string): Promise<unknown | null>
   /** The rollout a Codex terminal writes, from its pty's note; null before it is known. */
   rolloutOf(ptyId: string): string | null
-  /** When a person last wrote to this pty (registry `lastWrite`). */
-  lastWrite(ptyId: string): number | null
   chats: Pick<HostChats, 'turnOf' | 'requests' | 'chosenModelOf' | 'subscribe'> | null
   /** The Host's agent terminal sessions (S5b): agy's usage and model, and an OpenCode one's usage by model. Absent: an agent
    *  terminal has none of them. */
@@ -61,6 +65,7 @@ export interface SessionFactsDeps {
   readTail?(path: string): Promise<{ lines: string[]; mtimeMs: number } | null>
 }
 
+const UNKNOWN = { status: 'unknown', prompt: 'unknown' } as const
 const NO_SOURCES: SessionSources = { status: 'none', prompt: 'none', usage: 'none', conversation: 'none' }
 
 const readTailOf = async (path: string): Promise<{ lines: string[]; mtimeMs: number } | null> => {
@@ -68,27 +73,14 @@ const readTailOf = async (path: string): Promise<{ lines: string[]; mtimeMs: num
   return lines && st ? { lines, mtimeMs: st.mtimeMs } : null
 }
 
-/** The rollout's last turn mark: a start, an end, or nothing yet, with its time. */
-function lastTurnMark(lines: string[]): { kind: 'started' | 'complete'; at: number } | null {
-  for (let i = lines.length - 1; i >= 0; i--) {
-    let obj: unknown
-    try {
-      obj = JSON.parse(lines[i])
-    } catch {
-      continue
-    }
-    const o = obj as { type?: unknown; timestamp?: unknown; payload?: { type?: unknown } }
-    if (o?.type !== 'event_msg') continue
-    const t = o.payload?.type
-    const at = typeof o.timestamp === 'string' ? Date.parse(o.timestamp) : NaN
-    // An interrupted turn (Esc) ends as surely as a finished one (review I1).
-    if (t === 'task_complete' || t === 'turn_aborted') return { kind: 'complete', at }
-    if (t === 'task_started' || t === 'user_message') return { kind: 'started', at }
-  }
-  return null
+export interface SessionFactsReader {
+  factsOf(id: string): Promise<SessionFacts | null>
+  /** The status and prompt alone, as a list says them of every session: a file is read again only once it changed. */
+  turnOf(s: HostSession): Promise<Pick<SessionFacts, 'status' | 'prompt'>>
+  dispose(): void
 }
 
-export function createSessionFacts(d: SessionFactsDeps): { factsOf(id: string): Promise<SessionFacts | null>; dispose(): void } {
+export function createSessionFacts(d: SessionFactsDeps): SessionFactsReader {
   const readTail = d.readTail ?? readTailOf
   /** A Claude chat's last context figure, from its usage events. */
   const chatContext = new Map<string, ChatContextUsage>()
@@ -98,25 +90,21 @@ export function createSessionFacts(d: SessionFactsDeps): { factsOf(id: string): 
       else if (e.type === 'exit') chatContext.delete(sid)
     }) ?? null
 
-  const codex = async (s: HostSession, base: SessionFacts): Promise<SessionFacts> => {
-    const path = s.ptyId ? d.rolloutOf(s.ptyId) : null
-    const tail = path ? await readTail(path) : null
-    if (!tail) return base
-    const mark = lastTurnMark(tail.lines)
-    const wrote = s.ptyId ? d.lastWrite(s.ptyId) : null
-    let status: SessionFacts['status'] = 'unknown'
-    if (mark?.kind === 'started') status = 'working'
-    // Written to since the turn ended: a turn may have begun, or only a few keys were typed. Unknown, not a guess.
-    else if (mark?.kind === 'complete') status = wrote !== null && Number.isFinite(mark.at) && wrote > mark.at ? 'unknown' : 'waiting'
-    const usage = sessionUsageOf(contextFromLines(tail.lines), limitStateFromLines(tail.lines, Date.now()))
-    return { ...base, status: s.alive ? status : 'unknown', usage, model: extractCodexModel(tail.lines).model }
-  }
-
   /** A terminal's status and prompt off its turn. The prompt is answered only while the session waits; otherwise there is
    *  none, and an unknown status leaves it unknown. */
   const turnFacts = (turn: SessionTurn | null): Pick<SessionFacts, 'status' | 'prompt'> => {
     const status: SessionFacts['status'] = turn && turn.alive && turn.state !== 'unknown' ? turn.state : 'unknown'
     return { status, prompt: status === 'waiting' ? (turn?.prompt ?? null) : status === 'unknown' ? 'unknown' : null }
+  }
+
+  const codexTerminal = async (s: HostSession, base: SessionFacts): Promise<SessionFacts> => {
+    const path = s.ptyId ? d.rolloutOf(s.ptyId) : null
+    const [turn, tail] = await Promise.all([d.sessionTurn(s.id), path ? readTail(path) : null])
+    const said = turnFacts(turn)
+    const asking = said.prompt === 'permission' ? await d.askingOf?.(s.id) : null
+    const facts = { ...base, ...said, ...(asking ? { asking } : {}) }
+    if (!tail) return facts
+    return { ...facts, usage: sessionUsageOf(contextFromLines(tail.lines), limitStateFromLines(tail.lines, Date.now())), model: extractCodexModel(tail.lines).model }
   }
 
   const claudeTerminal = async (s: HostSession, base: SessionFacts): Promise<SessionFacts> => {
@@ -157,24 +145,34 @@ export function createSessionFacts(d: SessionFactsDeps): { factsOf(id: string): 
     return { ...base, ...turnFacts(await d.sessionTurn(s.id)), ...read }
   }
 
+  const chatTurn = (chats: NonNullable<SessionFactsDeps['chats']>, id: string): Pick<SessionFacts, 'status' | 'prompt'> => {
+    const turn = chats.turnOf(id)
+    if (!turn || !turn.alive) return UNKNOWN
+    const open = chats.requests(id)[0]
+    return { status: turn.status, prompt: open ? (open.kind === 'approval' ? 'permission' : 'question') : null }
+  }
+
   const chat = (s: HostSession, base: SessionFacts): SessionFacts => {
     if (!d.chats) return base
-    const turn = d.chats.turnOf(s.id)
     const requests = d.chats.requests(s.id)
-    const open = requests[0] ?? null
     const model = d.chats.chosenModelOf(s.id)
     const context = s.provider === 'claude' ? (chatContext.get(s.id) ?? null) : null
     return {
       ...base,
-      status: turn && turn.alive ? turn.status : 'unknown',
-      prompt: turn && turn.alive ? (open ? (open.kind === 'approval' ? 'permission' : 'question') : null) : 'unknown',
+      ...chatTurn(d.chats, s.id),
       usage: context ? chatSessionUsage({ context, model, limits: null, account: null }) : null,
       model,
-      requests
+      requests,
+      ...(s.procId ? { proc: s.procId } : {})
     }
   }
 
   return {
+    turnOf: async (s) => {
+      if ((s.sources ?? NO_SOURCES).status === 'none') return UNKNOWN
+      if (s.agent?.adapter !== 'pty' && s.kind === 'chat') return d.chats ? chatTurn(d.chats, s.id) : UNKNOWN
+      return turnFacts(await d.sessionTurn(s.id))
+    },
     factsOf: async (id) => {
       const s = await d.sessionById(id)
       if (!s) return null
@@ -183,7 +181,7 @@ export function createSessionFacts(d: SessionFactsDeps): { factsOf(id: string): 
       if (s.agent?.adapter === 'pty') return agentTerminal(s, base)
       if (sources.status === 'none') return base
       if (s.kind === 'chat') return chat(s, base)
-      return s.provider === 'codex' ? codex(s, base) : claudeTerminal(s, base)
+      return s.provider === 'codex' ? codexTerminal(s, base) : claudeTerminal(s, base)
     },
     dispose: () => stop?.()
   }

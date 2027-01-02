@@ -107,6 +107,8 @@ interface RigOpts {
   agentTurn?: (id: string) => { alive: boolean; state: 'working' | 'waiting' | 'unknown'; prompt: 'permission' | 'question' | null } | null
   /** The registry answers the coordinator's pty's last output: it draws for this many ms after the nudge is typed. */
   coordinatorDrawsFor?: number
+  /** Whether a session asks a person something now, as host/index.ts gives it. */
+  asks?: Parameters<typeof createHostDriving>[0]['asks']
   /** Every restart Gate the tick asks for is refused (interruptStalledTask answers not interrupted). */
   refuseGates?: boolean
   /** Leftovers Task 1: no appPid seam, so the real liveAppPid over the profile's app.pid and the server's
@@ -323,6 +325,7 @@ async function rig(o: RigOpts = {}) {
       return server.lastPid
     } },
     ...(o.agentTurn ? { agentTurn: o.agentTurn } : {}),
+    ...(o.asks ? { asks: o.asks } : {}),
     ...(o.acp ? { acp: () => o.acp! } : {}),
     ...(o.chat ? { chat: o.chat } : {}),
     spawner: { sessionBusy: (id) => (id === (o.coordinatorId ?? 'coord-1') && o.coordinatorId === undefined ? coordinator.busy : null), typeInto, isRetiring: () => spawner.retiring, inFlight: () => spawner.inFlightCount },
@@ -1191,6 +1194,17 @@ describe('createHostDriving — review round 1', () => {
     expect(h.typed().map(([, t]) => t)).toEqual([expect.stringMatching(/unread message/), '\r'])
     expect(h.typedAt()[1] - h.typedAt()[0]).toBeGreaterThanOrEqual(300 + ENTER_QUIET_MS)
   })
+  // Mobile M3b design §4.1: a Codex menu would lose the nudge and take its Enter for the first choice
+  it('types no nudge while the coordinator asks a person something', async () => {
+    let asking = true
+    const h = await rig({ sleepingCoordinator: true, asks: async (id) => id === 'coord-1' && asking })
+    await h.load()
+    await h.tickNow()
+    expect(h.typed()).toEqual([])
+    asking = false
+    await h.tickNow()
+    expect(h.typed().map(([, t]) => t)).toEqual([expect.stringMatching(/unread message/), '\r'])
+  })
 })
 
 // The final review of S4+S5, I2: the handover after an older app leaves runs the resume sweep, and that
@@ -1275,7 +1289,7 @@ describe('createHostDriving — a Task nobody is checking (final review I1)', ()
     await h.tickNow()
     expect(h.statusOf('tsk_v')).toBe('blocked')
     expect(h.gates()).toHaveLength(1)
-    expect(h.openGateQuestion()).toMatch(/검증이 중단되었습니다/)
+    expect(h.openGateQuestion()).toBe('The app restarted and the checks were cut off. Run them again?')
     await h.tickNow()
     expect(h.gates()).toHaveLength(1) // once
   })
@@ -1313,7 +1327,7 @@ describe('createHostDriving — a Task nobody is checking (final review I1)', ()
     h.clock = NOW_MS + 12_000
     await h.tickNow()
     expect(h.statusOf('tsk_r')).toBe('blocked')
-    expect(h.openGateQuestion()).toMatch(/검토가 중단되었습니다/)
+    expect(h.openGateQuestion()).toMatch(/^The review could not be run: the app restarted and the review was cut off\n/)
   })
 
   it('never gates a Task this Host is checking', async () => {

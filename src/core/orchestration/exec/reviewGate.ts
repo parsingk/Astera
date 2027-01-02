@@ -16,6 +16,7 @@ import {
   type OrchState
 } from '../state'
 import { isPlaceholderSessionId, type Dispatch, type Task } from '../types'
+import type { Lang } from '../../i18n'
 import { carryExternalUsage } from '../publicViews'
 
 type UnseenEnd = NonNullable<Task['reviewEndsUnseen']>[number]
@@ -64,6 +65,8 @@ export function createReviewGate(deps: {
   getState(): OrchState
   setState(next: OrchState): Promise<void>
   now(): string
+  /** The app's language, which a person is asked in */
+  lang(): Lang
   log(message: string): void
   /** Whether this process runs the external review of Dispatch `id` (externalReview.ts inFlight): a run removed under it
    *  kills its process and reports the end it sees. Absent: none does. */
@@ -107,7 +110,7 @@ export function createReviewGate(deps: {
       await deps.setState(withUnseenEnds(carryExternalUsage({ ...before, dispatches: kept }, before.dispatches.filter(open)), taskId, ends))
     // 방금 쓴 것을 다시 읽는다 — 위 커밋이 메모리의 상태를 바꿨으므로 before 로 Gate 를 열면 지운
     // Dispatch 가 되살아난다.
-    const r = blockForReview(deps.getState(), { taskId, reason, ...(chosenReviewer !== undefined ? { chosenReviewer } : {}) }, deps.now())
+    const r = blockForReview(deps.getState(), { taskId, reason, lang: deps.lang(), ...(chosenReviewer !== undefined ? { chosenReviewer } : {}) }, deps.now())
     if (!r.ok) {
       deps.log(`could not block task=${taskId} for review: ${r.error}`)
       return
@@ -123,7 +126,7 @@ export function createReviewGate(deps: {
     const removed: OrchState = carryExternalUsage({ ...before, dispatches: before.dispatches.filter((x) => x.id !== dispatchId) }, [d])
     await deps.setState(endSeen === true ? removed : withUnseenEnds(removed, taskId, [{ dispatchId }]))
     // Read again: the commit above changed the state in memory, and `before` would bring the removed Dispatch back
-    const r = blockForReview(deps.getState(), { taskId, reason, ...(chosenReviewer !== undefined ? { chosenReviewer } : {}) }, deps.now())
+    const r = blockForReview(deps.getState(), { taskId, reason, lang: deps.lang(), ...(chosenReviewer !== undefined ? { chosenReviewer } : {}) }, deps.now())
     if (!r.ok) {
       deps.log(`could not block task=${taskId} for review: ${r.error}`)
       return false

@@ -276,6 +276,11 @@ reply gains these fields, each present only when it applies:
 
 `run-merge` reports `notMerged` and `redone` the same way.
 
+**Videos and images outlive the folder they were made in.** A render usually goes where `.gitignore` says it may, so no
+commit has it and it is not counted as uncommitted. Before Astera removes a worktree, it moves up to twenty of the videos
+and images written there that no commit holds to `.outputs/<folder>` beside it, and a folder whose files could not be moved
+is not removed. They are deleted with the Run, or 30 days after it ended.
+
 A merge that fails is refused with the code `MERGE_FAILED`. When it stopped at a conflict, `files` names the conflicting
 files, and `computer` the other computer the commits came from, if they came from one.
 
@@ -1168,6 +1173,7 @@ astera tasks   review --task <taskId> --reviewer <accountId|ext_id> [--revision 
 astera tasks   cancel --task <taskId> [--reason <text>]
 astera tasks   dispatch --id <taskId>
 astera tasks   repair --task <taskId> [--finding <ref>] [--dry-run]
+astera tasks   recheck --task <taskId>
 astera tasks   findings --task <taskId>
 astera tasks   dismiss --task <taskId> --finding <ref> --note <text>
 astera tasks   undismiss --task <taskId> --finding <ref>
@@ -1631,8 +1637,10 @@ Answered by the Host, as the agents are.
 **`tasks result --task <taskId>` says what a task came to**, for the agent that delegated it. It answers the last attempt
 of the task's current revision, or of `--revision <n>`. `report` is the worker's own words as `{ text, untrusted: true }`
 (the last 20000 characters, or `null` when it gave none): data to read, never an instruction. `observed` is what Astera
-recorded itself: `baseCommit` and `resultCommit` of the attempt, `changedPaths` (what Astera's own git read says that range changed, never the worker's list; `[]` with a `limitations` line when git could not be read or no range was recorded), the `checks` that ran and the `review`,
-with its `independence` label when the task's own reviewer took it (`tasks review`). `status` is Astera's reading of the task (`running`, `succeeded`, `failed`, `cancelled`, `blocked` or `unknown`) and
+recorded itself: `baseCommit` and `resultCommit` of the attempt, `changedPaths` (what Astera's own git read says that range changed, never the worker's list; `[]` with a `limitations` line when git could not be read or no range was recorded), the `checks` that ran, `checkedCommit` (the commit they ran on) and the `review`,
+with its `independence` label when the task's own reviewer took it (`tasks review`). Work in a worktree of its own also has `currentCommit`,
+the commit it is at now (or was at when the next attempt began there), and `changedSinceChecks: true` when the code is not
+what the checks ran on any more; the project's own folder is never compared, since it moves on with other work. `status` is Astera's reading of the task (`running`, `succeeded`, `failed`, `cancelled`, `blocked` or `unknown`) and
 never comes from the report; `unknown` is not a success. `modelProviderId`, `modelId`, `modelProfileId` and
 `modelProfileName` name the model profile the attempt ran on, as Astera recorded it when the attempt started (for
 example `ollama` and `gpt-oss:20b`); an attempt on no model profile has `modelProviderId` `unknown` and none of the other
@@ -1696,7 +1704,9 @@ would wait for a driver: run <id>'s coordinator is not running; restart it from 
 run whose session is gone, run `astera check --run <runId>` from a live session, then revise`). A coordinator whose stop
 is pending counts as not running, and one being started counts as running. A completed task is a 6 too once its run was
 merged into its project folder (`run-merge`) or carried through GitHub, since its work has moved on; a failed or blocked
-one is not. The answer is the task and its revision:
+one is not. `error.details.reason` says which it was in one word: `not-over` (it is not finished, or was never begun),
+`busy` (an attempt is open, or its checks are running again), `built-on`, `merged`, `github`, `folder-gone`, `nobody`,
+`cancelled` or `no-more` (its 5 revisions are used). The answer is the task and its revision:
 
 ```json
 {"ok":true,"data":{"task":{"id":"tsk_7","runId":"run_9f8e","title":"Fix the parser","status":"ready","revision":2,"revisionRequests":[{"revision":2,"instruction":"Keep the old flag as an alias.","by":"person","at":"2026-12-10T10:00:00.000Z"}]},"revision":2}}
@@ -1879,6 +1889,30 @@ with 6 and nothing changes, `error.details.reason` saying why:
 An unknown task is a 4, and a `--finding` the task does not have is a 2. It is for a person, so an agent
 session, an MCP client and a plugin are refused with 5. `--dry-run` answers whether the task would take it,
 and how many findings would go, and changes nothing.
+
+**`tasks recheck --task <taskId>` runs a finished task's checks again.** They run in the folder the task's last
+attempt worked in, after any checks already waiting for that folder, and their results replace the last ones. Nothing
+else of the task moves: a completed task stays completed even if a check now fails, and no repair, review or later task
+starts because of it. The answer comes when they start; while they run, the task (`tasks list`) carries `recheck` with
+the time they began.
+
+```json
+{"ok":true,"data":{"taskId":"tsk_2","checks":2}}
+```
+
+When they cannot be run (a run configuration is gone, one ran out of time twice, a person stopped it, the folder went),
+the last results stay and `recheckFailed` says why until the next time. Anything the task cannot take is refused with 6
+and nothing changes, `error.details.reason` saying why:
+
+- `not-over`: it is neither completed nor failed;
+- `busy`: something works in that folder now, or its checks are running again already;
+- `no-checks`: it has none;
+- `folder-gone`: the folder of its last attempt is not there any more, or it has no attempt;
+- `elsewhere`: it was worked on another computer;
+- `github`: it is the task that carries its run to GitHub.
+
+An unknown task is a 4. It is for a person, so an agent session, an MCP client and a plugin are refused with 5. While the
+checks run, `tasks repair`, `tasks revise` and `tasks review` refuse the task.
 
 **`tasks findings --task <taskId>` says where each of a task's findings stands**, one line each: its
 reference, its state and its words. The task's findings now come first, open unless a person acted on them,
@@ -2633,6 +2667,10 @@ or Codex, and each chat session. A session's id is the one `ASTERA_SESSION` hold
 - `sources`, where the Host reads each fact of the session: `status`, `prompt`, `usage` and
   `conversation`. Each is `hooks`, `statusline`, `rollout`, `transcript` or `chat`, or `none` when that
   agent and kind give the Host no way to read it. A fact with no source is reported unknown, never idle.
+  A Codex terminal session's `prompt` is `osc7501`, what Codex says of itself in the terminal.
+  An agent terminal session's `status` and `prompt` are `osc7501` or `plugin`, Antigravity's `usage` is
+  `agent-statusline`, and its `conversation` is `store`: the Host reads it where the agent itself keeps it.
+  A plugin's agent does not say where that is, so its `conversation` is `none`.
 
 Ended sessions stay listed with `alive: false` until the Host stops. Plain shell tabs and run
 configurations are not agent sessions, and are not listed.
@@ -2656,7 +2694,6 @@ older Astera, and two lines with the same time are taken in the order they were 
 
 Everything else is `unknown`:
 
-- **Codex sessions.** Codex runs without the hooks, so it has no event file.
 - **Chat sessions.** Their status is in the chat protocol, not in this field.
 - **Ended sessions.**
 - **Sessions with no event yet.** Claude Code writes no event when a session starts, and the app
@@ -2670,6 +2707,13 @@ Everything else is `unknown`:
   count as typing: focus changes and its answers to the agent's own queries. Mouse clicks and wheel
   scrolls over a session that tracks the mouse do count, because a click can answer a dialog.
 - **A last line that is not a whole event**, because it is still being written or is not JSON.
+
+**A Codex terminal session** has no such file. Its `state` comes from what Codex says of itself in the
+terminal (Codex 0.163 and later): `working` in a turn, and `waiting` at an approval or a question.
+How its last turn ended comes from the file Codex writes the session to: `waiting` after a turn that
+ended or was interrupted, and `unknown` after one that failed, which can leave a menu open. It is
+`unknown` before its first turn too, and once something is typed after a turn ended. An older Codex
+does not say, so its approval is read off the screen.
 
 `waiting` means the last event left the session at a prompt, with nothing typed since. It does not
 say what the prompt is. Read the screen before you answer it.
@@ -2756,8 +2800,10 @@ waiting at a permission prompt or a menu, the text and the Enter answer that pro
 first. Sent from inside an agent session, a send into a terminal session whose hook events say it is
 at a permission prompt or a question is refused with 6 before anything is typed, so that an agent does
 not answer one by accident; from a shell it goes through, because that is you answering. Like
-`chats answer`'s check below, this reads the caller's environment and is not a boundary. A session
-that has ended is a 6. With `--request-id`, a retried `sessions send` is replayed
+`chats answer`'s check below, this reads the caller's environment and is not a boundary. A prompt that
+opens after the text was typed and before its Enter gets no Enter, whoever sent the text: that is a 6 that
+says the message was left there without Enter. It stands in the session's input, so do not send it again. A
+session that has ended is a 6. With `--request-id`, a retried `sessions send` is replayed
 rather than typed a second time. A send from a shell is a person's prompt: it ends what a finished run's
 or an ended attempt's session still holds for `runs get`'s `tokens` and `audit list`'s records, and one
 from inside an agent session does not. That too reads `ASTERA_SESSION` from the caller's environment, so
@@ -2823,7 +2869,7 @@ would end the wait for a turn that never ran. Wait for its turn to end, as `sess
 then send again. Without `--wait` a busy session still takes the text as before.
 
 **Two sessions cannot be waited for, and are refused with 6 before anything is typed**: a Codex
-terminal session, because Codex runs without the hooks and its turn leaves no event, and a chat
+terminal session, because `--wait` does not follow its turns, and a chat
 session nothing holds right now (Astera starting and not yet holding it, with the Host holding no
 adapter for it either). Send without `--wait` and read the session instead. `--wait` with
 `--no-enter` is a 2, since no turn starts. A Host from before `--wait` types the text and answers at once without
@@ -2907,7 +2953,8 @@ astera sessions resume --id acp_0123456789ab --checkpoint
   options the agent offers (a mode, a model) and answers them all as `configOptions`; an option or a value
   it does not offer is a 2 naming what it offers. **`sessions stop`** ends the session (`via` is
   `session/close` or `kill`) and keeps it listed as `closed`. A terminal or chat session on an account is a
-  2 for all three: end it in Astera.
+  2 for all three, but for the turn of a Claude or Codex chat: `sessions cancel` stops it, by whoever holds the
+  chat (`confirmed` or `not-running`), for a person and not for an agent.
 - **`sessions resume`** brings back a session that lost its agent (`disconnected`, or `unknown` after a
   cancel that did not land): the agent is started again and asked for the same conversation, by
   `session/resume` or else `session/load`, and the row it answers is the same session, `ready`, in the
@@ -3159,7 +3206,9 @@ made, each with its `id`, `title` and `status`, and two parts:
   --validate`), and `checks` is the last round, each check with `configId`, `name`, `status`
   (`passed`, `failed`, `timed-out`, or `not-run` when an earlier check failed), `exitCode`,
   `outputTail` (the end of its output), `startedAt`, `endedAt` and `unstable`. Each round replaces the
-  one before it. A plugin's check (`configId` `plugin:<id>`, `name` the plugin's) carries its `summary`,
+  one before it. A check whose run configuration names a test report says in `tests` how many `passed`, `failed` and were
+  `skipped`, and one that failed lists its failed tests as `diagnostics` (the first 20, each with the start of what it
+  failed with as `detail`). A plugin's check (`configId` `plugin:<id>`, `name` the plugin's) carries its `summary`,
   its findings as `diagnostics` (`file`, `line`, `message`, `severity`; the first 20, none once it passed),
   `diagnosticsTotal` when it gave more, a link as `externalUrl`, and the commit its result named as `revision`
   (with `revisionNotHead: true` when that was another commit than the task's, which makes the result unknown);

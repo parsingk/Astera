@@ -2,7 +2,8 @@ import { describe, it, expect, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { REVOKE_RETRY_MS, controllerRecordsFile, createControllerRegistry, sha256Base64url, type ControllerRecord } from './controllers'
+import { controllerRecordsFile, createControllerRegistry, sha256Base64url, type ControllerRecord } from './controllers'
+import { REVOKE_RETRY_MS } from './recordSaves'
 import { openSecretStore } from '../core/secrets/secretStore'
 
 const clock = () => {

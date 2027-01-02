@@ -23,14 +23,16 @@ const SHAPES: ReadonlyArray<[start: string, rest: string]> = [
 const START = `(?:(?<![A-Za-z0-9_-])|${AFTER_ESCAPE})`
 
 const RULES: Array<[RegExp, string]> = [
-  // JSON fields: "token", "tokenHash", "code" (pairing codes), whatever their value.
-  [/("(?:token|tokenHash|code)"\s*:\s*)"[^"]*"/g, '$1"[redacted]"'],
+  // JSON fields: "token", "tokenHash", "code" (pairing codes), and a phone's "offer" and "digits", whatever their value.
+  [/("(?:token|tokenHash|code|offer|digits)"\s*:\s*)"[^"]*"/g, '$1"[redacted]"'],
   // The same fields as Node's inspect prints them (an Error or an object on stderr): bare keys, values in '.
-  [/(\b(?:token|tokenHash|code)\s*:\s*)'[^']*'/g, "$1'[redacted]'"],
+  [/(\b(?:token|tokenHash|code|offer|digits)\s*:\s*)'[^']*'/g, "$1'[redacted]'"],
   // Command-line arguments: --token x, --token=x, --code x, --code=x.
   [/(--(?:token|code)(?:=|\s+))\S+/g, '$1[redacted]'],
   // The pairing string carries the code.
   [/astera-pair:v1:\S+/g, 'astera-pair:[redacted]'],
+  // So does the text of a phone's QR code.
+  [/astera-phone:v1:\S+/g, 'astera-phone:[redacted]'],
   // A 43-character base64url run (a 32-byte token) after the word "token".
   [/(token\W{1,3})[A-Za-z0-9_-]{43}\b/gi, '$1[redacted]'],
   // Credentials known by their shape alone (remote logs and diagnosis design §5.2). Each starts only where a run of its
@@ -200,14 +202,14 @@ const KEYS: ReadonlyArray<[string, string]> = [
   ['(?<=[_-])token\\s*[:=]\\s*', 'i'],
   ['(?<=[a-z0-9])(?:Secret|Password|ApiKey|AccessToken|RefreshToken)\\s*[:=]\\s*', '']
 ]
-const INSPECT_KEY = '\\b(?:token|tokenHash|code)\\s*:\\s*'
+const INSPECT_KEY = '\\b(?:token|tokenHash|code|offer|digits)\\s*:\\s*'
 /** A value in `'` with no closing one. */
 const OPEN_QUOTED = [...KEYS, [INSPECT_KEY, ''] as const].map(([key, flags]) => new RegExp(`(${key})'[^']*$`, flags))
 /** The other values that reach the text's end, so that what follows may still be theirs. Group 1 is what is in front. */
 const OPEN_BARE = [
   ...KEYS.map(([key, flags]) => new RegExp(`(${key})[^\\s"',;&}]+$`, flags)),
   /(--(?:token|code)(?:=|\s+))\S+$/,
-  /()astera-pair:v1:\S*$/,
+  /()astera-(?:pair|phone):v1:\S*$/,
   /(token\W{1,3})[A-Za-z0-9_-]{8,}$/i,
   /(\bBearer\s+)\S+$/,
   /(\bauthorization\s*[:=]\s*)(?:[a-z0-9-]+\s+)?[^\s"',;]*$/i,
@@ -236,7 +238,7 @@ function jsonValueOpenAt(s: string): number {
   for (let m = field.exec(s); m !== null; m = field.exec(s)) {
     const content = m.index + m[0].length
     const close = closingQuote(s, content)
-    if (close === -1) return SECRET_NAME.test(m[1]) || SECRET_NAME_CAMEL.test(m[1]) || /^(?:token|tokenHash|code)$/.test(m[1]) ? content : s.length
+    if (close === -1) return SECRET_NAME.test(m[1]) || SECRET_NAME_CAMEL.test(m[1]) || /^(?:token|tokenHash|code|offer|digits)$/.test(m[1]) ? content : s.length
     field.lastIndex = close + 1
   }
   return s.length

@@ -25,6 +25,7 @@ export interface ChatRollSpawn {
   bypassPermissions?: boolean
   title?: string
   model?: string | null
+  effort?: string | null
   startWithBypass?: boolean
   restoreExtra?: RollSpawnExtra
   /** Who started the chain (SessionInfo.startedBy), kept by the roll. */
@@ -61,6 +62,7 @@ export function chatSpawnOptsOf(
     ...(o.bypassPermissions !== undefined ? { bypassPermissions: o.bypassPermissions } : {}),
     ...(o.title !== undefined ? { title: o.title } : {}),
     ...(o.model !== undefined ? { model: o.model } : {}),
+    ...(o.effort !== undefined ? { effort: o.effort } : {}),
     ...(o.startWithBypass !== undefined ? { startWithBypass: o.startWithBypass } : {}),
     ...(o.restoreExtra !== undefined ? { restoreExtra: o.restoreExtra } : {}),
     ...(o.startedBy ? { startedBy: o.startedBy } : {}),

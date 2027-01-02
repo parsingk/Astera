@@ -258,6 +258,13 @@ describe('downloadInChunks', () => {
     expect(r.slept.length).toBe(2)
   })
 
+  it.each(['HOST_NOT_RUNNING', 'HOST_LOST', 'TIMEOUT'])('waits for this computer’s own Host too, which a Task given to another computer is read through (%s)', async (code) => {
+    const s = server(() => Buffer.from('0123456789'), { before: (n) => (n === 2 ? { status: 409, body: { code, error: 'no Host' } } : undefined) })
+    const r = run(s.call)
+    expect(await r.done).toEqual({ ok: true, size: 10 })
+    expect(r.slept.length).toBe(1)
+  })
+
   it('gives up after 300 000 ms offline and removes the part file', async () => {
     const s = server(() => Buffer.from('0123456789'), { before: (n) => (n > 1 ? { status: 504, body: { code: 'REMOTE_TIMEOUT', error: 'timed out' } } : undefined) })
     const r = run(s.call)

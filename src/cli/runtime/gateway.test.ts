@@ -7,7 +7,8 @@ import { buildCertificate, certificatePem, spkiSha256 } from '../../core/remote/
 import { connectRuntime, type RuntimeLink } from '../../core/remote/client'
 import { sha256Base64url } from '../../host/controllers'
 import { chunksOf } from '../../core/remote/chunks'
-import { bindCode, isLoopbackPeer, startGateway, type GatewayHandle, type GatewayLimits } from './gateway'
+import { callOn, dial, makePhone } from '../../host/phoneTestClient'
+import { bindCode, GATEWAY_LIMITS, isLoopbackPeer, startGateway, type GatewayHandle, type GatewayLimits } from './gateway'
 
 const identity = (() => {
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
@@ -166,6 +167,16 @@ describe('startGateway (remote runtime design §2.3, §3.1, §3.2)', () => {
     })
     const l = await g.connect()
     await expect(l.auth('t', {})).rejects.toMatchObject({ code: 'RUNTIME_BUSY' })
+  })
+  // Mobile M1 design §5: with only phones let in, the Gateway runs while Remote is off for computers. One that was told its
+  // token is no good would give up for good (link.ts FINAL)
+  it('says Remote is off as RUNTIME_OFFLINE, which a paired computer tries again after', async () => {
+    const g = await start({}, (f, reply) => {
+      if (f.t === 'auth') reply({ t: 'authed', conn: f.conn, ok: false, code: 'RUNTIME_OFFLINE' })
+      if (f.t === 'redeem') reply({ t: 'redeemed', conn: f.conn, ok: false, reason: 'off' })
+    })
+    await expect((await g.connect()).auth('t', {})).rejects.toMatchObject({ code: 'RUNTIME_OFFLINE', message: expect.stringContaining('off') })
+    await expect((await g.connect()).redeem('ABC', 'x', {})).rejects.toMatchObject({ code: 'RUNTIME_OFFLINE' })
   })
   it('closes a peer that never speaks, and frees its slot (Review Focus 5)', async () => {
     const g = await start({ connections: 1, firstFrameMs: 100 })
@@ -340,15 +351,6 @@ describe('startGateway (remote runtime design §2.3, §3.1, §3.2)', () => {
     expect(bindCode(Object.assign(new Error('x'), { code: 'EPERM' }))).toBe('BIND_DENIED')
     expect(bindCode(Object.assign(new Error('x'), { code: 'EADDRNOTAVAIL' }))).toBe('BIND_ADDRESS')
   })
-  it('reports an address this machine does not have as gateway-failed BIND_ADDRESS', async () => {
-    const toHost = new PassThrough()
-    const lines: string[] = []
-    toHost.on('data', (d: Buffer) => lines.push(d.toString()))
-    // 192.0.2.1 is TEST-NET-1 (RFC 5737): never an address of this machine.
-    const gw = await startGateway({ identity, listen: '192.0.2.1', port: 0, link: { input: new PassThrough(), output: toHost } })
-    expect(gw).toMatchObject({ error: { code: 'BIND_ADDRESS' } })
-    expect(JSON.parse(lines.join(''))).toMatchObject({ t: 'gateway-failed', code: 'BIND_ADDRESS' })
-  })
   it('reports a port in use as gateway-failed BIND_IN_USE', async () => {
     const blocker = net.createServer()
     await new Promise<void>((r) => blocker.listen(0, '127.0.0.1', r))
@@ -374,6 +376,20 @@ describe('the Gateway before the handshake (Phase 3 review)', () => {
     })
     expect(closedAt).toBeLessThan(2000)
   })
+  it('closes, as it stops, a peer that is still at its handshake, and does not wait for it', async () => {
+    const g = await start()
+    // One that says nothing yet, and one whose handshake would be done after the Gateway let go of everyone
+    const silent = net.connect(g.gw.port, '127.0.0.1')
+    await new Promise((r) => silent.once('connect', r))
+    const late = tls.connect({ port: g.gw.port, host: '127.0.0.1', rejectUnauthorized: false })
+    const gone = Promise.all([silent, late].map((s) => new Promise((r) => (s.on('error', () => {}), s.once('close', r)))))
+    await new Promise((r) => late.once('connect', r))
+    const at = Date.now()
+    await g.gw.close()
+    await gone
+    expect(Date.now() - at).toBeLessThan(2_000)
+  })
+
   it('an address holds at most perAddress open sockets, the handshake not yet done', async () => {
     const g = await start({ perAddress: 3 }, undefined, undefined, () => false)
     const raws = Array.from({ length: 4 }, () => {
@@ -598,5 +614,256 @@ describe('gateway — loopback peers', () => {
   it('knows a loopback address in every form a socket reports it', () => {
     for (const a of ['127.0.0.1', '127.5.6.7', '::1', '::ffff:127.0.0.1', '::FFFF:127.9.0.1']) expect(isLoopbackPeer(a), a).toBe(true)
     for (const a of ['10.0.0.2', '128.0.0.1', '::ffff:10.0.0.2', '::2', 'fe80::1', '1270.0.0.1', '?', '']) expect(isLoopbackPeer(a), a).toBe(false)
+  })
+})
+
+// Mobile M1 design §6, §7: the Gateway passes a phone's frames on and keeps the order they may come in. The Host decides.
+describe('a phone at the Gateway', () => {
+  const PAIR = { t: 'phone-pair', offer: 'AAECAwQFBgcICQoLDA0ODw', key: 'MFkw', name: 'Pixel', signature: 'MEUC', protocol: { min: 1, max: 1 } }
+  const HELLO_P = { t: 'phone-hello', device: 'ph_1', protocol: { min: 1, max: 1 } }
+  const ready = { t: 'phone-ready', protocol: 1 }
+  /** A Host that lets every phone in. */
+  const lets = (f: Record<string, unknown>, reply: (m: unknown) => void): void => {
+    if (f.t === 'phone-hello') reply({ t: 'phone', conn: f.conn, then: 'prove', frame: { t: 'phone-challenge', nonce: 'BwcH', protocol: 1 } })
+    if (f.t === 'phone-proof') reply({ t: 'phone', conn: f.conn, then: 'ready', frame: ready })
+    if (f.t === 'call') reply({ t: 'result', conn: f.conn, id: f.id, status: 200, body: { cmd: f.cmd } })
+  }
+  const signIn = async (port: number, over: { answerPings?: boolean } = {}) => {
+    const c = await dial({ port, pin: identity.spkiSha256, ...over })
+    c.send(HELLO_P)
+    await c.next('phone-challenge')
+    c.send({ t: 'phone-proof', signature: 'MEUC' })
+    return { c, answer: await c.next('phone-ready', 'error') }
+  }
+
+  it('signs in by challenge and proof, and then calls', async () => {
+    const g = await start({}, lets)
+    const { c, answer } = await signIn(g.gw.port)
+    expect(answer).toEqual(ready)
+    expect(await callOn(c, 'jobs-list')).toEqual({ status: 200, body: { cmd: 'jobs-list' } })
+    expect(g.seen.slice(1, 3)).toEqual([{ ...HELLO_P, conn: 'c1' }, { t: 'phone-proof', conn: 'c1', signature: 'MEUC', client: {} }])
+    c.close()
+    await until(() => g.seen.some((f) => f.t === 'conn-closed'))
+  })
+  it('takes no proof before a challenge, no call before the sign-in, and no second hello', async () => {
+    const g = await start({}, (f, reply) => f.t !== 'phone-proof' && lets(f, reply))
+    const tries: unknown[][] = [[{ t: 'phone-proof', signature: 'MEUC' }], [HELLO_P, { t: 'call', id: '1', cmd: 'jobs-list', args: {} }], [HELLO_P, HELLO_P], [HELLO_P, { t: 'auth', token: 'good-token', client: {} }]]
+    for (const frames of tries) {
+      const c = await dial({ port: g.gw.port, pin: identity.spkiSha256 })
+      c.send(frames[0])
+      if (frames[1]) {
+        await c.next('phone-challenge')
+        c.send(frames[1])
+      }
+      expect((await c.next('error'))?.code, JSON.stringify(frames)).toMatch(/REMOTE_BAD_FRAME|RUNTIME_AUTH_FAILED/)
+      await c.closed
+    }
+    expect(g.seen.filter((f) => f.t === 'call' || f.t === 'auth')).toEqual([])
+  })
+  it('keeps a phone that waits for the person past the time a sign-in has, and passes the end on', async () => {
+    const g = await start({ answerMs: 60, firstFrameMs: 60, pingMs: 20, silenceMs: 100 }, (f, reply) => {
+      if (f.t !== 'phone-pair') return
+      reply({ t: 'phone', conn: f.conn, then: 'wait', frame: { t: 'phone-waiting', ms: 120_000 } })
+      setTimeout(() => reply({ t: 'phone', conn: f.conn, then: 'close', frame: { t: 'phone-paired', device: 'ph_1' } }), 300)
+    })
+    const c = await dial({ port: g.gw.port, pin: identity.spkiSha256 })
+    c.send(PAIR)
+    expect(await c.next('phone-waiting')).toEqual({ t: 'phone-waiting', ms: 120_000 })
+    expect(await c.next('phone-paired', 'error')).toEqual({ t: 'phone-paired', device: 'ph_1' })
+    expect(await c.next('closing')).toEqual({ t: 'closing', code: 'PAIRED' })
+    await c.closed
+  })
+  it('lets a waiting phone that went silent go, and one that waited too long', async () => {
+    const waits = (f: Record<string, unknown>, reply: (m: unknown) => void): void => {
+      if (f.t === 'phone-pair') reply({ t: 'phone', conn: f.conn, then: 'wait', frame: { t: 'phone-waiting', ms: 120_000 } })
+    }
+    const quiet = await start({ pingMs: 20, silenceMs: 80 }, waits)
+    const a = await dial({ port: quiet.gw.port, pin: identity.spkiSha256, answerPings: false })
+    a.send(PAIR)
+    expect((await a.next('error'))?.code).toBe('REMOTE_TIMEOUT')
+    const long = await start({ phoneWaitMs: 80 }, waits)
+    const b = await dial({ port: long.gw.port, pin: identity.spkiSha256 })
+    b.send(PAIR)
+    expect((await b.next('error'))?.code).toBe('REMOTE_TIMEOUT')
+    await until(() => long.seen.some((f) => f.t === 'conn-closed'))
+  })
+  it('gives a phone no more time to sign the challenge than it has', async () => {
+    const g = await start({ phoneProofMs: 60 }, lets)
+    const c = await dial({ port: g.gw.port, pin: identity.spkiSha256 })
+    c.send(HELLO_P)
+    await c.next('phone-challenge')
+    expect((await c.next('error'))?.code).toBe('REMOTE_TIMEOUT')
+  })
+  it('pings a phone at rest every four minutes and keeps it for ten, and one that wakes as before', async () => {
+    expect([GATEWAY_LIMITS.restPingMs, GATEWAY_LIMITS.restSilenceMs]).toEqual([240_000, 600_000])
+    const g = await start({ pingMs: 30, silenceMs: 100, restPingMs: 150, restSilenceMs: 60_000 }, lets)
+    const { c } = await signIn(g.gw.port, { answerPings: false })
+    c.send({ t: 'phone-rest', on: true })
+    await callOn(c, 'jobs-list')
+    const pings = (): number => c.frames.filter((f) => f.t === 'ping').length
+    const before = pings()
+    await new Promise((r) => setTimeout(r, 500))
+    expect(pings() - before).toBeGreaterThanOrEqual(2)
+    expect(pings() - before).toBeLessThanOrEqual(4)
+    expect(c.frames.some((f) => f.t === 'error')).toBe(false)
+    c.send({ t: 'phone-rest', on: false })
+    expect((await c.next('error'))?.code).toBe('REMOTE_TIMEOUT')
+    expect(g.seen.some((f) => f.t === 'phone-rest')).toBe(false)
+  })
+  it('lets a phone at rest go that has not been heard for too long', async () => {
+    const g = await start({ pingMs: 30, silenceMs: 60_000, restPingMs: 30, restSilenceMs: 100 }, lets)
+    const { c } = await signIn(g.gw.port, { answerPings: false })
+    c.send({ t: 'phone-rest', on: true })
+    expect((await c.next('error'))?.code).toBe('REMOTE_TIMEOUT')
+  })
+  it('takes rest from a phone that is signed in, and from nobody else', async () => {
+    const g = await start({}, (f, reply) => (f.t === 'auth' ? reply({ t: 'authed', conn: f.conn, ok: true, hello: HELLO }) : f.t !== 'phone-proof' && lets(f, reply)))
+    const tries: Array<{ first: unknown; answer: string }> = [
+      { first: { t: 'auth', token: 'good-token', client: {} }, answer: 'hello' },
+      { first: HELLO_P, answer: 'phone-challenge' }
+    ]
+    for (const t of tries) {
+      const c = await dial({ port: g.gw.port, pin: identity.spkiSha256 })
+      c.send(t.first)
+      await c.next(t.answer)
+      c.send({ t: 'phone-rest', on: true })
+      expect((await c.next('error'))?.code, t.answer).toBe('REMOTE_BAD_FRAME')
+      await c.closed
+    }
+  })
+  it('says why the Host refused, and closes with it', async () => {
+    const g = await start({}, (f, reply) => f.t === 'phone-hello' && reply({ t: 'phone', conn: f.conn, then: 'close', frame: { t: 'phone-refused', code: 'PHONE_PROTOCOL', protocol: { min: 1, max: 1 } } }))
+    const c = await dial({ port: g.gw.port, pin: identity.spkiSha256 })
+    c.send(HELLO_P)
+    expect(await c.next('phone-refused')).toEqual({ t: 'phone-refused', code: 'PHONE_PROTOCOL', protocol: { min: 1, max: 1 } })
+    expect(await c.next('closing')).toEqual({ t: 'closing', code: 'PHONE_PROTOCOL' })
+  })
+  it('counts phones that pair with the computers that do, and phones signed in with the computers signed in', async () => {
+    const g = await start({ redeemPerMinute: 2, connections: 1 }, (f, reply) => {
+      lets(f, reply)
+      if (f.t === 'phone-pair') reply({ t: 'phone', conn: f.conn, then: 'close', frame: { t: 'phone-refused', code: 'PHONE_OFFER_ENDED' } })
+      if (f.t === 'redeem') reply({ t: 'redeemed', conn: f.conn, ok: false, reason: 'unknown' })
+      if (f.t === 'auth') reply({ t: 'authed', conn: f.conn, ok: true, hello: HELLO })
+    })
+    const tryPair = async (m: unknown): Promise<unknown> => {
+      const c = await dial({ port: g.gw.port, pin: identity.spkiSha256 })
+      c.send(m)
+      const f = await c.next('phone-refused', 'error')
+      await c.closed
+      return f?.code
+    }
+    expect(await tryPair(PAIR)).toBe('PHONE_OFFER_ENDED')
+    expect(await tryPair({ t: 'redeem', code: 'ABC', name: 'pc', client: {} })).toBe('RUNTIME_AUTH_FAILED')
+    expect(await tryPair(PAIR)).toBe('RUNTIME_BUSY')
+    const first = await signIn(g.gw.port)
+    expect(first.answer?.t).toBe('phone-ready')
+    expect((await signIn(g.gw.port)).answer).toMatchObject({ t: 'error', code: 'RUNTIME_BUSY' })
+  })
+  it('will not speak to a computer whose key is not the one in the QR code', async () => {
+    const g = await start({}, lets)
+    const p = makePhone()
+    p.device = 'ph_1'
+    p.computer = { port: g.gw.port, pin: 'A'.repeat(43) }
+    await expect(p.signIn()).rejects.toThrow('different identity')
+    expect(g.seen.filter((f) => f.t !== 'gateway-ready')).toEqual([])
+  })
+})
+
+// Mobile M1 design §5: the computers' address, the phones' and 127.0.0.1, where the computers that come through SSH arrive,
+// each by itself: one this computer has no more (a laptop on another network) does not take the others down
+describe('the addresses a Gateway listens at', () => {
+  // 192.0.2.1 is TEST-NET-1 (RFC 5737): never an address of this machine
+  const NOT_HERE = '192.0.2.1'
+  const at = async (listen: string, more: { port?: number; phones?: string[]; limits?: Partial<GatewayLimits> } = {}) => {
+    const said: string[] = []
+    const frames: Array<Record<string, unknown>> = []
+    const toHost = new PassThrough()
+    toHost.on('data', (d: Buffer) => {
+      for (const line of d.toString().split('\n').filter(Boolean)) frames.push(JSON.parse(line) as Record<string, unknown>)
+    })
+    const gw = await startGateway({ identity, listen, port: 0, link: { input: new PassThrough(), output: toHost }, log: (m) => said.push(m), ...more })
+    if ('error' in gw) throw new Error(gw.error.message)
+    open.push({ gw, links: [] })
+    return { gw, said, frames }
+  }
+  const reaches = async (host: string, port: number): Promise<boolean> => {
+    try {
+      const l = await connectRuntime({ host, port, pin: identity.spkiSha256 })
+      l.close()
+      return true
+    } catch {
+      return false
+    }
+  }
+  const taken = async (address: string): Promise<{ port: number; free(): Promise<void> }> => {
+    const s = net.createServer()
+    await new Promise<void>((r) => s.listen(0, address, r))
+    return { port: (s.address() as net.AddressInfo).port, free: () => new Promise((r) => void s.close(() => r())) }
+  }
+  // macOS answers only at 127.0.0.1 unless an alias is made by hand
+  const elsewhere = it.skipIf(process.platform === 'darwin')
+
+  elsewhere('answers at its address and at 127.0.0.1, on one port', async () => {
+    const { gw, frames } = await at('127.0.0.2')
+    expect(frames).toEqual([{ t: 'gateway-ready', port: gw.port, address: '127.0.0.2', fingerprint: identity.spkiSha256 }])
+    expect(await reaches('127.0.0.2', gw.port)).toBe(true)
+    expect(await reaches('127.0.0.1', gw.port)).toBe(true)
+    await gw.close()
+    expect(await reaches('127.0.0.1', gw.port)).toBe(false)
+  })
+  elsewhere('runs all the same when another program has that port at 127.0.0.1, and says so', async () => {
+    const other = await taken('127.0.0.1')
+    const { gw, said } = await at('127.0.0.2', { port: other.port })
+    expect(await reaches('127.0.0.2', gw.port)).toBe(true)
+    expect(said).toEqual([expect.stringContaining('127.0.0.1')])
+    await other.free()
+  })
+  it('opens nothing more when it listens at 127.0.0.1 already', async () => {
+    const { gw, said } = await at('127.0.0.1')
+    expect(await reaches('127.0.0.1', gw.port)).toBe(true)
+    expect(said).toEqual([])
+  })
+  it('goes on at 127.0.0.1 when its address is not this computer’s any more, and says which failed', async () => {
+    const { gw, frames } = await at(NOT_HERE)
+    expect(frames).toEqual([{ t: 'gateway-failed', code: 'BIND_ADDRESS', message: expect.any(String) }])
+    expect(await reaches('127.0.0.1', gw.port)).toBe(true)
+  })
+  it('listens for phones at their addresses too, and says of each how that went', async () => {
+    const { gw, frames } = await at('127.0.0.1', { phones: [NOT_HERE, '192.0.2.2'] })
+    expect(frames).toEqual([
+      { t: 'gateway-ready', port: gw.port, address: '127.0.0.1', fingerprint: identity.spkiSha256 },
+      { t: 'gateway-phones-failed', address: NOT_HERE, code: 'BIND_ADDRESS', message: expect.any(String) },
+      { t: 'gateway-phones-failed', address: '192.0.2.2', code: 'BIND_ADDRESS', message: expect.any(String) }
+    ])
+  })
+  elsewhere('answers a phone at each of the phones’ addresses, and no computer', async () => {
+    const { gw, frames } = await at('127.0.0.1', { phones: ['127.0.0.2', '127.0.0.3'] })
+    for (const address of ['127.0.0.2', '127.0.0.3']) expect(frames).toContainEqual({ t: 'gateway-phones-ready', port: gw.port, address, fingerprint: identity.spkiSha256 })
+    const said = async (host: string, m: unknown): Promise<unknown> => {
+      const c = await dial({ host, port: gw.port, pin: identity.spkiSha256 })
+      c.send(m)
+      const f = await Promise.race([c.next('error'), new Promise((r) => setTimeout(() => r('asked'), 150))])
+      c.close()
+      return f === 'asked' ? f : (f as { code: string }).code
+    }
+    for (const m of [{ t: 'auth', token: 'good-token', client: {} }, { t: 'redeem', code: 'ABC', name: 'pc', client: {} }]) {
+      expect(await said('127.0.0.2', m), m.t).toBe('RUNTIME_OFFLINE')
+      expect(await said('127.0.0.3', m), m.t).toBe('RUNTIME_OFFLINE')
+      expect(await said('127.0.0.1', m), m.t).toBe('asked')
+    }
+    expect(await said('127.0.0.2', { t: 'phone-hello', device: 'ph_1', protocol: { min: 1, max: 1 } })).toBe('asked')
+    // Neither the token nor the code went on to the Host from there
+    expect(frames.filter((f) => f.t === 'auth' || f.t === 'redeem')).toHaveLength(2)
+  })
+  elsewhere('tries an address that failed again, and says when it listens there', async () => {
+    const other = await taken('127.0.0.2')
+    const { gw, frames } = await at('127.0.0.2', { port: other.port, limits: { rebindMs: 30 } })
+    await new Promise((r) => setTimeout(r, 120))
+    // Said once, however often it fails the same way
+    expect(frames).toEqual([{ t: 'gateway-failed', code: 'BIND_IN_USE', message: expect.any(String) }])
+    await other.free()
+    await until(() => frames.length === 2)
+    expect(frames[1]).toMatchObject({ t: 'gateway-ready', port: gw.port, address: '127.0.0.2' })
+    expect(await reaches('127.0.0.2', gw.port)).toBe(true)
   })
 })

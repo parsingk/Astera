@@ -48,6 +48,12 @@ describe('agentReview words', () => {
     expect(attributionBadge(en, undefined)).toBeNull()
   })
 
+  it('names the computer an attempt ran on, whose account and session are not known here', () => {
+    const { accountId, sessionId, ...e } = evidence
+    const title = attributionTitle(en, { kind: 'agent', level: 'recorded-range', evidence: [{ ...e, computer: 'build-box' }] })
+    expect(title.split('\n')[0]).toBe(`Claude · build-box · ${en('agentReview.range', { base: 'aaaaaaa', head: 'bbbbbbb' })}`)
+  })
+
   it('titles a badge with each attempt’s evidence, its level or why, and the limit', () => {
     const agent = attributionTitle(en, { kind: 'agent', level: 'observe-audit', evidence: [evidence] })
     expect(agent).toContain('claude-a')

@@ -97,6 +97,7 @@ async function runtime(o: { scrollback?: number; now?: () => number } = {}) {
     log: () => {},
     onReady: () => {},
     onFailed: () => {},
+    onPhones: () => {},
     onHardCap: () => {},
     ptys: registry
   })

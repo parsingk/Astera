@@ -10,7 +10,7 @@ import type { ChangedFile } from '../../../core/git/changedFile'
 import type { Dispatch } from '../../../core/orchestration/types'
 import type { DiffFinding } from '../../../core/review/types'
 import type { OrchDoor } from '../lib/orchDoor'
-import { changesView, type ChangesView } from '../lib/changesView'
+import { changesView, noListText, type ChangesView } from '../lib/changesView'
 import { attemptLabel, attributionBadge, attributionTitle, partRangeLabel } from '../lib/agentReview'
 import { useI18n } from '../i18n/I18nProvider'
 import { DiffView } from './DiffView'
@@ -27,6 +27,7 @@ export function ChangedFilesBlock({
   door,
   runId,
   taskId,
+  away,
   reviewOn,
   taskTitleOf,
   onDraftRepair,
@@ -35,6 +36,8 @@ export function ChangedFilesBlock({
   door: OrchDoor
   runId: string
   taskId?: string
+  /** The computer the work is still under way on (changesView.ts workingOn). */
+  away?: string
   /** The agent-aware review's switch (workspaceFeatures.agentReview): the attempt selector and the badges. */
   reviewOn: boolean
   /** A Task's title, to name a Run's Task part's range (final review M11). */
@@ -183,7 +186,7 @@ export function ChangedFilesBlock({
           {/* The limit the person decided to state (2026-11-27), on screen and not only in each badge's title (final review M7) */}
           {reviewOn && reply.attribution !== undefined && <p className="modal-hint changed-files-limit">{t('agentReview.limit')}</p>}
           {reply.git === null ? (
-            <p className="modal-hint">{t(reply.unavailable === 'not-recorded' ? 'jobs.changes.notRecorded' : 'jobs.changes.gitFailed')}</p>
+            <p className="modal-hint">{noListText(reply.unavailable, away, t)}</p>
           ) : files!.length === 0 ? (
             <p className="modal-hint">{t('jobs.changes.empty')}</p>
           ) : (

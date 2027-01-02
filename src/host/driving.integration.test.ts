@@ -138,6 +138,8 @@ async function rig(o: RigOpts) {
     path.join(profileDir, 'app-settings.json'),
     JSON.stringify({
       orchAlwaysOnMigrated: true,
+      // Not the system's: what a person is asked here is read below
+      lang: 'es',
       ...(o.externalReviewer
         ? {
             externalReviewers: [{ id: 'ext_0123abcd', name: 'Fake', command: process.execPath, args: [agentWrapper, ...o.externalReviewer.args, '--pidfile', agentPidFile] }],
@@ -228,6 +230,7 @@ async function rig(o: RigOpts) {
     ptys: registry,
     procs,
     getState: () => orchOf().state(),
+    lang: () => 'en',
     broadcast: () => {},
     log,
     app: { hasApp: () => server.app, act: async () => { throw new Error('the rig’s app answers no act') } },
@@ -929,7 +932,7 @@ describe('the Host drives with no app (§9.3)', { timeout: 40_000 }, () => {
     await h.wiring.driving.tick()
     expect(h.task(h.onlyTaskId).status).toBe('blocked')
     expect(h.openGates()).toHaveLength(1)
-    expect(h.openGates()[0].question).toMatch(/검증이 중단되었습니다/)
+    expect(h.openGates()[0].question).toBe('La aplicación se reinició y las comprobaciones se interrumpieron. ¿Ejecutarlas de nuevo?')
   })
 
   // A53: an older app and a newer one together. The start goes to an app that does not run it; the older
@@ -956,7 +959,7 @@ describe('the Host drives with no app (§9.3)', { timeout: 40_000 }, () => {
     h.skew.ms = 12_000
     await h.wiring.driving.tick()
     expect(h.task(h.onlyTaskId).status).toBe('blocked')
-    expect(h.openGates()[0].question).toMatch(/검증이 중단되었습니다/)
+    expect(h.openGates()[0].question).toBe('La aplicación se reinició y las comprobaciones se interrumpieron. ¿Ejecutarlas de nuevo?')
   })
 
   it('never gates a Task whose check this Host is running (I1)', async () => {
@@ -1090,7 +1093,7 @@ describe('the Host drives with no app (§9.3)', { timeout: 40_000 }, () => {
   // host/server.ts armIdle reads `remote`; what counts is remotePlacement.test.ts's
   it('index.ts keeps the Host for a Task that waits for another computer, as it does while Remote is on', () => {
     const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'index.ts'), 'utf8')
-    expect(src).toMatch(/remote: remoteEnabled \|\| waitsOnRemotes\(orch\.state\(\), Date\.now\(\)\)/)
+    expect(src).toMatch(/remote: remoteAccess\.open\(\) \|\| waitsOnRemotes\(orch\.state\(\), Date\.now\(\)\)/)
   })
 
   it('announces dispatch and rolling exactly when it announces spawn, and index.ts builds the driving and the rolling through their compositions (R7, N11, S6 R17)', () => {

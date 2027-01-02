@@ -257,6 +257,19 @@ describe('astera runtime (remote runtime design §2.9)', () => {
     expect(m.settings().enabled).toBe(false)
     expect(await runRuntimeCommand('runtime-status', {}, deps)).toMatchObject({ ok: true })
   })
+  // Mobile M1 design §5: with only phones let in the Gateway listens all the same, so its port is checked as well
+  it('status says phones are let in, and checks the port for them alone', async () => {
+    const m = machine({ hostUp: false })
+    const tried: string[] = []
+    m.deps.portTaken = async (listen, p) => (tried.push(`${listen}:${p}`), false)
+    await m.deps.writeSettings({ phones: true, phonesListen: ['192.168.0.10'] })
+    expect(await runRuntimeCommand('runtime-status', {}, m.deps)).toMatchObject({ ok: true, body: { enabled: false, phones: true, phonesListen: ['192.168.0.10'], listen: '127.0.0.1' } })
+    expect(tried).toEqual(['192.168.0.10:47831'])
+    await m.deps.writeSettings({ phones: false })
+    const off = await runRuntimeCommand('runtime-status', {}, m.deps)
+    expect(off.ok && 'phones' in off.body).toBe(false)
+    expect(tried).toHaveLength(1)
+  })
   it('start refuses a port that is not a number before it writes anything', async () => {
     const m = machine()
     expect(await runRuntimeCommand('runtime-start', { port: 'x' }, m.deps)).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS' } })

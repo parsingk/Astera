@@ -146,6 +146,7 @@ async function runtime(o: { streamPerKey?: number } = {}) {
     log: (m) => void logs.push(m),
     onReady: () => {},
     onFailed: () => {},
+    onPhones: () => {},
     onHardCap: () => {},
     ptys,
     ...(o.streamPerKey !== undefined ? { streamPerKey: o.streamPerKey } : {})

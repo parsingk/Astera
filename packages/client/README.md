@@ -106,6 +106,7 @@ for await (const e of astera.events.subscribe({ types: ['run.completed', 'run.fa
 |---|---|---|
 | `job.created`, `job.updated` | a Job is made; one of its own fields changes (not its derived outcome or progress) | `Job` |
 | `run.started` | a Run is made | `Run` |
+| `run.paused`, `run.resumed` | a Run with work left is stopped; it goes on | `Run` |
 | `run.completed`, `run.failed` | its Tasks' outcome leaves `running` | `Run` |
 | `task.started` | a worker starts on a Task (a retry or a repair included), once it has its session | `Task` |
 | `task.completed`, `task.failed` | a Task completes; fails (a failure it will retry included) | `Task` |
@@ -115,6 +116,7 @@ for await (const e of astera.events.subscribe({ types: ['run.completed', 'run.fa
 | `completion.repair_started` | a repair of a failed check or review starts, once its worker has its session | `TaskCompletion` |
 | `completion.converged`, `completion.exhausted` | a Task is done; its repairs ran out | `TaskCompletion` |
 | `session.input_needed` | a session turns to waiting on a person (a permission, a question), once per turn into it | `{ session, prompt }` |
+| `session.turn_ended` | a session comes to the end of a turn and asks nothing (one that a usage limit or an error ended is not told where the Host can tell) | `{ session }` |
 | `session.limit_waiting` | a session stops at a usage limit and waits for it to reset | `{ session, scope?, nextRetryAt? }` |
 | `session.account_switched` | a session goes on under another account | `{ session, accountLabel }` |
 | `github.pr_bound` | a GitHub lifecycle Run's branch was bound to a pull request Astera found (one Astera opened is `github.pr_created`) | `Run` |
@@ -149,8 +151,8 @@ for await (const e of astera.events.subscribe({ types: ['run.completed', 'run.fa
 - A subscription outlives a Host restart: a call that fails because the Host went away or did not answer is sent
   again from the same cursor after 250 ms, 1 s, then every 5 s. It ends only on `break`/`return()`, its `signal`, or
   an error waiting cannot mend (a Host too old for events answers `VERSION_MISMATCH`).
-- Not produced yet: `run.cancelled` (a Run has no cancel; a stop pauses), `runtime.*`. Local Host only for
-  now.
+- Not produced yet: `run.cancelled` (a Run has no cancel; a stop pauses, which is `run.paused`), `runtime.*`. Local Host
+  only for now.
 
 It is versioned apart from the Astera app, and 0.x, so a minor version may still change names:
 [CHANGELOG.md](https://github.com/parsingk/Astera/blob/main/packages/client/CHANGELOG.md) says what each version

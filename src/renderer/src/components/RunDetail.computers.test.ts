@@ -25,7 +25,7 @@ const draw = (tasks: JobTask[], events: JobEvent[] = [], props: Partial<React.Co
       run, projectPath: 'D:/p', runId: 'run_1', reviewOn: false,
       detail: { events, layers: [tasks.map((x) => x.id)], deps: {}, cyclic: [] } as unknown as RunDetailData,
       door: { readOnlyReason: null } as never,
-      canOpenSession: () => false, onOpenSession: () => {}, onShowOlderJournal: () => {}, onClose: () => {},
+      canOpenSession: () => false, onOpenSession: () => {}, onOpenMedia: () => {}, onOpenTaskMedia: () => {}, onShowOlderJournal: () => {}, onClose: () => {},
       ...props
     })
   ).replace(/&quot;/g, '"')

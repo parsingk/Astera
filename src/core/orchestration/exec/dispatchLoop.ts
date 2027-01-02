@@ -48,7 +48,7 @@ import { coordinatorStarting, jobOf, pausedForTask, workSandboxed, type OrchStat
 import { DEFAULT_CONCURRENCY, FAILURE_LIMIT, revisionOf, type JobRun, type Message, type Task } from '../types'
 import { tasksOwnedBy } from '../running'
 import { outcomeOf } from '../view'
-import { ptyDriver } from '../../sessions/sessionDriver'
+import { ptyDriver, SessionAsks, type Asks } from '../../sessions/sessionDriver'
 import type { Integration, MergeSource } from './integrateGit'
 import { StartRefused, type TaskEnd } from './startCommit'
 
@@ -187,6 +187,9 @@ export interface DispatchLoopContext {
    *  session to have drawn the nudge and gone quiet (ptyDriver): Codex swallows an Enter that comes right after a long
    *  text (openai/codex#56982). Left out, Enter goes ENTER_DELAY_MS after the nudge. */
   lastOutputAt?(sessionId: string): number | null
+  /** Whether the session asks a person something now (sessionDriver.ts Asks): no nudge is typed into it then. Optional:
+   *  without it a nudge goes by `sessionBusy` alone. */
+  asks?: Asks
   /** When a person last typed into the session, in ms since the epoch, or null when this process has
    *  not seen it (FINISHED_RUN_GRACE_MS). Only a person's typing: never this loop's own `typeInto`, a
    *  prompt a spawn or a roll types, or a terminal's own reports. In memory, so a restart forgets it.
@@ -578,13 +581,13 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     if (!existing && accounts.length === 0 && (owner ? jobOf(state, owner) : undefined)?.agentProfileId === undefined)
       return {
         kind: 'gate',
-        reason: `워크트리를 합치다 충돌이 나서 통합 Task 가 필요한데, 그것을 돌릴 계정이 없습니다(합칠 Task 들이 계정 없이 돌았습니다). ${runRoot} 에서 직접 병합한 뒤 이 질문에 답하세요: ${work.reason}`,
+        reason: t(c.lang(), 'jobs.gate.integrationNoAccount', { root: runRoot, reason: work.reason }),
         why: `the worktrees it depends on conflict, and no account is there to run the integration task on: ${work.reason}`
       }
     if (existing) {
       return {
         kind: 'gate',
-        reason: `통합 Task 가 끝났는데도 워크트리를 합칠 수 없습니다: ${work.reason}`,
+        reason: t(c.lang(), 'jobs.gate.integrationStillConflicts', { reason: work.reason }),
         why: `the worktrees it depends on still cannot be merged although the integration task finished: ${work.reason}`
       }
     }
@@ -600,12 +603,10 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
       // 두 번 만들지 않는다(integrate.ts 의 integrationTaskFor).
       parent: at.taskId,
       deps: worktreeDepsOf(state, at.taskId),
-      // 제목은 그래프에 뜨므로 사람의 말(한국어)이고 — 같은 파일의 Gate 질문이
-      // 그렇다 — spec 본문은 에이전트가 읽으므로 영어다(buildSpecFile 의 의무 절과
-      // 같은 이유). 둘 다 i18n 카탈로그에 넣지 않는다: 그 카탈로그는 렌더러의 문구를
-      // 위한 것이고 이 문구는 main 에서 조립된다. 80자로 자르는 것은 title 을 주지
-      // 않았을 때 task-create 가 하는 것과 같은 길이다.
-      title: `워크트리 병합: ${task.title}`.slice(0, 80),
+      // 제목은 그래프에 뜨므로 앱 언어의 말이고 — 같은 파일의 Gate 질문이 그렇다 —
+      // spec 본문은 에이전트가 읽으므로 영어다(buildSpecFile 의 의무 절과 같은 이유).
+      // 80자로 자르는 것은 title 을 주지 않았을 때 task-create 가 하는 것과 같은 길이다.
+      title: t(c.lang(), 'jobs.integration.title', { title: task.title }).slice(0, 80),
       spec: buildIntegrationSpec({
         mergeInto: runRoot,
         reason: work.reason,
@@ -615,7 +616,7 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     if (created.status >= 400) {
       return {
         kind: 'gate',
-        reason: `워크트리를 합칠 통합 Task 를 만들지 못했습니다: ${saidBy(created.body)}`,
+        reason: t(c.lang(), 'jobs.gate.integrationNotMade', { reason: saidBy(created.body) }),
         why: `the integration task that merges the worktrees it depends on could not be made: ${saidBy(created.body)}`
       }
     }
@@ -702,7 +703,7 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     if (run.worktree === undefined)
       return {
         kind: 'gate',
-        reason: '이 Run 에는 자기 브랜치가 없어 GitHub 으로 가져갈 수 없습니다',
+        reason: t(c.lang(), 'jobs.gate.lifecycleNoBranch'),
         why: 'the run has no branch of its own to carry through GitHub'
       }
     const accounts = latestAccounts(task.deps.map((id) => state.tasks.find((t) => t.id === id)))
@@ -712,7 +713,7 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     if (started.status >= 400)
       return {
         kind: 'gate',
-        reason: `GitHub 전달을 시작하지 못했습니다: ${saidBy(started.body)}`,
+        reason: t(c.lang(), 'jobs.gate.lifecycleNotStarted', { reason: saidBy(started.body) }),
         why: `the GitHub lifecycle could not start: ${saidBy(started.body)}`
       }
     log(`scheduler: lifecycle task=${l.taskId} checks its run's root`)
@@ -749,7 +750,7 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
         if (set.status >= 400)
           return {
             kind: 'gate',
-            reason: `Run 워크트리를 기록하지 못했습니다: ${saidBy(set.body)}`,
+            reason: t(c.lang(), 'jobs.gate.runWorktreeNotRecorded', { reason: saidBy(set.body) }),
             why: `the run worktree could not be recorded: ${saidBy(set.body)}`
           }
         log(`scheduler: run=${run.id} works in ${created}`)
@@ -777,7 +778,7 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
         // 것이 상태 변경이다).
         return {
           kind: 'gate',
-          reason: `Run 워크트리를 만들지 못했습니다: ${String(e)}`,
+          reason: t(c.lang(), 'jobs.gate.runWorktreeNotMade', { reason: String(e) }),
           why: `the run worktree could not be made: ${String(e)}`
         }
       }
@@ -812,7 +813,7 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     if (workSandboxed(state, task))
       return {
         kind: 'gate',
-        reason: '이 Task 는 sandbox 안에서 돌아야 하는데, 외부 에이전트는 sandbox 안에서 돌 수 없습니다. 계정을 쓰는 Task 를 새로 만들거나 이 Task 를 실패로 닫으세요.',
+        reason: t(c.lang(), 'jobs.gate.externalNoSandbox'),
         why: `task ${slot.taskId} must run in a sandbox, and an external agent cannot be sandboxed`
       }
     const runRoot = runRootOf(run, jobOf(state, run))
@@ -1182,7 +1183,7 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
             const end = await startLifecycle(l)
             if (end?.kind === 'gate') await gateSlot(l.taskId, end.reason)
           } catch (e) {
-            await gateSlot(l.taskId, `GitHub 전달을 시작하지 못했습니다: ${String(e)}`)
+            await gateSlot(l.taskId, t(c.lang(), 'jobs.gate.lifecycleNotStarted', { reason: String(e) }))
           }
         }
         // Not of work another computer handed over and does not ask for any more (several-remotes design §12)
@@ -1240,12 +1241,12 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
             }
             if (end.kind === 'gate') await gateSlot(slot.taskId, end.reason)
             else if (end.kind === 'refused' && !stoppedMeanwhile(slot))
-              await gateSlot(slot.taskId, `이 Task 를 시작하지 못했습니다: ${saidBy(end.reply.body)}`)
+              await gateSlot(slot.taskId, t(c.lang(), 'jobs.gate.taskNotStarted', { reason: saidBy(end.reply.body) }))
             // Held by the command layer's gate after this loop's own look let it through (another start took the
             // place, or the disk filled meanwhile): the slot waits, and the others of this round are still tried
             else if (end.kind === 'held') noteWaiting(1, end.hold)
           } catch (e) {
-            await gateSlot(slot.taskId, `이 Task 를 시작하지 못했습니다: ${String(e)}`)
+            await gateSlot(slot.taskId, t(c.lang(), 'jobs.gate.taskNotStarted', { reason: String(e) }))
           }
         }
       } while (scheduleAgain)
@@ -1561,10 +1562,18 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
       // 앱의 UI 언어로 타이핑하다 같은 어긋남을 겪었고, 그 주석이 이유를 적어 두었다.
       // The nudge and its Enter go the way `sessions send` types into a session (core/sessions/sessionDriver.ts)
       // A delegated Task's result among them is said, with the command that reads it (universal agents Task 15, nudgeTextOf)
-      await ptyDriver({ write: (id, text) => c.typeInto(id, text), lastOutputAt: c.lastOutputAt?.bind(c) }).deliver(
-        m.sessionId,
-        nudgeTextOf(c.getState(), m.messageIds)
-      )
+      try {
+        await ptyDriver({ write: (id, text) => c.typeInto(id, text), lastOutputAt: c.lastOutputAt?.bind(c), asks: c.asks?.bind(c) }).deliver(
+          m.sessionId,
+          nudgeTextOf(c.getState(), m.messageIds)
+        )
+      } catch (e) {
+        if (!(e instanceof SessionAsks)) throw e
+        // One already in its input stays remembered: typed again on the next tick, it would stand there twice
+        if (!e.typed) notTyped(m)
+        else log(`coordinator nudge typed, not sent run=${m.runId}: ${e.message}`)
+        continue
+      }
       log(`coordinator nudged run=${m.runId} session=${m.sessionId} unread=${m.messageIds.length}`)
     }
     if (c.chat) await chatNewsPass(c.chat)

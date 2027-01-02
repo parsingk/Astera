@@ -3,7 +3,7 @@
 Astera's remote work was built against 48 promises. This page says what holds each of them. The table is read by
 `scripts/remote-checks.test.mjs`, which fails when a test, a file or a check named here is no longer there.
 
-The short names are checks that run in CI before every merge (on macOS, in a CI run started by hand), on computers of
+The short names are checks that run in CI before every merge (on macOS, only in a CI run asked to with `mac_app`), on computers of
 their own:
 
 - **A**: the app itself, started and driven as a person does (`scripts/app-check/flow.mjs`), on Linux, Windows and macOS.
@@ -52,7 +52,7 @@ In all of them an agent that stands in for Claude does the Jobs' work.
 | RW-34 | A saved source changes the page without loading it again | held | A4 |
 | RW-35 | A preview reaches the remote’s own loopback and nothing else | held | `src/main/remote/previewForwards.test.ts` "forwards to the remote’s loopback only, and to a port a listener can have"<br>`src/core/remote/previewForward.test.ts` "refuses what is not a remote address" |
 | RW-36 | A previewed page has nothing of the app’s | held | A4<br>`src/main/preview/guestPrefs.test.ts` "are none of the app’s, whatever the tag asks for"<br>`src/main/ipcGuard.test.ts` "refuses another webContents, a subframe, a frame that is gone and another document" |
-| RW-37 | A render on the remote is found when it ends, with how it ended | held in part | A5<br>`src/host/runs/serverOutputs.test.ts` "lists the media written since the run started, relative to the project root"<br>By hand, 2026-12-27: a Remotion render of 6,000 frames with the link silent for 90 s in it ended once, with one file; one the system killed for want of memory was called unfinished<br>Not seen: Remotion in CI, where the render is FFmpeg’s |
+| RW-37 | A render on the remote is found when it ends, with how it ended | held in part | A5<br>`src/core/files/outputs.test.ts` "lists the media written since the run started, relative to the project root"<br>By hand, 2026-12-27: a Remotion render of 6,000 frames with the link silent for 90 s in it ended once, with one file; one the system killed for want of memory was called unfinished<br>Not seen: Remotion in CI, where the render is FFmpeg’s |
 | RW-38 | A video’s length, size and codecs are what is in the file | held | A5<br>`src/host/media/probe.test.ts` "reads the first video and audio streams and the length" |
 | RW-39 | A render that was stopped is not called finished | held | A5<br>`src/host/runs/endRun.test.ts` |
 | RW-40 | A large video is played and moved in without being held in memory | held | A5<br>`src/main/media/remoteProtocol.test.ts` "grow with what is read: none beside the first, one with the second, two from then on"<br>`src/main/media/remoteProtocol.test.ts` "a range near the end of a 5 GiB file keeps exact offsets" |

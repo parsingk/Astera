@@ -485,6 +485,7 @@ async function hostRig(
     ptys: registry,
     procs,
     getState: () => orchOf().state(),
+    lang: () => 'en',
     // E2 §4: a merge the Host runs is its own git operation for its work units, as index.ts taps it.
     broadcast: (m) => {
       if (m.t === 'git-op') workUnitsBox.units?.onGitOp(m)

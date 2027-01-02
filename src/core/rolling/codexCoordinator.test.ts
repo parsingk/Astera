@@ -2120,6 +2120,22 @@ describe('chat chains', () => {
     h.coord.stop()
   })
 
+  it('a chat roll carries the model the person picked, read before the kill', async () => {
+    const killed = new Set<string>()
+    const h = harness({
+      chosenModelOf: (id) => (killed.has(id) ? null : 'gpt-a'),
+      chosenEffortOf: (id) => (killed.has(id) ? null : 'high'),
+      kill: (id) => void killed.add(id)
+    })
+    const file = await writeRollout({ accountId: 'c1', uuid: 'cx-chat-model', cwd: h.info1.cwd, primary: 95 })
+    h.coord.register(chatInfo(h.info1))
+    h.coord.attachChat('s1', 'cx-chat-model', file)
+    await appendLimitError(file)
+    await advance(15_000)
+    expect(h.spawnedOpts[0]).toMatchObject({ kind: 'chat', model: 'gpt-a', effort: 'high' })
+    h.coord.stop()
+  })
+
   // An agent-started session's tab closes when it ends (2026-10-20): the respawned session is the agent's too
   it('a roll keeps who started the chain', async () => {
     const h = harness()
@@ -3124,6 +3140,48 @@ describe('mayAct quiets a chain (S6 R1, Review Focus 4)', () => {
     await advanceIntoResume(16_000)
     expect(h.written.some(([, d]) => d === '\r')).toBe(true)
     expect(h.events).toEqual([]) // resumed in place: the quiet fires did not spend the in-place resume
+    h.coord.stop()
+  })
+
+  // Mobile M3b design §4.1: the line would go into the menu, and its Enter pick the menu's first choice
+  it('a wait that ends while the session asks a person something types nothing and looks again in a tick', async () => {
+    let asks = true
+    const h = harness({ asks: async () => asks })
+    const single: SessionInfo = { ...h.info1, rollAccountIds: ['c1'] }
+    const resetSec = Math.floor((Date.now() + 300_000) / 1000)
+    const file = await writeRollout({ accountId: 'c1', uuid: 'cx-asks', cwd: single.cwd, primary: 99, primaryReset: resetSec })
+    h.coord.register(single)
+    await advance(1_500)
+    await appendLimitError(file)
+    h.coord.handleData({ sessionId: 's1', data: LIMIT_TEXT })
+    await advance(100)
+    await advance(400_000)
+    expect(h.written).toEqual([])
+    // Nothing was typed, so nobody is told the chain goes on: Slack would say it at every look
+    expect(h.sent.at(-1)?.payload.state).toBe('waiting')
+    asks = false
+    await advanceIntoResume(16_000)
+    expect(h.written.map(([, d]) => d).at(-1)).toBe('\r')
+    expect(h.sent.filter((s) => s.payload.state === 'nudged')).toHaveLength(1)
+    expect(h.events).toEqual([])
+    h.coord.stop()
+  })
+
+  it('a menu that opened over the carry-on line gets no Enter, and the resume is asked for again', async () => {
+    const h = harness({ asks: async () => h.written.length === 1 })
+    const single: SessionInfo = { ...h.info1, rollAccountIds: ['c1'] }
+    const resetSec = Math.floor((Date.now() + 300_000) / 1000)
+    const file = await writeRollout({ accountId: 'c1', uuid: 'cx-asks2', cwd: single.cwd, primary: 99, primaryReset: resetSec })
+    h.coord.register(single)
+    await advance(1_500)
+    await appendLimitError(file)
+    h.coord.handleData({ sessionId: 's1', data: LIMIT_TEXT })
+    await advance(100)
+    await advanceIntoResume(362_000)
+    expect(h.written).toHaveLength(1)
+    await advance(60_000) // no verdict on a line that was never sent: the session is not killed under its question
+    expect(h.written.filter(([, d]) => d === '\r')).toEqual([])
+    expect(h.events).toEqual([])
     h.coord.stop()
   })
 

@@ -4,6 +4,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { TranscriptMessage } from '../types'
 import { withDbSnapshot } from './snapshot'
+import { isConversationId, isObj, jsonIn, readLines as readRecord, said, toolsIn, type Entry } from './storeFiles'
 import type { AgentConversation, AgentTranscript } from './types'
 
 const APP_DATA_DIR = 'antigravity-cli'
@@ -127,12 +128,16 @@ interface TranscriptLine {
   created_at?: unknown
 }
 
+/** Where what was said in a conversation is, null for an id that is not one. */
+export const agyTranscriptPath = (home: string, id: string): string | null => (isConversationId(id) ? path.join(home, 'brain', id, '.system_generated', 'logs', 'transcript.jsonl') : null)
+
 async function readLines(home: string, id: string, log?: (m: string) => void): Promise<TranscriptLine[]> {
   // An id becomes a folder name; anything that is not one is not a conversation.
-  if (!/^[A-Za-z0-9_-]+$/.test(id)) return []
+  const file = agyTranscriptPath(home, id)
+  if (file === null) return []
   let raw: string
   try {
-    raw = await fs.promises.readFile(path.join(home, 'brain', id, '.system_generated', 'logs', 'transcript.jsonl'), 'utf8')
+    raw = await fs.promises.readFile(file, 'utf8')
   } catch (err) {
     // A conversation with no transcript (yet) has nothing to show; any other failure is told
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log?.(`agent history: could not read the transcript of ${id}: ${err instanceof Error ? err.message : String(err)}`)
@@ -169,6 +174,19 @@ function messageOf(l: TranscriptLine): TranscriptMessage | null {
     return text ? { role: 'assistant', text, timestamp } : null
   }
   return null
+}
+
+/** agy writes a text argument as JSON, its quotes included. */
+const argsOf = (args: unknown): unknown => (isObj(args) ? Object.fromEntries(Object.entries(args).map(([k, v]) => [k, typeof v === 'string' && /^".*"$/s.test(v) ? (jsonIn(v) ?? v) : v])) : args)
+
+/** What a transcript holds, oldest first; rejects when it cannot be read. Nothing in it says how a tool came out (a result
+ *  names neither its call nor whether it went well), so none is told. */
+export async function agyEntries(file: string): Promise<Entry[]> {
+  return (await readRecord(file)).flatMap((l, i): Entry[] => {
+    const m = messageOf(l)
+    const calls = l.source === 'MODEL' && l.type === 'PLANNER_RESPONSE' && Array.isArray(l.tool_calls) ? l.tool_calls : []
+    return [...(m ? said(m.role, m.text, m.timestamp) : []), ...calls.flatMap((c, n) => toolsIn([c], typeof l.created_at === 'string' ? l.created_at : undefined, (p) => ({ id: `${i}.${n}`, name: p.name, input: argsOf(p.args) })))]
+  })
 }
 
 export async function readAgyTranscript(home: string, id: string, maxMessages: number, o: { log?: (m: string) => void } = {}): Promise<AgentTranscript> {

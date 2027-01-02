@@ -708,6 +708,7 @@ button.primary:disabled { background: var(--elevated); border-color: var(--line-
 .confirm-notice { display: flex; flex-direction: column; gap: 6px; padding: 10px 14px; font-size: 12.5px; background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 8px; }
 .confirm-notice-title { color: var(--warn-ink); font-weight: 600; }
 .confirm-notice ul { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.confirm-notice ul:empty { display: none; }
 .confirm-notice li { display: flex; flex-direction: column; gap: 4px; min-width: 0; color: var(--text); }
 .confirm-notice-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .confirm-notice-head > span:not(.provider-badge) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1187,6 +1188,8 @@ label.req-card-opt:focus-within { border-color: var(--accent); }
    .terminal-wrap (position:relative, group 6), which comes later in the DOM. Common to every modal. */
 .modal-backdrop { position: fixed; inset: 0; z-index: 100; background: rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; }
 .modal { background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius-lg); padding: var(--modal-pad); width: 460px; display: flex; flex-direction: column; gap: 12px; }
+/* A dialog holds the focus itself until something in it takes it: no control, so no ring around the whole box */
+.modal[tabindex="-1"]:focus-visible { outline: none; }
 /* In a modal wrapped in a form (add and import account) the form is the only child, so the modal gap does
    not reach inside — the same vertical spacing is given to the form as well, keeping the input fields off
    the button row */
@@ -1807,6 +1810,50 @@ button.plugin-icon-btn:hover { background: var(--elevated); color: var(--text); 
 input[type="checkbox"].plugin-switch:not(.md-task input) { width: 30px; height: 18px; border-radius: 999px; background: var(--elevated); }
 input[type="checkbox"].plugin-switch:not(.md-task input)::after { content: ''; width: 12px; height: 12px; border-radius: 50%; background: var(--text-dim); mask: none; transform: translateX(-6px); transition: transform var(--ease), background var(--ease); }
 input[type="checkbox"].plugin-switch:not(.md-task input):checked::after { width: 12px; height: 12px; background: var(--accent-ink); mask: none; transform: translateX(6px); }
+/* Settings › Phones (Mobile M1 design §11, the approved mockup): one card a phone, its head a button; what it may do and
+   see in two columns where there is room, which the pairing window shares */
+.phone-addresses { display: flex; flex-direction: column; }
+.phone-card { border: 1px solid var(--line-soft); border-radius: var(--radius-lg); background: var(--bg); }
+button.phone-card-head { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; background: none; border: none; border-radius: var(--radius-lg); text-align: left; }
+button.phone-card-head:hover { background: var(--surface-hover); }
+.phone-card-icon { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 8px; background: var(--elevated); color: var(--text); }
+.phone-card-text { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.phone-card-text strong, .phone-ask-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 600; color: var(--text); }
+.phone-card-seen { display: flex; align-items: center; gap: 7px; flex: none; font-size: 12.5px; color: var(--text-dim); }
+.phone-card-seen.is-here::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+.phone-card-caret { flex: none; color: var(--text-dim); transition: transform var(--ease); }
+button.phone-card-head[aria-expanded="true"] { border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+.phone-card-head[aria-expanded="true"] .phone-card-caret { transform: rotate(180deg); }
+.phone-grant { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px 32px; }
+.phone-card .phone-grant { padding: 14px; border-top: 1px solid var(--line-soft); }
+.phone-grant h3, .phone-addresses h3 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--text-dim); }
+.phone-switches { display: flex; flex-direction: column; }
+.phone-switch { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 5px 0; font-size: 13px; color: var(--text); cursor: pointer; }
+.phone-switch + .phone-switch { border-top: 1px solid var(--line-soft); }
+.phone-switch > svg { flex: none; color: var(--text-dim); }
+.phone-switch-text { display: flex; flex: 1; flex-direction: column; min-width: 0; word-break: keep-all; overflow-wrap: anywhere; }
+/* The list scrolls once there are more than eight projects, so the switches and the buttons stay in view */
+.phone-projects { display: flex; flex-direction: column; max-height: 240px; overflow-y: auto; }
+.phone-project { display: flex; align-items: center; flex: none; gap: 9px; min-height: 30px; font-size: 13px; color: var(--text); cursor: pointer; }
+.phone-project > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phone-project > .settings-hint { flex: none; margin-left: auto; }
+.phone-projects + .phone-switches { margin-top: 10px; border-top: 1px solid var(--line-soft); }
+.phone-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--line-soft); }
+button.phone-remove { flex: none; color: var(--danger); }
+.modal.phone-pair { width: 560px; max-width: calc(100vw - 48px); max-height: calc(100vh - 48px); gap: 16px; overflow-y: auto; }
+.phone-pair-code { display: flex; align-items: center; gap: 24px; }
+.phone-qr { flex: none; width: 210px; height: 210px; border-radius: 8px; }
+.phone-pair-steps { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; counter-reset: step; font-size: 13.5px; color: var(--text); }
+.phone-pair-steps li { display: flex; gap: 10px; counter-increment: step; }
+.phone-pair-steps li::before { content: counter(step); flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--elevated); font-size: 12px; line-height: 20px; font-weight: 600; text-align: center; }
+.phone-pair-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.phone-pair > p { margin: 0; font-size: 13.5px; color: var(--text); }
+.phone-pair-foot { align-items: center; }
+.phone-pair-foot > .settings-hint { margin-right: auto; }
+.phone-ask-who { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: var(--radius-lg); background: var(--bg); color: var(--text); }
+.phone-ask-who > svg { flex: none; }
+.phone-ask-name { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.phone-digits { flex: none; font-family: var(--mono); font-size: 28px; line-height: 34px; letter-spacing: 1px; color: var(--text); }
 /* A setting of its own on the Advanced and Catalog tabs: a title and its line, its control beside them */
 .plugins-box { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--line-soft); border-radius: var(--radius); }
 .plugins-box-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -3573,6 +3620,14 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 .diff-finding-revision { font-family: var(--font-mono, monospace); }
 .diff-draft { float: right; margin-left: 8px; padding: 0 6px; font-family: var(--sans); font-size: 11px; line-height: 1.5; white-space: nowrap; }
 .diff-meta td { color: var(--text-dim); }
+.detail-completion-title { display: flex; align-items: center; gap: 8px; min-height: 24px; font-size: 12px; }
+.detail-completion-title .detail-completion-label { margin: 0; font-weight: 600; }
+.detail-completion-changed { padding: 1px 8px; border-radius: 5px; font-size: 11.5px; color: var(--warn-ink); background: var(--warn-bg); }
+.detail-completion-running { display: flex; align-items: center; gap: 6px; color: var(--text-dim); }
+.detail-completion-again { margin-left: auto; padding: 3px 10px; font-size: 12px; }
+/* The last round's, while another runs */
+.detail-completion-checks.is-over { opacity: .5; }
+.detail-completion-commit { display: flex; flex-wrap: wrap; gap: 2px 10px; margin: 0; font-size: 12px; color: var(--text-dim); }
 .detail-completion-checks, .detail-completion-issues, .detail-completion-files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
 .detail-completion-checks > li, .detail-completion-issues > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
 .detail-completion-name { font-weight: 600; }
@@ -4282,6 +4337,11 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 .run-outputs-actions { margin-left: auto; flex: none; display: flex; gap: 6px; }
 .run-outputs-btn { font-size: 12px; padding: 1px 10px; }
 .run-outputs-more { padding: 4px 12px 8px; color: var(--text-dim); font-size: 12px; }
+/* The same rows in a Run's window, for the Task chosen (mobile outputs design §6): a block of its column, not a strip */
+.task-outputs { max-height: none; overflow: visible; padding: 6px 0; border-top: 0; border-bottom: 1px solid var(--line-soft); background: none; }
+.task-outputs .run-outputs-head, .task-outputs .run-outputs-row, .task-outputs .run-outputs-more { padding-left: 0; padding-right: 0; }
+.task-outputs .run-outputs-title { font-weight: 600; }
+.task-outputs .run-outputs-more { margin: 0; padding-bottom: 0; }
 /* The console plus what floats over it (the find bar). The host is the xterm mount as before. */
 .run-panel-body { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; }
 .run-panel-body > .run-panel-host { flex: 1; min-width: 0; }

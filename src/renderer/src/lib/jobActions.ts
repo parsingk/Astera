@@ -3,6 +3,7 @@
 // The bodies are the App's own, moved: the same confirmations, counts, choices and failure sentences.
 import type { OrchSnapshot } from '../../../core/types'
 import { findRun } from '../../../core/orchestration/snapshot'
+import { sizeText } from '../../../core/remote/outputs'
 import { isOutcomeUnknown, mergeFailure, replyNote, type CommandReply, type OrchDoor } from './orchDoor'
 import { jobName } from './jobName'
 
@@ -14,6 +15,7 @@ export interface ActionUi {
     body: string
     confirmLabel: string
     choices?: Array<{ id: string; label: string; hint?: string }>
+    notice?: { title: string; items: [] }
   }): Promise<{ ok: boolean; checked: string[] }>
   error(message: string): void
   /** Hides folders from the history list. Absent for a remote Job: that list is this computer's. */
@@ -71,6 +73,9 @@ export async function deleteRun(door: OrchDoor, snapshot: OrchSnapshot | null, r
   const workers = [run, ...kids].reduce((n, r) => n + r.tasks.filter((tk) => tk.startedAt !== undefined).length, 0)
   // Only a Run that used worktrees gets the choices; a template counts its rounds' folders, since it ran none itself.
   const wt = run.schedule ? kids.flatMap((k) => k.worktrees ?? []) : (run.worktrees ?? [])
+  // The videos and images kept from its folders go with it (mobile outputs design §2.3). A Runtime from before the command,
+  // or one that does not answer, has said nothing of them
+  const kept = (await door.command('runs-kept', { id: runId }).catch(() => null))?.body as { files?: unknown; bytes?: unknown } | null | undefined
   const answer = await ui.confirmChoices({
     title: ui.t('jobs.run.delete'),
     // Only deleting a template stops workers (run-delete): what goes with it is said here.
@@ -79,13 +84,17 @@ export async function deleteRun(door: OrchDoor, snapshot: OrchSnapshot | null, r
       ui.t('jobs.run.deleteBody', { objective: jobName(run), tasks, events }) +
       (run.schedule && workers > 0 ? '\n\n' + ui.t('jobs.run.deleteStopsWorkers', { workers }) : ''),
     confirmLabel: ui.t('jobs.run.delete'),
+    ...(typeof kept?.files === 'number' && kept.files > 0 && typeof kept.bytes === 'number'
+      ? { notice: { title: ui.t('jobs.run.deleteKept', { count: kept.files, size: sizeText(kept.bytes) }), items: [] } }
+      : {}),
     ...(wt.length > 0
       ? {
           choices: [
             { id: 'merge', label: ui.t('jobs.run.deleteMerge'), hint: ui.t('jobs.run.deleteMergeHint', { count: wt.length }) },
             ...(ui.hide ? [{ id: 'hide', label: ui.t('jobs.run.deleteHide') }] : []),
             // Removing without merging loses the unmerged commits then: said always, at the moment of choosing.
-            { id: 'worktrees', label: ui.t('jobs.run.deleteWorktrees', { count: wt.length }), hint: ui.t('jobs.run.deleteWorktreesHint') }
+            // So is a render the project ignores, which neither the merge nor a branch has.
+            { id: 'worktrees', label: ui.t('jobs.run.deleteWorktrees', { count: wt.length }), hint: `${ui.t('jobs.run.deleteWorktreesHint')}\n${ui.t('jobs.run.deleteWorktreesIgnored')}` }
           ]
         }
       : {})

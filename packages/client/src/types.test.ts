@@ -146,6 +146,7 @@ const wrongPayload: AsteraEvent<'job.created'> = { id: 'ev_0123456789ab_9', type
 // Plugin Phase 3: the session events (events and notifications design N2)
 const session = { id: 's1', kind: 'chat', title: 't', provider: 'codex', cwd: 'D:\p' } satisfies EventSession
 const inputEvent = { id: 'ev_0123456789ab_10', type: 'session.input_needed', sequence: 10, occurredAt: 'T', sessionId: 's1', payload: { session, prompt: null } } satisfies AsteraEvent<'session.input_needed'>
+const endedEvent = { id: 'ev_0123456789ab_13', type: 'session.turn_ended', sequence: 13, occurredAt: 'T', sessionId: 's1', payload: { session } } satisfies AsteraEvent<'session.turn_ended'>
 const limitEvent = {
   id: 'ev_0123456789ab_11',
   type: 'session.limit_waiting',
@@ -165,6 +166,6 @@ describe('the public DTOs', () => {
   })
 
   it('take the reference samples', () => {
-    expect([project, job, agentJob, run, task, detail, question, answered, completion, event, endings, stopped, listed, withRun, runEvent, repairEvent, page, wrongPayload, inputEvent, limitEvent, switchEvent, gapHasNoSession, wrongPrompt, profile].length).toBe(24)
+    expect([project, job, agentJob, run, task, detail, question, answered, completion, event, endings, stopped, listed, withRun, runEvent, repairEvent, page, wrongPayload, inputEvent, endedEvent, limitEvent, switchEvent, gapHasNoSession, wrongPrompt, profile].length).toBe(25)
   })
 })

@@ -470,6 +470,6 @@ describe('sessions list and send of an agent terminal session', () => {
     expect(deps.sendSession).not.toHaveBeenCalled()
     // Without --wait it types as into any terminal
     expect((await handleCommand(deps, shell, 'sessions-send', { id: AGT, text: 'go' })).body).toEqual({ id: AGT, sent: true, enter: true })
-    expect(deps.sendSession).toHaveBeenCalledWith(AGT, 'go', true, { person: true })
+    expect(deps.sendSession).toHaveBeenCalledWith(AGT, 'go', true, { person: true }, expect.any(Function))
   })
 })

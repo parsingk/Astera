@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { completionDetailOf, completionForTaskOf, failedChecksSummary } from './completion'
+import { completionDetailOf, failedChecksSummary } from './completion'
 import type { CheckResult, ReviewIssue, Task } from './types'
 
 const task = (over: Partial<Task> = {}): Task => ({
@@ -105,6 +105,12 @@ describe('completionDetailOf', () => {
     expect(d?.checks[0].diagnosticsTotal).toBe(150)
   })
 
+  it('테스트 개수는 통과한 검사의 것도 나른다', () => {
+    const tests = { passed: 12, failed: 0, skipped: 1 }
+    const d = completionDetailOf(task({ checks: [check({ configId: 'ut', name: 'Tests', status: 'passed', tests })] }))
+    expect(d?.checks[0]).toEqual({ configId: 'ut', name: 'Tests', status: 'passed', tests })
+  })
+
   it('실패한 검사의 꼬리와 종료 코드를 그대로 나른다', () => {
     const d = completionDetailOf(
       task({
@@ -165,25 +171,5 @@ describe('completionDetailOf', () => {
     const d = completionDetailOf(task({ suspiciousFiles: ['package.json'] }))
     expect(d?.suspiciousFiles).toEqual(['package.json'])
     expect(d?.checks).toEqual([])
-  })
-})
-
-describe('completionForTaskOf', () => {
-  const t1 = task({ id: 't1', runId: 'r1', suspiciousFiles: ['package.json'] })
-  const t2 = task({ id: 't2', runId: 'r2', suspiciousFiles: ['tsconfig.json'] })
-
-  it('그 Run 의 Task 면 투영한다', () => {
-    expect(completionForTaskOf([t1, t2], 'r1', 't1')?.suspiciousFiles).toEqual(['package.json'])
-  })
-
-  // 이것이 이 함수가 있는 이유다 — Run 소유만 보고 taskId 를 믿으면 남의 Run 의 Task 를 읽는
-  // 우회로가 된다
-  it('다른 Run 의 Task 는 null', () => {
-    expect(completionForTaskOf([t1, t2], 'r1', 't2')).toBeNull()
-  })
-
-  // 없는 Task 와 남의 Task 를 같은 null 로 답한다 — 구분해 주면 그 차이가 존재를 알려 주는 신호가 된다
-  it('없는 Task 도 같은 null', () => {
-    expect(completionForTaskOf([t1, t2], 'r1', 'nope')).toBeNull()
   })
 })

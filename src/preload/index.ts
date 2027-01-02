@@ -371,6 +371,7 @@ const api = {
   },
   media: {
     stat: invoke('media.stat'),
+    task: invoke('media.task'),
     openExternal: invoke('media.openExternal'),
     reveal: invoke('media.reveal')
   },
@@ -577,6 +578,7 @@ const api = {
   },
   orch: {
     list: invoke('orch.list'),
+    opened: invoke('orch.opened'),
     /** The Host gate, read once at mount. **Its own door rather than a field on the snapshot** —
      *  the list call is only ever made with a project open, and the state that needs this most is the one
      *  with none (ruling F41). Changes arrive on the 'orch:host' event. */
@@ -707,6 +709,18 @@ const api = {
         ipcRenderer.removeListener('serverFiles:progress', l)
       }
     }
+  },
+  phones: {
+    shown: invoke('phones.shown'),
+    status: invoke('phones.status'),
+    on: invoke('phones.on'),
+    off: invoke('phones.off'),
+    offer: invoke('phones.offer'),
+    offerWait: invoke('phones.offerWait'),
+    cancel: invoke('phones.cancel'),
+    answer: invoke('phones.answer'),
+    set: invoke('phones.set'),
+    revoke: invoke('phones.revoke')
   },
   remote: {
     list: invoke('remote.list'),

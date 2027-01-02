@@ -30,7 +30,8 @@ describe('the plugin SDK’s completion-check types', () => {
     // Each takes the other, and they name the same fields: an optional field on one side alone fails too
     type Keys<A, B> = [keyof A] extends [keyof B] ? ([keyof B] extends [keyof A] ? true : false) : false
     type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? Keys<A, B> : false) : false
-    const same: [Same<SdkInput, CompletionCheckInput>, Same<CompletionCheckDiagnostic, CheckDiagnostic>, Same<CompletionCheckResult['status'], PluginCheckAnswer['status']>] = [true, true, true]
+    // What a test failed with is of Astera's own reading of a report, not a plugin's to give
+    const same: [Same<SdkInput, CompletionCheckInput>, Same<CompletionCheckDiagnostic, Omit<CheckDiagnostic, 'detail'>>, Same<CompletionCheckResult['status'], PluginCheckAnswer['status']>] = [true, true, true]
     expect(same).toEqual([true, true, true])
     // 5b final review M11: and the objects inside the input, field for field
     const nested: [Same<SdkInput['workspace'], CompletionCheckInput['workspace']>, Same<SdkInput['task'], CompletionCheckInput['task']>, Same<NonNullable<SdkInput['previous']>, NonNullable<CompletionCheckInput['previous']>>] = [true, true, true]

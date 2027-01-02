@@ -3,6 +3,9 @@ import { PassThrough, Writable } from 'node:stream'
 import { CONNS_PER_CLIENT, SUBS_PER_CONN, attachGatewayLink } from './gatewayLink'
 import { createControllerRegistry, sha256Base64url } from './controllers'
 import type { OrchCaller } from '../core/host/orchProtocol'
+import { phoneAuthText, phonePairText } from '../core/remote/phoneText'
+import { createPhoneRegistry, type PhoneRegistry } from './phones'
+import { makePhone } from './phoneTestClient'
 import { PtyRegistry, type RegistryPty } from './registry'
 
 const HELLO = {
@@ -19,7 +22,7 @@ const HELLO = {
 
 type Seen = { cmd: string; args: Record<string, unknown>; sessionId: string; from?: OrchCaller; request?: string; retry?: true }
 
-const setup = async (o: { hardCap?: number; output?: Writable; orch?: (c: Seen) => Promise<{ status: number; body: unknown }>; ptys?: PtyRegistry; streamPerKey?: number; controllers?: ReturnType<typeof createControllerRegistry>; replyMax?: number; releaseGraceMs?: number } = {}) => {
+const setup = async (o: { hardCap?: number; output?: Writable; orch?: (c: Seen) => Promise<{ status: number; body: unknown }>; ptys?: PtyRegistry; streamPerKey?: number; controllers?: ReturnType<typeof createControllerRegistry>; replyMax?: number; releaseGraceMs?: number; phones?: PhoneRegistry; listen?: string[]; on?: { phones: boolean; computers: boolean } } = {}) => {
   const input = new PassThrough()
   const output = o.output ?? new PassThrough()
   const frames: Array<Record<string, unknown>> = []
@@ -43,12 +46,15 @@ const setup = async (o: { hardCap?: number; output?: Writable; orch?: (c: Seen) 
     log: (m) => logs.push(m),
     onReady: () => events.push('ready'),
     onFailed: (f) => events.push(`failed:${f.code}`),
+    onPhones: (f) => events.push(f.t === 'gateway-phones-ready' ? 'phones ready' : `phones failed:${f.code}`),
     onHardCap: () => events.push('hardcap'),
     ...(o.hardCap ? { hardCap: o.hardCap } : {}),
     ...(o.ptys ? { ptys: o.ptys } : {}),
     ...(o.streamPerKey ? { streamPerKey: o.streamPerKey } : {}),
     ...(o.replyMax ? { replyMax: o.replyMax } : {}),
-    ...(o.releaseGraceMs !== undefined ? { releaseGraceMs: o.releaseGraceMs } : {})
+    ...(o.releaseGraceMs !== undefined ? { releaseGraceMs: o.releaseGraceMs } : {}),
+    ...(o.phones ? { phones: { registry: o.phones, on: () => o.on?.phones ?? true, listen: () => o.listen ?? ['192.168.0.10', '100.64.0.5'] } } : {}),
+    ...(o.on ? { computersOn: () => o.on!.computers } : {})
   })
   const send = (m: unknown): void => void input.write(`${JSON.stringify(m)}\n`)
   const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 20))
@@ -632,5 +638,263 @@ describe('attachGatewayLink pty subscriptions (Phase 8)', () => {
     s.emit('after the revocation')
     await s.settle()
     expect(of(s.frames, 'pty-out')).toEqual([])
+  })
+})
+
+// Mobile M1 design §6, §7: the phones beside the paired computers, on the same link.
+describe('phones on the link', () => {
+  const PIN = 'ZQ1f-5xjgnHwr3vC1fykicEjRqP6ffNA9FF1asvzWPM'
+  const one = { min: 1, max: 1 }
+  const HI = { t: 'phone-hello', protocol: one }
+  const link = async (over: Parameters<typeof setup>[0] = {}) => {
+    const phones = createPhoneRegistry({ fingerprint: () => PIN })
+    const s = await setup({ phones, ...over })
+    const p = makePhone()
+    const offer = (): { id: string; offer: string } => {
+      const o = phones.offer()
+      if ('error' in o) throw new Error(o.error)
+      return o
+    }
+    const asks = (conn: string, o: string): void =>
+      s.send({ t: 'phone-pair', conn, offer: o, key: p.key, name: 'Pixel', signature: p.signed(phonePairText({ fingerprint: PIN, offer: o, key: p.key })), protocol: one })
+    const pair = async (): Promise<string> => {
+      const o = offer()
+      asks('pairing', o.offer)
+      await s.settle()
+      const st = phones.offerState(o.id)
+      if (st.state !== 'asked') throw new Error(st.state)
+      const r = await phones.answer({ id: o.id, digits: st.digits, accept: true, grant: { actions: ['reply'], projects: ['p1'], namesOnly: false } })
+      if (!r.ok || r.phone === null) throw new Error('not paired')
+      await s.settle()
+      return r.phone
+    }
+    const signIn = async (conn: string, device: string): Promise<Record<string, unknown> | undefined> => {
+      s.send({ ...HI, conn, device })
+      await s.settle()
+      const c = s.frames.filter((f) => f.conn === conn).at(-1) as { frame: { t: string; nonce: string } }
+      if (c.frame.t !== 'phone-challenge') return c
+      s.send({ t: 'phone-proof', conn, signature: p.signed(phoneAuthText({ fingerprint: PIN, device, nonce: c.frame.nonce })), client: {} })
+      await s.settle()
+      return s.frames.filter((f) => f.conn === conn).at(-1)
+    }
+    return { ...s, phones, p, offer, asks, pair, signIn }
+  }
+
+  it('a phone asks, waits, is paired, signs in with its grant and calls as itself', async () => {
+    const s = await link()
+    const id = await s.pair()
+    expect(s.frames).toEqual([
+      { t: 'phone', conn: 'pairing', then: 'wait', frame: { t: 'phone-waiting', ms: 120_000, displayName: 'd', platform: 'win32' } },
+      { t: 'phone', conn: 'pairing', then: 'close', frame: { t: 'phone-paired', device: id, runtimeId: 'rt', displayName: 'd', grant: { actions: ['reply'], projects: ['p1'], namesOnly: false } } }
+    ])
+    const ready = await s.signIn('c1', id)
+    expect(ready).toEqual({
+      t: 'phone', conn: 'c1', then: 'ready',
+      frame: {
+        t: 'phone-ready', protocol: 1, runtimeId: 'rt', displayName: 'd', version: '9.9.9', bootId: 'b', platform: 'win32', serverTime: expect.any(String),
+        device: { id, name: 'Pixel' }, grant: { actions: ['reply'], projects: ['p1'], namesOnly: false },
+        // Where else it finds this computer: one added since it was paired needs no new QR code
+        addresses: ['192.168.0.10', '100.64.0.5']
+      }
+    })
+    s.send({ t: 'call', conn: 'c1', id: '1', cmd: 'jobs-list', args: {}, request: 'r1' })
+    await s.settle()
+    expect(s.calls[0]).toMatchObject({ cmd: 'jobs-list', sessionId: '', request: 'r1', from: { role: 'controller', principal: { clientId: id, permission: 'read-only', kind: 'person', phone: { projects: ['p1'] } } } })
+    expect(s.logs.join('\n')).not.toContain(s.p.key)
+  })
+
+  it('answers every way a pairing can fail with its own code', async () => {
+    const s = await link()
+    const why = async (conn: string): Promise<unknown> => {
+      await s.settle()
+      const f = s.frames.filter((x) => x.conn === conn).at(-1) as { then: string; frame: Record<string, unknown> }
+      return f.then === 'close' ? f.frame.code : f.then
+    }
+    s.asks('a', 'AAECAwQFBgcICQoLDA0ODw')
+    expect(await why('a')).toBe('PHONE_OFFER_ENDED')
+    const o = s.offer()
+    s.send({ t: 'phone-pair', conn: 'b', offer: o.offer, key: s.p.key, name: 'x', signature: 'MEUC', protocol: one })
+    expect(await why('b')).toBe('PHONE_KEY')
+    s.send({ t: 'phone-pair', conn: 'c', offer: o.offer, key: s.p.key, name: 'x', signature: 'MEUC', protocol: { min: 2, max: 3 } })
+    expect(await why('c')).toBe('PHONE_PROTOCOL')
+    s.asks('d', o.offer)
+    expect(await why('d')).toBe('wait')
+    s.asks('e', o.offer)
+    expect(await why('e')).toBe('PHONE_OFFER_USED')
+    const st = s.phones.offerState(o.id)
+    await s.phones.answer({ id: o.id, digits: st.state === 'asked' ? st.digits : '', accept: false })
+    expect(await why('d')).toBe('PHONE_REFUSED')
+  })
+
+  it('a phone that leaves while the person decides leaves nothing', async () => {
+    const s = await link()
+    const o = s.offer()
+    s.asks('a', o.offer)
+    await s.settle()
+    s.send({ t: 'conn-closed', conn: 'a' })
+    await s.settle()
+    expect(s.phones.offerState(o.id)).toEqual({ state: 'left' })
+    expect(s.frames).toHaveLength(1)
+  })
+
+  it('answers one thing to an unknown phone, a wrong signature and a removed phone, and names both ranges when none fits', async () => {
+    const s = await link()
+    const id = await s.pair()
+    const refused = { t: 'phone-refused', code: 'PHONE_NOT_PAIRED' }
+    expect(await s.signIn('a', 'ph_nobody')).toMatchObject({ then: 'close', frame: refused })
+    s.send({ ...HI, conn: 'b', device: id })
+    await s.settle()
+    s.send({ t: 'phone-proof', conn: 'b', signature: 'MEUC', client: {} })
+    await s.settle()
+    expect(s.frames.at(-1)).toMatchObject({ conn: 'b', then: 'close', frame: refused })
+    await s.phones.revoke(id)
+    expect(await s.signIn('c', id)).toMatchObject({ then: 'close', frame: refused })
+    s.send({ ...HI, conn: 'd', device: id, protocol: { min: 2, max: 9 } })
+    await s.settle()
+    expect(s.frames.at(-1)).toMatchObject({ conn: 'd', then: 'close', frame: { t: 'phone-refused', code: 'PHONE_PROTOCOL', protocol: { min: 1, max: 1 } } })
+  })
+
+  // Review Focus 1: a paired computer may read any session's terminal output; a phone reads a session as its conversation,
+  // in the projects it was given, so this way past the command table is closed to it.
+  it('streams no terminal to a phone, whatever it was allowed', async () => {
+    const spawn = (): RegistryPty => ({ pid: 1, onData() {}, onExit() {}, write() {}, resize() {}, kill() {}, pause() {}, resume() {} })
+    const ptys = new PtyRegistry({ spawn, log: () => {} })
+    ptys.open({ id: 'p1', file: 'x', args: [], opts: { cwd: 'C:/x', cols: 80, rows: 24, env: {} }, meta: { kind: 'session', id: 's1' } as never })
+    const s = await link({ ptys })
+    const id = await s.pair()
+    await s.phones.set(id, { grant: { actions: ['reply', 'approve', 'control', 'start'], projects: ['p1'], namesOnly: false } })
+    await s.signIn('c1', id)
+    s.send({ t: 'subscribe', conn: 'c1', sub: 's', pty: 'p1' })
+    await s.settle()
+    expect(s.frames.at(-1)).toMatchObject({ t: 'sub-error', sub: 's', code: 'RUNTIME_NOT_FOUND' })
+  })
+
+  it('has a switch for phones and one for computers', async () => {
+    const on = { phones: true, computers: true }
+    const s = await link({ on })
+    const id = await s.pair()
+    const pc = await s.pairClient()
+    on.phones = false
+    expect(await s.signIn('a', id)).toMatchObject({ then: 'close', frame: { code: 'PHONE_OFF' } })
+    s.asks('b', s.offer().offer)
+    await s.settle()
+    expect(s.frames.at(-1)).toMatchObject({ conn: 'b', then: 'close', frame: { code: 'PHONE_OFF' } })
+    s.send({ t: 'auth', conn: 'c', tokenHash: sha256Base64url(pc.token) })
+    await s.settle()
+    expect(s.frames.at(-1)).toMatchObject({ t: 'authed', conn: 'c', ok: true })
+
+    on.phones = true
+    on.computers = false
+    s.send({ t: 'auth', conn: 'd', tokenHash: sha256Base64url(pc.token) })
+    await s.settle()
+    // Off is not "no longer paired": a computer told that would stop trying, and stay away once it is on again
+    expect(s.frames.at(-1)).toEqual({ t: 'authed', conn: 'd', ok: false, code: 'RUNTIME_OFFLINE' })
+    s.send({ t: 'redeem', conn: 'e', code: s.controllers.createPairing({ permission: 'full-control' }).code, name: 'x' })
+    await s.settle()
+    expect(s.frames.at(-1)).toMatchObject({ t: 'redeemed', conn: 'e', ok: false })
+    expect((await s.signIn('f', id))?.then).toBe('ready')
+  })
+
+  // To be told it is not paired is final for a phone: it would forget a pairing that is still in the file
+  it('does not call a phone unpaired while the file of the paired ones cannot be read', async () => {
+    let read: Promise<never[]> = Promise.reject(new Error('EBUSY'))
+    const phones = createPhoneRegistry({ fingerprint: () => PIN, records: { load: () => read, save: async () => {} } })
+    await phones.load().catch(() => {})
+    const s = await setup({ phones })
+    s.send({ ...HI, conn: 'a', device: 'ph_1' })
+    await s.settle()
+    expect(s.frames.at(-1)).toMatchObject({ conn: 'a', then: 'close', frame: { t: 'phone-refused', code: 'PHONE_FAILED' } })
+    read = Promise.resolve([])
+    await phones.load()
+    s.send({ ...HI, conn: 'b', device: 'ph_1' })
+    await s.settle()
+    expect(s.frames.at(-1)).toMatchObject({ conn: 'b', then: 'prove' })
+  })
+
+  it('knows no phone at all on a Host that keeps none', async () => {
+    const s = await setup()
+    s.send({ ...HI, conn: 'a', device: 'ph_1' })
+    await s.settle()
+    expect(s.frames).toEqual([{ t: 'phone', conn: 'a', then: 'close', frame: { t: 'phone-refused', code: 'PHONE_OFF' } }])
+  })
+
+  it('has one connection of a phone, the last that signed in, and runs nothing that comes on the one before', async () => {
+    const ran: string[] = []
+    const s = await link({ orch: async (c) => (ran.push(c.cmd), { status: 200, body: {} }) })
+    const id = await s.pair()
+    await s.signIn('old', id)
+    expect((await s.signIn('new', id))?.then).toBe('ready')
+    expect(s.frames.filter((f) => f.t === 'close-conn')).toEqual([{ t: 'close-conn', conn: 'old', code: 'PHONE_SIGNED_IN_AGAIN' }])
+    s.send({ t: 'call', conn: 'old', id: '1', cmd: 'sessions-send', args: { id: 's1', text: 'late' }, request: 'req_1' })
+    await s.settle()
+    expect(s.frames.at(-1)).toMatchObject({ t: 'result', conn: 'old', id: '1', status: 401 })
+    s.send({ t: 'conn-closed', conn: 'old' })
+    s.send({ t: 'call', conn: 'new', id: '1', cmd: 'jobs-list', args: {} })
+    await s.settle()
+    expect(s.frames.at(-1)).toMatchObject({ t: 'result', conn: 'new', id: '1', status: 200 })
+    expect(ran).toEqual(['jobs-list'])
+  })
+
+  // As with the file that cannot be read: "not paired" is final, and a phone that was held still may sign too late
+  it('does not call a phone unpaired for a signature that answers nothing', async () => {
+    const s = await link()
+    await s.pair()
+    s.send({ t: 'phone-proof', conn: 'a', signature: 'MEUC', client: {} })
+    await s.settle()
+    expect(s.frames.at(-1)).toMatchObject({ conn: 'a', then: 'close', frame: { t: 'phone-refused', code: 'PHONE_FAILED' } })
+  })
+
+  // Review Focus 3: what was asked under the old grant is not answered under the new one.
+  it('sends no answer to a call that was running when the phone was removed or its grant changed', async () => {
+    const held: Array<() => void> = []
+    const s = await link({ orch: () => new Promise((res) => held.push(() => res({ status: 200, body: { jobs: ['x'] } }))) })
+    const id = await s.pair()
+    await s.signIn('c1', id)
+    s.send({ t: 'call', conn: 'c1', id: '1', cmd: 'jobs-list', args: {} })
+    await s.settle()
+    const { conns } = await s.phones.set(id, { grant: { actions: [], projects: ['p2'], namesOnly: true } })
+    s.link.closeConns(conns, 'PHONE_GRANT_CHANGED')
+    held[0]()
+    await s.settle()
+    expect(s.frames.at(-1)).toEqual({ t: 'close-conn', conn: 'c1', code: 'PHONE_GRANT_CHANGED' })
+    expect(s.frames.filter((f) => f.t === 'result')).toEqual([])
+  })
+
+  // Mobile M1 design §8: which phone, which command, which target, what came of it. Never a text.
+  it('writes one line for each change a phone asked for, also when its answer reaches nobody', async () => {
+    const held: Array<() => void> = []
+    const s = await link({
+      orch: async (c) => {
+        if (c.cmd === 'runs-stop') await new Promise<void>((res) => held.push(res))
+        return c.args.id === 'gone' ? { status: 404, body: { code: 'NOT_FOUND', error: 'SECRET' } } : { status: 200, body: { said: 'SECRET' } }
+      }
+    })
+    const id = await s.pair()
+    await s.signIn('c1', id)
+    s.logs.length = 0
+    s.send({ t: 'call', conn: 'c1', id: '1', cmd: 'jobs-list', args: {} })
+    s.send({ t: 'call', conn: 'c1', id: '2', cmd: 'sessions-send', args: { id: 'term_1', text: 'SECRET' } })
+    s.send({ t: 'call', conn: 'c1', id: '3', cmd: 'sessions-create', args: { project: 'p1', prompt: 'SECRET' } })
+    s.send({ t: 'call', conn: 'c1', id: '4', cmd: 'questions-answer', args: { id: 'gone', answer: 'SECRET' } })
+    s.send({ t: 'call', conn: 'c1', id: '5', cmd: 'runs-stop', args: { id: 'run\n1' } })
+    await s.settle()
+    await s.phones.revoke(id)
+    held[0]()
+    await s.settle()
+    expect(s.logs.filter((l) => !l.includes('removed'))).toEqual([
+      `phones: "Pixel" (${id}) sent sessions-send for "term_1": 200`,
+      `phones: "Pixel" (${id}) sent sessions-create for "p1": 200`,
+      `phones: "Pixel" (${id}) sent questions-answer for "gone": 404 NOT_FOUND`,
+      `phones: "Pixel" (${id}) sent runs-stop for "run\\n1": 200`
+    ])
+    expect(s.logs.join('\n')).not.toContain('SECRET')
+  })
+
+  it('lets every phone of a link go with it', async () => {
+    const s = await link()
+    const id = await s.pair()
+    await s.signIn('c1', id)
+    s.link.detach()
+    expect(s.phones.principalFor(1, 'c1')).toBeNull()
   })
 })

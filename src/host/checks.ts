@@ -33,6 +33,8 @@ import { knowledgeIn } from '../core/orchestration/exec/coordinator'
 import { performRepair, repairOnce, repairTargetFor, type RepairDeps } from '../core/orchestration/exec/repair'
 import { createResumeSweep } from '../core/orchestration/exec/resumeSweep'
 import { createReviewStarter } from '../core/orchestration/exec/review'
+import { planRecheck, type RecheckWhy } from '../core/orchestration/recheck'
+import { isFolder } from '../core/files/isFolder'
 import { externalReviewIo } from '../core/orchestration/exec/externalReviewIo'
 import { nodeProcFactory } from '../core/sessions/nodeProcFactory'
 import { readReviewerSettings } from '../core/settings/externalReviewersFile'
@@ -53,7 +55,7 @@ import { isSamePath } from '../core/files/tree'
 import { changedNames } from '../core/git/changedNames'
 import { readRangeDiff, trackedTreeState } from '../core/git/changes'
 import { readRangeFiles } from '../core/git/range'
-import { folderHead } from './folderCommit'
+import { folderHead, folderState } from './folderCommit'
 import { git as runGit } from '../core/worktrees/git'
 import { readFileRetrying } from '../core/renameRetry'
 import { settingsObjectOf } from '../core/settings/settingsObject'
@@ -72,6 +74,8 @@ export interface HostChecks {
   startExternalWork(a: { dispatchId: string }): void
   repairTargetFor(taskId: string): RepairTarget | null
   repairOnce(a: { taskId: string; from?: OrchState }): Promise<{ ok: true } | { ok: false; error: string }>
+  /** Marks a finished Task and starts its checks again (recheck.ts), in one turn; or refuses, with nothing committed. */
+  recheck(a: { taskId: string }): Promise<{ ok: true } | { ok: false; error: string; why?: RecheckWhy }>
   /** Reads app-settings.json now, and refreshes langNow's value (R13). */
   lang(): Promise<Lang>
   /** The value lang() last read, synchronously, for the moved bodies that take a sync lang (B3).
@@ -348,6 +352,7 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
     getState: () => d.deps().getState(),
     setState: (n) => d.deps().setState(n),
     now: d.now,
+    lang: langNow,
     log,
     accounts,
     loginStatus,
@@ -388,6 +393,7 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
         getState: () => d.deps().getState(),
         setState: (n) => d.deps().setState(n),
         now: d.now,
+        lang: langNow,
         log,
         specsDir: d.specsDir,
         external: {
@@ -454,6 +460,7 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
     // its Run's, in the state (GitHub lifecycle G3c1), and git reads the diff from it.
     firstCheckpointHead: () => null,
     diffNames: (cwd, fromHead) => changedNames((args, o) => runGit(args, o), cwd, fromHead),
+    folderState,
     // The Host's plugin runtime, through its deps (plugin Phase 5 C8)
     pluginCheck: (plugin, input, opts) =>
       d.deps().completionChecks?.run(plugin, input, opts) ?? Promise.resolve({ name: plugin, ...unavailable('this Host runs no plugin checks') }),
@@ -624,6 +631,17 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
     },
     repairTargetFor: (taskId) => repairTargetFor(d.deps().getState(), taskId, isAlive),
     repairOnce: (a) => repairOnce(repairDeps, a),
+    recheck: async ({ taskId }) => {
+      // The next Host would only drop it (store.ts load): said here, while the person looks
+      if (d.retiring?.() === true) return { ok: false, error: 'this Host is being replaced; ask again in a moment' }
+      const at = d.now()
+      const plan = planRecheck(d.deps().getState(), taskId, at, { folderExists: isFolder })
+      if (!plan.ok) return { ok: false, error: plan.error, why: plan.why }
+      const saved = d.deps().setState(plan.next)
+      validation.startRecheck({ taskId, cwd: plan.cwd, at })
+      await saved
+      return { ok: true }
+    },
     lang,
     langNow,
     accounts,
@@ -671,7 +689,7 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
       // The read and the commit are one step: nothing awaited between them
       // What this Host runs now, reviews and external agents' work alike, is not an orphan
       const owned = externalInFlight()
-      const r = closeOrphans(deps.getState(), { owned, ...(o?.startedBefore !== undefined ? { startedBefore: o.startedBefore } : {}) }, d.now())
+      const r = closeOrphans(deps.getState(), { owned, lang: langNow(), ...(o?.startedBefore !== undefined ? { startedBefore: o.startedBefore } : {}) }, d.now())
       if (r.closed.length === 0) return
       await deps.setState(r.state)
       log(`closed the external reviews nobody owns now: ${r.closed.join(', ')}`)

@@ -30,8 +30,13 @@ import { appCoordinatorOf } from './appCoordinator'
 export { MAX_REVISIONS, REVISION_INSTRUCTION_MAX, REVISION_REPORT_MAX }
 
 type Reply = { status: number; body: unknown }
-type Refusal = { ok: false; status: 400 | 403 | 409; error: string }
-const refuse = (status: 400 | 403 | 409, error: string): Refusal => ({ ok: false, status, error })
+/** Why a Task is not sent back to its agent now; the word a client reads in the refusal's `reason`. `not-over` is of one never
+ *  begun too. */
+export type ReviseWhy = 'merged' | 'github' | 'built-on' | 'folder-gone' | 'nobody' | 'not-over' | 'busy' | 'cancelled' | 'no-more'
+type NotNow = { ok: false; status: 409; why: ReviseWhy; error: string }
+type Refusal = { ok: false; status: 400; error: string } | NotNow
+const badAsk = (error: string): Refusal => ({ ok: false, status: 400, error })
+const notNow = (why: ReviseWhy, error: string): NotNow => ({ ok: false, status: 409, why, error })
 
 /** What a revised Task's brief says (exec/coordinator.ts revisionSection): the revision, the instruction, and the
  *  previous revision's last report (null when it recorded none), cut to its last REVISION_REPORT_MAX characters. */
@@ -58,6 +63,9 @@ export interface ReviewRevision {
  *  not the round's. */
 export const ROUND_FIELDS = [
   'checks',
+  'checked',
+  'recheck',
+  'recheckFailed',
   'checkHistory',
   'reviewIssues',
   'lastFailure',
@@ -101,7 +109,8 @@ export function placementOf(s: OrchState, task: Task, run: JobRun, now: string, 
 }
 
 /** **Only while nothing has moved on from it** (C3): the guards `tasks revise` and `tasks review` (universal agents Task
- *  13) share before they set Task `task` of Run `run` going again, in this order. No change while a lifecycle Task carries
+ *  13) share before they set Task `task` of Run `run` going again, in this order. None while its checks are run again; no
+ *  change while a lifecycle Task carries
  *  the Run through GitHub; for a completed Task, none once its Run was merged into the project folder or carried through
  *  GitHub, which running it again does not undo; none once a Task built on it, down the whole chain, has started
  *  (tasks-repair's rule and its words); none when `folder`, where the next work happens, is gone; and none that nobody
@@ -118,26 +127,28 @@ export function nothingMovedOn(
     folderExists?: (path: string) => boolean
     sessionAlive?: (sessionId: string) => boolean
   }
-): { ok: true; placement: 'astera' | 'driver' | 'hand' } | Refusal {
+): { ok: true; placement: 'astera' | 'driver' | 'hand' } | NotNow {
+  // Its checks read the folder the next work would change (recheck.ts)
+  if (task.recheck !== undefined) return notNow('busy', `the checks of task ${task.id} are running again: it can be ${o.act.done} once they end`)
   // Whatever the Task's status: a Run carried through GitHub now takes no change under it until that ends
   const carrying = openLifecycleTaskOf(s, run.id)
   if (carrying)
-    return refuse(409, `run ${run.id} is carried through GitHub now (its lifecycle Task ${carrying.id} is open): no Task of it can be ${o.act.done} until that ends`)
+    return notNow('github', `run ${run.id} is carried through GitHub now (its lifecycle Task ${carrying.id} is open): no Task of it can be ${o.act.done} until that ends`)
   // A completed Task's work may have moved on past its Run: into the project folder, or to GitHub. Neither is undone by
   // running the Task again. A failed or blocked Task's never did (tasks-repair takes one after its Run's end too)
   if (task.status === 'completed') {
     if (run.mergedAt !== undefined)
-      return refuse(409, `run ${run.id} was merged into its project folder at ${run.mergedAt}: its work has moved on, so a completed Task of it is not ${o.act.done}`)
+      return notNow('merged', `run ${run.id} was merged into its project folder at ${run.mergedAt}: its work has moved on, so a completed Task of it is not ${o.act.done}`)
     if (carriedToGitHub(s, run))
-      return refuse(409, `run ${run.id} was carried through GitHub: its work has moved on, so a completed Task of it is not ${o.act.done}`)
+      return notNow('github', `run ${run.id} was carried through GitHub: its work has moved on, so a completed Task of it is not ${o.act.done}`)
   }
   // tasks-repair's rule for a completed Task, and its words; a Task tried on the result counts though it is back at ready
   const started = builtOn(s, task.id).find((t) => (t.status !== 'pending' && t.status !== 'ready') || s.dispatches.some((d) => d.taskId === t.id))
-  if (started) return refuse(409, `task ${started.id} (${started.title}) already started on its result`)
-  if (o.folderExists !== undefined && !o.folderExists(o.folder.path)) return refuse(409, `${o.folder.gone}: ${o.folder.path}`)
+  if (started) return notNow('built-on', `task ${started.id} (${started.title}) already started on its result`)
+  if (o.folderExists !== undefined && !o.folderExists(o.folder.path)) return notNow('folder-gone', `${o.folder.gone}: ${o.folder.path}`)
   const placement = placementOf(s, task, run, now, o.sessionAlive)
   if (placement === 'nobody')
-    return refuse(409, `task ${task.id} would wait for a driver: run ${run.id}'s coordinator is not running; restart it from the Jobs list, or, for a run-create run whose session is gone, run \`astera check --run ${run.id}\` from a live session, then ${o.act.ask}`)
+    return notNow('nobody', `task ${task.id} would wait for a driver: run ${run.id}'s coordinator is not running; restart it from the Jobs list, or, for a run-create run whose session is gone, run \`astera check --run ${run.id}\` from a live session, then ${o.act.ask}`)
   return { ok: true, placement }
 }
 
@@ -157,21 +168,21 @@ export function planRevision(
 ): { ok: true; next: OrchState; byHand?: true } | Refusal {
   const key = o.key
   const asked = instruction.trim()
-  if (asked === '') return refuse(400, '--instruction is required: what to change, in full')
-  if (asked.length > REVISION_INSTRUCTION_MAX) return refuse(400, `--instruction is at most ${REVISION_INSTRUCTION_MAX} characters`)
+  if (asked === '') return badAsk('--instruction is required: what to change, in full')
+  if (asked.length > REVISION_INSTRUCTION_MAX) return badAsk(`--instruction is at most ${REVISION_INSTRUCTION_MAX} characters`)
   const task = s.tasks.find((t) => t.id === taskId)
-  if (!task) return refuse(400, `unknown task: ${taskId}`)
-  if (isLifecycleTask(task)) return refuse(409, `task ${taskId} carries its Run to GitHub; it has no agent of its own to revise it`)
+  if (!task) return badAsk(`unknown task: ${taskId}`)
+  if (isLifecycleTask(task)) return notNow('github', `task ${taskId} carries its Run to GitHub; it has no agent of its own to revise it`)
   const run = task.runId !== undefined ? s.runs.find((r) => r.id === task.runId) : undefined
-  if (!run) return refuse(409, `task ${taskId} belongs to no Run: a Job's plan is not revised, a Task of its Run is`)
+  if (!run) return notNow('not-over', `task ${taskId} belongs to no Run: a Job's plan is not revised, a Task of its Run is`)
   const requests = task.revisionRequests ?? []
-  if (Math.max(requests.length, revisionOf(task) - 1) >= MAX_REVISIONS) return refuse(409, `this Task has had ${MAX_REVISIONS} revisions`)
+  if (Math.max(requests.length, revisionOf(task) - 1) >= MAX_REVISIONS) return notNow('no-more', `this Task has had ${MAX_REVISIONS} revisions`)
   if (task.status !== 'completed' && task.status !== 'failed' && task.status !== 'blocked')
-    return refuse(409, `task ${taskId} is ${task.status}; only a completed, failed or blocked Task can be revised`)
-  if (task.cancelled !== undefined) return refuse(409, `task ${taskId} was cancelled`)
+    return notNow('not-over', `task ${taskId} is ${task.status}; only a completed, failed or blocked Task can be revised`)
+  if (task.cancelled !== undefined) return notNow('cancelled', `task ${taskId} was cancelled`)
   const open = s.dispatches.find((d) => d.taskId === taskId && !d.outcome && !d.endedAt)
-  if (open) return refuse(409, `attempt ${open.id} is still open`)
-  if (attemptsOf(s, taskId).length === 0) return refuse(409, `task ${taskId} has no attempt to revise`)
+  if (open) return notNow('busy', `attempt ${open.id} is still open`)
+  if (attemptsOf(s, taskId).length === 0) return notNow('not-over', `task ${taskId} has no attempt to revise`)
   // tasks-repair's folder-gone check, for the folder the loop places the next attempt in: the Run's root (its worktree,
   // or the project folder a run-create Run works in), and every worktree a placement forks is forked from it
   const root = runRootOf(run, jobOf(s, run))
@@ -293,7 +304,7 @@ export async function reviseTask(io: RevisePorts, args: Record<string, unknown>)
     folderExists: io.folderExists,
     sessionAlive: io.sessionAlive
   })
-  if (!plan.ok) return { status: plan.status, body: { error: plan.error } }
+  if (!plan.ok) return { status: plan.status, body: { error: plan.error, ...(plan.status === 409 ? { reason: plan.why } : {}) } }
   await io.commit(plan.next)
   const revised = plan.next.tasks.find((t) => t.id === taskId)!
   return {

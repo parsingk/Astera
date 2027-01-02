@@ -2,6 +2,7 @@
 // TLS, untrusted parsing, per-connection budgets and heartbeat, and speaks to the Host over its own stdin and stdout
 // (the link). It decides nothing about who a controller is: it hashes the token it was shown and the Host answers.
 // Nothing here writes a frame, a token or a code to a log.
+import net from 'node:net'
 import tls, { type TLSSocket } from 'node:tls'
 import path from 'node:path'
 import { loadIdentity } from '../../core/remote/identity'
@@ -27,14 +28,24 @@ export interface GatewayLimits {
   firstFrameMs: number
   /** How long the Host has to answer an `auth` or a `redeem` (second pass RR-6). */
   answerMs: number
+  /** How long a phone may wait for the person to confirm it (Mobile M1 design §6): past the two minutes the Host gives, so
+   *  the Host's own answer comes first. */
+  phoneWaitMs: number
+  /** How long a phone has to sign its challenge, as long as the Host takes it. */
+  phoneProofMs: number
   pingMs: number
   silenceMs: number
+  /** The same two for a phone at rest (Mobile M4 design §4): each ping wakes it. */
+  restPingMs: number
+  restSilenceMs: number
   queuePerConn: number
   queueTotal: number
   /** Results waiting for one connection, and for all of them, in their pieces (security audit SEC-1). */
   replyPerConn: number
   replyTotal: number
   redeemPerMinute: number
+  /** Between two tries of an address it could not listen at, while it listens at another. */
+  rebindMs: number
 }
 
 export const GATEWAY_LIMITS: GatewayLimits = {
@@ -46,14 +57,19 @@ export const GATEWAY_LIMITS: GatewayLimits = {
   inFlight: 32,
   firstFrameMs: 10_000,
   answerMs: 30_000,
+  phoneWaitMs: 130_000,
+  phoneProofMs: 30_000,
   pingMs: 15_000,
   silenceMs: 45_000,
+  restPingMs: 240_000,
+  restSilenceMs: 600_000,
   queuePerConn: 8 << 20,
   queueTotal: 64 << 20,
   // The largest reply (64 MiB) as base64 pieces, with room; all connections together, two of those.
   replyPerConn: 96 << 20,
   replyTotal: 128 << 20,
-  redeemPerMinute: 10
+  redeemPerMinute: 10,
+  rebindMs: 30_000
 }
 
 /** A peer on this computer: 127.0.0.0/8, ::1, or either as an IPv4-mapped IPv6 address. Every controller that
@@ -83,7 +99,13 @@ export interface GatewayIdentity {
 interface Conn {
   id: string
   sock: TLSSocket
-  state: 'new' | 'authing' | 'redeeming' | 'ready' | 'closing'
+  /** The last three before `ready` are a phone's: it asked to pair or said who it is, waits for the person, was given its
+   *  challenge, and signed it. */
+  state: 'new' | 'authing' | 'redeeming' | 'asking' | 'waiting' | 'proving' | 'checking' | 'ready' | 'closing'
+  /** A phone, once it is signed in, and whether it is at rest. */
+  phone: boolean
+  rest: boolean
+  beat?: ReturnType<typeof setInterval>
   inFlight: Set<string>
   /** In-flight calls that carried a request id (final review I-2). */
   requested: Set<string>
@@ -109,9 +131,21 @@ export const bindCode = (e: NodeJS.ErrnoException): string => {
   return 'BIND_ADDRESS'
 }
 
+const REMOTE_OFF = 'Remote is off on this Runtime'
+interface BindFailure {
+  code: string
+  message: string
+}
+/** The addresses that already take what comes to 127.0.0.1, and the one that is this computer's alone. Any other is served
+ *  at 127.0.0.1 too: a computer paired over SSH connects there (`ssh -W`), and an address chosen for a phone, or for the
+ *  computers of one's own network, must not cut it off. */
+const HAS_LOOPBACK: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost', '::1', '0.0.0.0', '::'])
+
 export async function startGateway(o: {
   identity: GatewayIdentity
   listen: string
+  /** The phones' own addresses (core/remote/addresses.ts `gatewayAddresses`): a phone connects there, a computer does not. */
+  phones?: string[]
   port: number
   link: { input: Readable; output: Writable }
   limits?: Partial<GatewayLimits>
@@ -121,10 +155,13 @@ export async function startGateway(o: {
   localPeer?(address: string): boolean
   /** The link can no longer be read (an over-cap line). The command exits non-zero; the supervisor restarts it. */
   onLinkBroken?(): void
+  /** What went less than well without ending the Gateway: a line for its diagnostics. */
+  log?(message: string): void
 }): Promise<GatewayHandle | { error: { code: string; message: string } }> {
   const lim = { ...GATEWAY_LIMITS, ...o.limits }
   const now = o.now ?? Date.now
   const localPeer = o.localPeer ?? isLoopbackPeer
+  const phonesAt = o.phones ?? []
   const conns = new Map<string, Conn>()
   const redeems = new Map<string, number[]>()
   let seq = 0
@@ -203,13 +240,52 @@ export async function startGateway(o: {
     closeConn(c, code)
   }
 
-  /** Closes `c` if it is still in `state` once the Host has had answerMs to answer it. */
-  const awaitHost = (c: Conn, state: 'authing' | 'redeeming'): void => {
+  /** Moves `c` on, and closes it if it is still there after `ms`. */
+  const enter = (c: Conn, state: Conn['state'], ms: number, message: string): void => {
+    c.state = state
     c.timers.push(
       setTimeout(() => {
-        if (c.state === state) refuse(c, 'REMOTE_TIMEOUT', 'the Runtime did not answer the sign-in in time')
-      }, lim.answerMs).unref()
+        if (c.state === state) refuse(c, 'REMOTE_TIMEOUT', message)
+      }, ms).unref()
     )
+  }
+  /** The Host is asked: it has answerMs. */
+  const awaitHost = (c: Conn, state: 'authing' | 'redeeming' | 'asking' | 'checking'): void => enter(c, state, lim.answerMs, 'the Runtime did not answer the sign-in in time')
+  /** Whether this address has tried to pair too often in the last minute, a computer or a phone; counts this try. */
+  const pairsTooOften = (c: Conn): boolean => {
+    const from = c.sock.remoteAddress ?? '?'
+    const recent = (redeems.get(from) ?? []).filter((t) => now() - t < 60_000)
+    if (recent.length >= lim.redeemPerMinute) {
+      refuse(c, 'RUNTIME_BUSY', 'too many pairing attempts from this address; wait a minute')
+      return true
+    }
+    redeems.set(from, [...recent, now()])
+    return false
+  }
+  /** The signed-in budget counts signed-in connections only (security audit SEC-2). */
+  const full = (c: Conn): boolean => {
+    if ([...conns.values()].filter((x) => x.state === 'ready').length < lim.connections) return false
+    refuse(c, 'RUNTIME_BUSY', `at most ${lim.connections} controllers at once`)
+    return true
+  }
+  /** Asks whether the controller is still there, again and again, as often as it is to be asked now. */
+  const keepBeat = (c: Conn): void => {
+    clearInterval(c.beat)
+    const silence = c.rest ? lim.restSilenceMs : lim.silenceMs
+    c.movedAt = now()
+    c.beat = setInterval(() => {
+      if (now() - c.heard > silence) return refuse(c, 'REMOTE_TIMEOUT', 'the controller stopped answering')
+      // A controller that pings but reads nothing (final review I-1): its output has not moved for silenceMs with
+      // something waiting, and it goes, as one that stops answering does.
+      const wrote = c.sock.bytesWritten
+      if (wrote !== c.wrote || c.out.queued() + c.out.replyQueued() === 0) {
+        c.wrote = wrote
+        c.movedAt = now()
+      } else if (now() - c.movedAt > silence) return void c.sock.destroy()
+      // One that waits for the person says nothing by itself, and is asked too: a phone that went away is found
+      if (c.state === 'ready' || c.state === 'waiting') sendTo(c, { t: 'ping' })
+    }, c.rest ? lim.restPingMs : lim.pingMs)
+    c.beat.unref()
   }
   const onControllerFrame = (c: Conn, v: unknown): void => {
     c.heard = now()
@@ -217,23 +293,35 @@ export async function startGateway(o: {
     if ('error' in f) return refuse(c, 'REMOTE_BAD_FRAME', f.error)
     if (f.t === 'ping') return sendTo(c, { t: 'pong' })
     if (f.t === 'pong') return
+    // It would be a door for computers that the person opened for phones only. Off, not unpaired, to whoever tries it
+    if (c.state === 'new' && (f.t === 'auth' || f.t === 'redeem') && c.sock.localAddress !== undefined && phonesAt.includes(c.sock.localAddress))
+      return refuse(c, 'RUNTIME_OFFLINE', 'only phones connect at this address')
     if (c.state === 'new' && f.t === 'auth') {
-      c.state = 'authing'
       c.announced = true
       awaitHost(c, 'authing')
       // Who the controller says it is goes with the hash (remote governance design §7.2); the token itself never does.
       return toHost({ t: 'auth', conn: c.id, tokenHash: sha256Base64url(f.token), client: f.client })
     }
     if (c.state === 'new' && f.t === 'redeem') {
-      const from = c.sock.remoteAddress ?? '?'
-      const recent = (redeems.get(from) ?? []).filter((t) => now() - t < 60_000)
-      if (recent.length >= lim.redeemPerMinute) return refuse(c, 'RUNTIME_BUSY', 'too many pairing attempts from this address; wait a minute')
-      redeems.set(from, [...recent, now()])
-      c.state = 'redeeming'
+      if (pairsTooOften(c)) return
       // Announced too (second pass RR-4): its close must reach the Host, which takes back a pairing nobody received.
       c.announced = true
       awaitHost(c, 'redeeming')
       return toHost({ t: 'redeem', conn: c.id, code: f.code, name: f.name })
+    }
+    if (c.state === 'new' && (f.t === 'phone-pair' || f.t === 'phone-hello')) {
+      if (f.t === 'phone-pair' && pairsTooOften(c)) return
+      c.announced = true
+      awaitHost(c, 'asking')
+      return toHost({ ...f, conn: c.id })
+    }
+    if (c.state === 'proving' && f.t === 'phone-proof') {
+      awaitHost(c, 'checking')
+      return toHost({ ...f, conn: c.id })
+    }
+    if (f.t === 'phone-rest' && c.phone && c.state === 'ready') {
+      c.rest = f.on
+      return keepBeat(c)
     }
     if (f.t === 'subscribe' || f.t === 'unsubscribe') {
       if (c.state !== 'ready') return refuse(c, 'RUNTIME_AUTH_FAILED', 'authenticate before subscribing')
@@ -264,14 +352,14 @@ export async function startGateway(o: {
       case 'authed':
         if (c.state !== 'authing') return
         if (f.code === 'RUNTIME_BUSY') return refuse(c, 'RUNTIME_BUSY', 'this pairing already has as many connections open as it may')
+        if (f.code === 'RUNTIME_OFFLINE') return refuse(c, 'RUNTIME_OFFLINE', REMOTE_OFF)
         if (!f.ok || !f.hello) return refuse(c, 'RUNTIME_AUTH_FAILED', 'this token is not paired with this Runtime')
-        // The signed-in budget counts signed-in connections only (security audit SEC-2).
-        if ([...conns.values()].filter((x) => x.state === 'ready').length >= lim.connections)
-          return refuse(c, 'RUNTIME_BUSY', `at most ${lim.connections} controllers at once`)
+        if (full(c)) return
         c.state = 'ready'
         return sendTo(c, f.hello)
       case 'redeemed':
         if (c.state !== 'redeeming') return
+        if (!f.ok && f.reason === 'off') return refuse(c, 'RUNTIME_OFFLINE', REMOTE_OFF)
         if (!f.ok || !f.clientId || !f.token) return refuse(c, 'RUNTIME_AUTH_FAILED', `pairing refused (${f.reason ?? 'unknown'})`)
         // The token goes to this controller once and is not kept here; it reconnects with `auth`.
         sendTo(c, { t: 'paired', clientId: f.clientId, token: f.token })
@@ -281,6 +369,19 @@ export async function startGateway(o: {
         return sendTo(c, { t: 'result', id: f.id, status: f.status, body: f.body, ...(f.replayed ? { replayed: true } : {}), ...(f.observed ? { observed: true } : {}) })
       case 'close-conn':
         return closeConn(c, f.code)
+      case 'phone':
+        if (f.then === 'close' && (c.state === 'asking' || c.state === 'waiting' || c.state === 'checking')) {
+          sendTo(c, f.frame)
+          return closeConn(c, f.frame.t === 'phone-refused' ? f.frame.code : 'PAIRED')
+        }
+        if (f.then === 'wait' && c.state === 'asking') enter(c, 'waiting', lim.phoneWaitMs, 'nobody confirmed this phone in time')
+        else if (f.then === 'prove' && c.state === 'asking') enter(c, 'proving', lim.phoneProofMs, 'the phone did not sign its challenge in time')
+        else if (f.then === 'ready' && c.state === 'checking') {
+          if (full(c)) return
+          c.state = 'ready'
+          c.phone = true
+        } else return
+        return sendTo(c, f.frame)
       case 'chunk':
         return
       // A subscription's frames (§3.7) go to that connection alone, without the connection id. Output goes on the
@@ -340,11 +441,11 @@ export async function startGateway(o: {
   // A peer that never finishes the handshake holds no connection slot (those are taken after it), so it is bounded
   // here instead: the same time as a first frame, and a ceiling on open sockets of any kind. `handshakeTimeout` alone
   // does not do it: measured, it never fires for a peer that sends nothing at all.
-  const handshaking = new Map<string, ReturnType<typeof setTimeout>>()
+  const handshaking = new Map<string, { raw: net.Socket; timer: ReturnType<typeof setTimeout> }>()
   const peerKey = (s: { remoteAddress?: string; remotePort?: number }): string => `${s.remoteAddress ?? '?'}|${s.remotePort ?? 0}`
   const server = tls.createServer({ key: o.identity.keyPem, cert: o.identity.certPem, minVersion: 'TLSv1.3', handshakeTimeout: lim.firstFrameMs }, (sock) => {
     const pending = handshaking.get(peerKey(sock))
-    if (pending) clearTimeout(pending)
+    if (pending) clearTimeout(pending.timer)
     handshaking.delete(peerKey(sock))
     sock.setEncoding('utf8')
     sock.on('error', () => {})
@@ -352,6 +453,8 @@ export async function startGateway(o: {
       id: `c${++seq}`,
       sock,
       state: 'new',
+      phone: false,
+      rest: false,
       inFlight: new Set(),
       requested: new Set(),
       heard: now(),
@@ -392,19 +495,7 @@ export async function startGateway(o: {
         if (c.state === 'new') refuse(c, 'REMOTE_TIMEOUT', 'no auth or redeem frame arrived in time')
       }, lim.firstFrameMs).unref()
     )
-    const beat = setInterval(() => {
-      if (now() - c.heard > lim.silenceMs) return refuse(c, 'REMOTE_TIMEOUT', 'the controller stopped answering')
-      // A controller that pings but reads nothing (final review I-1): its output has not moved for silenceMs with
-      // something waiting, and it goes, as one that stops answering does.
-      const wrote = sock.bytesWritten
-      if (wrote !== c.wrote || c.out.queued() + c.out.replyQueued() === 0) {
-        c.wrote = wrote
-        c.movedAt = now()
-      } else if (now() - c.movedAt > lim.silenceMs) return void sock.destroy()
-      if (c.state === 'ready') sendTo(c, { t: 'ping' })
-    }, lim.pingMs)
-    beat.unref()
-    c.timers.push(beat)
+    keepBeat(c)
     sock.on(
       'data',
       createLineReader({
@@ -417,13 +508,13 @@ export async function startGateway(o: {
     )
     sock.once('close', () => {
       for (const t of c.timers) clearTimeout(t)
+      clearInterval(c.beat)
       c.out.destroy()
       conns.delete(c.id)
       if (c.announced) toHost({ t: 'conn-closed', conn: c.id })
     })
   })
   server.on('tlsClientError', () => {})
-  server.maxConnections = lim.connections * 4
   /** Open sockets per address, for `perAddress`. */
   const perAddress = new Map<string, number>()
   server.on('connection', (raw) => {
@@ -442,46 +533,91 @@ export async function startGateway(o: {
     // each try once does not grow the record for the Gateway's whole life.
     for (const [addr, times] of redeems) if (times.every((t) => now() - t >= 60_000)) redeems.delete(addr)
     const key = peerKey(raw)
-    const t = setTimeout(() => {
+    const timer = setTimeout(() => {
       handshaking.delete(key)
       raw.destroy()
     }, lim.firstFrameMs)
-    t.unref()
-    handshaking.set(key, t)
+    timer.unref()
+    handshaking.set(key, { raw, timer })
     raw.once('close', () => {
-      clearTimeout(t)
-      if (handshaking.get(key) === t) handshaking.delete(key)
+      clearTimeout(timer)
+      if (handshaking.get(key)?.raw === raw) handshaking.delete(key)
     })
   })
 
-  return new Promise((resolve) => {
-    const onError = (e: NodeJS.ErrnoException): void => {
-      const error = { code: bindCode(e), message: e.message }
-      toHost({ t: 'gateway-failed', ...error })
-      resolve({ error })
-    }
-    server.once('error', onError)
-    server.listen(o.port, o.listen, () => {
-      server.off('error', onError)
-      server.on('error', () => {})
-      const port = (server.address() as { port: number }).port
-      toHost({ t: 'gateway-ready', port, address: o.listen, fingerprint: o.identity.spkiSha256 })
-      resolve({
-        address: o.listen,
-        port,
-        close: () =>
-          new Promise<void>((done) => {
-            for (const c of conns.values()) c.sock.destroy()
-            server.close(() => done())
-          }),
-        stats: () => ({ redeemAddresses: redeems.size })
+  let port = o.port
+  let closed = false
+  const listening: net.Server[] = []
+  /** Listens at one address, or says why not. What arrives there is served as what arrives at any other: the TLS server takes
+   *  a plain socket as a connection. */
+  const listenAt = (address: string): Promise<BindFailure | null> =>
+    new Promise((resolve) => {
+      const at = net.createServer((raw) => server.emit('connection', raw))
+      at.maxConnections = lim.connections * 4
+      at.once('error', (e: NodeJS.ErrnoException) => resolve({ code: bindCode(e), message: e.message }))
+      at.listen(port, address, () => {
+        at.removeAllListeners('error')
+        at.on('error', () => {})
+        if (closed) return void at.close(() => resolve(null))
+        port = (at.address() as net.AddressInfo).port
+        listening.push(at)
+        resolve(null)
       })
     })
+  // Each by itself (final review of Mobile M1): the address of a network a laptop has left must not take 127.0.0.1 down with
+  // it, nor the phones' the computers'
+  const sayAs = (name: 'gateway' | 'gateway-phones', address: string) => ({
+    address,
+    say: (failed: BindFailure | null) =>
+      toHost(failed ? { t: `${name}-failed`, ...(name === 'gateway-phones' ? { address } : {}), ...failed } : { t: `${name}-ready`, port, address, fingerprint: o.identity.spkiSha256 })
   })
+  const places: Array<{ address: string; say(failed: BindFailure | null): void }> = [sayAs('gateway', o.listen), ...phonesAt.map((a) => sayAs('gateway-phones', a))]
+  if (!HAS_LOOPBACK.has(o.listen))
+    places.push({
+      address: '127.0.0.1',
+      say: (failed) => {
+        if (failed) o.log?.(`gateway: cannot also listen on 127.0.0.1:${port} (${failed.code}); computers that come through SSH cannot connect`)
+      }
+    })
+  const tried: Array<(typeof places)[number] & { failed: BindFailure | null }> = []
+  for (const p of places) tried.push({ ...p, failed: await listenAt(p.address) })
+  for (const p of tried) p.say(p.failed)
+  if (listening.length === 0) return { error: tried[0].failed! }
+
+  let retry: ReturnType<typeof setTimeout> | undefined
+  const tryAgain = (): void => {
+    if (closed || tried.every((p) => p.failed === null)) return
+    retry = setTimeout(async () => {
+      for (const p of tried) {
+        const was = p.failed
+        if (was === null) continue
+        p.failed = await listenAt(p.address)
+        if (closed) return
+        if (p.failed?.code !== was.code) p.say(p.failed)
+      }
+      tryAgain()
+    }, lim.rebindMs)
+    retry.unref()
+  }
+  tryAgain()
+
+  return {
+    address: o.listen,
+    port,
+    close: async () => {
+      closed = true
+      clearTimeout(retry)
+      for (const c of conns.values()) c.sock.destroy()
+      // One whose handshake ended after this would be nobody's, and its peer would wait for an answer that never comes
+      for (const { raw } of handshaking.values()) raw.destroy()
+      await Promise.all(listening.map((s) => new Promise<void>((done) => s.close(() => done()))))
+    },
+    stats: () => ({ redeemAddresses: redeems.size })
+  }
 }
 
 /**
- * The hidden `astera runtime gateway --listen <addr> --port <n>` the Host spawns (design §2.3). It reads the
+ * The hidden `astera runtime gateway --listen <addr> --port <n> [--phones <addr,…>]` the Host spawns (design §2.3). It reads the
  * identity, never makes one (`astera runtime start` does), serves until its stdin ends or it is told to stop, and
  * answers through the link only: its stdout is the link, so nothing else may be printed there.
  */
@@ -497,6 +633,7 @@ export async function runRuntimeGateway(o: {
     return i >= 0 ? o.argv[i + 1] : undefined
   }
   const listen = flag('--listen') ?? '127.0.0.1'
+  const phones = flag('--phones')?.split(',')
   const port = Number(flag('--port') ?? '47831')
   if (!Number.isInteger(port) || port < 0 || port > 65535 || listen === '') return 2
   const failed = (code: string, message: string): number => {
@@ -523,7 +660,9 @@ export async function runRuntimeGateway(o: {
   const gw = await startGateway({
     identity,
     listen,
+    ...(phones ? { phones } : {}),
     port,
+    log: (m) => void process.stderr.write(`${m}\n`),
     link: { input: o.stdin, output: o.stdout },
     onLinkBroken: () => {
       broken = true

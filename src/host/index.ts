@@ -49,12 +49,13 @@ import { createCodexHooksList } from '../core/extensions/codexPlugins/hooks'
 import { hostJobSources } from './jobSources'
 import { hostPluginTools } from './pluginTools'
 import { createAgentCallLog } from './plugins/agentCalls'
+import { asksPerson } from '../core/orchestration/command'
 import { createPendingCalls } from '../core/orchestration/commandPluginTools'
 import { readMcpAccess } from '../core/settings/mcpAccess'
 import { hostCompletionChecks } from './completionChecks'
 import { PLUGIN_STOP_CAP_MS, createPluginRuntime } from './plugins/runtime'
 import { existsSync, promises as fsp, readFileSync, realpathSync, rmSync } from 'node:fs'
-import { defaultCwdProbe, defaultProbe, findOnPath, setProbeLog } from '../core/sessions/pathProbe'
+import { defaultCwdProbe, defaultGateProbe, defaultProbe, findOnPath, setProbeLog } from '../core/sessions/pathProbe'
 import { lookupTools } from '../core/runtime/toolLookup'
 import { usePiAdapter } from '../core/acp/piAdapter'
 import { defaultSpawnChecks } from '../core/sessions/manager'
@@ -97,7 +98,11 @@ import { SERVER_RUN_CAPABILITY, SERVER_TESTS_CAPABILITY } from '../core/remote/s
 import { createServerRuns } from './runs/serverRuns'
 import { createServerTests } from './runs/serverTests'
 import { endRunTree } from './runs/endRun'
-import { createRunOutputs, projectReadRules } from './runs/serverOutputs'
+import { createRunOutputs } from './runs/serverOutputs'
+import { projectReadRules } from '../core/files/outputs'
+import { sweepKept } from '../core/worktrees/keepOutputs'
+import { isSamePath } from '../core/files/tree'
+import { RUN_TTL_MS } from '../core/orchestration/store'
 import { createMediaProbe, findFfprobe } from './media/probe'
 import { createOverview } from './overview/answer'
 import { createLiveSampler } from './overview/live'
@@ -115,7 +120,7 @@ import { stopAll } from './overview/stopAll'
 import { OVERVIEW_CAPABILITY } from '../core/remote/overview'
 import { probeDepsFor, probeLocal } from '../core/runtime/statusProbe'
 import { readContinuitySettings } from '../core/settings/continuitySettings'
-import { SERVER_LINK_CAPABILITY, SERVER_MEDIA_CAPABILITY } from '../core/remote/outputs'
+import { SERVER_LINK_CAPABILITY, SERVER_MEDIA_CAPABILITY, TASK_MEDIA_CAPABILITY } from '../core/remote/outputs'
 import { SERVER_GIT_CAPABILITY } from '../core/remote/serverGit'
 import { SERVER_LSP_CAPABILITY } from '../core/remote/serverLsp'
 import { sweepSnapshotCopies } from '../core/agentHistory/snapshot'
@@ -129,6 +134,7 @@ import { attachPtyHost } from './ptyHost'
 import { attachProcHost } from './procHost'
 import { sessionHeldIn, sessionSandboxedIn } from './sandboxedSession'
 import { createBlockedSessions } from './blockedSessions'
+import { attachCodexTurns } from './codexTurns'
 import { ProcRegistry } from './procRegistry'
 import { createProcHolders, procHeldBy } from './procHolders'
 import { nodeProcSpawn } from './nodeProc'
@@ -144,13 +150,15 @@ import { readHostMerges, hostMergesPathIn } from '../core/git/hostMerges'
 import { readFileRetrying } from '../core/renameRetry'
 import { waitsOnRemotes } from '../core/orchestration/remotePlacement'
 import { outcomeOf } from '../core/orchestration/running'
-import { makeDescriptors } from '../core/providers/descriptor'
+import { sessionProjectId } from '../core/orchestration/sessionProject'
+import { descriptorOf, makeDescriptors } from '../core/providers/descriptor'
 import { readRange } from '../core/git/range'
 import { createHostOrch } from './orch'
 import { chatNewsPort } from './chatNewsPort'
 import { chatSlotHolders, watchChatCoordinators, type ChatCoordinatorWatch } from './chatCoordinatorWatch'
 import { composeHostDriving } from './drivingWiring'
 import { createRemoteComputers } from './remoteComputers'
+import { createRemoteAccess } from './remoteAccess'
 import { createRemoteLinks } from './remoteLinks'
 import { offerAuthSock } from '../core/remote/sshTransport'
 import { composeHostRolling } from './rollingWiring'
@@ -175,8 +183,16 @@ import { createHostWorktrees, loadWorktreesIfSpawning } from './worktrees'
 import { createHostProjectRoots } from './projectRoots'
 import { createHostExits, ptyHeldBy, type HostExits } from './exits'
 import { registrySessions } from './sessions'
+import type { Asks } from '../core/sessions/sessionDriver'
 import { hookEventsDirIn } from '../core/hooks/sessionState'
 import { readAccountEntries } from '../core/accounts/accountsFile'
+import { CodexUsageFetcher } from '../core/usage/codexUsage'
+import { RateLimitFetcher } from '../core/usage/rateLimitFetcher'
+import { createAccountsUsage } from './accountsUsage'
+import { createAccountModels } from './accountModels'
+import { listClaudeModels, listCodexModels } from '../core/models/discover'
+import { createPhoneAdmin, projectRows } from './phoneAdmin'
+import { createPhoneRegistry, phoneRecordsFile } from './phones'
 import { providerOf } from '../core/providers/meta'
 import { readAgentPermissionMode } from '../core/settings/agentPermissionMode'
 import { announceChatProc, createHostSessionStarter } from './sessionCreate'
@@ -211,11 +227,12 @@ import { rerunFailed } from '../core/github/checks'
 import { normalizeBaseForGh } from '../core/worktrees/push'
 import { readChanges, readFileDiff } from '../core/git/changes'
 import { isAncestorOf } from '../core/workUnit/gitProbe'
+import { folderState } from './folderCommit'
 import { auditWriteTargets } from '../core/review/auditWrites'
 import { createMcpHttpSupervisor } from './mcpHttp'
 import { createGatewaySupervisor } from './gatewaySupervisor'
 import { attachGatewayLink } from './gatewayLink'
-import { readRemoteSettings, remoteOpen, writeLimits } from '../core/remote/settings'
+import { readRemoteSettings, writeLimits } from '../core/remote/settings'
 import { UPDATE_CAPABILITY } from '../core/remote/update'
 import { createHostUpdater, type HostUpdater } from './update/updater'
 import { workingReader } from './update/wiring'
@@ -682,6 +699,7 @@ async function main(): Promise<void> {
     procs,
     acp: () => acpSessions,
     getState: () => orch.state(),
+    lang: () => (wiring ? wiring.checks.langNow() : 'en'),
     // E2 §4: a merge this Host runs is its own git operation for its work units too, registered before
     // the merge starts (the `begin` is told right before `git merge`).
     broadcast: (m) => {
@@ -744,6 +762,9 @@ async function main(): Promise<void> {
   // The Host runtime's node.exe runs the capture scripts (spawner.ts); Electron run as node cannot,
   // since it needs ELECTRON_RUN_AS_NODE, which no agent may inherit (HOST_ONLY_ENV).
   const captureNode = process.versions.electron ? undefined : process.execPath
+  /** Whether a session asks a person something now, for every text this Host types by itself. Read at the call: the session
+   *  rows are built below, long before anything is typed. */
+  const asks: Asks = async (id) => asksPerson(await hostSessions.sessionTurn(id))
   const spawner = createHostSpawner({
     profileDir,
     requireCli,
@@ -763,6 +784,7 @@ async function main(): Promise<void> {
     appKeepsWorktrees: () => server.appKeeps(HOST_YIELD_WORKTREES),
     // Host journal (A19 lifted): the prompt rows of the workers this Host starts, read against its state.
     onPromptWrite: (e) => hostJournal.promptWrite(e, orch.state()),
+    asks,
     // Agent Profiles design §5: a spawn from a profile stamps its use through the Host's own command
     touchAgentProfile: (id) => touchAgentProfile(id),
     // Task K: the runner bundled beside this Host's own bundle, run by this Host's executable as node: a sandboxed Claude
@@ -836,6 +858,7 @@ async function main(): Promise<void> {
         procs,
         spawner,
         agentTurn: (id) => agentTerminals.turnOf(id),
+        asks,
         acp: () => acpSessions,
         // A Run's news to a chat coordinator; the input is built below, read when the loop runs
         chat: chatNewsPort({ acp: () => acpSessions, input: () => agentInput }),
@@ -957,6 +980,7 @@ async function main(): Promise<void> {
           lang: () => wiring.checks.langNow(),
           log: (m) => log.write(m),
           nowIso: () => new Date().toISOString(),
+          asks,
           // Slack in the Host Task 6: the Host's own rolls and every hook event are its Slack's sources.
           // Read at the call: the Slack composition is built below, and each tap isolates itself.
           // E2 §4: and its work units, first, so the open unit is re-keyed before the old pty's exit lands.
@@ -994,7 +1018,9 @@ async function main(): Promise<void> {
           // All three are built below; read at `start()` and at a reply, long after.
           agentTerminals: () => agentTerminals,
           acp: () => acpView,
-          agentInput: () => agentInput
+          agentInput: () => agentInput,
+          // A reply is how a Claude question is answered from Slack; a Codex menu takes none
+          asks: async (id) => (await hostSessions.sessionById?.(id))?.provider === 'codex' && (await asks(id))
         })
       : null
 
@@ -1094,6 +1120,8 @@ async function main(): Promise<void> {
     broadcast: (m, to) => server.broadcast(m, to),
     log: (m) => log.write(m)
   })
+  // Before any session opens, so each is heard from its first byte
+  const codexTurns = attachCodexTurns({ registry, blockOf: (id) => blockedSessions.snapshot().get(id)?.reason ?? null })
   /** `astera sessions`' registries: answered here and read back by `sessions create` for its answer. The agent terminal
    *  sessions are rows too, from their manager. */
   const hostSessions = registrySessions({
@@ -1101,7 +1129,8 @@ async function main(): Promise<void> {
     procs,
     hookEventsDir: hookEventsDirIn(profileDir),
     accounts: () => readAccountEntries(path.join(profileDir, 'accounts.json')),
-    agentTerminals
+    agentTerminals,
+    codexTurns
   })
   // **The Host's ACP agent sessions** (S5 Task 9): conversations with the registered ACP agents, started by this
   // process's own factory (spawner or not) and held here whether or not an app is attached. Their permission cards follow
@@ -1192,11 +1221,16 @@ async function main(): Promise<void> {
   sessionEvents = createHostSessionEvents({
     record: (drafts) => eventLog.recorded(drafts),
     sessionById: async (id) => (await hostSessions.sessionById?.(id)) ?? acp.rows().find((r) => r.id === id) ?? null,
+    projectOf: async (session) => {
+      await orch.ready()
+      return sessionProjectId(orch.state(), session, worktrees.list())
+    },
     registry,
     procs,
     chats: rollingWiring?.chats ?? null,
     rolling: rollingWiring?.rolling ?? null,
     acp,
+    codex: codexTurns,
     // The agent terminal sessions' turns into waiting, as their manager judges them (S5b Task 5)
     agentTerminals,
     log: (m) => log.write(`session events: ${m}`)
@@ -1278,30 +1312,36 @@ async function main(): Promise<void> {
     records: controllerRecordsFile(openSecretStore({ dir: path.join(profileDir, 'remote'), profileDir }))
   })
   controllers.load().catch((e: unknown) => log.write(`remote clients: ${e instanceof Error ? e.message : String(e)}`))
+  // The paired phones (Mobile M1 design §6), beside them in `remote/phones.json` and by the same rules
+  const phones = createPhoneRegistry({
+    fingerprint: () => remoteIdentity?.spkiSha256 ?? null,
+    records: phoneRecordsFile(openSecretStore({ dir: path.join(profileDir, 'remote'), profileDir }))
+  })
+  phones.load().catch((e: unknown) => log.write(`phones: ${e instanceof Error ? e.message : String(e)}`))
 
   // The Remote Gateway (remote runtime design §2.3, §2.4): started, watched and stopped by remote-runtime.json, read
   // once the server listens, at each app greeting and on `runtime-reload`. Each generation's pipes become a link
   // (gatewayLink.ts) to the same registry and orchestration local clients use. Reading the settings also refreshes
-  // two things the rest of the Host reads synchronously: whether Remote holds the Host up (N3), and the identity the
-  // link's hello names.
+  // two things the rest of the Host reads synchronously: who may connect, which also holds the Host up (N3), and the
+  // identity the link's hello names.
   const remoteStore = openSecretStore({ dir: path.join(profileDir, 'remote'), profileDir })
-  let remoteEnabled = false
+  const remoteAccess = createRemoteAccess({ controllers, phones, close: (conns, code) => gateway.link()?.closeConns(conns, code) })
   /** What this Runtime holds back for when it runs short (remote short resources design §5.1), as last read. */
   let runtimeLimits: RuntimeLimits = { ...LIMIT_DEFAULTS }
-  remoteOpenNow = () => remoteEnabled
+  remoteOpenNow = remoteAccess.computers
   let remoteIdentity: RuntimeIdentity | null = null
   const gateway = createGatewaySupervisor({
     settings: async () => {
       const s = await readRemoteSettings(profileDir)
       // A Runtime shut down from another computer is closed as one with Remote off is (remote status design §7.10): no
       // Gateway, and Remote does not hold this Host from leaving idle
-      const before = { open: remoteEnabled, limits: runtimeLimits }
-      remoteEnabled = remoteOpen(s)
+      const before = { open: remoteAccess.computers(), limits: runtimeLimits }
+      remoteAccess.apply(s)
       // The limits as the file now has them (`astera runtime limits` writes it and asks for this read). The loop is
       // woken when they, or whether they apply at all, changed: work that waited for the old ones may start now
       runtimeLimits = limitsOf(s.limits)
-      if (holdRulesChanged(before, { open: remoteEnabled, limits: runtimeLimits })) wiring?.driving.kick('the limits changed')
-      if (s.enabled) remoteIdentity = await loadIdentity(remoteStore).catch(() => null)
+      if (holdRulesChanged(before, { open: remoteAccess.computers(), limits: runtimeLimits })) wiring?.driving.kick('the limits changed')
+      if (s.enabled || s.phones) remoteIdentity = await loadIdentity(remoteStore).catch(() => null)
       return s
     },
     cli: ((): HostCliPaths | null => {
@@ -1317,6 +1357,8 @@ async function main(): Promise<void> {
         input: child.stdout,
         output: child.stdin,
         controllers,
+        phones: { registry: phones, on: remoteAccess.phones, listen: remoteAccess.phonesListen },
+        computersOn: remoteAccess.computers,
         orch,
         hello: () => ({
           runtimeId: remoteIdentity?.runtimeId ?? '',
@@ -1327,11 +1369,12 @@ async function main(): Promise<void> {
           bootId,
           platform: process.platform,
           pathStyle: process.platform === 'win32' ? 'windows' : 'posix',
-          capabilities: ['remote.jobs', 'remote.retry', 'remote.changed-files', 'remote.diff', 'pty.seq', 'pty.checkpoint', 'remote.files', 'remote.files-find', 'remote.files-image', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk', SERVER_SHELL_CAPABILITY, SERVER_GIT_CAPABILITY, SERVER_LSP_CAPABILITY, SERVER_RUN_CAPABILITY, SERVER_TESTS_CAPABILITY, SERVER_MEDIA_CAPABILITY, SERVER_LINK_CAPABILITY, DIAGNOSTICS_CAPABILITY, REPORT_CAPABILITY, OVERVIEW_CAPABILITY, LIMITS_CAPABILITY, PLACEMENTS_CAPABILITY, ...(ownPackage !== null ? [UPDATE_CAPABILITY] : [])]
+          capabilities: ['remote.jobs', 'remote.retry', 'remote.changed-files', 'remote.diff', 'pty.seq', 'pty.checkpoint', 'remote.files', 'remote.files-find', 'remote.files-image', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk', SERVER_SHELL_CAPABILITY, SERVER_GIT_CAPABILITY, SERVER_LSP_CAPABILITY, SERVER_RUN_CAPABILITY, SERVER_TESTS_CAPABILITY, SERVER_MEDIA_CAPABILITY, SERVER_LINK_CAPABILITY, TASK_MEDIA_CAPABILITY, DIAGNOSTICS_CAPABILITY, REPORT_CAPABILITY, OVERVIEW_CAPABILITY, LIMITS_CAPABILITY, PLACEMENTS_CAPABILITY, ...(ownPackage !== null ? [UPDATE_CAPABILITY] : [])]
         }),
         log: (m) => log.write(m),
         onReady: events.ready,
         onFailed: events.failed,
+        onPhones: events.phones,
         onHardCap: events.hardCap,
         // Pty subscriptions (remote runtime design §3.7, Phase 8): read only, from this Host's registry.
         ptys: registry
@@ -1747,7 +1790,7 @@ async function main(): Promise<void> {
   // Only while other computers may connect (design §3): the figures are the sampler's own, shared with every status
   // asked within two seconds, and nothing is measured on a timer
   const hostAdmission = (admission = createHostAdmission({
-    remote: async () => ({ open: remoteEnabled, limits: runtimeLimits }),
+    remote: async () => ({ open: remoteAccess.computers(), limits: runtimeLimits }),
     disk: () => overviewSampler.disk(),
     memory: () => overviewSampler.memory(),
     state: () => orch.state()
@@ -1884,9 +1927,25 @@ async function main(): Promise<void> {
     },
     ...(updater ? { update: () => updater!.view() } : {})
   })
+  const accountModels = createAccountModels({
+    accounts: () => readAccountEntries(path.join(profileDir, 'accounts.json')),
+    list: async (account) => {
+      const { cliFile } = descriptorOf(makeDescriptors(process.platform), account)
+      const said = await (providerOf(account) === 'codex' ? listCodexModels : listClaudeModels)(cliFile, account.configDir, 'en', workerEnv())
+      if (said.error !== undefined) log.write(`the model list of ${account.id} was not read: ${said.error}`)
+      return said
+    }
+  })
   const orch = createHostOrch({
     profileDir,
     overview,
+    accountModels,
+    accountsUsage: createAccountsUsage({
+      accounts: () => readAccountEntries(path.join(profileDir, 'accounts.json')),
+      claude: new RateLimitFetcher(),
+      codex: new CodexUsageFetcher(),
+      file: path.join(profileDir, 'account-usage.json')
+    }),
     // Stop-all (design §7.9): the runs through this Host's own `runs-stop`, over a worker's hold; the sessions through its
     // own `sessions-stop`; the server runs and terminals through their services
     stopAll: () =>
@@ -2087,6 +2146,7 @@ async function main(): Promise<void> {
     createSession: createHostSessionStarter({
       spawner,
       requireCli,
+      pickModel: accountModels.pick,
       chats: rollingWiring?.chats ?? null,
       rolling: rollingWiring?.rolling ?? null,
       readAccounts: () => readAccountEntries(path.join(profileDir, 'accounts.json')),
@@ -2125,7 +2185,8 @@ async function main(): Promise<void> {
     changes: {
       read: (repo, base, head) => readChanges(repo, base, head),
       diff: (repo, base, head, f) => readFileDiff(repo, base, head, f),
-      isAncestor: (repo, base, head) => isAncestorOf(repo, base, head)
+      isAncestor: (repo, base, head) => isAncestorOf(repo, base, head),
+      state: folderState
     },
     // The files this profile's observe audit saw a Task write (Phase 3 Part 4): "confirmed by observe audit".
     auditWrites: (a) => auditWriteTargets(profileDir, a),
@@ -2172,6 +2233,12 @@ async function main(): Promise<void> {
       findingAnchors?.onState(orch.state())
       githubWatch?.onState(orch.state())
       lifecycleCi?.onState(orch.state())
+      // Renders kept of a removed work folder whose Run was deleted before it, or that could not be removed with it
+      const root = worktrees.root()
+      const named = (folder: string): boolean => orch.state().dispatches.some((d) => d.cwd !== undefined && isSamePath(d.cwd, folder))
+      void sweepKept(root, named, Date.now() - RUN_TTL_MS)
+        .then((n) => n > 0 && log.write(`kept result files — swept ${n} old folder(s) under ${root}`))
+        .catch((err) => log.write(`kept result files — the sweep failed: ${String(err)}`))
     },
     // `slack-reload` (P17): absent without the Host's Slack, and the call then answers 501.
     slack: slackWiring ?? undefined,
@@ -2180,6 +2247,19 @@ async function main(): Promise<void> {
     // `runtime-reload` and `runtime-status`, and revocation closing live connections (remote runtime design §2.9, §3.3).
     gateway,
     closeControllerConns: (conns) => gateway.link()?.closeConns(conns),
+    phoneAdmin: createPhoneAdmin({
+      phones,
+      on: remoteAccess.phones,
+      gateway: () => gateway.phonesStatus(),
+      at: () => gateway.phonesAt(),
+      self: () => remoteIdentity,
+      projects: async () => {
+        await orch.ready()
+        return projectRows(orch.state().projects, defaultGateProbe)
+      },
+      close: (conns, code) => gateway.link()?.closeConns(conns, code),
+      log: (m) => log.write(m)
+    }),
     // The agents check of `runtime status` (headless Host package design §4): what this Host, and the workers it
     // starts, find on its own PATH. Windows keeps its own lookup and is outside that check.
     lookupTools: process.platform === 'win32' ? undefined : () => lookupTools(process.env.PATH ?? '', defaultProbe)
@@ -2455,7 +2535,7 @@ async function main(): Promise<void> {
         runs: orch.runningRuns(),
         // Remote on: the Host waits for controllers instead of leaving idle (remote runtime N3). A Job that waits for another
         // computer needs it the other way round.
-        remote: remoteEnabled || waitsOnRemotes(orch.state(), Date.now())
+        remote: remoteAccess.open() || waitsOnRemotes(orch.state(), Date.now())
       }),
       orch,
       // Announced only when there is a spawner, so an app can tell a Host that starts sessions itself,
@@ -2541,7 +2621,7 @@ async function main(): Promise<void> {
   // G6 (design §6.3 S5): a Remote Host with no app attached loads its state by itself, so its CI waits resume after a
   // restart with no client (host/earlyLoad.ts). Armed once the server listens, so `hasApp` has a server to ask, and
   // cancelled when the Host leaves (G6 final review M2).
-  earlyLoad = armEarlyLoad({ remoteEnabled: () => remoteEnabled, hasApp: () => server.hasApp(), load: () => orch.loadUnattended(), log: (m) => log.write(m) })
+  earlyLoad = armEarlyLoad({ remoteEnabled: remoteAccess.open, hasApp: () => server.hasApp(), load: () => orch.loadUnattended(), log: (m) => log.write(m) })
   // And the enabled plugins (plugin runtime design P11), once the orch that answers them listens. Never rejects.
   void plugins.startAll()
   // And the shared skills, commands and agents, into every account as it is now (design §4.6). A profile that shares

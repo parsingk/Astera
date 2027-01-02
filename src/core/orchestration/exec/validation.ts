@@ -17,11 +17,12 @@ import type { RunConfig } from '../../run/config'
 import { seedKeyOf } from '../../run/config'
 import { loadRunConfigs, prepareRun } from '../../run/prepare'
 import type { StartOpts } from '../../run/runManager'
-import { checkConfigIdsOf, completionPolicyHash, policyOf, suspiciousCheckFiles } from '../convergence'
+import { checkConfigIdsOf, completionPolicyHash, latestImplDispatch, policyOf, suspiciousCheckFiles } from '../convergence'
 import {
   applyValidationResult,
   blockForValidation,
   jobOf,
+  jobOfRunId,
   liveCheckResume,
   settleLifecycleCi,
   stampPolicySnapshot,
@@ -29,13 +30,17 @@ import {
   type RepairTarget,
   type Res
 } from '../state'
+import { applyRecheck, dropRecheck, recheckIdsOf } from '../recheck'
+import { dispatchesWorkingIn } from '../integrate'
+import { isFolder } from '../../files/isFolder'
+import { isSamePath } from '../../files/tree'
 import { cutTail } from '../taskOutput'
-import type { CheckResult, Dispatch, Task } from '../types'
+import type { CheckResult, Dispatch, FolderState, Task } from '../types'
 import { isLifecycleTask } from '../lifecycleTask'
 import { GITHUB_CI_CHECK } from '../../github/lifecycle'
 import { checkInputOf, pluginIdOfCheck, type CompletionCheckInput, type PluginCheckAnswer } from '../pluginChecks'
 import { repairTargetFor } from './repair'
-import { TaskValidator } from './validator'
+import { TaskValidator, type CannotRunCause } from './validator'
 import { checkSandboxOf } from './checkSandbox'
 import type { Provider } from '../../providers/meta'
 import { checkRefusalMessage } from '../../sandbox/unavailable'
@@ -67,6 +72,9 @@ export interface ValidationContext {
   firstCheckpointHead(dispatchId: string): CheckpointHead | Promise<CheckpointHead>
   /** `git diff` for the suspicious-file calculation. */
   diffNames(cwd: string, fromHead: string): Promise<string[] | null>
+  /** What `cwd` is at (host/folderCommit.ts), read as a round's verdict is given and recorded with it. Absent, null or a
+   *  rejection: the verdict is given without. */
+  folderState?(cwd: string): Promise<FolderState | null>
   /** Asks a completion check plugin (plugin Phase 5 C8): the Host's plugin runtime where the Host drives, the Host
    *  command `checks-plugin-run` where the app does. Never rejects: a plugin that could not answer is an `error`
    *  answer, its reason in `summary`. `timeoutMs`: the limit the check's round has left for this call (PE-B part 2). */
@@ -117,6 +125,8 @@ export interface TaskValidation {
   validator: TaskValidator
   /** OrchServerDeps.startValidation's body: enqueue, then the policy stamp and the suspicious files beside it. */
   startValidation(a: { taskId: string; cwd: string }): void
+  /** A finished Task's checks run again (recheck.ts), in round `at`, which planRecheck marked on it. */
+  startRecheck(a: { taskId: string; cwd: string; at: string }): void
   /** A lifecycle Task's round handed over at `github:ci`, settled with the CI result (GitHub lifecycle §4). */
   settleHandedOff(a: { taskId: string; result: CheckResult; since?: string; ciClass?: string }): Promise<void>
 }
@@ -163,12 +173,71 @@ export function createTaskValidation(c: ValidationContext): TaskValidation {
       )
   }
 
+  /** Whether the Task still waits for the round being run: its verdict's, or the recheck of that name. */
+  const waitsFor = (task: Task, recheck: string | undefined): boolean =>
+    recheck !== undefined ? task.recheck?.at === recheck : task.status === 'validating' && task.ciWait === undefined
+
+  /** Ends a recheck: its results in place of the last ones, or why it could not be made, which leaves them. **Never
+   *  through commitVerdict**: no review and no repair starts of it. A folder that went, or that other work began in
+   *  meanwhile, over by now or not, says nothing of this Task's code, whatever its checks came to. */
+  const endRecheck = async (taskId: string, at: string, cwd: string | undefined, said: { results: CheckResult[] } | { reason: string }): Promise<void> => {
+    const checked = 'results' in said && cwd !== undefined ? ((await c.folderState?.(cwd).catch(() => null)) ?? undefined) : undefined
+    const s = c.getState()
+    const lang = c.lang()
+    const unmade = 'results' in said ? said.results.find((r) => r.status === 'error') : undefined
+    const reason =
+      cwd !== undefined && !isFolder(cwd)
+        ? t(lang, 'jobs.recheck.folderGone')
+        : 'reason' in said
+          ? said.reason
+          : cwd !== undefined && (dispatchesWorkingIn(s, cwd).length > 0 || s.dispatches.some((d) => d.startedAt > at && d.remote === undefined && isSamePath(d.cwd, cwd)))
+            ? t(lang, 'jobs.recheck.folderBusy')
+            : unmade
+              ? `${unmade.name}: ${unmade.summary ?? ''}`
+              : null
+    const r =
+      reason !== null || !('results' in said)
+        ? dropRecheck(s, { taskId, at, reason: reason ?? '' })
+        : applyRecheck(s, { taskId, at, results: said.results, ...(checked ? { checked } : {}) })
+    if (!r.ok) return c.log(`recheck not recorded task=${taskId}: ${r.error}`)
+    await c.setState(r.state)
+  }
+  /** Why a recheck could not be run, in the app's words where it has its own for it. */
+  const recheckReason = (reason: string, cause: CannotRunCause | undefined): string =>
+    cause === 'stopped'
+      ? t(c.lang(), 'jobs.recheck.stopped')
+      : cause !== undefined
+        ? t(c.lang(), 'jobs.recheck.timedOut', { check: cause.timedOut })
+        : reason.replace(/^Error: /, '')
+
+  /** The results with the checks the round stopped before named by their configurations: the validator starts none of them
+   *  and knows only their ids. One whose configuration is gone, or that has none, keeps its id. */
+  const named = async (taskId: string, results: CheckResult[]): Promise<CheckResult[]> => {
+    const nameless = (r: CheckResult): boolean => r.status === 'not-run' && r.name === r.configId
+    if (!results.some(nameless)) return results
+    try {
+      const s = c.getState()
+      const projectPath = jobOfRunId(s, s.tasks.find((x) => x.id === taskId)?.runId ?? '')?.cwd ?? ''
+      const { configs } = await loadRunConfigs({
+        projectPath,
+        stored: await c.storedConfigs(projectPath),
+        assertAllowedPath: (p) => c.assertAllowedPath(p)
+      })
+      const names = new Map(configs.map((x) => [x.id, x.name]))
+      return results.map((r) => (nameless(r) ? { ...r, name: names.get(r.configId) ?? r.name } : r))
+    } catch (e) {
+      c.log(`check names not read task=${taskId}: ${String(e)}`)
+      return results
+    }
+  }
+
   // 검증 실행. runner 는 prepareRun + RunManager 이고, 결과는 서버의 setState 로 되돌아간다.
   // dispatchOf 로 cwd 에서 Task 를 되찾지 않는 이유: TaskValidator 가 taskId 를 들고 있다.
   const validator = new TaskValidator({
     readTestReport,
+    lang: () => c.lang(),
     runner: {
-      start: async ({ cwd, taskId, configId }) => {
+      start: async ({ cwd, taskId, configId, recheck }) => {
         const st = c.getState()
         const task = st.tasks.find((t) => t.id === taskId)
         if (!task) throw new Error(`unknown task ${taskId}`)
@@ -177,7 +246,7 @@ export function createTaskValidation(c: ValidationContext): TaskValidation {
         // 결과를 거절한다. 던지지 않고 'skip' 을 돌려주는 이유는 ValidatorRunner.start 의 주석에
         // 있다 — 이것은 실패가 아니라 없어진 할 일이다. Host 에 넘겨 CI 를 기다리는 라운드(ciWait)도 같다: 같은 라운드가
         // 한 번 더 큐에 들어와도 로컬 검사를 다시 돌리지 않는다(GitHub lifecycle G3a final review I1).
-        if (task.status !== 'validating' || task.ciWait !== undefined) return 'skip'
+        if (!waitsFor(task, recheck)) return 'skip'
         const run = st.runs.find((r) => r.id === task.runId)
         if (!run) throw new Error(`unknown run for task ${taskId}`)
         // PTY 를 띄울 경로는 가드를 통과해야 한다. Dispatch.cwd 는 오케스트레이션 소켓에서 온
@@ -236,7 +305,7 @@ export function createTaskValidation(c: ValidationContext): TaskValidation {
         if ('unavailable' in boxed) return { unavailable: boxed.unavailable, name: config.name }
         // Its preparation reads git and may ask Codex: the Task may have left validating meanwhile (as at the top)
         const now = c.getState().tasks.find((x) => x.id === taskId)
-        if (!now || now.status !== 'validating' || now.ciWait !== undefined) return 'skip'
+        if (!now || !waitsFor(now, recheck)) return 'skip'
         // A Claude check under srt and a Windows Codex check run through Astera's check runner (fix rounds 2 and 3, M1 and
         // N1): when the sandbox stops before the check starts, its own exit code and mark at the end of the output say so,
         // and it writes its reason to this file, which ConPTY cannot glue or break as it can a long line. Only such a
@@ -287,23 +356,27 @@ export function createTaskValidation(c: ValidationContext): TaskValidation {
     // A `plugin:` check (plugin Phase 5 C8): the same gates as a run's start — the Task still validating, the folder
     // through the path guard (a refusal is a Gate) — then the plugin is asked with the Task's input (C3).
     plugins: {
-      run: async ({ cwd, taskId, configId, timeoutMs, previous }) => {
+      run: async ({ cwd, taskId, configId, timeoutMs, previous, recheck }) => {
         const st = c.getState()
         const task = st.tasks.find((t) => t.id === taskId)
         if (!task) throw new Error(`unknown task ${taskId}`)
-        if (task.status !== 'validating' || task.ciWait !== undefined) return 'skip'
+        if (!waitsFor(task, recheck)) return 'skip'
         await c.assertAllowedPath(cwd)
         // A pending check's next ask carries what it said, and every ask the limit its round has left (PE-B part 2)
         const input = { ...checkInputOf(st, task, cwd), ...(previous ? { previous } : {}) }
         return c.pluginCheck(pluginIdOfCheck(configId)!, input, { timeoutMs })
       }
     },
-    onSettled: ({ taskId, results }) =>
+    onSettled: async ({ taskId, cwd, results: raw, recheck }) => {
+      const results = await named(taskId, raw)
+      if (recheck !== undefined) return endRecheck(taskId, recheck, cwd, { results })
+      const checked = (await c.folderState?.(cwd).catch(() => null)) ?? undefined
       // 서버가 applyWorkerDone 에 넘기는 것과 같은 값들이다 — 이 배선에는 startReview 가 있다. repair 는 convergence Run 에서
       // 필수다(없으면 순수 층이 거절한다); lang 은 Gate 문구의 언어다.
-      commitVerdict(taskId, (before, repair) =>
-        applyValidationResult(before, { taskId, results, canReview: true, ...(repair ? { repair } : {}), lang: c.lang() }, c.now())
-      ),
+      await commitVerdict(taskId, (before, repair) =>
+        applyValidationResult(before, { taskId, results, ...(checked ? { checked } : {}), canReview: true, ...(repair ? { repair } : {}), lang: c.lang() }, c.now())
+      )
+    },
     // The Host keeps the round until CI answers (GitHub lifecycle §4); its refusal is the reason a person reads.
     ...(c.lifecycleCiBegin
       ? {
@@ -320,8 +393,9 @@ export function createTaskValidation(c: ValidationContext): TaskValidation {
           }
         }
       : {}),
-    onCannotRun: async ({ taskId, reason }) => {
-      const r = blockForValidation(c.getState(), { taskId, reason }, c.now())
+    onCannotRun: async ({ taskId, reason, recheck, cause }) => {
+      if (recheck !== undefined) return endRecheck(taskId, recheck, latestImplDispatch(c.getState(), taskId)?.cwd, { reason: recheckReason(reason, cause) })
+      const r = blockForValidation(c.getState(), { taskId, reason, lang: c.lang() }, c.now())
       if (!r.ok) {
         c.log(`could not block task=${taskId}: ${r.error}`)
         return
@@ -444,6 +518,11 @@ export function createTaskValidation(c: ValidationContext): TaskValidation {
     })().catch((e) => c.log(`suspicious files task=${taskId}: ${String(e)}`))
   }
 
+  const startRecheck = ({ taskId, cwd, at }: { taskId: string; cwd: string; at: string }): void => {
+    const task = c.getState().tasks.find((x) => x.id === taskId)
+    validator.enqueue({ taskId, cwd, configIds: task ? recheckIdsOf(task) : [], recheck: at })
+  }
+
   /** The Host settles a round handed over at `github:ci` with the CI result (GitHub lifecycle §4): once, since
    *  settleLifecycleCi refuses a Task with no round handed over. */
   const settleHandedOff = (a: { taskId: string; result: CheckResult; since?: string; ciClass?: string }): Promise<void> =>
@@ -462,5 +541,5 @@ export function createTaskValidation(c: ValidationContext): TaskValidation {
       )
     )
 
-  return { validator, startValidation, settleHandedOff }
+  return { validator, startValidation, startRecheck, settleHandedOff }
 }

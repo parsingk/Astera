@@ -12,7 +12,7 @@ import { SESSION_CONTEXT_SCRIPT } from './sessionContext'
 import { CLAUDE_INPUT_FIELDS, CLAUDE_USE_INPUT_FIELDS } from '../audit/resolve'
 import { reportsUses } from './cliVersion'
 import ENFORCE_HOOK_SOURCE from 'virtual:astera-enforce-hook'
-import { codexEnforceArgs } from './codexEnforce'
+import { codexHookArgs, type CodexHook } from './codexHooks'
 import { claudeSandboxSettings, claudeSessionDenied, claudeWritableFolders, withShellEnv, type ClaudeSandboxSettings } from '../sandbox/claudeSettings'
 import { appKeyPath } from '../host/hostKey'
 import { npmCacheOf } from '../sandbox/codexProfile'
@@ -182,8 +182,8 @@ export function enforceInterpreter(o: {
  * fails in Codex's PowerShell. A Windows without PowerShell sends Codex to cmd.exe, where it fails too; the Host's
  * proof then stops the session.
  */
-export function enforceCommand(i: EnforceInterpreter, script: string, provider: 'claude' | 'codex'): string {
-  return `${i.env ? `${i.env} ` : ''}${captureCommand(i.file, script)} ${provider}${i.tail ? ` ${i.tail}` : ''}`
+export function enforceCommand(i: EnforceInterpreter, script: string, provider?: 'claude' | 'codex'): string {
+  return `${i.env ? `${i.env} ` : ''}${captureCommand(i.file, script)}${provider ? ` ${provider}` : ''}${i.tail ? ` ${i.tail}` : ''}`
 }
 
 // Capture script (node): Claude runs it as the statusLine → it writes the stdin payload to ASTERA_STATUSLINE_OUT, and
@@ -818,10 +818,15 @@ export class StatusLineManager {
 
   /** The Enforce hook's command line for `provider`, or null where there is no Astera node to run it (enforceInterpreter). */
   enforceHookCommand(provider: 'claude' | 'codex'): string | null {
-    const i =
+    const i = this.ownNode()
+    return i === null ? null : enforceCommand(i, this.enforceHookPath, provider)
+  }
+
+  private ownNode(): EnforceInterpreter | null {
+    return (
       enforceInterpreter({ platform: this.platform, captureNode: this.nodePath, execPath: this.execPath, appImage: this.appImage }) ??
       (this.runtimeExe !== null ? { file: this.runtimeExe } : null)
-    return i === null ? null : enforceCommand(i, this.enforceHookPath, provider)
+    )
   }
 
   /**
@@ -1105,11 +1110,29 @@ export class StatusLineManager {
     return this.sandboxChatReady.has(key) ? ['--settings', this.chatTwinOf(key).replace(/\\/g, '/')] : null
   }
 
-  /** A Codex session's arguments for Enforce (terminal and app-server), once ensureEnforceFiles has written the hook,
-   *  else null. */
-  enforceCodexArgs(): string[] | null {
-    const command = this.enforceReady ? this.enforceHookCommand('codex') : null
-    return command === null ? null : codexEnforceArgs({ command, platform: this.platform })
+  /** A Codex session's hooks as arguments (codexHooks.ts). `enforce`: the blocking one, once ensureEnforceFiles has written
+   *  it, else null. `asks`: the one that writes a permission question to the session's hook file, as Claude's hooks write
+   *  theirs; without it, where there is no node to run it or a codex.cmd could not be handed it, the session starts all
+   *  the same. */
+  codexHookArgs(o: { enforce: boolean; asks: boolean }): string[] | null {
+    const hooks: CodexHook[] = []
+    if (o.enforce) {
+      const command = this.enforceReady ? this.enforceHookCommand('codex') : null
+      if (command === null) return null
+      hooks.push({ event: 'PreToolUse', command })
+    }
+    if (o.asks && this.built) {
+      // Windows without the Host runtime is a development build, whose capture scripts run under the node on PATH too
+      const node = this.ownNode() ?? (this.platform === 'win32' ? { file: this.nodePath } : null)
+      const command = node === null ? null : enforceCommand(node, this.hookCapturePath)
+      if (command !== null && !(this.platform === 'win32' && command.includes('"'))) hooks.push({ event: 'PermissionRequest', command })
+    }
+    return codexHookArgs({ hooks, platform: this.platform })
+  }
+
+  /** Where a session's hooks write (ASTERA_HOOK_OUT). */
+  hookOutOf(sessionId: string): string {
+    return hookEventsFileIn(this.hookEventsDir, sessionId)
   }
 
   /** The app-start half: empties the hook events folder (a queue the app drains) and makes the
@@ -1226,7 +1249,7 @@ export class StatusLineManager {
       originalCommand: this.readOriginalStatusLine(account.configDir),
       // Always set: with ASTERA_HOOK_OUT unset the capture script does nothing, so a hook that is
       // installed but has nowhere to write is the same as no hook at all.
-      hookOutPath: hookEventsFileIn(this.hookEventsDir, sessionId),
+      hookOutPath: this.hookOutOf(sessionId),
       ...(observe ? { observed: true as const } : {}),
       ...(enforce ? { enforced: true as const } : {}),
       ...(uses ? { useHooks: true as const } : {}),

@@ -1,7 +1,7 @@
 // Every `claude plugin` command runs in Astera's own config folder with --json and with no trace of a parent session in
 // its environment (M8: --accept-command is ignored while CLAUDECODE is set). Injected spawns cover the result, the time
 // limit and the refusal on every OS; one real process on win32 covers the cmd.exe wrapper of a `.cmd` claude, with a
-// profile path holding a space and Korean (Review Focus 3), the way main/models/discover.test.ts does.
+// profile path holding a space and Korean (Review Focus 3), the way core/models/discover.test.ts does.
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { promises as fs } from 'node:fs'

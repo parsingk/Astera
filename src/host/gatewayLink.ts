@@ -13,10 +13,13 @@
 import type { Readable, Writable } from 'node:stream'
 import { createLineReader } from './framing'
 import type { ControllerRegistry } from './controllers'
-import type { OrchCall } from '../core/host/orchProtocol'
+import type { PhoneAsked, PhoneRegistry } from './phones'
+import type { ControllerPrincipal, OrchCall } from '../core/host/orchProtocol'
+import { PHONE_COMMANDS } from '../core/host/phoneGate'
 import { createLaneWriter } from '../core/remote/lanes'
 import { shellOwnerOf } from '../core/remote/serverShells'
-import { FRAME_CAP, parseLinkFrame, type GatewayLinkFrame, type HelloFrame, type HostLinkFrame } from '../core/remote/frames'
+import { FRAME_CAP, parseLinkFrame, type GatewayLinkFrame, type HelloFrame, type HostLinkFrame, type PhoneRefusal, type PhoneServerFrame } from '../core/remote/frames'
+import { PHONE_PROTOCOL, pickProtocol } from '../core/remote/phoneText'
 import { CHUNK_THRESHOLD, CONTROL_FRAME_MAX, REASSEMBLED_CAP, chunksOf } from '../core/remote/chunks'
 import type { PtyRegistry } from './registry'
 import type { PtyEvent } from './ptyRing'
@@ -50,9 +53,31 @@ export const LINK_OUTPUT_MAX = 32 << 20
  *  reply may be, as base64. Past it a result is answered RUNTIME_BUSY, and the link stays up. */
 export const LINK_REPLY_MAX = 128 << 20
 
+/** The Host's log line for a change a phone asked for (Mobile M1 design §8), or null for a read: who, what, on which target and
+ *  what came of it. Never a text, which the names an answer and a refusal carry could be. */
+const phoneChangeLine = (p: ControllerPrincipal, cmd: string, args: Record<string, unknown>, r: { status: number; body: unknown; replayed?: unknown }): string | null => {
+  if (!p.phone || !Object.hasOwn(PHONE_COMMANDS, cmd) || PHONE_COMMANDS[cmd].action === 'see') return null
+  const name = (v: unknown): string => JSON.stringify(String(v ?? '').slice(0, 80))
+  const code = r.status === 200 ? undefined : (r.body as { code?: unknown } | null)?.code
+  const target = args.id ?? args.project
+  return `phones: ${name(p.name)} (${p.clientId}) sent ${cmd}${target === undefined ? '' : ` for ${name(target)}`}: ${r.status}${typeof code === 'string' ? ` ${code}` : ''}${r.replayed ? ', from its receipt' : ''}`
+}
+
+/** What a phone is told when its pairing ended without it. */
+const ASKED_REFUSAL: Record<Exclude<PhoneAsked, { ok: true }>['reason'], PhoneRefusal> = {
+  unknown: 'PHONE_OFFER_ENDED',
+  expired: 'PHONE_OFFER_ENDED',
+  used: 'PHONE_OFFER_USED',
+  key: 'PHONE_KEY',
+  refused: 'PHONE_REFUSED',
+  left: 'PHONE_REFUSED',
+  failed: 'PHONE_FAILED'
+}
+
 export interface GatewayLinkHandle {
-  /** Sends `close-conn` for the connections of this link's generation (revocation, §3.3). Others are ignored. */
-  closeConns(conns: Array<{ linkGen: number; conn: string }>): void
+  /** Sends `close-conn` for the connections of this link's generation (revocation, §3.3). Others are ignored. `code` is
+   *  what the other side is told; a paired computer is told its sign-in is no longer good. */
+  closeConns(conns: Array<{ linkGen: number; conn: string }>, code?: string): void
   /** This link is gone: every binding it held goes (§3.3, link generations). */
   detach(): void
 }
@@ -62,11 +87,16 @@ export function attachGatewayLink(o: {
   input: Readable
   output: Writable
   controllers: ControllerRegistry
+  /** The paired phones, whether phones may connect now, and at which addresses. Absent: no phone may. */
+  phones?: { registry: PhoneRegistry; on(): boolean; listen(): string[] }
+  /** Whether paired computers may connect now: with only phones let in, the Gateway runs and refuses them. Absent: they may. */
+  computersOn?(): boolean
   orch: Pick<OrchCall, 'call'>
   hello(): Omit<HelloFrame, 't' | 'permission'>
   log(message: string): void
   onReady(f: Extract<GatewayLinkFrame, { t: 'gateway-ready' }>): void
   onFailed(f: Extract<GatewayLinkFrame, { t: 'gateway-failed' }>): void
+  onPhones(f: Extract<GatewayLinkFrame, { t: 'gateway-phones-ready' | 'gateway-phones-failed' }>): void
   onHardCap(): void
   hardCap?: number
   /** The pty registry, for subscriptions (§3.7). Absent: a subscription is refused as a missing capability. */
@@ -176,9 +206,27 @@ export function attachGatewayLink(o: {
     o.log(`remote: a ${bytes}-byte ${f.t} frame was dropped, over the large replies' budget`)
   }
 
+  const closeConns = (conns: Array<{ linkGen: number; conn: string }>, code = 'RUNTIME_AUTH_FAILED'): void => {
+    for (const c of conns) {
+      if (c.linkGen !== o.linkGen) continue
+      // Its streams stop now, not when the Gateway reports the connection closed (review M9).
+      for (const sub of [...subs.values()]) if (sub.conn === c.conn) dropSub(sub.key)
+      send({ t: 'close-conn', conn: c.conn, code })
+    }
+  }
+
   /** Calls that carried a request id, by connection and call id, until their result is sent: a change whose answer is
    *  refused for the budget ran, and is told so (final review I-2). */
   const requested = new Set<string>()
+  /** Who a connection is: one of the two registries bound it, never both. */
+  const principalOf = (conn: string): ControllerPrincipal | null => o.controllers.principalFor(o.linkGen, conn) ?? o.phones?.registry.principalFor(o.linkGen, conn) ?? null
+  const stillBound = (conn: string, p: ControllerPrincipal): boolean => (p.phone ? o.phones?.registry : o.controllers)?.stillBound(o.linkGen, conn, p.clientId) ?? false
+  const computersOn = (): boolean => o.computersOn?.() ?? true
+  const toPhone = (conn: string, then: 'wait' | 'prove' | 'ready' | 'close', frame: PhoneServerFrame): void => send({ t: 'phone', conn, then, frame })
+  const refusePhone = (conn: string, code: PhoneRefusal): void => toPhone(conn, 'close', { t: 'phone-refused', code, ...(code === 'PHONE_PROTOCOL' ? { protocol: PHONE_PROTOCOL } : {}) })
+  /** The protocol each phone's challenge was given under. */
+  const agreed = new Map<string, number>()
+
   /** Connections with a pairing being saved, and those of them that closed meanwhile. */
   const redeeming = new Set<string>()
   const closedConns = new Set<string>()
@@ -188,10 +236,15 @@ export function attachGatewayLink(o: {
         return o.onReady(f)
       case 'gateway-failed':
         return o.onFailed(f)
+      case 'gateway-phones-ready':
+      case 'gateway-phones-failed':
+        return o.onPhones(f)
       case 'auth': {
         // Not before the paired clients are read (second pass RR-7): a refusal here is final for the controller.
         const l = o.controllers.loading()
         if (l) await l
+        // Off, not unpaired: a computer told that its token is no good would stop trying for good
+        if (!computersOn()) return send({ t: 'authed', conn: f.conn, ok: false, code: 'RUNTIME_OFFLINE' })
         const r = o.controllers.authenticate(f.tokenHash, f.client)
         if (!r) return send({ t: 'authed', conn: f.conn, ok: false })
         if (o.controllers.boundCount(o.linkGen, r.clientId) >= CONNS_PER_CLIENT) return send({ t: 'authed', conn: f.conn, ok: false, code: 'RUNTIME_BUSY' })
@@ -199,6 +252,7 @@ export function attachGatewayLink(o: {
         return send({ t: 'authed', conn: f.conn, ok: true, hello: { t: 'hello', ...o.hello(), permission: r.permission } })
       }
       case 'redeem': {
+        if (!computersOn()) return send({ t: 'redeemed', conn: f.conn, ok: false, reason: 'off' })
         redeeming.add(f.conn)
         // Neither the code nor the token is logged, here or anywhere (§4.7).
         const r = await o.controllers.redeem(f.code, f.name).catch((e: unknown) => {
@@ -221,9 +275,49 @@ export function attachGatewayLink(o: {
         }
         return send({ t: 'redeemed', conn: f.conn, ok: false, reason: r.reason })
       }
+      case 'phone-pair': {
+        const phones = o.phones
+        if (!phones?.on()) return refusePhone(f.conn, 'PHONE_OFF')
+        if (pickProtocol(PHONE_PROTOCOL, f.protocol) === null) return refusePhone(f.conn, 'PHONE_PROTOCOL')
+        const { t: _t, protocol: _protocol, ...asked } = f
+        const { runtimeId, displayName, platform } = o.hello()
+        const r = await phones.registry.ask({ linkGen: o.linkGen, ...asked, waiting: (ms) => toPhone(f.conn, 'wait', { t: 'phone-waiting', ms, displayName, platform }) })
+        if (!r.ok) return r.reason === 'left' ? undefined : refusePhone(f.conn, ASKED_REFUSAL[r.reason])
+        o.log(`remote: paired phone ${r.phone.id}`)
+        return toPhone(f.conn, 'close', { t: 'phone-paired', device: r.phone.id, runtimeId, displayName, grant: r.phone.grant })
+      }
+      case 'phone-hello': {
+        const phones = o.phones
+        if (!phones?.on()) return refusePhone(f.conn, 'PHONE_OFF')
+        const protocol = pickProtocol(PHONE_PROTOCOL, f.protocol)
+        if (protocol === null) return refusePhone(f.conn, 'PHONE_PROTOCOL')
+        // Not before the paired phones are read: to be told it is not paired is final for a phone
+        await phones.registry.loading()
+        if (phones.registry.unread() !== null) return refusePhone(f.conn, 'PHONE_FAILED')
+        agreed.set(f.conn, protocol)
+        return toPhone(f.conn, 'prove', { t: 'phone-challenge', nonce: phones.registry.challenge(o.linkGen, f.conn, f.device), protocol })
+      }
+      case 'phone-proof': {
+        const phones = o.phones
+        const protocol = agreed.get(f.conn)
+        agreed.delete(f.conn)
+        if (!phones?.on()) return refusePhone(f.conn, 'PHONE_OFF')
+        const r = phones.registry.prove(o.linkGen, f.conn, f.signature, f.client)
+        // To be told it is not paired is final here too
+        if (r === 'again' || protocol === undefined) return refusePhone(f.conn, 'PHONE_FAILED')
+        if (!r) return refusePhone(f.conn, 'PHONE_NOT_PAIRED')
+        closeConns(r.conns, 'PHONE_SIGNED_IN_AGAIN')
+        const { phone } = r
+        const { runtimeId, displayName, asteraVersion, bootId, platform } = o.hello()
+        return toPhone(f.conn, 'ready', {
+          t: 'phone-ready', protocol, runtimeId, displayName, version: asteraVersion, bootId, platform,
+          serverTime: new Date().toISOString(), device: { id: phone.id, name: phone.name }, grant: phone.grant,
+          addresses: phones.listen()
+        })
+      }
       case 'call': {
         if (f.request !== undefined) requested.add(keyOf(f.conn, f.id))
-        const principal = o.controllers.principalFor(o.linkGen, f.conn)
+        const principal = principalOf(f.conn)
         if (!principal)
           return send({ t: 'result', conn: f.conn, id: f.id, status: 401, body: { error: 'this connection is not authenticated', code: 'RUNTIME_AUTH_FAILED' } })
         const r = await o.orch.call({
@@ -234,8 +328,10 @@ export function attachGatewayLink(o: {
           ...(f.request !== undefined ? { request: f.request } : {}),
           ...(f.retry ? { retry: true as const } : {})
         })
+        const line = phoneChangeLine(principal, f.cmd, f.args, r)
+        if (line !== null) o.log(line)
         // Revoked or closed while it ran: the work may have happened, but this connection gets no reply (§3.3).
-        if (!o.controllers.stillBound(o.linkGen, f.conn, principal.clientId)) return
+        if (!stillBound(f.conn, principal)) return
         return send({
           t: 'result',
           conn: f.conn,
@@ -250,11 +346,16 @@ export function attachGatewayLink(o: {
         // Only a connection with a pairing in flight is remembered, and only until that pairing ends.
         if (redeeming.has(f.conn)) closedConns.add(f.conn)
         for (const s of [...subs.values()]) if (s.conn === f.conn) dropSub(s.key)
+        agreed.delete(f.conn)
+        o.phones?.registry.unbind(o.linkGen, f.conn)
         return o.controllers.unbind(o.linkGen, f.conn)
       case 'subscribe': {
         const refuse = (code: string, message: string): void => send({ t: 'sub-error', conn: f.conn, sub: f.sub, code, message })
-        const principal = o.controllers.principalFor(o.linkGen, f.conn)
+        const principal = principalOf(f.conn)
         if (!principal) return refuse('RUNTIME_AUTH_FAILED', 'this connection is not authenticated')
+        // A phone reads a session as its conversation, in the projects it was given (Mobile M1 design §8). A stream passes no
+        // command table and says every project's output, so to a phone no terminal exists
+        if (principal.phone) return refuse('RUNTIME_NOT_FOUND', `no pty ${f.pty} on this Runtime (or its output is no longer kept)`)
         if (!o.ptys) return refuse('RUNTIME_CAPABILITY_MISSING', 'this Runtime does not stream pty output')
         // Sessions only (security audit SEC-7, §4.8): the person's own shell tabs, Run consoles and checks are not a
         // controller's to read, and are answered as a pty that does not exist. And a server shell (server terminal design
@@ -338,14 +439,7 @@ export function attachGatewayLink(o: {
   )
 
   return {
-    closeConns: (conns) => {
-      for (const c of conns) {
-        if (c.linkGen !== o.linkGen) continue
-        // Its streams stop now, not when the Gateway reports the connection closed (review M9).
-        for (const sub of [...subs.values()]) if (sub.conn === c.conn) dropSub(sub.key)
-        send({ t: 'close-conn', conn: c.conn, code: 'RUNTIME_AUTH_FAILED' })
-      }
-    },
+    closeConns,
     detach: () => {
       detached = true
       stopEvents?.()
@@ -355,6 +449,7 @@ export function attachGatewayLink(o: {
       subs.clear()
       out.destroy()
       o.controllers.dropLink(o.linkGen)
+      o.phones?.registry.dropLink(o.linkGen)
     }
   }
 }

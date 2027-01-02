@@ -68,6 +68,7 @@ describe('planRevision', () => {
       completionOverrideBy: 'person',
       convergenceStartedAt: NOW,
       suspiciousFiles: ['src/a.test.ts'],
+      checked: { head: 'c'.repeat(40), clean: true },
       policySnapshot: { key: 'policy-1', capturedAt: NOW },
       hostPlaced: true,
       consecutiveFailures: 0
@@ -83,7 +84,7 @@ describe('planRevision', () => {
       consecutiveFailures: 0,
       updatedAt: LATER
     })
-    for (const gone of ['checks', 'checkHistory', 'reviewIssues', 'lastFailure', 'checkResume', 'reviewFileToolsOnly', 'completionOverride', 'completionOverrideBy', 'convergenceStartedAt', 'suspiciousFiles'])
+    for (const gone of ['checks', 'checkHistory', 'reviewIssues', 'lastFailure', 'checkResume', 'reviewFileToolsOnly', 'completionOverride', 'completionOverrideBy', 'convergenceStartedAt', 'suspiciousFiles', 'checked'])
       expect(t, gone).not.toHaveProperty(gone)
     expect(taskOf(next, b).status).toBe('pending')
     // The next attempt is on revision 2, and the first one stays on revision 1
@@ -116,16 +117,16 @@ describe('planRevision', () => {
     const { s, a } = seeded()
     for (const status of ['pending', 'ready', 'dispatched', 'validating', 'reviewing'] as const) {
       const r = planRevision(withTask(s, a, { status }), a, 'x', 'person', LATER)
-      expect(r, status).toEqual({ ok: false, status: 409, error: `task ${a} is ${status}; only a completed, failed or blocked Task can be revised` })
+      expect(r, status).toEqual({ ok: false, status: 409, why: 'not-over', error: `task ${a} is ${status}; only a completed, failed or blocked Task can be revised` })
     }
     const open = { ...s, dispatches: [...s.dispatches, { ...s.dispatches[0], id: 'd_open', outcome: undefined, endedAt: undefined }] }
-    expect(planRevision(open, a, 'x', 'person', LATER)).toEqual({ ok: false, status: 409, error: 'attempt d_open is still open' })
+    expect(planRevision(open, a, 'x', 'person', LATER)).toEqual({ ok: false, status: 409, why: 'busy', error: 'attempt d_open is still open' })
   })
 
   it('refuses while a Task built on it has started, down the whole chain, in tasks-repair’s words', () => {
     const { s, a, b } = seeded()
     const r = planRevision(withTask(s, b, { status: 'dispatched' }), a, 'x', 'person', LATER)
-    expect(r).toEqual({ ok: false, status: 409, error: `task ${b} (B) already started on its result` })
+    expect(r).toEqual({ ok: false, status: 409, why: 'built-on', error: `task ${b} (B) already started on its result` })
     // Two steps down
     const c: Task = { ...taskOf(s, b), id: 'tC', title: 'C', deps: [b], status: 'validating' }
     expect(planRevision({ ...s, tasks: [...s.tasks, c] }, a, 'x', 'person', LATER)).toMatchObject({ ok: false, status: 409, error: 'task tC (C) already started on its result' })
@@ -155,16 +156,17 @@ describe('planRevision', () => {
     expect(planRevision(merged, b, 'x', 'person', LATER)).toEqual({
       ok: false,
       status: 409,
+      why: 'merged',
       error: `run ${runId} was merged into its project folder at ${NOW}: its work has moved on, so a completed Task of it is not revised`
     })
     const toGitHub = `run ${runId} was carried through GitHub: its work has moved on, so a completed Task of it is not revised`
     // A lifecycle Task that carried it and is done
     const lifecycle: Task = { ...taskOf(done, b), id: 'tL', title: 'GitHub', kind: 'lifecycle', deps: [a, b], status: 'completed' }
-    expect(planRevision({ ...done, tasks: [...done.tasks, lifecycle] }, b, 'x', 'person', LATER)).toEqual({ ok: false, status: 409, error: toGitHub })
+    expect(planRevision({ ...done, tasks: [...done.tasks, lifecycle] }, b, 'x', 'person', LATER)).toEqual({ ok: false, status: 409, why: 'github', error: toGitHub })
     // The Host's GitHub record of it: a pull request bound, or a head pushed
     for (const githubState of [{ log: [], seq: 0, binding: { pr: 7 } as never }, { log: [], seq: 0, lastPushedSha: 'c'.repeat(40) }]) {
       const recorded = { ...done, runs: done.runs.map((r) => ({ ...r, githubState })) }
-      expect(planRevision(recorded, b, 'x', 'person', LATER), JSON.stringify(githubState)).toEqual({ ok: false, status: 409, error: toGitHub })
+      expect(planRevision(recorded, b, 'x', 'person', LATER), JSON.stringify(githubState)).toEqual({ ok: false, status: 409, why: 'github', error: toGitHub })
     }
     // A record of a read that found nothing is no carry: the watch reads a GitHub Job's Run from its start
     const unread = { ...done, runs: done.runs.map((r) => ({ ...r, githubState: { log: [], seq: 0, lastReadError: { kind: 'auth', since: NOW } } })) }
@@ -177,13 +179,14 @@ describe('planRevision', () => {
     expect(planRevision(carrying, b, 'x', 'person', LATER)).toEqual({
       ok: false,
       status: 409,
+      why: 'github',
       error: `run ${runId} is carried through GitHub now (its lifecycle Task tL is open): no Task of it can be revised until that ends`
     })
   })
 
   it('refuses when the folder its next attempt works in is gone: the Run’s worktree, or the Job’s folder', () => {
     const { s, a } = seeded()
-    expect(planRevision(s, a, 'x', 'person', LATER, { folderExists: () => false })).toEqual({ ok: false, status: 409, error: 'the folder its next attempt works in is gone: D:/p' })
+    expect(planRevision(s, a, 'x', 'person', LATER, { folderExists: () => false })).toEqual({ ok: false, status: 409, why: 'folder-gone', error: 'the folder its next attempt works in is gone: D:/p' })
     const rooted = { ...s, runs: s.runs.map((r) => ({ ...r, worktree: 'D:/wt/run' })) }
     const seen: string[] = []
     planned(planRevision(rooted, a, 'x', 'person', LATER, { folderExists: (p) => (seen.push(p), true) }))
@@ -209,20 +212,21 @@ describe('planRevision', () => {
         expect(planRevision(withTask(ended.s, ended.a, { status }), ended.a, 'x', 'person', LATER, { sessionAlive: up }), status).toEqual({
           ok: false,
           status: 409,
+          why: 'nobody',
           error: waits(ended.a, ended.runId)
         })
       // Still in its slot, but not running any more, or on its way out
       const dead = driven({ coordinatorSessionId: 'coord' }, { coordinatorAccountId: 'accC' })
-      expect(planRevision(dead.s, dead.a, 'x', 'person', LATER, { sessionAlive: gone })).toEqual({ ok: false, status: 409, error: waits(dead.a, dead.runId) })
+      expect(planRevision(dead.s, dead.a, 'x', 'person', LATER, { sessionAlive: gone })).toEqual({ ok: false, status: 409, why: 'nobody', error: waits(dead.a, dead.runId) })
       const stopping = driven({ coordinatorSessionId: 'coord', coordinatorStopPending: NOW }, { coordinatorAccountId: 'accC' })
-      expect(planRevision(stopping.s, stopping.a, 'x', 'person', LATER, { sessionAlive: up })).toEqual({ ok: false, status: 409, error: waits(stopping.a, stopping.runId) })
+      expect(planRevision(stopping.s, stopping.a, 'x', 'person', LATER, { sessionAlive: up })).toEqual({ ok: false, status: 409, why: 'nobody', error: waits(stopping.a, stopping.runId) })
     })
 
     it('refuses in a run-create Run whose outside session is gone', () => {
       const outside = driven({ externalCoordinatorSessionId: 'drv' })
       const asked: string[] = []
       const r = planRevision(outside.s, outside.a, 'x', 'person', LATER, { sessionAlive: (id) => (asked.push(id), false) })
-      expect(r).toEqual({ ok: false, status: 409, error: waits(outside.a, outside.runId) })
+      expect(r).toEqual({ ok: false, status: 409, why: 'nobody', error: waits(outside.a, outside.runId) })
       expect(asked).toEqual(['drv'])
     })
 
@@ -297,7 +301,7 @@ describe('planRevision', () => {
       s = attempt(s, a, `w${n}`, `report ${n}`).state
     }
     expect(taskOf(s, a).revisionRequests).toHaveLength(MAX_REVISIONS)
-    expect(planRevision(s, a, 'once more', 'person', LATER)).toEqual({ ok: false, status: 409, error: 'this Task has had 5 revisions' })
+    expect(planRevision(s, a, 'once more', 'person', LATER)).toEqual({ ok: false, status: 409, why: 'no-more', error: 'this Task has had 5 revisions' })
   })
 
   it('keeps the key on the request it made', () => {
@@ -313,10 +317,10 @@ describe('planRevision', () => {
     const plan: Task = { ...taskOf(s, a), id: 'tP', runId: undefined, jobId: s.jobs[0].id }
     expect(planRevision({ ...s, tasks: [...s.tasks, plan] }, 'tP', 'x', 'person', LATER)).toMatchObject({ ok: false, status: 409 })
     expect(planRevision(withTask(s, a, { kind: 'lifecycle' }), a, 'x', 'person', LATER)).toMatchObject({ ok: false, status: 409 })
-    expect(planRevision(withTask(s, b, { status: 'failed' }), b, 'x', 'person', LATER)).toEqual({ ok: false, status: 409, error: `task ${b} has no attempt to revise` })
+    expect(planRevision(withTask(s, b, { status: 'failed' }), b, 'x', 'person', LATER)).toEqual({ ok: false, status: 409, why: 'not-over', error: `task ${b} has no attempt to revise` })
     // A cancelled Task stays cancelled: a revision does not bring it back
     const cancelled = withTask(s, a, { status: 'failed', cancelled: { by: 'person', at: NOW, confirmed: true } })
-    expect(planRevision(cancelled, a, 'x', 'person', LATER)).toEqual({ ok: false, status: 409, error: `task ${a} was cancelled` })
+    expect(planRevision(cancelled, a, 'x', 'person', LATER)).toEqual({ ok: false, status: 409, why: 'cancelled', error: `task ${a} was cancelled` })
   })
 })
 

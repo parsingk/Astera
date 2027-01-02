@@ -1186,11 +1186,9 @@ export function ConversationPane({
             cli: modelInfo.cli,
             choices: modelChoicesOf(models),
             onPickModel: (key) => sayIfFailed(window.api.chat.setModel(sessionId, key, modelInfo.effort)),
-            // Claude's chat protocol has no effort channel at all — its `set_model` control request
-            // carries only the model (claudeAdapter.ts's doSetModel) — so effortChoicesOf's rows
-            // (its models still report levels; only codex's own picker gets filtered) would offer a
-            // control that does nothing. Codex keeps the rows the terminal picker offers.
-            effortChoices: modelInfo.cli === "claude" ? [] : effortChoicesOf(models, modelInfo.model, "codex"),
+            // Codex keeps the rows the terminal picker offers; Claude's levels are set by a request of
+            // their own (claudeAdapter.ts's applyEffort), so all of them are.
+            effortChoices: effortChoicesOf(models, modelInfo.model, modelInfo.cli === "claude" ? "claude" : "codex"),
             onPickEffort: (level) => {
               // setModel takes the pair, and an effort on its own is not a pair: the model it belongs
               // to is whatever this thread is on, or the default the list marks when it has not said

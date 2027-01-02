@@ -47,6 +47,33 @@ const call = (deps: OrchServerDeps, args: Record<string, unknown>) =>
 
 const error = (r: { body: unknown }): string => (r.body as { error: string }).error
 
+// Mobile model design: a phone's new conversation names its model; the CLI has no flag for it
+describe('sessions create on a model', () => {
+  it('hands the model and the effort of a chat to the starter', async () => {
+    const createSession = vi.fn(async () => row({ kind: 'chat' }))
+    await call(makeDeps({ createSession }), { account: 'acc_c', cwd: 'D:/p', kind: 'chat', model: 'opus', effort: 'low' })
+    expect(createSession).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'chat', model: 'opus', effort: 'low' }))
+    await call(makeDeps({ createSession }), { account: 'acc_c', cwd: 'D:/p', kind: 'chat' })
+    expect((createSession.mock.calls.at(-1) as unknown[])[0]).not.toHaveProperty('model')
+  })
+  it('refuses one for a terminal or a registered agent, an effort alone, and what is no text', async () => {
+    const createSession = vi.fn(async () => row())
+    for (const args of [
+      { account: 'acc_c', model: 'opus' },
+      { account: 'acc_c', kind: 'terminal', model: 'opus' },
+      { account: 'acc_c', kind: 'chat', effort: 'low' },
+      { account: 'acc_c', kind: 'chat', model: 7 },
+      { account: 'acc_c', kind: 'chat', model: 'opus', effort: 7 },
+      { agent: 'ext_0123abcd', kind: 'chat', model: 'opus' },
+      { agent: 'ext_0123abcd', kind: 'chat', effort: 'low' }
+    ]) {
+      const r = await call(makeDeps({ createSession }), { cwd: 'D:/p', ...args })
+      expect([r.status, (r.body as { error: string }).error], JSON.stringify(args)).toEqual([400, expect.stringMatching(/model|effort/)])
+    }
+    expect(createSession).not.toHaveBeenCalled()
+  })
+})
+
 describe('sessions create — what reaches the Host starter', () => {
   it('a terminal session by default, with the account at the head of its chain', async () => {
     const createSession = vi.fn(async () => row())
@@ -371,7 +398,7 @@ describe('sessions send --wait — the turn after the send', () => {
     expect(turnOf(await send(slow.deps, { id: 't1', text: 'go', wait: true, timeoutMs: 30 }))).toEqual({ state: 'timeout' })
   })
 
-  it('a Codex terminal session writes no hook events, so the wait is refused before anything is typed (6)', async () => {
+  it('--wait does not follow the turns of a Codex terminal session, so it is refused before anything is typed (6)', async () => {
     const h = hostDeps({ turns: [{ alive: true, state: 'unknown', prompt: null }] })
     const r = await send(h.deps, { id: 't2', text: 'go', wait: true })
     expect(r.status).toBe(409)
@@ -558,6 +585,55 @@ describe('sessions send — an agent does not answer another session\'s prompt',
       expect((await send(h.deps, 'sess_agent')).status, JSON.stringify(turn)).toBe(200)
       expect(h.sendSession).toHaveBeenCalledTimes(1)
     }
+  })
+})
+
+// Mobile M3b design §4.1: the text waits for the terminal to draw it, and a menu that opens meanwhile would take the Enter for
+// its first choice, whoever sent it.
+describe('sessions send — a prompt that opens after the text is typed gets no Enter', () => {
+  const terminal: HostSession = { id: 't1', kind: 'terminal', title: 't', accountId: 'acc_c', cwd: 'D:/p', alive: true, state: 'working' }
+  type Turn = { alive: boolean; state: 'working' | 'waiting' | 'unknown'; prompt: 'permission' | 'question' | null }
+  const send = async (before: Turn, after: Turn, caller: { sessionId: string; role?: 'mcp' }, more: Record<string, unknown> = {}) => {
+    const typed: string[] = []
+    const deps = makeDeps({
+      listSessions: async () => [terminal],
+      readSession: async () => ({ cols: 80, rows: 24, screen: [], scrollback: [] }),
+      sendSession: async (_id, text, enter, _by, guard) => {
+        const held = await guard?.()
+        if (held) return held
+        typed.push(text)
+        const left = enter ? await guard?.(after) : null
+        if (enter && !left) typed.push('\r')
+        return left
+      },
+      readChat: async () => [],
+      chatSend: vi.fn(async () => ({ sent: true as const })),
+      sessionTurn: async () => before
+    } as Partial<OrchServerDeps>)
+    const r = await handleCommand(deps, caller, 'sessions-send', { id: 't1', text: 'a note', ...more })
+    return { status: r.status, body: r.body as Record<string, unknown>, typed }
+  }
+  const working: Turn = { alive: true, state: 'working', prompt: null }
+  const asks: Turn = { alive: true, state: 'waiting', prompt: 'permission' }
+
+  it('an agent, an MCP client and a person alike are told that the text is in its input', async () => {
+    for (const caller of [{ sessionId: 'sess_agent' }, { sessionId: '', role: 'mcp' as const }, { sessionId: '' }]) {
+      const r = await send(working, asks, caller)
+      expect([r.status, r.body.code, r.body.reason, r.typed], JSON.stringify(caller)).toEqual([409, 'SESSION_TEXT_LEFT', 'prompt', ['a note']])
+    }
+  })
+
+  it('a turn that began or ended meanwhile takes the Enter, as before', async () => {
+    for (const after of [working, { alive: true, state: 'waiting', prompt: null }, { alive: true, state: 'unknown', prompt: null }] as Turn[])
+      expect((await send(working, after, { sessionId: 'sess_agent' })).typed).toEqual(['a note', '\r'])
+  })
+
+  it('a person still answers what was asked before the text', async () => {
+    expect(await send(asks, asks, { sessionId: '' })).toMatchObject({ status: 200, typed: ['a note', '\r'] })
+  })
+
+  it('--no-enter has no Enter to hold', async () => {
+    expect(await send(working, asks, { sessionId: '' }, { noEnter: true })).toMatchObject({ status: 200, body: { enter: false }, typed: ['a note'] })
   })
 })
 
@@ -757,7 +833,7 @@ describe('sessions send — says whether a person sent it', () => {
       expect((await handleCommand(h.deps, caller, 'sessions-send', { id: 't1', text: 'go' })).status, JSON.stringify(caller)).toBe(200)
       expect((await handleCommand(h.deps, caller, 'sessions-send', { id: 'c1', text: 'go' })).status, JSON.stringify(caller)).toBe(200)
       const by = person ? { person: true } : undefined
-      expect(h.sendSession, JSON.stringify(caller)).toHaveBeenCalledWith('t1', 'go', true, by)
+      expect(h.sendSession, JSON.stringify(caller)).toHaveBeenCalledWith('t1', 'go', true, by, expect.any(Function))
       expect(h.chatSend, JSON.stringify(caller)).toHaveBeenCalledWith('c1', 'go', by)
     }
   })

@@ -4,9 +4,9 @@ import { emptyState } from '../orchestration/state'
 
 describe('sanitizeForController (remote runtime design §3.6, D10.2)', () => {
   it('drops every check output body and keeps its length, leaving the rest of the state as it was', () => {
-    const s = { ...emptyState(), tasks: [{ id: 't1', checks: [{ configId: 'c', name: 'test', status: 'failed', outputTail: 'boom'.repeat(10) }] }] } as never
+    const s = { ...emptyState(), tasks: [{ id: 't1', checks: [{ configId: 'c', name: 'test', status: 'failed', outputTail: 'boom'.repeat(10), diagnostics: [{ message: 'a > b', detail: 'expected 1', severity: 'error' }] }] }] } as never
     const out = sanitizeForController(s) as unknown as { tasks: Array<{ checks: Array<Record<string, unknown>> }> }
-    expect(out.tasks[0].checks[0]).toEqual({ configId: 'c', name: 'test', status: 'failed', outputTailLength: 40 })
+    expect(out.tasks[0].checks[0]).toEqual({ configId: 'c', name: 'test', status: 'failed', outputTailLength: 40, diagnostics: [{ message: 'a > b', severity: 'error' }] })
     expect((s as { tasks: Array<{ checks: Array<{ outputTail?: string }> }> }).tasks[0].checks[0].outputTail).toBe('boom'.repeat(10))
   })
   // Remote governance ruling R7-3: one controller is not shown another's pairing
@@ -33,10 +33,10 @@ describe('sanitizeForController (remote runtime design §3.6, D10.2)', () => {
     expect(out).not.toHaveProperty('owedStops')
   })
   it('drops the check output another remote sent, as it does its own', () => {
-    const remote = { key: 'plc_1', computer: 'build-box', result: { head: 'h', checks: [{ name: 'test', status: 'failed', outputTail: 'boom' }] } }
+    const remote = { key: 'plc_1', computer: 'build-box', result: { head: 'h', checks: [{ name: 'test', status: 'failed', outputTail: 'boom', diagnostics: [{ message: 'a > b', detail: 'expected 1' }] }] } }
     const s = { ...emptyState(), dispatches: [{ id: 'd1', remote }, { id: 'd2' }] } as never
     const out = sanitizeForController(s) as unknown as { dispatches: unknown[] }
-    expect(out.dispatches).toEqual([{ id: 'd1', remote: { ...remote, key: '', result: { head: 'h', checks: [{ name: 'test', status: 'failed' }] } } }, { id: 'd2' }])
+    expect(out.dispatches).toEqual([{ id: 'd1', remote: { ...remote, key: '', result: { head: 'h', checks: [{ name: 'test', status: 'failed', diagnostics: [{ message: 'a > b' }] }] } } }, { id: 'd2' }])
   })
   // Whoever has the key may stop and answer that work there: it is between the two computers (several-remotes design §7)
   it('does not say by which key this computer’s work goes on another', () => {

@@ -121,6 +121,23 @@ describe('one Job on more than one computer', { timeout: 120_000 }, () => {
     expect(files(repo)).toEqual(expect.arrayContaining(['elsewhere.txt', 'here.txt', 'last.txt', 'there.txt']))
   })
 
+  it('shows what a Task rendered there after its folder went, also where the project ignores it, and names a computer that is off', async () => {
+    const { task } = await begin([{ title: 'there', on: 'build-box' }])
+    const s = await workerOn(box, 'there')
+    await commitFile(s.cwd, '.gitignore', 'out/\n')
+    await fs.mkdir(path.join(s.cwd, 'out'))
+    await fs.writeFile(path.join(s.cwd, 'out', 'intro.mp4'), 'a film')
+    await box.reports(s)
+    await completed(() => task('there'))
+    await until(async () => expect(await fs.stat(s.cwd).catch(() => null)).toBeNull())
+    const { id } = task('there')
+    expect(await desk.ok('tasks-media', { id })).toEqual({ total: 1, cut: false, files: [{ rel: 'out/intro.mp4', kind: 'video', size: 6, mtimeMs: expect.any(Number), kept: true }] })
+    const piece = { id, file: 'out/intro.mp4', offset: 0, length: 100 }
+    expect(Buffer.from((await desk.ok('tasks-media-chunk', piece)).base64 as string, 'base64').toString()).toBe('a film')
+    await box.unplug()
+    expect(await desk.cli('tasks-media', { id })).toMatchObject({ status: 503, body: { code: 'RUNTIME_OFFLINE', on: 'build-box' } })
+  })
+
   it('RW-46: a computer lost in the middle keeps nothing else waiting, and its result is taken once when it is back', async () => {
     const { task } = await begin([{ title: 'there', on: 'build-box' }, { title: 'elsewhere', on: 'studio' }, { title: 'last', on: 'here', deps: ['there', 'elsewhere'] }])
     const s = await workerOn(box, 'there')

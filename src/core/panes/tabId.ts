@@ -7,7 +7,7 @@ import type { ObjectRef } from '../kube/cluster/types'
 import type { GitBlameTarget, GitDiffSide, GitDiffTarget } from '../git/panelTypes'
 import { contributionKey } from '../plugins/manifest'
 
-export type TabKind = 'session' | 'file' | 'record' | 'browser' | 'app' | 'media' | 'kube' | 'plugin' | 'git' | 'rfile' | 'rdiff' | 'rmedia'
+export type TabKind = 'session' | 'file' | 'record' | 'browser' | 'app' | 'media' | 'kube' | 'plugin' | 'git' | 'rfile' | 'rdiff' | 'rmedia' | 'tmedia'
 export type TabRef = { kind: TabKind; id: string }
 
 export const sessionTab = (sessionId: string): string => `session:${sessionId}`
@@ -161,6 +161,17 @@ export function parseRemoteMediaTab(rest: string): RemoteFileTarget | null {
   const p = remoteParts(rest)
   return p ? { runtimeId: p[0], projectId: p[1], path: p[2] } : null
 }
+/** A Task's video or image on another computer (mobile outputs design §6): whose Run it is, as its address says it
+ *  (core/files/media.ts TaskMediaTarget), and the paired Runtime the file is on, which the tab is named by and comes back
+ *  with. They are the same for a Run of a paired Runtime. */
+export type TaskFileTarget = { runtimeId: string; computer: string; taskId: string; file: string }
+export const taskMediaTab = (t: TaskFileTarget): string => `tmedia:${t.runtimeId}:${t.computer}:${t.taskId}:${t.file}`
+/** The file a Task media tab's id (the part after `tmedia:`) names; null for anything taskMediaTab did not make. */
+export function parseTaskMediaTab(rest: string): TaskFileTarget | null {
+  const i = rest.indexOf(':')
+  const p = i <= 0 ? null : remoteParts(rest.slice(i + 1))
+  return p ? { runtimeId: rest.slice(0, i), computer: p[0], taskId: p[1], file: p[2] } : null
+}
 /** A server change's diff tab: `rdiff:<runtimeId>:<projectId>:<fileId>`, found again by a second open (place.ts). */
 export const remoteDiffTab = (t: RemoteDiffTarget): string => `rdiff:${t.runtimeId}:${t.projectId}:${t.fileId}`
 /** The diff a server diff tab's id (the part after `rdiff:`) names; null for anything remoteDiffTab did not make. */
@@ -191,7 +202,7 @@ export function parseTab(tabId: string): TabRef | null {
   const kind = tabId.slice(0, i)
   const id = tabId.slice(i + 1)
   if (id === '') return null
-  return kind === 'session' || kind === 'file' || kind === 'record' || kind === 'browser' || kind === 'app' || kind === 'media' || kind === 'kube' || kind === 'plugin' || kind === 'git' || kind === 'rfile' || kind === 'rdiff' || kind === 'rmedia'
+  return kind === 'session' || kind === 'file' || kind === 'record' || kind === 'browser' || kind === 'app' || kind === 'media' || kind === 'kube' || kind === 'plugin' || kind === 'git' || kind === 'rfile' || kind === 'rdiff' || kind === 'rmedia' || kind === 'tmedia'
     ? { kind, id }
     : null
 }

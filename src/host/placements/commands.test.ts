@@ -10,6 +10,7 @@ import { LEASE_MS, UNHEARD_MS } from '../../core/orchestration/remotePlacement'
 import type { PlacementEvidence } from '../../core/orchestration/types'
 import { BUNDLE_MAX, PIECE_BYTES, type PlacementReport } from '../../core/remote/placements'
 import { removeFixture } from '../../core/testFixtures'
+import { keptDirOf } from '../../core/worktrees/keepOutputs'
 import { gitSync, makeRepo, tempDir } from '../../core/worktrees/testRepo'
 import { shownPath } from './commands'
 import { commitFile, startTestHost, until, type Answer, type TestHost } from './testHost'
@@ -370,6 +371,40 @@ describe('what became of work that was handed over', { timeout: 60_000 }, () => 
     expect(host.logs.some((l) => l.includes(key.slice(0, 12)) && l.includes('was not written'))).toBe(true)
     const waited = await laptop('placements-wait', { keys: [{ key }], timeoutMs: 0 })
     expect(Math.abs(Date.parse(waited.body.now as string) - Date.now())).toBeLessThan(60_000)
+  })
+
+  it('keeps a render the project ignores when its folder is let go', async () => {
+    const key = newKey()
+    await hand(key)
+    await until(() => expect(host.starts).toHaveLength(1))
+    const [s] = host.starts
+    await commitFile(s.cwd, '.gitignore', 'out/\n')
+    await fs.mkdir(path.join(s.cwd, 'out'))
+    await fs.writeFile(path.join(s.cwd, 'out', 'intro.mp4'), 'a film')
+    await host.reports(s)
+    await until(async () => expect((await reportOf(key)).state.at).toBe('done'))
+    expect((await laptop('placements-fetch', { key, index: 0 })).status).toBe(200)
+    expect(await laptop('placements-release', { key })).toEqual({ status: 200, body: { released: true } })
+    await expect(fs.stat(s.cwd)).rejects.toThrow()
+    expect(await fs.readFile(path.join(keptDirOf(s.cwd), 'out', 'intro.mp4'), 'utf8')).toBe('a film')
+    // The computer that handed it over reads it by the work's key, and is told no folder of this one
+    const listed = await laptop('placements-media', { key })
+    expect(listed).toEqual({ status: 200, body: { total: 1, cut: false, files: [{ rel: 'out/intro.mp4', kind: 'video', size: 6, mtimeMs: expect.any(Number), kept: true }] } })
+    const piece = { key, file: 'out/intro.mp4', offset: 2, length: 100 }
+    const r = await laptop('placements-media-chunk', piece)
+    expect(Buffer.from(r.body.base64 as string, 'base64').toString()).toBe('film')
+    expect(r.body).toMatchObject({ size: 6, sha256: expect.stringMatching(/^[0-9a-f]{64}$/) })
+    expect(code(await laptop('placements-media-chunk', { ...piece, since: { identity: 'other', size: 6 } }))).toEqual([409, 'FILE_REPLACED'])
+    expect(code(await laptop('placements-media-chunk', { ...piece, file: '.gitignore' }))).toEqual([400, 'NOT_MEDIA'])
+    for (const cmd of ['placements-media', 'placements-media-chunk']) {
+      expect(code(await laptop(cmd, { ...piece, key: newKey() })), cmd).toEqual([404, 'PLACEMENT_UNKNOWN'])
+      expect((await laptop(cmd, { ...piece, key: '../x' })).status, cmd).toBe(400)
+    }
+    // It goes with the Run's record, which says so first
+    const { jobId } = host.orch.internalDeps().getState().runs[0]
+    expect(await host.ok('runs-kept', { id: jobId })).toEqual({ files: 1, bytes: 6 })
+    await host.ok('run-delete', { id: jobId })
+    await until(async () => expect(await fs.stat(keptDirOf(s.cwd)).catch(() => null)).toBeNull())
   })
 
   it('of a failed task comes back the same way, and one that made no commit has no bundle', async () => {

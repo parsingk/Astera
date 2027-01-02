@@ -1145,6 +1145,25 @@ describe('OrchCoordinator.startWorker — 재사용 주입과 busy 판정 (tri-s
     expect(deps.written.join('')).toContain('\r')
     expect(deps.logs.some((m) => m.includes('timed out'))).toBe(true)
   })
+
+  // Mobile M3b design §4.1: the prompt's Enter would pick the first choice of a menu that session shows
+  it('waits while the session asks a person something, then types the prompt', async () => {
+    let calls = 0
+    const deps = { ...makeDeps(), asks: async () => ++calls <= 2 }
+    const co = new OrchCoordinator(deps)
+    await co.startWorker({ ...baseArgs(), runCwd: dir, terminal: 'sess1', terminalCwd: dir })
+    expect(calls).toBeGreaterThanOrEqual(3)
+    expect(deps.written).toEqual([expect.stringContaining(posix(specsDir)), '\r'])
+  })
+
+  it('fails the start of a session that still asks when the wait ends, with nothing typed and no prompt recorded', async () => {
+    const seen: string[] = []
+    const deps = { ...makeDeps(), asks: async () => true, idleWaitTimeoutMs: 80, onPromptWrite: (e: { phase: string }) => void seen.push(e.phase) }
+    const co = new OrchCoordinator(deps)
+    await expect(co.startWorker({ ...baseArgs(), runCwd: dir, terminal: 'sess1', terminalCwd: dir })).rejects.toThrow(/sess1 .*asks/)
+    expect(deps.written).toEqual([])
+    expect(seen).toEqual([])
+  })
 })
 
 describe('OrchCoordinator.startWorker — 재사용 대상 세션이 죽어 있으면 거부한다 (Important 2)', () => {

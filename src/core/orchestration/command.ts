@@ -16,11 +16,12 @@ import { briefTask, externalUsageOf, jobView, latestRunOf, runTokensOf, runView,
 import { lastByState } from './stateMemo'
 import { randomBytes } from 'node:crypto'
 import { ACP_IMAGES_TOTAL_MAX_BYTES, ACP_IMAGE_MAX_BYTES } from '../acp/attachmentLimits'
-import { promises as fsp, statSync } from 'node:fs'
+import { promises as fsp } from 'node:fs'
 import nodePath from 'node:path'
 import {
   ackDelivery,
   applyReply,
+  permissionQuestions,
   applyReviewResult,
   applyWorkerDone,
   blockForReview,
@@ -67,13 +68,14 @@ import {
   rootFromAstera,
   coordinatorStarting,
   workSandboxed,
-  leavingFailed,
+  leavingEnd,
   type OrchState,
   type RepairTarget,
   type Res
 } from './state'
+import { foldersLetGo, outputSpan } from './taskOutputs'
 import { CLI_PROTOCOL } from './cliOutput'
-import { attemptRanges, collectChanges, rangesFor, type ChangesPart } from './changedFiles'
+import { attemptRanges, collectChanges, rangeOf, rangesFor, type ChangesPart } from './changedFiles'
 import { attributeChangedFiles } from '../review/changesAttribution'
 import { diffFindings } from '../review/diffFindings'
 import type { ChangedFile } from '../git/changes'
@@ -81,10 +83,13 @@ import type { SwitchedCommand } from './cliAgentContext'
 import { findProject, findProjectByKey, findProjectByPath, findProjectContaining, jobInProject } from './projects'
 import type { Refused } from '../files/remoteFiles'
 import type { FilesPort } from '../files/filesPort'
+import { withoutFolders, type PieceAsked, type ResultFiles } from '../files/resultFiles'
+import type { TaskMedia } from '../remote/outputs'
 import type { ServerShellCommand, ServerShellsPort } from '../remote/serverShells'
 import type { GitWriteReply } from '../git/panelTypes'
 import { SERVER_GIT_WRITES, type NoGit as ServerNoGit, type ServerGitCommand, type ServerGitPort, type ServerGitRefusal } from '../remote/serverGit'
 import { SESSION_INPUT_MAX } from '../remote/sessions'
+import type { PhoneGrant } from '../remote/phoneGrant'
 import { SESSION_BY_HERE, SESSION_BY_NOBODY } from '../remote/overview'
 import { admit, type GateFigures } from '../remote/limits'
 import { holdRefusal } from '../remote/holdText'
@@ -100,6 +105,7 @@ import { TAIL_UNTRACKED, TAIL_EMPTY, EXTERNAL_REVIEW_NO_OUTPUT, EXTERNAL_WORK_NO
 import { eventCountFor, timelineWith } from './timeline'
 import { workerDoneFieldError } from './sendArgs'
 import type { SessionState } from '../hooks/sessionState'
+import type { ConvTurn } from '../history/convTypes'
 import type { AcpAttachment } from '../acp/connection'
 import type { AcpLifecycle } from '../acpSessions/lifecycle'
 import { isAcpSessionId } from '../acpSessions/ids'
@@ -134,6 +140,7 @@ import {
   type Gate,
   type ConvergencePolicy,
   type Dispatch,
+  type FolderState,
   type FindingAnchor,
   type Job,
   type JobRun,
@@ -149,6 +156,8 @@ import {
 } from './types'
 import { endName, mergedEnds, resultBranches, runRootOf, runWorktrees, startEnds, workingInRunRoot, type End } from './integrate'
 import { capAsked, readyForRepair, repairEligibility, repairInstruction } from './taskRepair'
+import { planRecheck, recheckIdsOf, type RecheckWhy } from './recheck'
+import { isFolder } from '../files/isFolder'
 import { taskFindings, taskFoldersOf, taskRowRefs } from '../problems/completionProblems'
 import { cleanNote, findingRevision, findingSourceOf, moveFinding } from '../problems/findingStates'
 import { isPathWithin } from '../files/tree'
@@ -195,7 +204,7 @@ import { SANDBOX_UNAVAILABLE } from '../sandbox/unavailable'
 import { LAUNCH_FORBIDDEN } from '../sessions/commands'
 import { parseHandoffBody } from '../handoff/parse'
 import type { HandoffBody } from '../handoff/types'
-import type { Lang } from '../i18n'
+import { t, type Lang } from '../i18n'
 import { isOverrideCompletion, policyOf, resolvedConvergence } from './convergence'
 import { leftNothingBehind, type ControllerPrincipal } from '../host/orchProtocol'
 import { UNSAID_CLI_NOTE } from '../host/controllerGate'
@@ -223,6 +232,7 @@ import { cancelSeen, cancelTask, observeStopEnd } from './cancelTask'
 import { EXTERNAL_OPEN_POLL_MS } from './exec/externalReview'
 import { CANCEL_WAIT_MS } from '../acp/client'
 import { GROUP_KILL_GRACE_MS } from '../sessions/nodeProcFactory'
+import { changedSince, sinceChecks } from './checkedCommit'
 import { collaborationResultOf, reportedAttemptOf, type ChangedPathsReading } from './collabResult'
 import { dispatchView } from './dispatchView'
 import type { Role as AgentRole } from '../agents/types'
@@ -279,10 +289,10 @@ export interface HostSession {
   accountId: string | null
   cwd: string | null
   alive: boolean
-  /** Whether a turn is running (`working`) or the session is waiting on a person (`waiting`), read
-   *  off the hook event file the capture script appends for it (core/hooks/sessionState.ts);
-   *  `unknown` when there is no signal to read — a Codex or chat session, an ended one, no event yet,
-   *  or input typed after the last event. */
+  /** Whether a turn is running (`working`) or the session is waiting on a person (`waiting`): a Claude session's read
+   *  off the hook event file the capture script appends for it (core/hooks/sessionState.ts), a Codex one's from what its
+   *  terminal says and its rollout (core/sessions/codexTurn.ts); `unknown` when there is no signal to read — a chat
+   *  session, an ended one, no turn yet, or input typed after the last one. */
   state: SessionState
   /** The pty behind a terminal session (remote runtime Phase 9a): what a controller subscribes to. */
   ptyId?: string
@@ -457,6 +467,12 @@ export interface AgentTerminalsPort {
    *  answer, a conversation the store does not hold, and a store that cannot be read (told in the Host's log): it never
    *  rejects. */
   lastAnswer(id: string): Promise<string | null>
+  /** The session's conversation as its agent keeps it, a page at a time: the newest, or the one before `before`, an earlier
+   *  page's `from`. Not `available` while the session has named no conversation, and for one that cannot be read or found
+   *  (a plugin's agent does not say where it keeps them); null for a session this Host does not hold. */
+  conversation(id: string, before?: number): Promise<{ turns: ConvTurn[]; from: number; more: boolean; available: boolean } | null>
+  /** The last thing said in that conversation, by either side, and when it last went on; null when there is none to read. */
+  lastSaid(id: string): Promise<{ text?: string; at: string } | null>
   /** Remembers the Slack thread the session owns (null: none), in its record, so a Host restart finds it. An unknown id is ignored. */
   setSlackThread(id: string, t: NotedThread | null): void
   /** Ends the session's pty: `killed` once it is sent its kill (the end itself comes through the pty's exit, as any end
@@ -528,12 +544,13 @@ export interface AcpGatePort {
 
 /** The Host's source for each fact of a session, by provider and kind (remote runtime design Phase 9, X1-06). An agent
  *  terminal session (S5b) reads its status and prompt from agy's OSC 7501 records (`osc7501`) or OpenCode's status plugin
- *  (`plugin`), and agy's usage from its statusLine (`agent-statusline`). */
+ *  (`plugin`), agy's usage from its statusLine (`agent-statusline`), and its conversation from where its agent keeps it
+ *  (`store`). */
 export interface SessionSources {
   status: 'hooks' | 'rollout' | 'chat' | 'osc7501' | 'plugin' | 'none'
   prompt: 'hooks' | 'chat' | 'osc7501' | 'plugin' | 'none'
   usage: 'statusline' | 'rollout' | 'chat' | 'agent-statusline' | 'none'
-  conversation: 'transcript' | 'rollout' | 'chat' | 'none'
+  conversation: 'transcript' | 'rollout' | 'chat' | 'store' | 'none'
 }
 
 /** What `sessions read` shows: a terminal session's scrollback replayed into a terminal at the size
@@ -958,6 +975,9 @@ export interface OrchServerDeps {
    *  담을 수 있게 한다 — repairOnce 자신은 실패를 이미 로그하므로(그 함수의 주석) 이 반환값은 응답에
    *  싣는 용도이지, 여기서 또 로그할 것이 있어서가 아니다. */
   repairOnce?(a: { taskId: string; from?: OrchState; asked?: readonly AskedFinding[] }): Promise<{ ok: true } | { ok: false; error: string }>
+  /** Runs a finished Task's checks again (recheck.ts): marks it and starts them in one turn, or refuses with nothing
+   *  committed. Only the Host that drives has it: absent, the command refuses. */
+  recheck?(a: { taskId: string }): Promise<{ ok: true } | { ok: false; error: string; why?: RecheckWhy }>
   /** Gate 문구의 언어. 배선이 앱 언어를 넘긴다(applyValidationResult/applyReviewResult 의 `lang`
    *  으로 그대로 간다); 주입되지 않으면 영어다.
    *
@@ -987,8 +1007,8 @@ export interface OrchServerDeps {
   /** Types into a terminal session by the app's session id, then presses Enter when `enter` once the session has
    *  shown the text and gone quiet (ptyDriver's convention), one delivery at a time per session. A write to one that has
    *  ended is dropped by the registry, as every write is. `by.person`: a person sent it, written marked as a person's
-   *  (observe deferred fix round 2, Minor b). */
-  sendSession?(id: string, text: string, enter: boolean, by?: { person: true }): Promise<void>
+   *  (observe deferred fix round 2, Minor b). `guard`: see SendGuard; what it refused with is answered. */
+  sendSession?(id: string, text: string, enter: boolean, by?: { person: true }, guard?: SendGuard): ReturnType<SendGuard>
   /** A chat session's last `turns` turns, oldest first, from the transcript or rollout file its agent
    *  CLI writes (core/sessions/chatRead.ts). Host-injected, beside the three above. */
   readChat?(id: string, turns: number): Promise<ChatTurn[]>
@@ -1043,13 +1063,9 @@ export interface OrchServerDeps {
   sessionSandboxed?(sessionId: string): boolean | Promise<boolean>
   /** A terminal session's turn, for `sessions send --wait` (CLI spec §15): the hook-event state
    *  `sessions list` reads, with the prompt a `waiting` is. `since` is when the send began; an event
-   *  stamped before it reads `unknown`. null for a session the Host does not hold. Host-injected, beside
-   *  `listSessions`. */
-  sessionTurn?(id: string, since?: number): Promise<{
-    alive: boolean
-    state: SessionState
-    prompt: 'permission' | 'question' | null
-  } | null>
+   *  stamped before it reads `unknown`. `typed`: by what the session said last, whatever was typed into it since. null for a
+   *  session the Host does not hold. Host-injected, beside `listSessions`. */
+  sessionTurn?(id: string, since?: number, typed?: true): Promise<SessionTurn | null>
   /** The agent sessions whose screen waits on a person now, by session id (headless runtime design §4,
    *  host/blockedSessions.ts): a map in the Host's memory, read on every probe of `runs wait` and `runs follow`, so it
    *  is synchronous. Host-injected; absent, nothing is blocked. */
@@ -1102,6 +1118,9 @@ export interface OrchServerDeps {
     /** Whether base is an ancestor of head (Phase 3 Part 4: a range that is not a fast-forward is attributed to no one);
      *  null when git cannot tell. Absent, `runs-changed-files` answers no attribution. */
     isAncestor?(repo: string, base: string, head: string): Promise<boolean | null>
+    /** What a folder is at (host/folderCommit.ts); null when git cannot say. Absent, `tasks-result` does not say whether
+     *  the code went on since its checks. */
+    state?(folder: string): Promise<FolderState | null>
   }
   /** The `files` commands' service (remote files design): core/files/remoteFiles.ts and core/git/projectChanges.ts over a
    *  registered project's folder, read where the project lives. The Host and the app both inject it. Absent, every
@@ -1121,6 +1140,8 @@ export interface OrchServerDeps {
   /** The paths the observe audit saw a Task write in a window (Phase 3 Part 4, core/review/auditWrites.ts), or null with
    *  no records. What raises an attribution to "confirmed by observe audit". */
   auditWrites?(a: { taskId: string; since: string; until: string }): Promise<ReadonlySet<string> | null>
+  /** The videos and images Tasks made on this machine (Mobile M3d design, core/files/resultFiles.ts). */
+  resultFiles?: ResultFiles
   github?: {
     run: GhRunner
     worktreeOf?(path: string): WorktreeInfo | null
@@ -1228,22 +1249,27 @@ export interface SessionCreate {
   /** The agent profile the session is started from (Agent Profiles design §5), by its id: `sessions create
    *  --agent-profile` resolves a name first. */
   agentProfileId?: string
+  /** The model a chat starts on and how hard it thinks, as a phone's person picked them (mobile model design): held to the
+   *  account's own list before anything starts. The CLI has no flag for them. */
+  model?: string
+  effort?: string
   /** A sandboxed session asked for it (final fix pass, C3): it starts in its CLI's sandbox whatever its profile says,
    *  or is refused (`SANDBOX_UNAVAILABLE`) where that CLI has no sandbox. */
   sandbox?: true
 }
 
 type Reply = { status: number; body: unknown }
-const okBody = (body: unknown): Reply => ({ status: 200, body })
-/** Whether a folder is there, for a person's repair request (taskRepair.ts): read where the command runs, which is the
- *  Host holding the Task's folders. */
-const isFolder = (p: string): boolean => {
-  try {
-    return statSync(p).isDirectory()
-  } catch {
-    return false
-  }
+/** Where a terminal session's turn is (OrchServerDeps.sessionTurn). */
+export interface SessionTurn {
+  alive: boolean
+  state: SessionState
+  prompt: 'permission' | 'question' | null
 }
+/** The looks at a terminal session a text is typed into. The first is asked when the sends before it are done: a reply refuses
+ *  it and nothing is typed. The second, with the turn as the session itself told it since, is asked before Enter: a reply
+ *  leaves the text there without one. */
+export type SendGuard = (typed?: SessionTurn | null) => Promise<Reply | null | void>
+const okBody = (body: unknown): Reply => ({ status: 200, body })
 /** An optional integer flag within [min, max]; the error text when it is not. */
 const boundedInt = (v: unknown, name: string, min: number, max: number, fallback: number): number | string => {
   if (v === undefined) return fallback
@@ -1357,7 +1383,7 @@ const stillStarting = (open: readonly Dispatch[], now: string): Reply | null => 
     (x) => isPlaceholderSessionId(x.sessionId) && Date.parse(now) - Date.parse(x.startedAt) < PENDING_START_WINDOW_MS
   )
   // `reason` lets a caller that retries on its own tell this apart (a revoke's pause, remote governance R7-2)
-  return d ? { status: 409, body: { error: `the worker is still starting; try again in a moment (dispatch ${d.id})`, reason: 'still-starting' } } : null
+  return d ? { status: 409, body: { error: `the worker is still starting; try again in a moment (dispatch ${d.id})`, code: 'BUSY', reason: 'still-starting' } } : null
 }
 /** Whether stopping this Dispatch has a session to kill. A placeholder that got past `stillStarting`
  *  is a start that died: no pty was ever opened for it, so there is nothing to release. An external review
@@ -2359,8 +2385,8 @@ async function sendToAcp(
     const message = e instanceof Error ? e.message : String(e)
     const code = (e as { code?: unknown } | null)?.code
     if (code === 'NOT_FOUND') return notFound(`unknown session: ${id}`)
-    if (code === 'COMMAND_WITHHELD') return { status: 409, body: { error: message, code } }
-    return conflict(code === 'BUSY' ? message : `could not send to ${id}: ${message}`)
+    if (code === 'COMMAND_WITHHELD' || code === 'BUSY') return { status: 409, body: { error: message, code } }
+    return conflict(`could not send to ${id}: ${message}`)
   }
   return okBody(wait ? { id, sent: true, turn: await pollTurn(waitFor, timeoutMs) } : { id, sent: true })
 }
@@ -2431,6 +2457,19 @@ export function answerRefusal(caller: RuleCaller): Reply | null {
   return null
 }
 
+/** `sessions-cancel` of a Claude or Codex chat (Mobile M3b design §4.2): the turn is the person's, so an agent does not
+ *  stop it, as it reaches only the agent sessions it started. Null when the caller may. */
+export function chatStopRefusal(caller: RuleCaller, id: string): Reply | null {
+  if (!agentCaller(caller)) return null
+  return denied(withUnsaidNote(caller, `chat session ${id} is a person's to stop: an agent stops only the turns of the agent sessions it started`))
+}
+
+/** `sessions-model` of a Claude or Codex chat (mobile model design), by the same rule. Null when the caller may. */
+export function chatModelRefusal(caller: RuleCaller, id: string): Reply | null {
+  if (!agentCaller(caller)) return null
+  return denied(withUnsaidNote(caller, `the model of chat session ${id} is a person's to pick: an agent picks only that of the agent sessions it started`))
+}
+
 /** **An agent does not answer another session's prompt** (security review 2026-09-28): `sessions send`'s check, and a
  *  remote controller's raw `sessions-input` (host/remoteSessions.ts; remote governance design §7.3). Text typed into a
  *  terminal session that holds a permission prompt or a question is the answer to it, so it is refused before anything
@@ -2452,6 +2491,58 @@ export async function promptRefusal(
   )
 }
 
+/** Characters a terminal takes as keys: every control character but a tab and a line's end. */
+const KEYS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/
+
+/**
+ * What a paired phone may type into a terminal session (Mobile M1 design §9), or why not. It is typed as keys, so what is not
+ * a text is refused: Shift+Tab changes how the agent asks for permission, and an Enter in the middle would answer whatever
+ * opens after the first line. A text that starts with `!` is a command the agent's CLI runs here at once with nobody asked,
+ * and one with `/` a command of the CLI's own (`/logout`, `/permissions`), so both take the switch that lets a phone allow a
+ * command.
+ */
+function phoneTextFor(text: string, grant: PhoneGrant): { text: string } | { refused: Reply } {
+  const lines = text.replace(/\r\n/g, '\n')
+  if (KEYS.test(lines)) return { refused: { status: 400, body: { error: 'a message is text: it holds a control character', code: 'INVALID_ARGUMENT' } } }
+  if (/^\s*[!/]/.test(lines) && !grant.actions.includes('approve'))
+    return { refused: { status: 403, body: { error: 'a message that starts with ! or / is a command on this computer, which this phone may not allow', code: 'PHONE_NOT_ALLOWED' } } }
+  return { text: lines }
+}
+
+/** The text is in the session's input already, and only its Enter was held. It has a code of its own, for the message must
+ *  not be sent again as if it had not been typed. */
+const textLeft = (id: string, why: string, reason: string): Reply => ({
+  status: 409,
+  body: { error: `the message was typed into ${id} and left there without Enter: ${why}`, code: 'SESSION_TEXT_LEFT', reason }
+})
+
+/** Whether that turn shows a person something to answer now: a permission, a question, a menu the CLI opened by itself. */
+export const asksPerson = (t: SessionTurn | null): boolean => t !== null && t.alive && t.state === 'waiting' && t.prompt !== null
+
+/** What a `sessions send` of anyone but a phone is held by (Mobile M3b design §4.1): a prompt that opened after its text was
+ *  typed would take the Enter for its first choice. What was asked before the text is the sender's to answer, and what an
+ *  agent may not is refused by `promptRefusal`. */
+export function menuGuard(sessionTurn: NonNullable<OrchServerDeps['sessionTurn']>, id: string): SendGuard {
+  let asked = false
+  return async (after) => {
+    // By what the session says of itself, as it is asked after the text: keys typed since leave it unknown otherwise
+    if (after === undefined) asked = asksPerson(await sessionTurn(id, undefined, true))
+    else if (!asked && asksPerson(after)) return textLeft(id, 'a prompt opened in it meanwhile, which the Enter would answer', 'prompt')
+  }
+}
+
+/** A phone's message goes to a terminal session only while it waits for its next one (the person's rule of 2026-12-29): with
+ *  a prompt open the text would answer it, during a turn it would be queued unseen, and a state nobody can tell (a line
+ *  half written at the desk, a Codex turn that failed) may be either. `typed`: the text is in the session's input already, and it is
+ *  its Enter that would do so. */
+export function phoneSendRefusal(turn: SessionTurn | null, id: string, typed = false): Reply | null {
+  if (turn?.alive && turn.state === 'waiting' && turn.prompt === null) return null
+  const reason = turn?.alive && turn.state === 'working' ? 'working' : turn?.alive && turn.state === 'waiting' ? 'prompt' : 'unknown'
+  const why = { working: 'it is in a turn', prompt: 'it waits on a prompt', unknown: 'whether it waits for a message cannot be told' }[reason]
+  if (typed) return textLeft(id, why, reason)
+  return { status: 409, body: { error: `${id} takes no message from a phone now: ${why}; nothing was sent`, code: 'SESSION_NOT_WAITING', reason } }
+}
+
 /** The commands whose work starts in the sandbox when a sandboxed session asks (final fix pass, C3): a session, a Job
  *  (its coordinator and workers), a Task (its workers), a worker. `tasks add` is `task-create` under another name;
  *  `tasks delegate` makes a Task as task-create does, and Astera starts its worker (universal agents Task 10). */
@@ -2467,7 +2558,7 @@ function sessionInSandbox(deps: Pick<OrchServerDeps, 'sessionSandboxed'>, sessio
 /** The project a session works in (plugin agent tools design §2): a worker's or a coordinator's is its Run's Job's
  *  project, wherever its worktree is (the `sessions-list --project` rule); any other session's is the project holding its
  *  folder. Undefined when none does. */
-export function projectOfSession(s: OrchState, session: HostSession): Project | undefined {
+export function projectOfSession(s: OrchState, session: Pick<HostSession, 'id' | 'cwd'>): Project | undefined {
   const dispatch = s.dispatches.find((d) => d.sessionId === session.id)
   const runId = dispatch !== undefined ? s.tasks.find((t) => t.id === dispatch.taskId)?.runId : s.runs.find((r) => r.coordinatorSessionId === session.id)?.id
   const run = runId !== undefined ? s.runs.find((r) => r.id === runId) : undefined
@@ -2575,6 +2666,23 @@ const filesRefused = (r: Refused): Reply => ({
   status: r.refused.status,
   body: { error: r.refused.message, code: r.refused.code, ...(r.refused.current !== undefined ? { current: r.refused.current } : {}) }
 })
+
+/** The piece of a file a `-chunk` command asks for; what it reads checks the numbers. */
+export function pieceOf(args: Record<string, unknown>): PieceAsked | Reply {
+  const since = args.since
+  if (
+    since !== undefined &&
+    (typeof since !== 'object' || since === null || typeof (since as { identity?: unknown }).identity !== 'string' || typeof (since as { size?: unknown }).size !== 'number')
+  )
+    return bad('--since is the identity and size the first piece gave')
+  if (args.bytes !== undefined && typeof args.bytes !== 'boolean') return bad('`bytes` is true or false')
+  return {
+    offset: args.offset as number,
+    length: args.length as number,
+    ...(since !== undefined ? { since: since as { identity: string; size: number } } : {}),
+    ...(args.bytes === false ? { bytes: false } : {})
+  }
+}
 
 /** Who a write record names (remote files design, Records and logs): a controller by its name and its declared kind, a
  *  session by its id, an agent's shell, an MCP client or a plugin by what it is, and anyone else as the person. */
@@ -2808,24 +2916,9 @@ async function filesCommand(deps: OrchServerDeps, caller: RuleCaller, cmd: Files
       if (!port.chunk) return notOffered()
       const p = pathOf(false)
       if ('status' in p) return p
-      const since = args.since
-      if (
-        since !== undefined &&
-        (typeof since !== 'object' || since === null || typeof (since as { identity?: unknown }).identity !== 'string' || typeof (since as { size?: unknown }).size !== 'number')
-      )
-        return bad('--since is the identity and size the first piece gave')
-      if (args.bytes !== undefined && typeof args.bytes !== 'boolean') return bad('`bytes` is true or false')
-      const r = await port.chunk(
-        project.path,
-        p.rel,
-        {
-          offset: args.offset as number,
-          length: args.length as number,
-          ...(since !== undefined ? { since: since as { identity: string; size: number } } : {}),
-          ...(args.bytes === false ? { bytes: false } : {})
-        },
-        { credentials }
-      )
+      const piece = pieceOf(args)
+      if ('status' in piece) return piece
+      const r = await port.chunk(project.path, p.rel, piece, { credentials })
       return 'refused' in r ? filesRefused(r) : okBody(r)
     }
     case 'files-list': {
@@ -3447,7 +3540,7 @@ function carriedRefusal(latest: OrchState, caller: { sessionId: string }, runId:
  *  on, so nothing awaits between that read and its commit. A process without the Host's session registry, or one whose
  *  registry did not answer, guesses nobody gone: a stop is never taken as confirmed on a guess either
  *  (dispatchLoop.ts sessionGone). */
-async function sessionAliveOf(deps: OrchServerDeps, cmd: string): Promise<(sessionId: string) => boolean> {
+export async function sessionAliveOf(deps: OrchServerDeps, cmd: string): Promise<(sessionId: string) => boolean> {
   const sessions = deps.listSessions
     ? await deps.listSessions().catch((e: unknown) => {
         deps.log?.(`${cmd}: the session list could not be read, so no driver is taken to be gone: ${e instanceof Error ? e.message : String(e)}`)
@@ -3763,8 +3856,8 @@ async function changedPathsOf(deps: OrchServerDeps, s: OrchState, task: Task, re
   if (last === undefined || task.runId === undefined) return undefined
   // Its range is only read once it has ended: until then it is not that none was recorded
   if (last.endedAt === undefined) return { unavailable: 'changed paths are unknown: the attempt has not ended yet' }
-  const range = last.git?.base !== undefined && last.git.head !== undefined ? last.git : undefined
-  if (range === undefined) return { unavailable: 'changed paths are unknown: the attempt recorded no commit range' }
+  const range = rangeOf(last)
+  if (range?.base === undefined || range.head === undefined) return { unavailable: 'changed paths are unknown: the attempt recorded no commit range' }
   const one = attemptRanges(s, task.runId, last.id)
   if (one === null || one.parts.length === 0) return { unavailable: 'changed paths are unknown: the attempt recorded no commit range' }
   if (!deps.changes) return { unavailable: 'changed paths could not be read: this caller cannot read git where the run lives' }
@@ -3776,6 +3869,15 @@ async function changedPathsOf(deps: OrchServerDeps, s: OrchState, task: Task, re
   } catch (e) {
     return { unavailable: `changed paths could not be read: ${e instanceof Error ? e.message : String(e)}` }
   }
+}
+
+/** Where the work Task `task`'s checks ran on is now, for `tasks result`'s `observed`; undefined when it cannot be said, or
+ *  another revision than the one that was checked is asked for. */
+async function sinceChecksOf(deps: OrchServerDeps, s: OrchState, task: Task, revision: number | undefined): Promise<{ head: string; changed: boolean } | undefined> {
+  const since = revision === undefined || revision === revisionOf(task) ? sinceChecks(s, task) : null
+  if (since === null) return undefined
+  const now = 'head' in since.at ? since.at : await deps.changes?.state?.(since.at.folder).catch(() => null)
+  return now ? { head: now.head, changed: changedSince(since.checked, now) } : undefined
 }
 
 /** The range a changed-files list or a diff is read over: a Run's, a Task's (`taskId`), or one attempt's own
@@ -5002,7 +5104,7 @@ export async function handleCommand(
           deps.resumeStopWaitMs ?? RESUME_STOP_WAIT_MS
         )
         if (!('value' in waited))
-          return conflict(`run ${id}: the coordinator is still stopping; try again in a moment`)
+          return coded(409, `run ${id}: the coordinator is still stopping; try again in a moment`, 'BUSY')
         base = deps.getState()
       }
       // Answered with the view `runs get` gives (derived fields included); refusals are commit's.
@@ -5425,6 +5527,17 @@ export async function handleCommand(
         // Branches git kept with their folders gone, their commits never merged (headless runtime design §7)
         ...(removeFacts && removeFacts.branchesKept.length > 0 ? { branchesKept: removeFacts.branchesKept } : {})
       })
+    }
+    // What deleting a Job or Run takes besides its record: the renders kept when its work folders were removed (Mobile M3d
+    // design §2.3). A question of its own and not a flag on the delete: an Astera without it would delete.
+    case 'runs-kept': {
+      if (agentCaller(caller)) return denied('what a Run keeps is told to the person who may delete it')
+      const id = str(args.id)
+      if (!id) return bad('--id is required')
+      const next = s.jobs.some((j) => j.id === id) ? deleteJobs(s, new Set([id])) : s.runs.some((r) => r.id === id) ? deleteRuns(s, new Set([id])) : null
+      if (!next) return notFound(`unknown job or run: ${id}`)
+      if (!deps.resultFiles) return conflict('kept files are counted where the run lives, and this caller cannot read files there')
+      return okBody(await deps.resultFiles.kept(foldersLetGo(s, next)))
     }
     // `astera runs delete` (headless runtime design §7): a person's run-delete, from their shell or a paired machine. The
     // clean folders go unless --keep-folders; --merge merges first. An agent never deletes a Run this way.
@@ -6475,8 +6588,8 @@ export async function handleCommand(
       // A lifecycle round handed to the Host is its validating stretch's alone, past the table too (G3a final review I1)
       const { ciWait: _handedOver, ...kept } = task
       const nextTask: Task = {
-        // A cancelled Task set going again is no longer cancelled (universal agents Task 14, rulings round C5)
-        ...leavingFailed(status === 'validating' ? task : kept, status),
+        // A Task set going again is no longer cancelled (universal agents Task 14, rulings round C5), nor rechecked
+        ...leavingEnd(status === 'validating' ? task : kept, status),
         status,
         updatedAt: now,
         ...(override && reason ? { completionOverride: { reason, at: now } } : {}),
@@ -7691,6 +7804,24 @@ export async function handleCommand(
       return okBody({ taskId, via: verdict.via, ...(d ? { repairDispatchId: d.id } : {}), asked: capAsked(asked).length })
     }
     /**
+     * A finished Task's own checks once more (mobile results, design 4): their results replace the last ones, and nothing
+     * else of the Task moves. Which Tasks take it is recheck.ts's rule, refused with its reason (409) otherwise.
+     */
+    case 'tasks-recheck': {
+      if (agentCaller(caller))
+        return denied(withUnsaidNote(caller, 'tasks recheck is for a person: ask from the app or your own shell, not from inside an agent session'))
+      const taskId = str(args.task)
+      if (!taskId) return bad('--task is required')
+      const task = s.tasks.find((t) => t.id === taskId)
+      if (!task) return notFound(`unknown task: ${taskId}`)
+      const plan = planRecheck(s, taskId, now, { folderExists: isFolder })
+      if (!plan.ok) return { status: 409, body: { error: plan.error, reason: plan.why } }
+      if (!deps.recheck) return conflict('the checks cannot be run here')
+      const begun = await deps.recheck({ taskId })
+      if (!begun.ok) return { status: 409, body: { error: `the checks could not be run again: ${begun.error}`, ...(begun.why !== undefined ? { reason: begun.why } : {}) } }
+      return okBody({ taskId, checks: recheckIdsOf(task).length })
+    }
+    /**
      * A Task's findings and where each stands (Phase 3 Part 1b): its findings now, as taskFindings lists them (open when
      * no person acted on them), then the ones a person acted on that it no longer has. A read, anyone's.
      */
@@ -7761,6 +7892,19 @@ export async function handleCommand(
     case 'questions-answer': {
       const answer = str(args.answer) ?? str(args.resolution)
       if (!answer) return bad('--answer is required')
+      // The permission an agent working on a Task asks for is a message, answered through `reply` and its rule of who may
+      const asked = permissionQuestions(s).find((q) => q.question.id === args.id)
+      if (asked) {
+        const { question } = asked
+        // The first answer stands. One closed with none was its attempt's, which is over
+        if (question.resolution === undefined) {
+          if (!asked.open) return { status: 409, body: { error: `question ${question.id} is not open: the agent that asked it has stopped`, reason: 'not-open' } }
+          if (question.options && !question.options.includes(answer)) return bad(`answer one of ${question.options.join(', ')}`)
+          const r = await handleCommand(deps, caller, 'reply', { id: question.id, body: answer })
+          if (r.status !== 200) return r
+        }
+        return okBody(permissionQuestions(deps.getState()).find((q) => q.question.id === question.id)?.question ?? { ...question, status: 'resolved', resolution: answer })
+      }
       return handleCommand(deps, caller, 'gate-resolve', { id: args.id, resolution: answer })
     }
     case 'questions-get': {
@@ -7971,7 +8115,8 @@ export async function handleCommand(
             for (const i of row.instances)
               if (i.kind === 'external') registrations.push({ id: i.id, name: i.name, command: i.command, args: i.args, ...(i.preset !== undefined ? { preset: i.preset } : {}) })
       }
-      const result = collaborationResultOf(s, id, revision, registrations, await changedPathsOf(deps, s, task, revision))
+      const [changed, now] = await Promise.all([changedPathsOf(deps, s, task, revision), sinceChecksOf(deps, s, task, revision)])
+      const result = collaborationResultOf(s, id, revision, registrations, changed, now)
       if (!result) return notFound(`task ${id} has no attempt for revision ${revision ?? revisionOf(task)}`)
       // A paired machine reads which external agent did the work, not how this Runtime starts it (headless runtime design §6).
       // What is shown is chosen, so a field added later stays here; command and args read empty, as for a registration
@@ -7980,6 +8125,41 @@ export async function handleCommand(
       if (caller.role === 'controller' && instance?.kind === 'external')
         return okBody({ ...result, instance: { kind: 'external', id: instance.id, name: instance.name, command: '', args: [], ...(instance.preset === undefined ? {} : { preset: instance.preset }) } })
       return okBody(result)
+    }
+    // The videos and images a Task made (Mobile M3d design §3), looked for in its folder now, and one of them by the piece
+    case 'tasks-media':
+    case 'tasks-media-chunk': {
+      if (agentCaller(caller)) return denied('a Task’s videos and images are shown to a person: read them in your own folder')
+      const id = str(args.id)
+      if (!id) return bad('--id is required')
+      const task = s.tasks.find((t) => t.id === id)
+      if (!task) return notFound(`unknown task: ${id}`)
+      const revision = args.revision
+      if (revision !== undefined && !(typeof revision === 'number' && Number.isInteger(revision) && revision > 0)) return bad('--revision must be a whole number from 1')
+      const file = str(args.file)
+      if (routed === 'tasks-media-chunk' && !file) return bad('--file is required: a name from tasks-media')
+      const span = outputSpan(task, s.dispatches, revision)
+      const none: TaskMedia = { total: 0, cut: false, files: [] }
+      const noFile = (): Reply => coded(404, `task ${id} has no attempt that made ${JSON.stringify(file)}`, 'FILE_NOT_FOUND')
+      if (span && 'away' in span) {
+        if (!deps.computers) return conflict(NO_COMPUTERS)
+        const { id: _, revision: __, ...piece } = args
+        const r = await (routed === 'tasks-media' ? deps.computers.media(span.away, 'placements-media', {}) : deps.computers.media(span.away, 'placements-media-chunk', piece))
+        // Its record there was deleted, or it was never handed over whole
+        if ((r.body as { code?: unknown } | null)?.code === 'PLACEMENT_UNKNOWN') return routed === 'tasks-media' ? okBody(none) : noFile()
+        return r
+      }
+      if (!deps.resultFiles) return conflict('a Task’s files are read where it ran, and this caller cannot read files there')
+      if (routed === 'tasks-media-chunk') {
+        const piece = pieceOf(args)
+        if ('status' in piece) return piece
+        if (!span) return noFile()
+        const r = await deps.resultFiles.chunk(span, file!, piece)
+        return 'refused' in r ? filesRefused(r) : okBody(r)
+      }
+      const r = span ? await deps.resultFiles.list(span) : none
+      if ('refused' in r) return filesRefused(r)
+      return okBody(caller.role === 'controller' ? withoutFolders(r) : r)
     }
     case 'agents-eligible': {
       // Who may take which role in a Run (universal agents Task 9). A read like agents-list: nothing is started.
@@ -8184,7 +8364,8 @@ export async function handleCommand(
       /**
        * **The wait is judged before anything is typed.** A turn nobody can see the end of would only time
        * out after the text was delivered, so it is refused while refusing still costs nothing:
-       * - a terminal session's end is its hook events (`sessionTurn`), and a Codex terminal writes none;
+       * - a terminal session's end is its turn's (`sessionTurn`). A Codex terminal's is not followed: a turn that failed
+       *   may leave a menu up, and reads as unknown;
        * - a chat session's end is the adapter that decodes it (`chatTurn`): the Host's own, or the app's.
        *   Nobody holding one is `undefined`, refused the same way.
        * A permission prompt that opens during the wait is an ending of its own (8 in the CLI).
@@ -8200,7 +8381,7 @@ export async function handleCommand(
        * agent that clears ASTERA_SESSION reads as a shell, as with every role check in this CLI
        * (docs/cli.md). It keeps an agent — or text injected into one — from answering by accident.
        * The person in a shell, the app and the Host still answer. A session whose state is not known
-       * (a Codex terminal, one typed into since its last event) is not refused: nothing says it is
+       * (one typed into since its last event) is not refused: nothing says it is
        * at a prompt. An observed replay types nothing and is not checked.
        * **An MCP client is refused the same way** (MCP P1 design §2, Q4): it calls with an empty
        * session id, which reads as a shell, but its text comes from an agent all the same.
@@ -8212,6 +8393,13 @@ export async function handleCommand(
         const refused = await promptRefusal(deps.sessionTurn, caller, id)
         if (refused) return refused
       }
+      const phone = caller.principal?.phone
+      if (session.kind === 'terminal' && phone) {
+        const typed = phoneTextFor(text, phone)
+        if ('refused' in typed) return typed.refused
+        const look: SendGuard = async (after) => (after === undefined ? phoneSendRefusal((await deps.sessionTurn?.(id)) ?? null, id) : phoneSendRefusal(after, id, true))
+        return (await look()) ?? (await deps.sendSession(id, typed.text, true, by, look)) ?? okBody({ id, sent: true, enter: true })
+      }
       let waitFor: (() => Promise<TurnEnding | null>) | null = null
       if (wait) {
         const timeoutWord = 'send it without --wait and read the session instead'
@@ -8219,7 +8407,7 @@ export async function handleCommand(
           if (!deps.sessionTurn) return conflict('the end of a turn is read by the Astera Host, and this caller is not one')
           const provider = session.accountId === null ? undefined : (await deps.listAccounts()).find((a) => a.id === session.accountId)?.provider
           if (provider === 'codex')
-            return conflict(`${id} is a Codex terminal session, which writes no hook events, so the end of its turn cannot be seen; ${timeoutWord}`)
+            return conflict(`${id} is a Codex terminal session, whose turns --wait does not follow; ${timeoutWord}`)
           // An agent terminal session (S5b) whose launch could not wire its status (a person's own OpenCode config folder)
           // reports no state at all, so a wait on it could only run to its deadline
           if (session.agent?.adapter === 'pty' && session.sources?.status === 'none')
@@ -8285,18 +8473,20 @@ export async function handleCommand(
       // chatSend). 카드가 열려 있으면 앱이 거절한다 — 그 답은 앱에서 사람이 한다(R4.3).
       if (session.kind === 'chat') {
         const r = await deps.chatSend(id, text as string, by)
+        // Each with a code: a phone tells its person why, and that nothing was sent
         if (!r.sent && 'reason' in r)
-          return conflict(`Astera does not hold ${id} right now (it may still be taking its sessions back); nothing was sent, try again in a moment`)
-        if (!r.sent)
-          return conflict(
-            `${id} is waiting on ${r.pending.kind === 'approval' ? 'an approval' : 'a question'}: ${r.pending.summary}. Answer it in Astera; a send does not answer it`
-          )
+          return { status: 409, body: { error: `Astera does not hold ${id} right now (it may still be taking its sessions back); nothing was sent, try again in a moment`, code: 'BUSY' } }
+        if (!r.sent) {
+          const error = `${id} is waiting on ${r.pending.kind === 'approval' ? 'an approval' : 'a question'}: ${r.pending.summary}. Answer it in Astera; a send does not answer it`
+          return { status: 409, body: { error, code: 'SESSION_NOT_WAITING', reason: 'prompt' } }
+        }
         if (waitFor) return okBody({ id, sent: true, turn: await pollTurn(waitFor, timeoutMs) })
         return okBody({ id, sent: true })
       }
       const enter = args.noEnter !== true
       // 붙여 넣고 Enter 를 치는 약속(ptyDriver)과 세션마다 한 번에 하나씩은 Host 가 지킨다.
-      await deps.sendSession(id, text as string, enter, by)
+      const held = await deps.sendSession(id, text as string, enter, by, enter && deps.sessionTurn ? menuGuard(deps.sessionTurn, id) : undefined)
+      if (held) return held
       if (waitFor) return okBody({ id, sent: true, enter, turn: await pollTurn(waitFor, timeoutMs) })
       return okBody({ id, sent: true, enter })
     }
@@ -8345,7 +8535,9 @@ export async function handleCommand(
         for (const [key, flag] of [
           ['account', '--account'],
           ['agentProfile', '--agent-profile'],
-          ['rollAccounts', '--roll-accounts']
+          ['rollAccounts', '--roll-accounts'],
+          ['model', 'model'],
+          ['effort', 'effort']
         ] as const)
           if (args[key] !== undefined)
             return bad(`${flag} is not for an agent session: --agent talks to a registered agent, which runs on no account of Astera's`)
@@ -8513,6 +8705,10 @@ export async function handleCommand(
       if ('error' in unattended) return bad(unattended.error)
       if (unattended.value !== undefined && sessionKind !== 'chat')
         return bad('--unattended is for chat sessions: what the Host does with a permission prompt nobody is there to answer')
+      if (args.model !== undefined && str(args.model) === null) return bad('model needs a value: one from the account’s own list')
+      if (args.effort !== undefined && str(args.effort) === null) return bad('effort needs a value: one the model takes')
+      if (args.effort !== undefined && args.model === undefined) return bad('effort goes with a model: how hard that one thinks')
+      if (args.model !== undefined && sessionKind !== 'chat') return bad('model is for chat sessions: a terminal session picks its own on its screen')
       if (args.title !== undefined && str(args.title) === null) return bad('--title needs a value')
       if (args.prompt !== undefined && str(args.prompt) === null) return bad('--prompt needs a value: the first thing the session is asked')
       // A terminal session's prompt is a command-line argument, and on win32 the launch goes through
@@ -8572,6 +8768,8 @@ export async function handleCommand(
             ...(args.prompt !== undefined ? { prompt: str(args.prompt)! } : {}),
             rollAccountIds: chain,
             ...(sessionKind === 'chat' ? { unattended: unattended.value ?? 'hold' } : {}),
+            ...(args.model !== undefined ? { model: str(args.model)! } : {}),
+            ...(args.effort !== undefined ? { effort: str(args.effort)! } : {}),
             // Who started it, by who asked (2026-10-20, review M1): a remote controller's new-session dialog and the app
             // are a person; the CLI, MCP and a plugin are an agent, and its tab closes when it ends. A controller that is
             // an agent, or did not say, is an agent's (remote governance design §7.3)
@@ -8580,7 +8778,10 @@ export async function handleCommand(
           }))
         )
       } catch (e) {
-        return bad(`could not start the session: ${e instanceof Error ? e.message : String(e)}`)
+        const message = e instanceof Error ? e.message : String(e)
+        const error = `could not start the session: ${message}`
+        // As an agent's session answers it: a phone says it in words of its own, and reads the code alone
+        return message.startsWith('CWD_MISSING') ? { status: 400, body: { error, code: 'CWD_MISSING' } } : bad(error)
       }
     }
     /**
@@ -8996,6 +9197,9 @@ export async function handleExit(
       deps.log?.(`short-of-resources note failed dispatch=${open.id}: ${String(err)}`)
     }
   }
+  // What a person is asked in, should the session be a reviewer's that leaves its Task to one: read before the state too.
+  // A language that cannot be read costs the words alone
+  const lang = open?.review && deps.lang ? await Promise.resolve(deps.lang()).catch(() => undefined) : undefined
   // getState is read again here — the state may have changed during the awaits above, and calling
   // setState with the pre-await snapshot would overwrite and lose that change (the write inversion
   // this has caused before). The same snapshot is kept in `before`: closeDispatch bumps
@@ -9031,7 +9235,7 @@ export async function handleExit(
   }
   const gated = blockForReview(
     r.state,
-    { taskId: task.id, reason: `검토자의 세션이 보고 없이 끝났습니다(dispatch=${closed.id})` },
+    { taskId: task.id, reason: t(lang ?? 'en', 'jobs.gate.reviewerGone', { dispatch: closed.id }), lang },
     now
   )
   if (!gated.ok) {

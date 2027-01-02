@@ -311,11 +311,15 @@ describe('the Host wires the recorder', () => {
     const index = read('index.ts')
     // Each on its own (review M4): a driver pass that throws does not cost the recorder the loaded state.
     expect(index).toMatch(/onLoaded: \(\) => \{\s*try \{\s*wiring\?\.orchHooks\?\.onLoaded\?\.\(\)\s*\} catch[\s\S]{0,160}?\}\s*runGit\?\.onState\(orch\.state\(\)\)/)
-    // The load stays lazy (createHostOrch): index.ts never asks for it at its start. Its three `orch.ready()` are each
+    // The load stays lazy (createHostOrch): index.ts never asks for it at its start. Its five `orch.ready()` are each
     // made only when something needs the state as a command does: the notification wording's (plugin 3c final review
     // M3), when a notification plugin is sent a Job's notification, the Credentials list's projects (credentials
-    // design C9), when the list is asked for, and the findings' (lifecycle design §8), when they are asked for.
-    expect(index.match(/orch\.ready\(\)/g) ?? []).toHaveLength(3)
+    // design C9), when the list is asked for, the findings' (lifecycle design §8), when they are asked for, the project
+    // of a session (Mobile M1 design §9), when an event of one is recorded, and the projects a phone may be given (§11),
+    // when a person manages their phones.
+    expect(index.match(/orch\.ready\(\)/g) ?? []).toHaveLength(5)
+    expect(index).toMatch(/createHostSessionEvents\(\{[\s\S]{0,400}?projectOf: async \(session\) => \{\s*await orch\.ready\(\)/)
+    expect(index).toMatch(/createPhoneAdmin\(\{[\s\S]{0,500}?projects: async \(\) => \{\s*await orch\.ready\(\)/)
     expect(index).toMatch(/notify: hostNotifier\(\{[\s\S]{0,400}?orch: \{ ready: \(\) => orch\.ready\(\)/)
     expect(index).toMatch(/createHostCredentials\(\{[\s\S]{0,300}?projects: async \(\) => \{\s*await orch\.ready\(\)/)
     expect(index).toMatch(/createHostFindings\(\{[\s\S]{0,200}?orchState: async \(\) => \{\s*await orch\.ready\(\)/)

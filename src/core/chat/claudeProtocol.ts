@@ -88,12 +88,13 @@ export const CLAUDE_STREAM_ARGS: readonly string[] = [
   '--setting-sources=user,project,local'
 ]
 
-export function claudeLaunchArgs(a: { resumeSessionId?: string; bypass: boolean; model?: string | null }): string[] {
+export function claudeLaunchArgs(a: { resumeSessionId?: string; bypass: boolean; model?: string | null; effort?: string | null }): string[] {
   return [
     ...CLAUDE_STREAM_ARGS,
     ...(a.resumeSessionId ? [`--resume=${a.resumeSessionId}`] : []),
     ...(a.bypass ? ['--permission-mode', 'bypassPermissions', '--allow-dangerously-skip-permissions'] : []),
-    ...(a.model ? ['--model', a.model] : [])
+    ...(a.model ? ['--model', a.model] : []),
+    ...(a.effort ? ['--effort', a.effort] : [])
   ]
 }
 

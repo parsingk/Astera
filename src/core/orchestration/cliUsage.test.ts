@@ -3,9 +3,10 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { BROWSER_VERBS, NOUNS, OPERANDS, camel, parseArgs, verbsOf } from './cliArgs'
-import { GLOBAL_FLAGS, USAGE, spelledCommand, unknownFlagError, usageFor, type PublicCommand } from './cliUsage'
+import { GLOBAL_FLAGS, USAGE, documentedCommands, spelledCommand, unknownFlagError, usageFor, type PublicCommand } from './cliUsage'
 import { agentContext, sessionUsage } from './cliAgentContext'
 import { exitCodeFor } from './cliOutput'
+import { PHONES_RELEASED } from '../remote/phonesReleased'
 
 /** 사람이 치는 모양(`jobs wait`)이 아니라 표의 키(`jobs-wait`). */
 const commandsFromNouns = (): string[] =>
@@ -49,7 +50,7 @@ describe('cliUsage — 세 층', () => {
       const text = (r as { text: string }).text
       // `agent-context` 는 대시가 있지만 한 낱말이다 — 쪼개어 찍으면 없는 명령을 가르치게 된다. 동사에도
       // 대시가 들 수 있다(`jobs create-from-source`): 가르는 것은 spelledCommand 다.
-      for (const cmd of Object.keys(USAGE)) expect(text).toContain(spelledCommand(cmd))
+      for (const cmd of documentedCommands()) expect(text).toContain(spelledCommand(cmd))
     }
   })
 
@@ -489,7 +490,7 @@ describe('cliUsage — docs/cli.md 의 명령 목록과 같다', () => {
 
   it('문서가 적은 명령과 표의 명령이 같다', () => {
     const documented = parsed.flatMap((p) => p.commands).sort()
-    expect(documented).toEqual(Object.keys(USAGE).sort())
+    expect(documented).toEqual(documentedCommands().sort())
   })
 
   it('명령마다 플래그가 같다 — 이름, 값을 받는가, 필수인가', () => {
@@ -1014,5 +1015,23 @@ describe('runtimes disconnect and reconnect', () => {
     expect(USAGE['runtimes-reconnect'].summary).toBe('let this machine reach a Runtime it was disconnected from again')
     expect(USAGE['runtimes-disconnect'].detail).toContain('RUNTIME_DISCONNECTED')
     expect(USAGE['runtimes-disconnect'].detail).toContain('agent session')
+  })
+})
+
+// Mobile M1 design §5: the phones commands work, and nothing in a release names them before the phone app is out
+describe('the phones commands before the phone app is out', () => {
+  const textOf = (r: ReturnType<typeof usageFor>): string => (r === null ? '' : 'text' in r ? r.text : r.error)
+  it('are in the help only where they are shown', () => {
+    expect(textOf(usageFor(['--help'], sessionUsage, false))).not.toContain('phones')
+    expect(textOf(usageFor(['--help'], sessionUsage, true))).toContain('phones pair')
+    expect(textOf(usageFor(['phones', '--help'], sessionUsage, true))).toContain('approve')
+    expect(textOf(usageFor(['phones', 'approve', '--help'], sessionUsage, true))).toMatch(/^astera phones approve <digits> --project/)
+    for (const words of [['phones'], ['phones', 'pair'], ['phones', 'approve', '482190']])
+      expect(usageFor([...words, '--help'], sessionUsage, false)).toEqual({ error: expect.stringContaining('not out yet') })
+  })
+  it('are in agent-context and docs/cli.md with the release, and not before', () => {
+    const hidden = documentedCommands().filter((c) => c.startsWith('phones-')).length === 0
+    expect(hidden).toBe(!PHONES_RELEASED)
+    expect(agentContext().commands.some((c) => c.name.startsWith('phones-'))).toBe(PHONES_RELEASED)
   })
 })

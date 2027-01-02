@@ -3,7 +3,7 @@
 // was not shut down (remote status design §7.10). It never writes remote-runtime.json (enabling is `astera runtime
 // start`, once), so an automatic restart can never re-enable a Remote the person turned off. When the app or an MCP client already started a Host, it watches that one instead of
 // starting a second; the bind race decides between two starts, as it always has.
-import type { RemoteSettings } from '../../core/remote/settings'
+import { remoteOpen, type RemoteSettings } from '../../core/remote/settings'
 import { HOST_EXIT } from '../../host/exitCodes'
 
 export interface ServeHostChild {
@@ -83,7 +83,7 @@ export async function runServe(d: ServeDeps): Promise<number> {
       await d.sleep(SERVE_SHUT_POLL_MS)
       continue
     }
-    if (!s.enabled) {
+    if (!remoteOpen(s)) {
       await d.sleep(SERVE_POLL_MS)
       continue
     }

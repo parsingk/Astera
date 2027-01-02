@@ -8,7 +8,7 @@ import { collaborationResultOf } from '../../core/orchestration/collabResult'
 import { checkConfigIdsOf, policyOf, repairCountIn, repairCountOf, reviewRoundIn } from '../../core/orchestration/convergence'
 import { placementOf, type PlacementEntry } from '../../core/orchestration/remotePlacement'
 import { runEndOf } from '../../core/orchestration/running'
-import { CLOSE_WITHOUT_REVIEW, liveCheckResume, type OrchState } from '../../core/orchestration/state'
+import { liveCheckResume, withoutWayOut, type OrchState } from '../../core/orchestration/state'
 import { EVIDENCE_ISSUES_MAX, isPlaceholderSessionId, revisionOf, type Dispatch, type Job, type JobRun, type PlacementEvidence, type PlacementState, type Task } from '../../core/orchestration/types'
 
 /** What an order became. The Run is the one it started: a later one is a person's own, there. */
@@ -56,7 +56,7 @@ export function placementStateOf(s: OrchState, key: string, look: Look): Placeme
   if (run.paused === true) return { at: 'stopped', by: 'runtime' }
   const gate = s.gates.find((g) => g.runId === run.id && g.status === 'open')
   // The way out a Gate names is a command for this computer. There it would close the Task without its result
-  if (gate) return { at: 'question', questionId: gate.id, text: gate.question.replace(CLOSE_WITHOUT_REVIEW, ''), ...(gate.options ? { options: gate.options } : {}), ...(gate.kind ? { kind: gate.kind } : {}), who: 'person' }
+  if (gate) return { at: 'question', questionId: gate.id, text: withoutWayOut(gate.question), ...(gate.options ? { options: gate.options } : {}), ...(gate.kind ? { kind: gate.kind } : {}), who: 'person' }
   const open = openAttempt(s, task)
   if (!open && task.status === 'dispatched' && s.dispatches.filter((d) => d.taskId === task.id).at(-1)?.closedBy !== undefined) return { at: 'stopped', by: 'runtime' }
   if (task.status === 'validating') return { at: 'checking', done: liveCheckResume(s, task)?.done.length ?? 0, of: checkConfigIdsOf(task).length }
@@ -125,7 +125,10 @@ export function evidenceOf(
       status: c.status,
       ...(c.exitCode !== undefined ? { exitCode: c.exitCode } : {}),
       ...(c.outputTail !== undefined ? { outputTail: c.outputTail } : {}),
-      ...(c.unstable ? { unstable: true as const } : {})
+      ...(c.unstable ? { unstable: true as const } : {}),
+      ...(c.tests ? { tests: c.tests } : {}),
+      ...(c.diagnostics ? { diagnostics: c.diagnostics } : {}),
+      ...(c.diagnosticsTotal !== undefined ? { diagnosticsTotal: c.diagnosticsTotal } : {})
     })),
     // The account's id means nothing on the other computer
     ...(review && verdict ? { review: { reviewer: reviewer?.externalReviewer?.name ?? reviewer?.provider ?? '', verdict, blocking: review.blocking, sameAgent: review.sameAgent, ...(review.independence !== undefined ? { independence: review.independence } : {}), rounds: reviewRoundIn(attempts), ...(issues.length > 0 ? { issues } : {}) } } : {}),

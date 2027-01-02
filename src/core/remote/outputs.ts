@@ -51,6 +51,22 @@ export interface RunOutputs {
   files: OutputFile[]
 }
 
+export interface TaskMediaFile extends OutputFile {
+  /** Its work folder is gone, and it was kept from it. */
+  kept?: true
+  /** The folder `rel` is in. For this machine's own windows only. */
+  dir?: string
+}
+export interface TaskMedia {
+  /** How many there are; `files` has the first twenty. */
+  total: number
+  /** The look stopped at its limit: there may be more. */
+  cut: boolean
+  /** How many went with the folder, past the twenty that are kept of one. */
+  left?: number
+  files: TaskMediaFile[]
+}
+
 /** How many outputs a run's row carries and its strip lists; the rest are a count. */
 export const OUTPUTS_SHOWN = 20
 
@@ -60,6 +76,9 @@ export const SERVER_MEDIA_CAPABILITY = 'remote.media-probe'
 export const SERVER_MEDIA_READS = ['media-probe'] as const
 export const SERVER_LINK_CAPABILITY = 'remote.files-link'
 export const SERVER_LINK_READS = ['files-link'] as const
+/** The videos and images a Task made (Mobile M3d design §3), also of one handed over by the computer that asks. */
+export const TASK_MEDIA_CAPABILITY = 'remote.task-media'
+export const TASK_MEDIA_READS = ['tasks-media', 'tasks-media-chunk'] as const
 
 const byName = new Intl.Collator('en', { numeric: true })
 

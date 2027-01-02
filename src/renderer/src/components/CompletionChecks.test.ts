@@ -15,6 +15,54 @@ const render = (checks: CompletionCheckDetail[], tails: string[] = []): string =
   renderToStaticMarkup(React.createElement(CompletionChecks, { checks, tails: new Set(tails), onToggleTail: () => {}, onOpenLink: () => {} }))
 
 describe('CompletionChecks', () => {
+  describe('checking finished work again (mobile results, design 4)', () => {
+    const passed: CompletionCheckDetail[] = [{ configId: 'c', name: 'Tests', status: 'passed' }]
+    const drawn = (o: Partial<React.ComponentProps<typeof CompletionChecks>>): string =>
+      renderToStaticMarkup(React.createElement(CompletionChecks, { checks: passed, tails: new Set<string>(), onToggleTail: () => {}, onOpenLink: () => {}, ...o }))
+
+    it('the button is there exactly where it can be pressed', () => {
+      expect(drawn({ onRecheck: () => {} })).toMatch(/<button[^>]*>jobs\.recheck\.again<\/button>/)
+      expect(drawn({})).not.toContain('jobs.recheck.again')
+      expect(drawn({ onRecheck: () => {}, asking: true })).toMatch(/<button[^>]*disabled=""[^>]*>jobs\.recheck\.again<\/button>/)
+    })
+    it('while they run it turns, and the last results are dimmed', () => {
+      const html = drawn({ recheck: { at: '2026-12-30T05:41:00.000Z' }, onRecheck: () => {} })
+      expect(html).toContain('loading-spinner')
+      expect(html).toContain('jobs.recheck.running')
+      expect(html).toContain('class="detail-completion-checks is-over"')
+      expect(html).not.toContain('jobs.recheck.again')
+      expect(drawn({})).toContain('class="detail-completion-checks"')
+    })
+    it('names the commit they ran on, and the one the folder is at when that is another', () => {
+      const [checked, now] = ['7d10b3e5aa', 'c58e2f41bb']
+      const same = drawn({ commit: { checked, now: checked, changed: false } })
+      expect(same).toContain('jobs.recheck.commitChecked {&quot;commit&quot;:&quot;7d10b3e&quot;}')
+      expect(same).not.toContain('jobs.recheck.commitNow')
+      expect(same).not.toContain('jobs.recheck.changed')
+      const moved = drawn({ commit: { checked, now, changed: true } })
+      expect(moved).toContain('jobs.recheck.commitNow {&quot;commit&quot;:&quot;c58e2f4&quot;}')
+      expect(moved).toContain('jobs.recheck.changed')
+      // Edited, with nothing committed: it changed, and is at the same commit
+      const edited = drawn({ commit: { checked, now: checked, changed: true } })
+      expect(edited).toContain('jobs.recheck.changed')
+      expect(edited).not.toContain('jobs.recheck.commitNow')
+      // The round under way will say it anew
+      expect(drawn({ commit: { checked, now, changed: true }, recheck: { at: '2' } })).not.toContain('jobs.recheck.changed')
+    })
+    it('says in one line why the last round could not be made', () => {
+      expect(drawn({ recheckFailed: 'The work folder is gone' })).toContain('jobs.recheck.failed {&quot;reason&quot;:&quot;The work folder is gone&quot;}')
+    })
+    it('is there for work whose checks never ran', () => {
+      expect(drawn({ checks: [], onRecheck: () => {} })).toContain('jobs.recheck.again')
+      expect(drawn({ checks: [] })).toBe('')
+    })
+    it('is worded in every language, in Korean as approved', () => {
+      const ko = CATALOGS.ko.messages as Record<string, string>
+      expect(['title', 'again', 'running', 'changed', 'commitChecked', 'commitNow'].map((k) => ko[`jobs.recheck.${k}`])).toEqual(['검사', '다시 검사', '다시 검사하는 중', '검사한 뒤 코드가 바뀜', '검사한 커밋 {commit}', '현재 커밋 {commit}'])
+      for (const lang of LANGS) for (const k of ['title', 'again', 'running', 'changed', 'commitChecked', 'commitNow', 'failed']) expect((CATALOGS[lang].messages as Record<string, string>)[`jobs.recheck.${k}`], `${lang} ${k}`).toBeTruthy()
+    })
+  })
+
   // Batch C design §1c: which commit a plugin check judged, and that it was not HEAD
   it('says which commit a check judged, and when it was not HEAD', () => {
     const html = render([

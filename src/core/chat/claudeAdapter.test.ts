@@ -414,14 +414,84 @@ describe('createClaudeAdapter — the model and the permission mode', () => {
     expect(a.state().model.permissionMode).toBe('plan')
   })
 
-  it('sets the model on acknowledgement, and leaves the effort alone — this build has no request for it', async () => {
+  it('sets the effort and then the model, each on acknowledgement', async () => {
     const { p, a } = await started()
     const picking = a.setModel('sonnet', 'high')
     await tick()
+    expect(lastWrote(p)).toMatchObject({ type: 'control_request', request: { subtype: 'apply_flag_settings', settings: { effortLevel: 'high' } } })
+    p.feed(okReply(p, 'apply_flag_settings', {}))
+    await tick()
     expect(lastWrote(p)).toMatchObject({ type: 'control_request', request: { subtype: 'set_model', model: 'sonnet' } })
+    expect(a.state().model).toMatchObject({ model: null })
     p.feed(okReply(p, 'set_model', {}))
     await picking
-    expect(a.state().model).toEqual({ model: 'sonnet', effort: null, permissionMode: 'default' })
+    expect(a.state().model).toEqual({ model: 'sonnet', effort: 'high', permissionMode: 'default' })
+  })
+
+  it('asks for no effort when none is picked, or it is on it already, and for no model it is on', async () => {
+    const { p, a } = await started()
+    const only = a.setModel('sonnet', null)
+    await tick()
+    expect(lastWrote(p)).toMatchObject({ request: { subtype: 'set_model', model: 'sonnet' } })
+    p.feed(okReply(p, 'set_model', {}))
+    await only
+    const effort = a.setModel('sonnet', 'low')
+    await tick()
+    p.feed(okReply(p, 'apply_flag_settings', {}))
+    await effort
+    const before = p.written.length
+    await a.setModel('sonnet', 'low')
+    expect(p.written).toHaveLength(before)
+    expect(a.state().model).toMatchObject({ model: 'sonnet', effort: 'low' })
+  })
+
+  it('a CLI that takes no effort refuses the pick before anything changed', async () => {
+    const { p, a } = await started()
+    const picking = a.setModel('sonnet', 'high')
+    await tick()
+    p.feed(errReply(p, 'apply_flag_settings', 'Unsupported control request subtype: apply_flag_settings'))
+    await expect(picking).rejects.toThrow('Unsupported')
+    expect(p.written.some((l) => l.includes('set_model'))).toBe(false)
+    expect(a.state().model).toEqual({ model: null, effort: null, permissionMode: 'default' })
+  })
+
+  it('puts the effort back when the model is refused', async () => {
+    const { p, a } = await started()
+    const reading = a.readModel!()
+    await tick()
+    p.feed(okReply(p, 'get_settings', { applied: { model: 'claude-opus-5-6', effort: 'medium' } }))
+    await reading
+    const picking = a.setModel('sonnet', 'high')
+    await tick()
+    p.feed(okReply(p, 'apply_flag_settings', {}))
+    await tick()
+    p.feed(errReply(p, 'set_model', 'not available to this account'))
+    await tick()
+    expect(lastWrote(p)).toMatchObject({ request: { subtype: 'apply_flag_settings', settings: { effortLevel: 'medium' } } })
+    p.feed(okReply(p, 'apply_flag_settings', {}))
+    await expect(picking).rejects.toThrow('not available')
+    expect(a.state().model).toMatchObject({ model: 'claude-opus-5-6', effort: 'medium' })
+  })
+
+  it('reads the model and the effort the next request goes out on, before any turn has said them', async () => {
+    const { p, a } = await started()
+    const reading = a.readModel!()
+    await tick()
+    expect(lastWrote(p)).toMatchObject({ request: { subtype: 'get_settings' } })
+    p.feed(okReply(p, 'get_settings', { applied: { model: 'claude-opus-5-6', effort: 'medium' } }))
+    await reading
+    expect(a.state().model).toEqual({ model: 'claude-opus-5-6', effort: 'medium', permissionMode: 'default' })
+  })
+
+  it('a CLI that does not answer that leaves what is known', async () => {
+    const { p, a } = await started()
+    p.feed(F.SYSTEM_INIT)
+    await tick()
+    const reading = a.readModel!()
+    await tick()
+    p.feed(errReply(p, 'get_settings', 'Unsupported control request subtype: get_settings'))
+    await reading
+    expect(a.state().model.model).toBe('claude-fable-5-1')
   })
 
   it('a later init keeps an effort it does not carry and follows the permission mode it does', async () => {

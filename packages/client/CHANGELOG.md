@@ -3,6 +3,28 @@
 `@astera-app/client` is versioned apart from the Astera app. [docs/sdk.md](https://github.com/parsingk/Astera/blob/main/docs/sdk.md)
 is the guide.
 
+## 0.11.0
+
+For Astera 1.5.14. An older Host leaves out what it does not know.
+
+- `run.paused` and `run.resumed`: a Run with work left was stopped, or goes on. Both carry the `Run`. A `switch` over every
+  event type needs a case for each, and an older Host refuses them in `types`.
+- `session.turn_ended`: a session came to the end of a turn and asks nothing. It carries `{ session }`. A `switch` over every
+  event type needs a case for it too.
+- `session.input_needed` is told of a Codex session in a terminal (Codex 0.163 and later), and of a permission the agent of
+  a Task asks for, with the Job, the Run and the Task it is of. Neither was told before.
+- A session event names its project (`projectId`), when the session is in one.
+- `SessionSources.conversation` can be `store`: a session of an agent in a terminal, whose conversation is read where the
+  agent itself keeps it. A `switch` over it needs a case for that.
+- The `prompt` of a Codex session in a terminal is known: `sources.prompt` is `osc7501`, not `none`, for Codex 0.163 and
+  later says so itself.
+- A check says how many tests it ran (`CheckResult.tests`: `passed`, `failed`, `skipped`), when its run configuration names
+  a test report, and what each failed test failed with (`CheckDiagnostic.detail`).
+- `tasks.result` names the commit the checks ran on (`observed.checkedCommit`), the one that work is at now
+  (`currentCommit`) and whether the code changed since (`changedSinceChecks`), for work in a worktree of its own.
+- A Task whose checks a person runs again (`astera tasks recheck`) says so while they run (`Task.recheck`), and why when
+  they could not be run (`Task.recheckFailed`). Its `status` does not change, so no event tells of it.
+
 ## 0.10.0
 
 For Astera 1.5.12. Everything new is optional to read, and an older Host simply leaves it out.

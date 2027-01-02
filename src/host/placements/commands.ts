@@ -21,11 +21,13 @@ import {
   type PlacementReport
 } from '../../core/remote/placements'
 import type { ControllerPrincipal } from '../../core/host/orchProtocol'
-import { checksRefusal, type OrchServerDeps } from '../../core/orchestration/command'
+import { withoutFolders } from '../../core/files/resultFiles'
+import { checksRefusal, pieceOf, type OrchServerDeps } from '../../core/orchestration/command'
 import { BundleRefused, makeBundle, reachableOf, takeBundle } from '../../core/orchestration/exec/commitBundle'
 import { askedFor, type PlacementEntry } from '../../core/orchestration/remotePlacement'
 import { runEndOf } from '../../core/orchestration/running'
 import { createJob, createTask, startJobRun, type OrchState } from '../../core/orchestration/state'
+import { outputSpan } from '../../core/orchestration/taskOutputs'
 import type { Job, JobRun, PlacementEvidence, Task } from '../../core/orchestration/types'
 import { defaultGateProbe } from '../../core/sessions/pathProbe'
 import { git, isCleanWorktree } from '../../core/worktrees/git'
@@ -483,12 +485,33 @@ export function createPlacements(d: {
     return given === answer ? ok({ answered: true }) : refuse('PLACEMENT_ANSWERED', 'the question was answered another way', { answer: given })
   }
 
+  /** The videos and images the work made, or a piece of one: from its folder, and from what was kept once that is let go. */
+  const media = async (cmd: string, key: string, args: Record<string, unknown>, { resultFiles }: OrchServerDeps): Promise<Reply> => {
+    const s = d.state()
+    const task = placedWork(s, key)?.task
+    if (!task) return refuse('PLACEMENT_UNKNOWN', 'there is no such work here')
+    if (!resultFiles) return { status: 501, body: { error: 'this Host reads no files of its work' } }
+    const span = outputSpan(task, s.dispatches, 'all')
+    const refused = ({ status, message: error, code }: { status: number; message: string; code: string }): Reply => ({ status, body: { error, code } })
+    if (cmd === 'placements-media') {
+      const r = span ? await resultFiles.list(span) : { total: 0, cut: false, files: [] }
+      return 'refused' in r ? refused(r.refused) : ok(withoutFolders(r))
+    }
+    if (typeof args.file !== 'string' || args.file === '') return bad(`${cmd} needs the file’s name`)
+    const piece = pieceOf(args)
+    if ('status' in piece) return piece
+    if (!span) return refused({ status: 404, code: 'FILE_NOT_FOUND', message: 'this work has not begun' })
+    const r = await resultFiles.chunk(span, args.file, piece)
+    return 'refused' in r ? refused(r.refused) : ok(r)
+  }
+
   return {
     answer: async (cmd, args, call) => {
       if (cmd === 'placements-match') return await match(args, call.deps)
       if (cmd === 'placements-wait') return await wait(args, call.deps)
       const { key } = args
       if (!isPlacementKey(key)) return bad(`${cmd} needs the work’s key`)
+      if (cmd === 'placements-media' || cmd === 'placements-media-chunk') return await media(cmd, key, args, call.deps)
       return await serial(key, async () => {
         switch (cmd) {
           case 'placements-upload':

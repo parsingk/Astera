@@ -115,7 +115,7 @@ describe('what a remote says of one work order', () => {
     const s = placed({ status: 'reviewing' })
     const held = blockForReview(s, { taskId: work(s).task!.id, reason: 'no reviewer' }, NOW)
     if (!held.ok) throw new Error(held.error)
-    expect(at(held.state)).toEqual({ at: 'question', questionId: held.value.id, text: '검토를 실행할 수 없습니다: no reviewer', who: 'person' })
+    expect(at(held.state)).toEqual({ at: 'question', questionId: held.value.id, text: 'The review could not be run: no reviewer', who: 'person' })
     const asked = message(withDispatch(placed({ status: 'dispatched' })), { type: 'question', subject: 'Which?', body: 'Which one?', options: ['a'] })
     expect(at(asked)).toEqual({ at: 'question', questionId: 'msg_1', text: 'Which one?', options: ['a'], who: 'coordinator' })
     expect(at({ ...asked, messages: [{ ...asked.messages[0], answered: true, answerBody: 'a' }] })).toEqual({ at: 'working' })
@@ -191,16 +191,23 @@ describe('the evidence of finished work', () => {
   const facts = { runtimeId: 'rt_1', base: BASE, head: 'c'.repeat(40), changedPaths: ['a.ts'], limitations: [] }
   it('has the ids of this computer, the worker’s words, the checks and when it ran', () => {
     const s = withDispatch(
-      placed({ status: 'completed', updatedAt: LATER, checks: [{ configId: 'seed:npm:test', name: 'test', status: 'passed', exitCode: 0, outputTail: 'ok', summary: 'not sent' }] }),
+      placed({ status: 'completed', updatedAt: LATER, checks: [{ configId: 'seed:npm:test', name: 'test', status: 'passed', exitCode: 0, outputTail: 'ok', tests: { passed: 3, failed: 0, skipped: 0 }, summary: 'not sent' }] }),
       { outcome: 'succeeded', endedAt: LATER, report: 'Did it.' }
     )
     const w = work(s)
     expect(evidenceOf(s, { job: w.job!, run: w.run!, task: w.task! }, facts)).toEqual({
       runtimeId: 'rt_1', projectId: 'prj_1', jobId: w.job!.id, runId: w.run!.id, taskId: w.task!.id, revision: 1,
       base: BASE, head: 'c'.repeat(40), report: 'Did it.', changedPaths: ['a.ts'],
-      checks: [{ configId: 'seed:npm:test', name: 'test', status: 'passed', exitCode: 0, outputTail: 'ok' }],
+      checks: [{ configId: 'seed:npm:test', name: 'test', status: 'passed', exitCode: 0, outputTail: 'ok', tests: { passed: 3, failed: 0, skipped: 0 } }],
       startedAt: NOW, finishedAt: LATER, limitations: []
     })
+  })
+
+  it('brings what a check there found, and how many findings there were', () => {
+    const diagnostics = [{ file: 'src/a.test.ts', line: 3, message: 'a > b', detail: 'expected 1', severity: 'error' as const }]
+    const s = withDispatch(placed({ status: 'failed', updatedAt: LATER, checks: [{ configId: 'c', name: 'test', status: 'failed', exitCode: 1, diagnostics, diagnosticsTotal: 25 }] }), { outcome: 'failed', endedAt: LATER })
+    const w = work(s)
+    expect(evidenceOf(s, { job: w.job!, run: w.run!, task: w.task! }, facts).checks).toEqual([{ configId: 'c', name: 'test', status: 'failed', exitCode: 1, diagnostics, diagnosticsTotal: 25 }])
   })
 
   it('has the review’s verdict, and says so when none was given', () => {

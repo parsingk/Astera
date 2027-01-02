@@ -11,6 +11,7 @@ import {
   type SocketClient
 } from './inbox'
 import { MAX_INJECT_CHARS } from './inbound'
+import { t } from '../i18n'
 import { ENTER_QUIET_MS } from '../sessions/sessionDriver'
 import type { ChatRequest } from '../chat/types'
 import type { AgentInputResult } from '../sessions/agentInput'
@@ -163,6 +164,38 @@ describe('SlackInbox 주입', () => {
         [0, '계속 진행해'],
         [300 + ENTER_QUIET_MS, '\r']
       ])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // Mobile M3b design §4.1: a Codex menu loses the reply, and its Enter picks the menu's first choice
+  it('types no reply into a session that asks a person something, and says so in the thread', async () => {
+    vi.useFakeTimers()
+    try {
+      const h = setup({ asks: async (sid) => sid === 's-1' })
+      const f = fakeClient()
+      await h.inbox.start(f.client)
+      f.emit('message', { ack: async () => {}, event: message() })
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(h.writes).toEqual([])
+      expect(h.notes).toEqual([{ threadTs: 'T-live', text: t('ko', 'slack.inbox.asks') }])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a menu that opened over the reply gets no Enter, and the thread is told where the reply is', async () => {
+    vi.useFakeTimers()
+    try {
+      const h = setup()
+      h.deps.asks = async () => h.writes.length > 0
+      const f = fakeClient()
+      await h.inbox.start(f.client)
+      f.emit('message', { ack: async () => {}, event: message() })
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(h.writes).toEqual([{ sessionId: 's-1', data: '계속 진행해' }])
+      expect(h.notes).toEqual([{ threadTs: 'T-live', text: t('ko', 'slack.agentTypedNotSent') }])
     } finally {
       vi.useRealTimers()
     }

@@ -6,7 +6,9 @@ import type { ConvergencePolicy, PlacementState } from '../orchestration/types'
 /** The hello capability of a Host that takes work orders. */
 export const PLACEMENTS_CAPABILITY = 'remote.placements'
 
-export const PLACEMENT_READS = ['placements-match', 'placements-wait'] as const
+/** The two `-media` read the videos and images the work made, before and after its folder is let go (Mobile M3d design §3). They
+ *  are of `TASK_MEDIA_CAPABILITY` (outputs.ts). */
+export const PLACEMENT_READS = ['placements-match', 'placements-wait', 'placements-media', 'placements-media-chunk'] as const
 export const PLACEMENT_CONTROLS = ['placements-upload', 'placements-start', 'placements-answer', 'placements-fetch', 'placements-stop', 'placements-release'] as const
 
 /** One piece of a bundle on the wire, before it is encoded: what a frame of the Gateway carries with room to spare. */

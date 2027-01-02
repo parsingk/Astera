@@ -11,6 +11,7 @@ import { removeFixture } from '../core/testFixtures'
 import type { EventDraft } from '../core/orchestration/publicEvents'
 import type { AgentTerminalSignal, HostSession } from '../core/orchestration/command'
 import type { ChatEvent } from '../core/chat/types'
+import type { CodexMove } from '../core/sessions/codexTurn'
 import type { ExternalReviewer } from '../core/settings/externalReviewers'
 import type { AcpSessionSignal } from './acpSessions'
 import type { LaunchGate } from '../core/agents/launchGate'
@@ -38,8 +39,11 @@ function rig(
     heldChains?: string[]
     lookup?: (id: string) => Promise<HostSession | null>
     record?: (d: EventDraft[]) => void
+    projectOf?: (s: { id: string; cwd: string | null }) => Promise<string | undefined>
     /** The Host's ACP session manager as a source (S5 Task 8). */
     acp?: boolean
+    /** The Host's Codex terminals as a source. */
+    codex?: boolean
     /** The Host's agent terminal sessions as a source (S5b Task 5): `true` for a fake feed, or the manager itself. */
     agentTerminals?: true | { subscribe(cb: (id: string, s: AgentTerminalSignal) => void): () => void }
   } = {}
@@ -51,6 +55,7 @@ function rig(
   const chatListeners = new Set<(id: string, e: ChatEvent) => void>()
   const acpListeners = new Set<(id: string, s: AcpSessionSignal) => void>()
   const agentListeners = new Set<(id: string, s: AgentTerminalSignal) => void>()
+  const codexListeners = new Set<(id: string, to: CodexMove) => void>()
   const agentFeed =
     o.agentTerminals === true
       ? { subscribe: (cb: (id: string, s: AgentTerminalSignal) => void) => (agentListeners.add(cb), () => agentListeners.delete(cb)) }
@@ -62,6 +67,7 @@ function rig(
   const events = createHostSessionEvents({
     record: o.record ?? ((d) => drafts.push(...d)),
     sessionById: o.lookup ?? (async (id) => o.rows?.[id] ?? null),
+    projectOf: o.projectOf ?? (async () => undefined),
     registry: {
       onExit: (cb) => (exits.add(cb), () => exits.delete(cb)),
       metaOf: (id) => metas.get(id) ?? null,
@@ -72,15 +78,17 @@ function rig(
     rolling: { has: (id) => (o.heldChains ?? []).includes(id) },
     ...(o.acp ? { acp: { subscribe: (cb: (id: string, s: AcpSessionSignal) => void) => (acpListeners.add(cb), () => acpListeners.delete(cb)) } } : {}),
     ...(agentFeed ? { agentTerminals: agentFeed } : {}),
+    ...(o.codex ? { codex: { subscribe: (cb: (id: string, to: CodexMove) => void) => (codexListeners.add(cb), () => codexListeners.delete(cb)) } } : {}),
     log: (m) => logged.push(m)
   })
   return {
     events,
     drafts,
     logged,
-    listening: () => exits.size + procExits.size + chatListeners.size + acpListeners.size + agentListeners.size,
+    listening: () => exits.size + procExits.size + chatListeners.size + acpListeners.size + agentListeners.size + codexListeners.size,
     chat: (id: string, e: ChatEvent) => chatListeners.forEach((l) => l(id, e)),
     acp: (id: string, s: AcpSessionSignal) => acpListeners.forEach((l) => l(id, s)),
+    codex: (id: string, to: CodexMove) => codexListeners.forEach((l) => l(id, to)),
     agent: (id: string, s: AgentTerminalSignal) => agentListeners.forEach((l) => l(id, s)),
     ptyExit: (ptyId: string, sessionId: string, respawnedAs?: string) => {
       metas.set(ptyId, { kind: 'session', id: sessionId, restore: {} })
@@ -163,6 +171,34 @@ describe('the Host session events', () => {
     expect(r.drafts).toEqual([{ type: 'session.input_needed', sessionId: 's1', payload: { session, prompt: 'permission' } }])
   })
 
+  // Mobile M1 design §10: a phone is told only of its projects' events
+  it('names the project of the session, from its row or from what the app told, and none when there is none', async () => {
+    const asked: unknown[] = []
+    const r = rig({
+      rows: { s1: row('s1') },
+      projectOf: async (s) => {
+        asked.push(s)
+        return s.cwd === 'D:\\proj' ? 'prj_1' : undefined
+      }
+    })
+    r.events.onHookEvent('s1', { hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'm' })
+    r.events.forwarded({ kind: 'chat', session: { id: 'c1', kind: 'chat', cwd: 'D:\\proj' }, event: { type: 'status', status: 'waiting' } })
+    r.events.forwarded({ kind: 'chat', session: { id: 'c2', kind: 'chat' }, event: { type: 'status', status: 'waiting' } })
+    await r.events.settled()
+    expect(r.drafts.map((d) => [d.sessionId, d.projectId])).toEqual([['s1', 'prj_1'], ['c1', 'prj_1'], ['c2', undefined]])
+    expect(asked).toEqual([{ id: 's1', cwd: 'D:\\proj' }, { id: 'c1', cwd: 'D:\\proj' }, { id: 'c2', cwd: null }])
+    expect(r.drafts[2]).not.toHaveProperty('projectId')
+  })
+
+  it('is recorded without a project when the state cannot say it', async () => {
+    const r = rig({ rows: { s1: row('s1') }, projectOf: async () => { throw new Error('no state') } })
+    r.events.onHookEvent('s1', { hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'm' })
+    await r.events.settled()
+    expect(r.drafts).toMatchObject([{ type: 'session.input_needed', sessionId: 's1' }])
+    expect(r.drafts[0]).not.toHaveProperty('projectId')
+    expect(r.logged.join()).toContain('no state')
+  })
+
   it('says question for an AskUserQuestion that waits', async () => {
     const r = rig({ rows: { s1: row('s1') } })
     r.events.onHookEvent('s1', hook('PreToolUse', { tool_use_id: 't1', tool_name: 'AskUserQuestion', tool_input: {} }))
@@ -233,6 +269,7 @@ describe('the Host session events', () => {
     expect(r.drafts).toEqual([
       { type: 'session.input_needed', sessionId: 'c1', payload: { session: chat, prompt: 'permission' } },
       { type: 'session.input_needed', sessionId: 'c1', payload: { session: chat, prompt: 'question' } },
+      { type: 'session.turn_ended', sessionId: 'c1', payload: { session: chat } },
       { type: 'session.input_needed', sessionId: 'c1', payload: { session: chat, prompt: null } }
     ])
   })
@@ -250,12 +287,15 @@ describe('the Host session events', () => {
     r.acp(id, { type: 'status', status: 'idle' })
     await r.events.settled()
     const acpChat = { id, kind: 'chat', title: 'Agent chat', cwd: 'D:\\proj' }
-    expect(r.drafts).toEqual([{ type: 'session.input_needed', sessionId: id, payload: { session: acpChat, prompt: 'permission' } }])
+    expect(r.drafts).toEqual([
+      { type: 'session.input_needed', sessionId: id, payload: { session: acpChat, prompt: 'permission' } },
+      { type: 'session.turn_ended', sessionId: id, payload: { session: acpChat } }
+    ])
     // a later card is a second turn into waiting
     r.acp(id, { type: 'status', status: 'working' })
     r.acp(id, waiting)
     await r.events.settled()
-    expect(r.drafts).toHaveLength(2)
+    expect(r.drafts).toHaveLength(3)
     // an ended session is forgotten, and stops being tracked
     r.acp(id, { type: 'ended' })
     expect(r.events.tracked()).toBe(0)
@@ -276,6 +316,7 @@ describe('the Host session events', () => {
     const agentTerminal = { id, kind: 'terminal', title: 'agy work', cwd: 'D:\\proj' }
     expect(r.drafts).toEqual([
       { type: 'session.input_needed', sessionId: id, payload: { session: agentTerminal, prompt: null } },
+      { type: 'session.turn_ended', sessionId: id, payload: { session: agentTerminal } },
       { type: 'session.input_needed', sessionId: id, payload: { session: agentTerminal, prompt: 'permission' } }
     ])
     // It keeps nothing for them, and stops hearing them once disposed
@@ -303,6 +344,51 @@ describe('the Host session events', () => {
     await r.events.settled()
     expect(r.drafts.map((d) => (d.payload as { prompt: unknown }).prompt)).toEqual(['question', 'permission'])
     t.exit()
+  })
+
+  const said = (r: ReturnType<typeof rig>): unknown[] => r.drafts.map((d) => [d.type.replace('session.', ''), ...('prompt' in (d.payload as object) ? [(d.payload as { prompt: unknown }).prompt] : [])])
+  it('says that the turn of a terminal session ended, and not of one that failed', async () => {
+    const r = rig({ rows: { s1: row('s1') } })
+    r.events.onHookEvent('s1', { hook_event_name: 'Stop' })
+    r.events.onHookEvent('s1', { hook_event_name: 'StopFailure' })
+    await r.events.settled()
+    expect(r.drafts).toEqual([{ type: 'session.turn_ended', sessionId: 's1', payload: { session } }])
+  })
+  it('says that the turn of a chat ended, once, and not as it is first heard at rest', async () => {
+    const r = rig({ heldChats: ['c1'] })
+    const status = (s: 'idle' | 'working'): void => r.chat('c1', { type: 'status', status: s, truncated: false } as ChatEvent)
+    for (const s of ['idle', 'working', 'idle', 'idle'] as const) status(s)
+    await r.events.settled()
+    expect(said(r)).toEqual([['turn_ended']])
+  })
+  it('says that the turn of an agent terminal ended, beside the waiting it records for it', async () => {
+    const r = rig({ agentTerminals: true })
+    const at = (over: object): void => r.agent('t1', { state: 'waiting', prompt: null, alive: true, notify: true, ...over })
+    at({})
+    at({ prompt: 'permission' })
+    at({ notify: false })
+    await r.events.settled()
+    expect(said(r)).toEqual([['input_needed', null], ['turn_ended'], ['input_needed', 'permission']])
+  })
+  it('says once of a Codex terminal that it asks, for each time it turns to asking, and that its turn ended', async () => {
+    const r = rig({ codex: true })
+    const asks: CodexMove = { to: 'asks', prompt: 'permission' }
+    for (const to of [{ to: 'works' }, asks, asks, { to: 'works' }, asks, { to: 'works' }, { to: 'rests' }, { to: 'rests' }] as CodexMove[]) r.codex('s1', to)
+    r.codex('s1', { to: 'works' })
+    r.codex('s1', { to: 'fails' })
+    await r.events.settled()
+    expect(said(r)).toEqual([['input_needed', 'permission'], ['input_needed', 'permission'], ['turn_ended']])
+    expect(r.drafts[0].payload).toEqual({ session: { id: 's1', kind: 'terminal' }, prompt: 'permission' })
+  })
+  it('does not say it twice where a hook of that Codex says so too, however late', async () => {
+    const r = rig({ codex: true })
+    r.codex('s1', { to: 'works' })
+    r.codex('s1', { to: 'asks', prompt: 'permission' })
+    r.events.onHookEvent('s1', { hook_event_name: 'Notification', notification_type: 'permission_prompt' })
+    r.codex('s1', { to: 'works' })
+    r.events.onHookEvent('s1', { hook_event_name: 'Notification', notification_type: 'permission_prompt' })
+    await r.events.settled()
+    expect(said(r)).toEqual([['input_needed', 'permission']])
   })
 
   it('records a limit wait and an account switch, and not their re-publishes or the other states', async () => {
