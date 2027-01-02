@@ -31,6 +31,10 @@ Releases, and installed apps then update themselves through `electron-updater`.
    even when step 2 is skipped: in that case `<tag>.md` holds only what `next.md` held, which replaces
    the generated `## New features` and `## Fixes`, so write those two as well.
 
+   **If the release carries work that no one can see yet**, give the file a first line that names it, in words its commits'
+   subjects have: `<!-- not out yet: phone|mobile -->`. The line itself is not published, and the collapsed list counts
+   those commits without naming them.
+
    **Skipping this step is allowed.** With no file the notes generate themselves from the branches
    (see below): correct, but named after branches rather than written.
 

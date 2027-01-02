@@ -195,8 +195,14 @@ const out = []
 // job makes at that tag. It stands in for both generated sections — not alongside them, or the same
 // work would be described twice.
 const writeUp = `docs/release-notes/${tag}.md`
+// Its first line may name what this release carries and does not show yet, as words of a commit's subject:
+// `<!-- not out yet: phone|mobile -->`. Those commits are counted below and not named: a reader would look for them.
+let notOut = null
 if (fs.existsSync(writeUp)) {
-  out.push(fs.readFileSync(writeUp, 'utf8').trim())
+  const text = fs.readFileSync(writeUp, 'utf8')
+  const named = /^<!-- not out yet: (.+?) -->\r?\n/.exec(text)
+  if (named) notOut = new RegExp(named[1], 'i')
+  out.push(text.slice(named ? named[0].length : 0).trim())
 } else {
   const features = section('feat', looseFeat)
   if (features.length) out.push(`## New features\n\n${features.join('\n')}`)
@@ -208,9 +214,13 @@ if (fs.existsSync(writeUp)) {
 // One place holding everything, so nothing above has to pretend a commit does not exist — docs, ci,
 // refactor and test included, and any subject that does not parse as a conventional commit.
 if (commits.length) {
+  const shown = (list) => list.filter((c) => !notOut?.test(c.subject))
+  const group = (title, list) => (shown(list).length ? `**${title}**\n\n${shown(list).map(commitLine).join('\n')}` : null)
+  const unnamed = commits.length - shown(commits).length
   const groups = [
-    ...branches.map((b) => `**${titleOf(b)}**\n\n${b.commits.map(commitLine).join('\n')}`),
-    loose.length ? `**Not on a branch**\n\n${loose.map(commitLine).join('\n')}` : null
+    ...branches.map((b) => group(titleOf(b), b.commits)),
+    group('Not on a branch', loose),
+    unnamed ? `${unnamed} more are for work that is not out yet.` : null
   ].filter(Boolean)
   out.push(
     `<details>\n<summary>Every change (${commits.length})</summary>\n\n` +
