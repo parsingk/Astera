@@ -5,6 +5,8 @@ is the guide.
 
 ## 0.11.0
 
+For Astera 1.5.14. An older Host leaves out what it does not know.
+
 - `run.paused` and `run.resumed`: a Run with work left was stopped, or goes on. Both carry the `Run`. A `switch` over every
   event type needs a case for each, and an older Host refuses them in `types`.
 - `session.turn_ended`: a session came to the end of a turn and asks nothing. It carries `{ session }`. A `switch` over every
