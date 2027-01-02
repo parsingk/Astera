@@ -5,6 +5,7 @@ import net from 'node:net'
 import { randomBytes } from 'node:crypto'
 import { startLink } from './link.mjs'
 import { word } from './words.mjs'
+import { freePorts } from './app.mjs'
 import { declared, scenariosOn } from './flow.mjs'
 
 const open = []
@@ -147,6 +148,39 @@ describe('startLink', () => {
     const s = net.connect(link.port, '127.0.0.1')
     s.on('error', () => {})
     await new Promise((r) => s.on('close', r))
+  })
+})
+
+describe('freePorts', () => {
+  // A system that gives the first port nobody holds, so one let go is given again: seen in CI on 2027-01-02, where the app's
+  // page was looked for at its inspector's port and every scenario was lost
+  it('gives no port twice, and holds none after', async () => {
+    const taken = new Set()
+    const create = () => {
+      let port = 0
+      return {
+        once: () => {},
+        listen: (_port, _host, up) => {
+          for (port = 40_000; taken.has(port); ) port++
+          taken.add(port)
+          up()
+        },
+        address: () => ({ port }),
+        close: (done) => (taken.delete(port), done())
+      }
+    }
+    expect(await freePorts(2, create)).toEqual([40_000, 40_001])
+    expect(taken.size).toBe(0)
+  })
+
+  it('gives ports of this computer that can be listened at', async () => {
+    const ports = await freePorts(3)
+    expect(new Set(ports).size).toBe(3)
+    for (const port of ports) {
+      const s = net.createServer()
+      await new Promise((up, no) => s.once('error', no).listen(port, '127.0.0.1', up))
+      await new Promise((r) => s.close(r))
+    }
   })
 })
 

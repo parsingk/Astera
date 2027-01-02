@@ -15,15 +15,23 @@ const mac = process.platform === 'darwin'
 const MOD = mac ? 4 : 2 // Cmd there, Ctrl elsewhere
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 
-const freePort = () =>
-  new Promise((resolve, reject) => {
-    const s = net.createServer()
-    s.once('error', reject)
-    s.listen(0, '127.0.0.1', () => {
-      const { port } = s.address()
-      s.close(() => resolve(port))
-    })
-  })
+/** So many ports that nobody listens at, no two the same: each is held until all are known, or the system may give one again. */
+export async function freePorts(n, create = net.createServer) {
+  const held = []
+  try {
+    for (let i = 0; i < n; i++) {
+      const s = create()
+      await new Promise((resolve, reject) => {
+        s.once('error', reject)
+        s.listen(0, '127.0.0.1', resolve)
+      })
+      held.push(s)
+    }
+    return held.map((s) => s.address().port)
+  } finally {
+    await Promise.all(held.map((s) => new Promise((r) => s.close(r))))
+  }
+}
 
 /** Runs in the page: the elements a `how` names that a person can see. `word` has been made `text` before. A label may have
  *  its keys behind it: `File explorer (Ctrl+Shift+E)`. */
@@ -229,7 +237,7 @@ export async function attach({ port, inspectPort, pid, gone = () => null, logs, 
 /** Starts the app of this checkout. Linux has no set up sandbox helper on a runner, as the workspace's e2e notes. */
 export async function startApp({ logs, env = process.env, name = 'app' }) {
   const electron = createRequire(join(process.cwd(), 'package.json'))('electron')
-  const [port, inspectPort] = [await freePort(), await freePort()]
+  const [port, inspectPort] = await freePorts(2)
   mkdirSync(logs, { recursive: true })
   const log = createWriteStream(join(logs, `${name}.log`), { flags: 'a' })
   const child = spawn(electron, [`--inspect=127.0.0.1:${inspectPort}`, '.', `--remote-debugging-port=${port}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], { env, stdio: ['ignore', 'pipe', 'pipe'] })
