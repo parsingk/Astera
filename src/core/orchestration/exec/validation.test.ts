@@ -18,6 +18,9 @@ import { t } from '../../i18n'
 import { CHECK_REASON_ENV, SANDBOX_FAILED_EXIT_CODE, sandboxFailedOutput } from '../../sandbox/checkRunner'
 
 const NOW = '2026-09-24T00:00:00.000Z'
+// A verdict can read the project's folder first (the names of checks that never ran), and vitest's own second is not enough
+// for that on a loaded machine
+const waitFor = <T>(fn: () => T | Promise<T>): Promise<T> => vi.waitFor(fn, { timeout: 10_000 })
 const unwrap = <T>(r: { ok: boolean } & Record<string, unknown>): { state: OrchState; value: T } => {
   if (!r.ok) throw new Error(`expected ok, got ${String(r.error)}`)
   return { state: r.state as OrchState, value: r.value as T }
@@ -193,7 +196,7 @@ function rig(o: RigOpts = {}) {
     // 로 따로 시험하고, validator.ts 가 그런 exit 를 잃지 않는다(review I1 의 수정, TaskValidator.early).
     started: async (): Promise<StartOpts> => {
       const n = startedOpts.length
-      await vi.waitFor(() => {
+      await waitFor(() => {
         if (startedOpts.length <= n) throw new Error('runs.start not called yet')
       })
       await new Promise((r) => setTimeout(r, 0))
@@ -211,11 +214,11 @@ function rig(o: RigOpts = {}) {
      *  불린 직후, validator 가 runId 를 적기 전에 배달될 수 있지만 그래도 잃지 않는다 — start 가 도는
      *  동안 온 exit 는 TaskValidator.earlyExits 가 붙잡는다(review I1). */
     finish: async (exitCode = 0) => {
-      await vi.waitFor(() => {
+      await waitFor(() => {
         if (startedOpts.length === 0) throw new Error('runs.start not called yet')
       })
       validation.validator.onRunExit({ runId: `r${startedOpts.length}`, exitCode })
-      await vi.waitFor(() => expect(state.tasks.find((x) => x.id === taskId)!.status).not.toBe('validating'))
+      await waitFor(() => expect(state.tasks.find((x) => x.id === taskId)!.status).not.toBe('validating'))
     },
     settle: async () => {
       await new Promise((r) => setTimeout(r, 0))
@@ -228,7 +231,7 @@ describe('createTaskValidation — a plugin check (plugin Phase 5 C3, C8, C9, C1
   it('asks the plugin with the Task’s input, and a pass completes the Task', async () => {
     const h = rig({ checks: ['plugin:d'] })
     h.validation.startValidation({ taskId: h.taskId, cwd: h.cwd })
-    await vi.waitFor(() => expect(h.task().status).toBe('completed'))
+    await waitFor(() => expect(h.task().status).toBe('completed'))
     expect(h.pluginAsks).toHaveLength(1)
     expect(h.pluginAsks[0].plugin).toBe('d')
     expect(h.pluginAsks[0].input).toMatchObject({ taskId: h.taskId, task: { title: 'T' }, workspace: { root: h.cwd } })
@@ -245,9 +248,9 @@ describe('createTaskValidation — a plugin check (plugin Phase 5 C3, C8, C9, C1
         pluginCheck: async () => (n++ === 0 ? { name: 'D', status: 'pending', summary: 'queued', state: 'job 7' } : { name: 'D', status: 'passed', summary: 'ok' })
       })
       h.validation.startValidation({ taskId: h.taskId, cwd: h.cwd })
-      await vi.waitFor(() => expect(h.pluginAsks).toHaveLength(1))
+      await waitFor(() => expect(h.pluginAsks).toHaveLength(1))
       await vi.advanceTimersByTimeAsync(10_000)
-      await vi.waitFor(() => expect(h.task().status).toBe('completed'))
+      await waitFor(() => expect(h.task().status).toBe('completed'))
       expect(h.pluginAsks[0].input.previous).toBeUndefined()
       expect(h.pluginAsks[0].opts).toEqual({ timeoutMs: CHECK_TIMEOUT_MS })
       expect(h.pluginAsks[1].input.previous).toMatchObject({ pending: 1, state: 'job 7' })
@@ -264,7 +267,7 @@ describe('createTaskValidation — a plugin check (plugin Phase 5 C3, C8, C9, C1
       pluginCheck: async () => ({ name: 'D', status: 'failed', summary: '1 leftover', diagnostics: [{ file: 'a.ts', line: 3, message: 'adds console.log' }] })
     })
     h.validation.startValidation({ taskId: h.taskId, cwd: h.cwd })
-    await vi.waitFor(() => expect(h.startRepair).toHaveBeenCalled())
+    await waitFor(() => expect(h.startRepair).toHaveBeenCalled())
     expect(h.task().checks?.[0].diagnostics).toEqual([{ file: 'a.ts', line: 3, message: 'adds console.log' }])
   })
 
@@ -276,7 +279,7 @@ describe('createTaskValidation — a plugin check (plugin Phase 5 C3, C8, C9, C1
       pluginCheck: async () => ({ name: 'D', status: 'failed', summary: 'many', diagnostics: [{ message: 'm' }], diagnosticsTotal: 150 })
     })
     h.validation.startValidation({ taskId: h.taskId, cwd: h.cwd })
-    await vi.waitFor(() => expect(h.startRepair).toHaveBeenCalled())
+    await waitFor(() => expect(h.startRepair).toHaveBeenCalled())
     expect(h.task().checks?.[0].diagnosticsTotal).toBe(150)
   })
 
@@ -287,7 +290,7 @@ describe('createTaskValidation — a plugin check (plugin Phase 5 C3, C8, C9, C1
     ]
     const h = rig({ checks: ['plugin:a', 'plugin:b', 'plugin:c'], checkResume: { done, rest: ['plugin:c'] } })
     h.validation.startValidation({ taskId: h.taskId, cwd: h.cwd })
-    await vi.waitFor(() => expect(h.task().status).toBe('completed'))
+    await waitFor(() => expect(h.task().status).toBe('completed'))
     expect(h.pluginAsks.map((x) => x.plugin)).toEqual(['c'])
     expect(h.task().checks?.map((c) => c.configId)).toEqual(['plugin:a', 'plugin:b', 'plugin:c'])
     expect(h.task()).not.toHaveProperty('checkResume')
@@ -298,7 +301,7 @@ describe('createTaskValidation — a plugin check (plugin Phase 5 C3, C8, C9, C1
     const done: CheckResult[] = [{ configId: 'plugin:a', name: 'A', status: 'passed', summary: 'ok' }]
     const h = rig({ checks: ['plugin:a', 'plugin:b'], checkResume: { dispatchId: 'dsp_earlier', done, rest: ['plugin:b'] } })
     h.validation.startValidation({ taskId: h.taskId, cwd: h.cwd })
-    await vi.waitFor(() => expect(h.task().status).toBe('completed'))
+    await waitFor(() => expect(h.task().status).toBe('completed'))
     expect(h.pluginAsks.map((x) => x.plugin)).toEqual(['a', 'b'])
     expect(h.task()).not.toHaveProperty('checkResume')
   })
@@ -311,7 +314,7 @@ describe('createTaskValidation — a plugin check (plugin Phase 5 C3, C8, C9, C1
       }
     })
     h.validation.startValidation({ taskId: h.taskId, cwd: h.cwd })
-    await vi.waitFor(() => expect(h.task().status).toBe('blocked'))
+    await waitFor(() => expect(h.task().status).toBe('blocked'))
     expect(h.pluginAsks).toEqual([])
     expect(h.state().gates.find((g) => g.taskId === h.taskId)?.kind).toBeUndefined()
   })
@@ -333,7 +336,7 @@ describe('createTaskValidation — a plugin check (plugin Phase 5 C3, C8, C9, C1
   it('names a plugin check in the completion policy’s fingerprint', async () => {
     const h = rig({ checks: ['plugin:d'], convergence: true })
     h.validation.startValidation({ taskId: h.taskId, cwd: h.cwd })
-    await vi.waitFor(() => expect(h.task().policySnapshot).toBeDefined())
+    await waitFor(() => expect(h.task().policySnapshot).toBeDefined())
     expect(h.task().policySnapshot!.key.endsWith('|plugin:d=plugin')).toBe(true)
   })
 })
@@ -344,7 +347,7 @@ describe('createTaskValidation — github:ci', () => {
     const asked: unknown[] = []
     const h = rig({ checks: ['github:ci'], convergence: true, lifecycleCiBegin: async (a) => (asked.push(a), { status: 200, body: {} }) })
     h.validation.startValidation({ taskId: h.taskId, cwd: h.cwd })
-    await vi.waitFor(() => expect(asked).toEqual([{ taskId: h.taskId, done: [] }]))
+    await waitFor(() => expect(asked).toEqual([{ taskId: h.taskId, done: [] }]))
     await h.settle()
     expect(h.task().status).toBe('validating')
   })
@@ -352,14 +355,14 @@ describe('createTaskValidation — github:ci', () => {
   it('a refusal from the Host asks a person, in the Host’s words', async () => {
     const h = rig({ checks: ['github:ci'], convergence: true, lifecycleCiBegin: async () => ({ status: 409, body: { error: 'task tsk_x is not a lifecycle Task' } }) })
     h.validation.startValidation({ taskId: h.taskId, cwd: h.cwd })
-    await vi.waitFor(() => expect(h.task().status).toBe('blocked'))
+    await waitFor(() => expect(h.task().status).toBe('blocked'))
     expect(h.state().gates.find((g) => g.taskId === h.taskId)?.question).toContain('task tsk_x is not a lifecycle Task')
   })
 
   it('names github:ci in the completion policy’s fingerprint', async () => {
     const h = rig({ checks: ['github:ci'], convergence: true, lifecycleCiBegin: async () => ({ status: 200, body: {} }) })
     h.validation.startValidation({ taskId: h.taskId, cwd: h.cwd })
-    await vi.waitFor(() => expect(h.task().policySnapshot).toBeDefined())
+    await waitFor(() => expect(h.task().policySnapshot).toBeDefined())
     expect(h.task().policySnapshot!.key.endsWith('|github:ci=github')).toBe(true)
   })
 })
@@ -423,7 +426,7 @@ describe('createTaskValidation', () => {
     expect(run.validation).toBe(true)
     expect(run.projectPath).toBe(h.cwd)
     h.validation.validator.onRunExit({ runId: h.lastRunId(), exitCode: 0 })
-    await vi.waitFor(() => expect(h.task().status).toBe('completed'))
+    await waitFor(() => expect(h.task().status).toBe('completed'))
     expect(h.startReview).not.toHaveBeenCalled()
     expect(h.startRepair).not.toHaveBeenCalled()
   })
@@ -433,7 +436,7 @@ describe('createTaskValidation', () => {
     h.validation.validator.enqueue({ taskId: h.taskId, cwd: h.cwd, configIds: ['seed:npm:test'] })
     await h.started()
     h.validation.validator.onRunExit({ runId: h.lastRunId(), exitCode: 0 })
-    await vi.waitFor(() => expect(h.startReview).toHaveBeenCalledWith({ taskId: h.taskId }))
+    await waitFor(() => expect(h.startReview).toHaveBeenCalledWith({ taskId: h.taskId }))
     expect(h.task().status).toBe('reviewing')
   })
 
@@ -442,7 +445,7 @@ describe('createTaskValidation', () => {
     h.validation.validator.enqueue({ taskId: h.taskId, cwd: h.cwd, configIds: ['seed:npm:test'] })
     await h.started()
     h.validation.validator.onRunExit({ runId: h.lastRunId(), exitCode: 1 })
-    await vi.waitFor(() => expect(h.startRepair).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(h.startRepair).toHaveBeenCalledTimes(1))
     const { dispatchId } = h.startRepair.mock.calls[0][0]
     expect(h.state().dispatches.find((d) => d.id === dispatchId)?.repair).toBeDefined()
   })
@@ -454,7 +457,7 @@ describe('createTaskValidation', () => {
       }
     })
     h.validation.validator.enqueue({ taskId: h.taskId, cwd: h.cwd, configIds: ['seed:npm:test'] })
-    await vi.waitFor(() => expect(h.task().status).toBe('blocked'))
+    await waitFor(() => expect(h.task().status).toBe('blocked'))
     expect(h.runsStarted()).toBe(0)
   })
 
@@ -469,15 +472,15 @@ describe('createTaskValidation', () => {
     expect(plain.task().policySnapshot).toBeUndefined()
     const conv = rig({ convergence: true, filesModified: ['vitest.config.ts'] })
     conv.validation.startValidation({ taskId: conv.taskId, cwd: conv.cwd })
-    await vi.waitFor(() => expect(conv.task().suspiciousFiles).toEqual(['vitest.config.ts']))
-    await vi.waitFor(() => expect(conv.task().policySnapshot).toBeDefined())
+    await waitFor(() => expect(conv.task().suspiciousFiles).toEqual(['vitest.config.ts']))
+    await waitFor(() => expect(conv.task().policySnapshot).toBeDefined())
     await conv.finish()
   })
 
   it('with no checkpoint head it uses the Task’s filesModified and never runs git (R12)', async () => {
     const conv = rig({ convergence: true, filesModified: ['vitest.config.ts'] })
     conv.validation.startValidation({ taskId: conv.taskId, cwd: conv.cwd })
-    await vi.waitFor(() => expect(conv.task().suspiciousFiles).toEqual(['vitest.config.ts']))
+    await waitFor(() => expect(conv.task().suspiciousFiles).toEqual(['vitest.config.ts']))
     expect(conv.diffNames).not.toHaveBeenCalled()
     await conv.finish()
   })
@@ -488,7 +491,7 @@ describe('createTaskValidation', () => {
   it('a checkpoint head the journal could not read falls back to filesModified, logged as unreadable', async () => {
     const conv = rig({ convergence: true, filesModified: ['vitest.config.ts'], checkpointHead: async () => 'unknown' })
     conv.validation.startValidation({ taskId: conv.taskId, cwd: conv.cwd })
-    await vi.waitFor(() => expect(conv.task().suspiciousFiles).toEqual(['vitest.config.ts']))
+    await waitFor(() => expect(conv.task().suspiciousFiles).toEqual(['vitest.config.ts']))
     expect(conv.diffNames).not.toHaveBeenCalled()
     expect(conv.logs.some((l) => /baseline .*could not be read/.test(l))).toBe(true)
     await conv.finish()
@@ -498,7 +501,7 @@ describe('createTaskValidation', () => {
     const conv = rig({ convergence: true, filesModified: ['x.ts'], checkpointHead: async () => 'abc123' })
     conv.diffNames.mockResolvedValue(['vitest.config.ts'])
     conv.validation.startValidation({ taskId: conv.taskId, cwd: conv.cwd })
-    await vi.waitFor(() => expect(conv.task().suspiciousFiles).toEqual(['vitest.config.ts']))
+    await waitFor(() => expect(conv.task().suspiciousFiles).toEqual(['vitest.config.ts']))
     expect(conv.diffNames).toHaveBeenCalledWith(conv.cwd, 'abc123')
     await conv.finish()
   })
@@ -509,7 +512,7 @@ describe('createTaskValidation', () => {
     try {
       const h = rig({ stopThrows: true }) // ctx.runs.stop throws Error('pty already gone')
       h.validation.validator.enqueue({ taskId: h.taskId, cwd: h.cwd, configIds: ['seed:npm:test'] })
-      await vi.waitFor(() => expect(h.runsStarted()).toBe(1))
+      await waitFor(() => expect(h.runsStarted()).toBe(1))
       // Past the check deadline: TaskValidator's startCheck timer fires and calls runner.stop.
       expect(() => vi.advanceTimersByTime(CHECK_TIMEOUT_MS + 1)).not.toThrow()
       expect(h.stopCalls()).toBe(1)
@@ -517,7 +520,7 @@ describe('createTaskValidation', () => {
       // 치운다(review m3): 멈춘 run 의 exit 가 첫 timeout 으로 읽혀 같은 check 가 다시 뜨고(r2),
       // 그 exit 로 Task 가 validating 을 떠난다 — head 와 그 타이머가 남지 않는다.
       h.validation.validator.onRunExit({ runId: 'r1', exitCode: 1 })
-      await vi.waitFor(() => expect(h.runsStarted()).toBe(2))
+      await waitFor(() => expect(h.runsStarted()).toBe(2))
       await h.finish()
       expect(h.task().status).toBe('completed')
     } finally {
@@ -532,7 +535,7 @@ describe('createTaskValidation', () => {
   it('an exit delivered in the same tick as the start still settles the check', async () => {
     const h = rig({ exitInMicrotask: 1 })
     h.validation.validator.enqueue({ taskId: h.taskId, cwd: h.cwd, configIds: ['seed:npm:test'] })
-    await vi.waitFor(() => expect(h.task().status).not.toBe('validating'))
+    await waitFor(() => expect(h.task().status).not.toBe('validating'))
     expect(h.runsStarted()).toBe(1)
     expect(h.logs.join(' | ')).not.toMatch(/could not start|rejected/)
   })
@@ -582,7 +585,7 @@ describe('createTaskValidation — settleHandedOff', () => {
     await w.validation.settleHandedOff({ taskId: 'tsk_l', result: { configId: 'github:ci', name: 'GitHub CI', status: 'passed' } })
     expect(w.task()).toMatchObject({ status: 'reviewing' })
     expect(w.task().ciWait).toBeUndefined()
-    await vi.waitFor(() => expect(w.startReview).toHaveBeenCalledWith({ taskId: 'tsk_l' }))
+    await waitFor(() => expect(w.startReview).toHaveBeenCalledWith({ taskId: 'tsk_l' }))
     expect(w.startReview).toHaveBeenCalledTimes(1)
   })
 
@@ -655,7 +658,7 @@ describe('createTaskValidation — suspicious files of a lifecycle Task', () => 
     const diffNames = vi.fn(async () => ['package.json', 'src/a.ts'])
     const w = wired(lifecycle(), diffNames)
     w.validation.startValidation({ taskId: 'tsk_l', cwd: '/wt-run' })
-    await vi.waitFor(() => expect(w.task().suspiciousFiles).toEqual(['package.json']))
+    await waitFor(() => expect(w.task().suspiciousFiles).toEqual(['package.json']))
     expect(diffNames).toHaveBeenCalledWith('/wt-run', BASE)
   })
 
@@ -663,7 +666,7 @@ describe('createTaskValidation — suspicious files of a lifecycle Task', () => 
     const diffNames = vi.fn(async () => ['package.json'])
     const w = wired(lifecycle({ base: false, filesModified: ['vitest.config.ts'] }), diffNames)
     w.validation.startValidation({ taskId: 'tsk_l', cwd: '/wt-run' })
-    await vi.waitFor(() => expect(w.task().suspiciousFiles).toEqual(['vitest.config.ts']))
+    await waitFor(() => expect(w.task().suspiciousFiles).toEqual(['vitest.config.ts']))
     expect(diffNames).not.toHaveBeenCalled()
   })
 })
@@ -715,7 +718,7 @@ describe('the lifecycle repair loop, end to end', () => {
     const repair = state.dispatches.find((d) => d.taskId === 'tsk_l' && d.repair)!
     expect(repair).toMatchObject({ cwd: '/wt-run', provider: 'codex', accountId: 'accX', repair: 'check-failure' })
     expect(lifecycle().status).toBe('dispatched')
-    await vi.waitFor(() => expect(startRepair).toHaveBeenCalledWith({ dispatchId: repair.id }))
+    await waitFor(() => expect(startRepair).toHaveBeenCalledWith({ dispatchId: repair.id }))
 
     // The repair worker reports done; the round starts again where it worked, the Run root
     state = { ...state, dispatches: state.dispatches.map((d) => (d.id === repair.id ? { ...d, sessionId: 'sessFix', specPath: '/s/fix.md' } : d)) }
@@ -724,7 +727,7 @@ describe('the lifecycle repair loop, end to end', () => {
     state = done.state
     expect(lifecycle().status).toBe('validating')
     v.startValidation({ taskId: 'tsk_l', cwd: repair.cwd })
-    await vi.waitFor(() => expect(begun).toEqual([{ taskId: 'tsk_l', done: [] }]))
+    await waitFor(() => expect(begun).toEqual([{ taskId: 'tsk_l', done: [] }]))
   })
 })
 
@@ -840,7 +843,7 @@ describe('createTaskValidation — the sandbox of a sandboxed Task (Task K)', ()
     for (const sandboxedCheck of answers) {
       const h = rig({ sandboxKind: 'sandbox', provider: 'codex', checkEnv: hiding, sandboxedCheck })
       h.validation.startValidation({ taskId: h.taskId, cwd: h.cwd })
-      await vi.waitFor(() => expect(h.task().status).toBe('blocked'))
+      await waitFor(() => expect(h.task().status).toBe('blocked'))
       expect(h.runsStarted()).toBe(0)
       const gate = h.state().gates.find((g) => g.taskId === h.taskId && g.status === 'open')
       expect(gate?.kind).toBe('check-unavailable')
@@ -859,13 +862,13 @@ describe('createTaskValidation — the sandbox of a sandboxed Task (Task K)', ()
       sandboxedCheck: async () => Promise.reject(new Error('SANDBOX_UNAVAILABLE: windows-setup codex accA'))
     })
     named.validation.startValidation({ taskId: named.taskId, cwd: named.cwd })
-    await vi.waitFor(() => expect(named.task().status).toBe('blocked'))
+    await waitFor(() => expect(named.task().status).toBe('blocked'))
     expect(named.task().checks?.[0]?.summary).toBe(t('en', 'jobs.checks.sandbox.windowsSetup', { account: 'Work' }))
     expect(named.task().checks?.[0]?.summary).toContain('Settings › Agent profiles')
     // A process that cannot name it says its id
     const bare = rig({ sandboxKind: 'sandbox', provider: 'codex', sandboxedCheck: async () => Promise.reject(new Error('SANDBOX_UNAVAILABLE: windows-setup codex accA')) })
     bare.validation.startValidation({ taskId: bare.taskId, cwd: bare.cwd })
-    await vi.waitFor(() => expect(bare.task().status).toBe('blocked'))
+    await waitFor(() => expect(bare.task().status).toBe('blocked'))
     expect(bare.task().checks?.[0]?.summary).toBe(t('en', 'jobs.checks.sandbox.windowsSetup', { account: 'accA' }))
   })
 
@@ -936,7 +939,7 @@ describe('createTaskValidation — the sandbox of a sandboxed Task (Task K)', ()
   it('a process that cannot put checks in a sandbox does not run a sandboxed Task check outside it', async () => {
     const h = rig({ sandboxKind: 'sandbox', provider: 'codex' })
     h.validation.startValidation({ taskId: h.taskId, cwd: h.cwd })
-    await vi.waitFor(() => expect(h.task().status).toBe('blocked'))
+    await waitFor(() => expect(h.task().status).toBe('blocked'))
     expect(h.runsStarted()).toBe(0)
     expect(h.task().checks?.[0]?.status).toBe('error')
   })
@@ -950,7 +953,7 @@ describe('createTaskValidation — the sandbox of a sandboxed Task (Task K)', ()
       const sandboxedCheck = vi.fn(async () => ({ launch: { file: 'codex', args: [] as string[] }, env: {} }))
       const h = rig({ sandboxKind: 'sandbox', provider: 'codex', stored: docker, checks: [id], sandboxedCheck })
       h.validation.startValidation({ taskId: h.taskId, cwd: h.cwd })
-      await vi.waitFor(() => expect(h.task().status).toBe('blocked'))
+      await waitFor(() => expect(h.task().status).toBe('blocked'))
       expect(h.runsStarted()).toBe(0)
       expect(sandboxedCheck).not.toHaveBeenCalled()
       expect(h.task().checks?.[0]?.summary).toMatch(/Docker/)
@@ -991,7 +994,7 @@ describe('createTaskValidation — the sandbox of a sandboxed Task (Task K)', ()
     expect(h.task().checks?.[0]).not.toHaveProperty('outsideSandbox')
     const refused = rig({ sandboxKind: 'sandbox', provider: 'claude', checkEnv: hiding, sandboxedCheck: async () => Promise.reject(new Error('SANDBOX_UNAVAILABLE: windows-setup codex cx-1')) })
     refused.validation.startValidation({ taskId: refused.taskId, cwd: refused.cwd })
-    await vi.waitFor(() => expect(refused.task().status).toBe('blocked'))
+    await waitFor(() => expect(refused.task().status).toBe('blocked'))
     expect(refused.runsStarted()).toBe(0)
     expect(refused.task().checks?.[0]?.summary).toContain('Codex account cx-1')
   })
@@ -1003,7 +1006,7 @@ describe('createTaskValidation — the sandbox of a sandboxed Task (Task K)', ()
     const summary = async (o: RigOpts): Promise<string | undefined> => {
       const h = rig({ sandboxKind: 'sandbox', ...o })
       h.validation.startValidation({ taskId: h.taskId, cwd: h.cwd })
-      await vi.waitFor(() => expect(h.task().status).toBe('blocked'))
+      await waitFor(() => expect(h.task().status).toBe('blocked'))
       expect(h.runsStarted()).toBe(0)
       return h.task().checks?.[0]?.summary
     }
@@ -1037,7 +1040,7 @@ describe('createTaskValidation — a recheck', () => {
     h.validation.startRecheck({ taskId: h.taskId, cwd: h.cwd, at: AT })
     return h
   }
-  const over = (h: ReturnType<typeof rig>) => vi.waitFor(() => expect(h.task()).not.toHaveProperty('recheck'))
+  const over = (h: ReturnType<typeof rig>) => waitFor(() => expect(h.task()).not.toHaveProperty('recheck'))
 
   it('records its results and moves nothing else', async () => {
     const h = begun({ convergence: true, review: true, folderState: async () => ({ head: 'c'.repeat(40), clean: true }) })
@@ -1116,7 +1119,7 @@ describe('createTaskValidation — a recheck', () => {
     try {
       const slow = begun()
       for (const n of [1, 2]) {
-        await vi.waitFor(() => expect(slow.runsStarted()).toBe(n))
+        await waitFor(() => expect(slow.runsStarted()).toBe(n))
         await vi.advanceTimersByTimeAsync(CHECK_TIMEOUT_MS)
         slow.validation.validator.onRunExit({ runId: slow.lastRunId(), exitCode: 1 })
       }
