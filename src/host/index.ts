@@ -139,6 +139,7 @@ import { ProcRegistry } from './procRegistry'
 import { createProcHolders, procHeldBy } from './procHolders'
 import { nodeProcSpawn } from './nodeProc'
 import { HOST_FEATURE_ORCH, HOST_FEATURE_REQUESTS, HOST_FEATURE_REQUEST_RETRY, HOST_PROTOCOL, HOST_YIELD_DISPATCH, HOST_YIELD_JOURNAL, HOST_YIELD_PERSON_WRITES, HOST_YIELD_UNDERSTANDING, HOST_YIELD_WORK_UNITS, HOST_YIELD_WORKSPACE, HOST_YIELD_WORKTREES } from '../core/host/protocol'
+import { heldSessions } from './heldSessions'
 import { createHostJournal } from './hostJournal'
 import { createHostEventLog } from './eventLog'
 import { hostNotifier } from './pluginNotify'
@@ -2084,9 +2085,9 @@ async function main(): Promise<void> {
     // caller can tell "this Host never saw my request" from "it never arrived" (request receipts
     // design §6), and the value the caller compares it against is the one its `hello` gave it.
     hostStartedAt: () => server.startedAt,
-    // The same two registries `liveCounts` counts — this Host's own sessions, which `status` must be
-    // able to answer with no app attached.
-    runningSessions: () => registry.holdingCount() + procs.liveCount(),
+    // The same count `liveCounts` gives — this Host's own sessions, which `status` must be able to
+    // answer with no app attached.
+    runningSessions: () => heldSessions({ registry, procs, acp: acpSessions }),
     // What the restart cleanup inside `store.load` is judged against — the evidence the app used to
     // have to ask this Host for and could be told nothing about (design §6). A worker session is a
     // pty, so only `registry` is read: a line process is a chat session, and no `Dispatch.sessionId`
@@ -2531,7 +2532,7 @@ async function main(): Promise<void> {
       // `astera host start` started stays while a run is in flight, and still leaves holding nothing.
       liveCounts: () => ({
         // A server shell or a server run does not hold the Host: it ends with it (registry.holdingCount)
-        sessions: registry.holdingCount() + procs.liveCount(),
+        sessions: heldSessions({ registry, procs, acp: acpSessions }),
         runs: orch.runningRuns(),
         // Remote on: the Host waits for controllers instead of leaving idle (remote runtime N3). A Job that waits for another
         // computer needs it the other way round.

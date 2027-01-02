@@ -170,8 +170,8 @@ describe('createServerShells', () => {
 describe('what holds the Host', () => {
   const index = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'index.ts'), 'utf8')
   it('counts every live pty but a server shell for a stop and the status', () => {
-    expect(index).toContain('runningSessions: () => registry.holdingCount() + procs.liveCount()')
-    expect(index).toContain('sessions: registry.holdingCount() + procs.liveCount()')
+    expect(index).toContain('runningSessions: () => heldSessions({ registry, procs, acp: acpSessions })')
+    expect(index).toContain('sessions: heldSessions({ registry, procs, acp: acpSessions })')
     expect(index).toContain('livePtys: () => registry.liveCount()')
   })
 })

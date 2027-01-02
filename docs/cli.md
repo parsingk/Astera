@@ -136,7 +136,8 @@ run. `astera status` reports the same count as `runsRunning`.
 
 A Host with no client connected leaves by itself after a minute, but only when it holds no sessions
 and no running run, by that same count. A worker the Host started is one of its sessions, so the Host
-stays while that worker runs (see "Workers with Astera closed" below). A Host that `astera host start`
+stays while that worker runs (see "Workers with Astera closed" below). So is an open chat, an external agent's
+(`sessions create --agent`) included, until it is ended. A Host that `astera host start`
 started and that has started no worker holds nothing, and leaves a minute after its last client.
 That includes a run that is waiting on a question: an open question does not keep the Host up. A task that waits for
 another computer to answer does, since the run goes on by itself when it does.
