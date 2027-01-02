@@ -85,6 +85,7 @@ import { agentTerminalNameOf, type AgentTerminalStates } from './agentTerminals'
 import type { Needs } from './needs'
 import { createAttentionState } from '../core/sessions/attention'
 import { createPendingPromptState } from '../core/sessions/pendingPrompt'
+import { createDeclinedPrompts } from './declinedPrompts'
 import { CodexRolloutWatcher } from '../core/sessions/codexRolloutWatcher'
 import { t, type Message } from '../core/i18n'
 import { loadPolicy, nextCheckDelayMs, parsePolicyUrl, shouldApplyCampaign } from './updatePolicy'
@@ -663,6 +664,8 @@ app.whenReady().then(async () => {
   // The waiting tool call per session (core/sessions/pendingPrompt.ts): what the conversation view draws a
   // question card from. Built here, beside attention, for the same two readers — the fan-out and ipc.
   const pendingPrompt = createPendingPromptState()
+  // A question closed with Esc, which no hook tells of (main/declinedPrompts.ts): both let go of it.
+  const declined = createDeclinedPrompts({ attention, pendingPrompt })
   // The second outlet on the same pipe (design doc §6). Electron's Notification was unused in this
   // app until now — only Tray was.
   // One line per desktop notification, shown or refused: "I got no notification" is answered from here.
@@ -853,6 +856,7 @@ app.whenReady().then(async () => {
     // Every hook payload names the Claude conversation (`session_id`, as the statusLine payload does), which a history
     // resume names too: the profile the session runs as is written down by it, after the taps, never waited on.
     (sessionId, payload) => {
+      declined.onHookEvent(sessionId, payload)
       fanOutHookEvent(
         {
           attention,

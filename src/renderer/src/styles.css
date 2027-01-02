@@ -389,7 +389,7 @@ body { font-family: var(--sans); letter-spacing: var(--tracking); background: va
 .needs-chip { height: 28px; padding: 0 9px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--text-dim); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
 .needs-chip:hover { color: var(--text); }
 .needs-chip[aria-pressed='true'] { background: var(--elevated); color: var(--text); }
-.needs-project { flex: none; width: 140px; margin-left: auto; }
+.needs-project { flex: 1 1 110px; max-width: 150px; margin-left: auto; }
 .needs-project .sel-trigger { height: 28px; }
 .needs-list { min-height: 0; overflow-y: auto; padding: 4px 6px 8px; }
 .needs-head { display: flex; align-items: center; padding: 10px 8px 4px; }
