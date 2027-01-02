@@ -47,7 +47,7 @@ export interface DesktopNotifierDeps {
    *  dedicated tap is the sole writer, and it runs before this one in the fan-out so a subscriber
    *  attached here sees a session's transitions in the same order they actually happened. */
   attention: {
-    subscribe: (fn: (sessionId: string, value: Attention) => void) => () => void
+    subscribe: (fn: (sessionId: string, value: Attention, quiet: boolean) => void) => () => void
   }
 }
 
@@ -93,8 +93,11 @@ export class DesktopNotifier {
     // This also means PreToolUse, PostToolUse and Stop need no branch here at all — a transition to
     // `working` or `idle` never matches `=== 'waiting'`, so they are silently correct rather than
     // explicitly ignored.
-    this.deps.attention.subscribe((sessionId, value) => {
-      if (value === 'waiting') this.fire('inputNeeded', sessionId)
+    //
+    // A quiet one is how the session stands, told by the Host as the app starts or reads a screen no hook tells of
+    // (sessionAttention.ts): nothing just happened.
+    this.deps.attention.subscribe((sessionId, value, quiet) => {
+      if (value === 'waiting' && !quiet) this.fire('inputNeeded', sessionId)
     })
   }
 

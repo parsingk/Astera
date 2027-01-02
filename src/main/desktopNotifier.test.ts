@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import type { RollStateEvent, SessionInfo } from '../core/types'
 import { DESKTOP_NOTIFY_DEFAULTS, readDesktopNotify, type DesktopNotifySettings } from '../core/notify/settings'
 import { DesktopNotifier, type DesktopShowRequest } from './desktopNotifier'
-import { createAttentionState } from '../core/sessions/attention'
+import { createAttentionState, type AttentionState } from '../core/sessions/attention'
 import { TerminalManager } from './terminalManager'
 import { agentTerminalNameOf, createAgentTerminalStates } from './agentTerminals'
 import type { HostMessage } from '../core/host/protocol'
@@ -32,6 +32,7 @@ interface Harness {
   notifier: HarnessNotifier
   shown: DesktopShowRequest[]
   focused: { value: boolean }
+  attention: AttentionState
 }
 
 function harness(flags: Partial<DesktopNotifySettings> = {}, sessions = ['s1', 's2']): Harness {
@@ -64,7 +65,7 @@ function harness(flags: Partial<DesktopNotifySettings> = {}, sessions = ['s1', '
     pluginRevoked: (name, version) => real.pluginRevoked(name, version),
     pluginsCrashLoop: () => real.pluginsCrashLoop()
   }
-  return { notifier, shown, focused }
+  return { notifier, shown, focused, attention }
 }
 
 const roll = (over: Partial<RollStateEvent> = {}): RollStateEvent => ({
@@ -284,6 +285,15 @@ describe('DesktopNotifier — waiting fires once per transition, not once per No
     h.notifier.onHookEvent('s1', { hook_event_name: 'Notification', notification_type: 'permission_prompt' })
     h.notifier.onHookEvent('s1', { hook_event_name: 'Notification', notification_type: 'idle_prompt' })
     h.notifier.onHookEvent('s1', { hook_event_name: 'Notification', notification_type: 'idle_prompt' })
+    expect(h.shown.map((s) => s.event)).toEqual(['inputNeeded'])
+  })
+
+  // IDE-04: what the Host says of a session that waited before this app was there (main/sessionAttention.ts) is not news.
+  it('a wait told quietly fires nothing, and the same wait told by the hook fires once', () => {
+    const h = harness()
+    h.attention.set('s1', 'waiting', { quiet: true })
+    expect(h.shown).toEqual([])
+    h.notifier.onHookEvent('s1', { hook_event_name: 'Notification', notification_type: 'permission_prompt' })
     expect(h.shown.map((s) => s.event)).toEqual(['inputNeeded'])
   })
 

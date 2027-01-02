@@ -184,6 +184,82 @@ describe('createAttentionState — set', () => {
   })
 })
 
+// IDE-04: what the Host says of a session's screen (main/sessionAttention.ts). It is told as it stands, not as news: a wait
+// the app finds as it starts must not notify, and a wait the hooks tell next must.
+describe('createAttentionState — what the screen says', () => {
+  const heard = (s: ReturnType<typeof createAttentionState>): Array<[string, string, boolean]> => {
+    const seen: Array<[string, string, boolean]> = []
+    s.subscribe((id, v, quiet) => seen.push([id, v, quiet]))
+    return seen
+  }
+
+  it('a quiet value is told to subscribers as quiet, and every other one as not', () => {
+    const s = createAttentionState()
+    const seen = heard(s)
+    s.set('c1', 'waiting', { quiet: true })
+    s.set('c1', 'idle')
+    s.set('c1', 'waiting')
+    expect(seen).toEqual([
+      ['c1', 'waiting', true],
+      ['c1', 'idle', false],
+      ['c1', 'waiting', false]
+    ])
+  })
+
+  // The Host reads a permission question off the screen about a second in; Claude Code's own Notification comes about six
+  // seconds in. The first must not swallow the notification of the second.
+  it('a wait first told quietly is told once more when the hook says it', () => {
+    const s = createAttentionState()
+    const seen = heard(s)
+    s.onHookEvent('s1', pre('call-1'))
+    s.set('s1', 'waiting', { quiet: true })
+    s.onHookEvent('s1', { hook_event_name: 'Notification', notification_type: 'permission_prompt' })
+    s.onHookEvent('s1', { hook_event_name: 'Notification', notification_type: 'permission_prompt' })
+    expect(seen).toEqual([
+      ['s1', 'working', false],
+      ['s1', 'waiting', true],
+      ['s1', 'waiting', false]
+    ])
+  })
+
+  // An approved command can run for minutes before its PostToolUse. The question is gone from the screen at once.
+  it('a screen that no longer asks ends the wait: working while the call is out, idle with none', () => {
+    const s = createAttentionState()
+    s.onHookEvent('s1', pre('call-1'))
+    s.onHookEvent('s1', { hook_event_name: 'Notification', notification_type: 'permission_prompt' })
+    s.answered('s1')
+    expect(s.get('s1')).toBe('working')
+    s.set('s2', 'waiting', { quiet: true })
+    s.answered('s2')
+    expect(s.get('s2')).toBe('idle')
+  })
+
+  it('answered changes nothing for a session that does not wait, or one never seen', () => {
+    const s = createAttentionState()
+    const seen = heard(s)
+    s.onHookEvent('s1', pre('call-1'))
+    s.answered('s1')
+    s.answered('nobody')
+    expect(s.get('s1')).toBe('working')
+    expect(seen).toEqual([['s1', 'working', false]])
+  })
+
+  // A question closed with Esc leaves its call out for good (no PostToolUse, no Stop). Claude Code says it is idle a minute
+  // later, and that is not a new question.
+  it('an idle notice after an answered question is no wait, until another call goes out', () => {
+    const s = createAttentionState()
+    const idle = { hook_event_name: 'Notification', notification_type: 'idle_prompt' }
+    s.onHookEvent('s1', pre('call-1'))
+    s.onHookEvent('s1', { hook_event_name: 'Notification', notification_type: 'permission_prompt' })
+    s.answered('s1')
+    s.onHookEvent('s1', idle)
+    expect(s.get('s1')).not.toBe('waiting')
+    s.onHookEvent('s1', pre('call-2'))
+    s.onHookEvent('s1', idle)
+    expect(s.get('s1')).toBe('waiting')
+  })
+})
+
 /** What Claude Code 2.1.280 sends when an API error ends the turn, field for field (its builder
  *  `sAe`): the session fields every hook carries, `error` (rate_limit, overloaded,
  *  authentication_failed, server_error, …), `error_details` when there are any, and the error

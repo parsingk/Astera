@@ -31,13 +31,23 @@ export interface AttentionState {
    *  set is touched, because the caller already knows the answer. This is how a chat session's
    *  attention is fed (chat-sessions design §6): its adapter reports a status directly, so there is
    *  no hook stream to infer one from. Fires subscribers only when the value actually changes, the
-   *  same rule every other write here follows. */
-  set(sessionId: string, value: Attention): void
+   *  same rule every other write here follows.
+   *
+   *  `quiet`: how the session stands, not something that just happened (the Host's word on a session that
+   *  waited before this app was there, or on a screen no hook tells of, IDE-04). Subscribers hear it as
+   *  quiet, and the desktop notifier passes it by. A wait told quietly is told once more when something
+   *  else says it, so the quiet word never costs the notification. */
+  set(sessionId: string, value: Attention, o?: { quiet?: boolean }): void
+  /** The session's screen no longer asks anything (the Host reads it, main/sessionAttention.ts). Ends a
+   *  wait and nothing else: an approved command can run for minutes before its PostToolUse, and a question
+   *  closed with Esc has none at all. */
+  answered(sessionId: string): void
   /** The session ended; forget it. */
   forget(sessionId: string): void
   get(sessionId: string): Attention
-  /** Fires only when a session's value actually changes. Returns an unsubscribe. */
-  subscribe(fn: (sessionId: string, value: Attention) => void): () => void
+  /** Fires when a session's value actually changes, and when a wait told quietly is told aloud. `quiet`: see `set`.
+   *  Returns an unsubscribe. */
+  subscribe(fn: (sessionId: string, value: Attention, quiet: boolean) => void): () => void
 }
 
 /** One session's bookkeeping. `outstanding` holds the `tool_use_id` of every `PreToolUse` call that
@@ -50,25 +60,30 @@ interface SessionAttention {
   /** When the latest UserPromptSubmit seen for this session happened (its capture's stamp), or null
    *  before one with a stamp. A turn end older than this belongs to the turn before it. */
   promptAt: number | null
+  /** The wait it is in was told quietly only. */
+  quiet: boolean
+  /** The question of the calls in `outstanding` is off the screen: an idle notice says nothing of them. */
+  answered: boolean
 }
 
 export function createAttentionState(): AttentionState {
   const sessions = new Map<string, SessionAttention>()
-  const listeners = new Set<(sessionId: string, value: Attention) => void>()
+  const listeners = new Set<(sessionId: string, value: Attention, quiet: boolean) => void>()
 
   function recordFor(sessionId: string): SessionAttention {
     let record = sessions.get(sessionId)
     if (!record) {
-      record = { value: 'idle', outstanding: new Set(), promptAt: null }
+      record = { value: 'idle', outstanding: new Set(), promptAt: null, quiet: false, answered: false }
       sessions.set(sessionId, record)
     }
     return record
   }
 
-  function setValue(sessionId: string, record: SessionAttention, next: Attention): void {
-    if (record.value === next) return
+  function setValue(sessionId: string, record: SessionAttention, next: Attention, quiet = false): void {
+    if (record.value === next && (quiet || !record.quiet)) return
     record.value = next
-    for (const fn of listeners) fn(sessionId, next)
+    record.quiet = quiet && next === 'waiting'
+    for (const fn of listeners) fn(sessionId, next, quiet)
   }
 
   return {
@@ -86,6 +101,7 @@ export function createAttentionState(): AttentionState {
       } else if (p.hook_event_name === 'PreToolUse') {
         const record = recordFor(sessionId)
         if (typeof p.tool_use_id === 'string') record.outstanding.add(p.tool_use_id)
+        record.answered = false
         setValue(sessionId, record, 'working')
       } else if (p.hook_event_name === 'PostToolUse') {
         // A PostToolUse for a session this state never saw a PreToolUse from has nothing to clear —
@@ -113,7 +129,7 @@ export function createAttentionState(): AttentionState {
           // `outstanding` above), so it follows Slack's better-informed rule instead of the simpler
           // one: idle with a call outstanding is `waiting`; idle with none leaves the value as it is.
           const record = sessions.get(sessionId)
-          if (!record || record.outstanding.size === 0) return
+          if (!record || record.outstanding.size === 0 || record.answered) return
           setValue(sessionId, record, 'waiting')
           return
         }
@@ -146,8 +162,14 @@ export function createAttentionState(): AttentionState {
         setValue(sessionId, record, 'idle')
       }
     },
-    set(sessionId, value) {
-      setValue(sessionId, recordFor(sessionId), value)
+    set(sessionId, value, o) {
+      setValue(sessionId, recordFor(sessionId), value, o?.quiet === true)
+    },
+    answered(sessionId) {
+      const record = sessions.get(sessionId)
+      if (record?.value !== 'waiting') return
+      record.answered = true
+      setValue(sessionId, record, record.outstanding.size === 0 ? 'idle' : 'working')
     },
     forget(sessionId) {
       sessions.delete(sessionId)
