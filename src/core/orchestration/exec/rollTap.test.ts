@@ -690,6 +690,21 @@ describe('OrchRollTap 정지 표시의 수명', () => {
     expect(snapshotOf(deps, dispatchId)?.resetsAt).toBe('2026-08-25T03:15:00.000Z')
     expect(g.calls).toBe(1) // 리셋 시각 갱신은 HEAD 를 다시 읽지 않는다
   })
+
+  it('keeps on the stop whether its time is a reset or only the next try, through a later one', async () => {
+    const { s, dispatchId } = seed()
+    const deps = makeDeps(s)
+    const tap = new OrchRollTap(deps, { git: fakeGit(['head-at-limit']).git })
+    const wait = async (over: Partial<RollStateEvent>): Promise<boolean | undefined> => {
+      tap.onRollState(rollState({ sessionId: 'sess1', state: 'waiting', nextRetryAt: '2026-08-25T03:00:00.000Z', ...over }))
+      await vi.advanceTimersByTimeAsync(0)
+      return resumesOf(deps, dispatchId)?.[0].retryOnly
+    }
+    expect(await wait({ retryOnly: true })).toBe(true)
+    expect(await wait({})).toBeUndefined()
+    expect(resumesOf(deps, dispatchId)?.[0]).not.toHaveProperty('retryOnly')
+    expect(await wait({ retryOnly: true })).toBe(true)
+  })
 })
 
 // Review of Task 12, I2: the app's startup sweep sends pty-attach, so the Host leaves the adopted

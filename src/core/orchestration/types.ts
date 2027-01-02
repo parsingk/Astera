@@ -847,6 +847,8 @@ export interface ResumeEntry {
   reason: 'waiting' | 'switching'
   /** ISO. `'waiting'` 일 때만(`RollStateEvent.nextRetryAt`). 계정을 바꾸는 쪽은 기다리지 않는다 */
   resetsAt?: string
+  /** `resetsAt` 이 리셋 시각이 아니라 다시 시도할 시각일 뿐이다(`RollStateEvent.retryOnly`). 화면에는 시각을 내지 않는다 */
+  retryOnly?: true
   /** 정지 시점의 계정 */
   fromAccountId: string
   /** ISO. 재개가 실제로 일어난 시각. **없으면 아직 기다리는 중이다** */

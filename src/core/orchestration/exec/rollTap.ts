@@ -337,14 +337,14 @@ export class OrchRollTap {
       // retry loop (claudeCoordinator.ts/codexCoordinator.ts) republishes 'waiting' every round — so patch the reset
       // time already on record instead of losing it; the episode is still one stop, not a second one.
       if (e.state === 'waiting' && e.nextRetryAt !== undefined) {
-        void this.recordStopReset(e.sessionId, e.nextRetryAt).catch((err) =>
+        void this.recordStopReset(e.sessionId, e.nextRetryAt, e.retryOnly).catch((err) =>
           this.deps.log?.(`stop reset update failed session=${e.sessionId}: ${String(err)}`)
         )
       }
       return
     }
     this.stopped.add(e.sessionId)
-    void this.recordStop(e.sessionId, e.state, e.nextRetryAt).catch((err) =>
+    void this.recordStop(e.sessionId, e.state, e.nextRetryAt, e.retryOnly).catch((err) =>
       this.deps.log?.(`stop snapshot failed session=${e.sessionId}: ${String(err)}`)
     )
   }
@@ -375,7 +375,8 @@ export class OrchRollTap {
   private async recordStop(
     sessionId: string,
     reason: 'waiting' | 'switching',
-    nextRetryAt: string | undefined
+    nextRetryAt: string | undefined,
+    retryOnly: true | undefined
   ): Promise<void> {
     const state = this.deps.getState()
     const dispatch = state.dispatches.find((d) => d.sessionId === sessionId && !d.endedAt)
@@ -389,7 +390,8 @@ export class OrchRollTap {
         sessionId,
         headCommit: null, // 아래 git 이 답하면 메운다
         reason,
-        ...(nextRetryAt !== undefined ? { resetsAt: nextRetryAt } : {})
+        ...(nextRetryAt !== undefined ? { resetsAt: nextRetryAt } : {}),
+        ...(retryOnly ? { retryOnly } : {})
       },
       this.deps.now?.() ?? new Date().toISOString()
     )
@@ -452,11 +454,11 @@ export class OrchRollTap {
 
   /** 같은 에피소드 안에서 갱신된 리셋 시각을 이미 있는 항목에 적어 넣는다 — 새 항목을 쌓지 않는다.
    *  updateStopReset(core/orchestration/state.ts) 의 머리말에 이유가 있다. */
-  private async recordStopReset(sessionId: string, resetsAt: string): Promise<void> {
+  private async recordStopReset(sessionId: string, resetsAt: string, retryOnly: true | undefined): Promise<void> {
     // A coordinator's stop is patched the same way, and only when one is on record: this is a patch
     // of the episode's stop, never a new one (S6 limits D1).
     if (this.lastCoordinatorStop(sessionId)) return this.recordCoordinator(sessionId, resetsAt)
-    const r = updateStopReset(this.deps.getState(), { sessionId, resetsAt })
+    const r = updateStopReset(this.deps.getState(), { sessionId, resetsAt, ...(retryOnly ? { retryOnly } : {}) })
     if (!r.ok || r.value === null) return
     await this.deps.setState(r.state)
   }

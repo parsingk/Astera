@@ -322,7 +322,7 @@ interface Chain {
   // path is untouched. The per-chain half of a health declaration still runs on every clean turn.
   chatValveSpent: boolean
   // The wait armWait armed, for the snapshot (S6 R4) — null whenever no wait is armed.
-  waitPlan: { retryAt: number; target: number; weekly: boolean } | null
+  waitPlan: RollSnapshot['wait']
   // A roll held while another process holds the pty (S6 R26, requeueRoll). Its own timer, not waitTimer:
   // the tick skips a waiting chain, and a held one must go on reading its tails (R27).
   heldTimer: ReturnType<typeof setTimeout> | null
@@ -1267,13 +1267,15 @@ export class CodexRollingCoordinator {
    *  side's function of the same name, same shape. */
   private armWait(
     chain: Chain,
-    plan: { target: number; retryAt: number; weekly: boolean },
+    plan: ReturnType<typeof planRetry>,
     opts: { reattach?: boolean } = {}
   ): void {
-    chain.waitPlan = { retryAt: plan.retryAt, target: plan.target, weekly: plan.weekly }
+    const retryOnly = plan.retryOnly ? { retryOnly: true as const } : {}
+    chain.waitPlan = { retryAt: plan.retryAt, target: plan.target, weekly: plan.weekly, ...retryOnly }
     this.pushState(chain, 'waiting', {
       nextRetryAt: new Date(plan.retryAt).toISOString(),
       scope: plan.weekly ? 'weekly' : 'session',
+      ...retryOnly,
       // A restored wait is the same stop another process already published (preflight R5): marked as a
       // re-publish, so the roll tap (it skips reattach) and Slack do not record it a second time.
       ...(opts.reattach ? { reattach: true } : {})

@@ -2345,6 +2345,7 @@ export function recordStopSnapshot(
     headCommit: string | null
     reason: 'waiting' | 'switching'
     resetsAt?: string
+    retryOnly?: true
   },
   now: string
 ): Res<Dispatch | null> {
@@ -2367,6 +2368,7 @@ export function recordStopSnapshot(
       stoppedAt: now,
       reason: a.reason,
       ...(a.resetsAt !== undefined ? { resetsAt: a.resetsAt } : {}),
+      ...(a.retryOnly ? { retryOnly: true as const } : {}),
       fromAccountId: dispatch.accountId
     }
   ]
@@ -2435,17 +2437,18 @@ export function recordStopHead(
  *  record at all — is a no-op. */
 export function updateStopReset(
   s: OrchState,
-  a: { sessionId: string; resetsAt: string }
+  a: { sessionId: string; resetsAt: string; retryOnly?: true }
 ): Res<Dispatch | null> {
   const dispatch = s.dispatches.find((d) => d.sessionId === a.sessionId && !d.endedAt)
   if (!dispatch?.stopSnapshot) return ok(s, null)
   const resumes = dispatch.resumes ?? []
   const last = resumes[resumes.length - 1]
   if (!last || last.resumedAt !== undefined) return ok(s, null)
+  const { retryOnly: _was, ...entry } = last
   const next: Dispatch = {
     ...dispatch,
     stopSnapshot: { ...dispatch.stopSnapshot, resetsAt: a.resetsAt },
-    resumes: [...resumes.slice(0, -1), { ...last, resetsAt: a.resetsAt }]
+    resumes: [...resumes.slice(0, -1), { ...entry, resetsAt: a.resetsAt, ...(a.retryOnly ? { retryOnly: true as const } : {}) }]
   }
   return ok({ ...s, dispatches: replace(s.dispatches, next) }, next)
 }

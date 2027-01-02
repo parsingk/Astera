@@ -518,6 +518,9 @@ export interface RollStateEvent {
   // duplicate notification
   reattach?: boolean
   nextRetryAt?: string // ISO — the retry time, when state='waiting'
+  // When state='waiting': nobody said when the limit resets, so `nextRetryAt` is only when it is tried again
+  // (core/rolling/retry.ts) and no screen may call it the reset.
+  retryOnly?: true
   scope?: 'session' | 'weekly' // which limit, when state='waiting' — selects the banner wording and time format
   // When state='waiting': the limit was inferred from a usage figure alone (the claude coordinator's
   // fallback trigger), so nothing is typed when it lifts — the person resumes. `nextRetryAt` is then when

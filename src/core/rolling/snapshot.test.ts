@@ -76,6 +76,11 @@ describe('parseRollSnapshot (S6 R4)', () => {
     expect(parseRollSnapshot(at(600 + 8 * day))).not.toBeNull()
     expect(parseRollSnapshot(at(600 + 8 * day + 1))).toBeNull()
   })
+  it('keeps that a wait has no known reset, and refuses one that says it in another way', () => {
+    const wait = { retryAt: 700, target: 0, weekly: false, retryOnly: true as const }
+    expect(parseRollSnapshot({ ...good(), wait })?.wait).toEqual(wait)
+    expect(parseRollSnapshot({ ...good(), wait: { ...wait, retryOnly: 'yes' } })).toBeNull()
+  })
   it('refuses what is not an object at all', () => {
     for (const v of [null, undefined, 'x', 3, []]) expect(parseRollSnapshot(v)).toBeNull()
   })

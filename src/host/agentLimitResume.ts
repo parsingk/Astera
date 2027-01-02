@@ -223,7 +223,7 @@ export function createAgentLimitResume(d: AgentLimitResumeDeps): AgentLimitResum
     const wait = w.wait
     if (wait === null) return
     w.wait = { ...wait, retryAt: new Date(at).toISOString() }
-    publish({ sessionId: id, state: 'waiting', nextRetryAt: new Date(at).toISOString(), scope: wait.weekly ? 'weekly' : 'session', reattach: true })
+    publish({ sessionId: id, state: 'waiting', nextRetryAt: new Date(at).toISOString(), retryOnly: true, scope: wait.weekly ? 'weekly' : 'session', reattach: true })
   }
   const recheck = (id: string, w: Watch): void => {
     const at = d.now() + LIMIT_RECHECK_MS

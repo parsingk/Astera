@@ -147,7 +147,7 @@ export function createNeeds(d: NeedsDeps): Needs {
       stalled.add(e.sessionId)
       limits.set(e.sessionId, { manual: true })
     } else if (e.state === 'waiting') {
-      const at = e.nextRetryAt === undefined ? NaN : Date.parse(e.nextRetryAt)
+      const at = e.nextRetryAt === undefined || e.retryOnly ? NaN : Date.parse(e.nextRetryAt)
       limits.set(e.sessionId, { ...(Number.isFinite(at) ? { resetsAt: at } : {}), ...(e.manual ? { manual: true as const } : {}) })
     } else return
     changed()

@@ -245,7 +245,8 @@ export function jobTaskOf(
             // 사유를 함께 보낸다 — 리셋을 기다리는 정지와 계정을 바꾸는 정지는 그리는 것이 다르고,
             // 화면에는 그것을 되살릴 다른 재료가 없다(JobTask.waiting 의 주석).
             reason: openEntry.reason,
-            ...(openEntry.resetsAt !== undefined ? { resetsAt: openEntry.resetsAt } : {})
+            // 다시 시도할 시각일 뿐이면 내지 않는다 — 읽는 화면은 모두 이 값을 리셋 시각으로 말한다
+            ...(openEntry.resetsAt !== undefined && !openEntry.retryOnly ? { resetsAt: openEntry.resetsAt } : {})
           }
         }
       : {}),

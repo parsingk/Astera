@@ -23,8 +23,9 @@ export interface RollSnapshot {
   recovery: (BlockRecord | null)[]
   /** The shared registry's records for this chain's accounts when it was written. */
   blocks: Record<string, BlockRecord>
-  /** An armed wait: when it fires, which account it aims at, and which limit it waits out. */
-  wait: { retryAt: number; target: number; weekly: boolean } | null
+  /** An armed wait: when it fires, which account it aims at, and which limit it waits out. `retryOnly`: no account gave
+   *  its reset (retry.ts). */
+  wait: { retryAt: number; target: number; weekly: boolean; retryOnly?: true } | null
   inPlaceUsed: boolean
   rolledAt: number | null
   /** A respawn whose carry-on prompt has not gone out yet (claude pty chains). */
@@ -186,8 +187,9 @@ export function parseRollSnapshot(v: unknown): RollSnapshot | null {
     const w = v.wait
     if (!isObj(w) || !num(w.retryAt) || !int(w.target) || w.target < 0 || w.target >= accountIds.length) return null
     if (typeof w.weekly !== 'boolean') return null
+    if (w.retryOnly !== undefined && w.retryOnly !== true) return null
     if (w.retryAt - writtenAt > MAX_WAIT_AHEAD_MS) return null
-    wait = { retryAt: w.retryAt, target: w.target, weekly: w.weekly }
+    wait = { retryAt: w.retryAt, target: w.target, weekly: w.weekly, ...(w.retryOnly ? { retryOnly: true } : {}) }
   }
   if (typeof v.inPlaceUsed !== 'boolean' || typeof v.awaitingPrompt !== 'boolean') return null
   const rolledAt = numOrNull(v.rolledAt)

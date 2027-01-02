@@ -213,7 +213,7 @@ export function sessionGlance(s: { turn: TurnSaid; block?: SessionBlock; roll?: 
   return {
     state: asked || status === 'idle' ? 'waiting' : status,
     ...(asked ? { needs: asked.needs, ...(asked.at ? { askedAt: asked.at } : {}) } : {}),
-    ...(s.roll?.state === 'waiting' ? { limit: s.roll.nextRetryAt ? { resetsAt: s.roll.nextRetryAt } : {} } : {})
+    ...(s.roll?.state === 'waiting' ? { limit: s.roll.nextRetryAt && !s.roll.retryOnly ? { resetsAt: s.roll.nextRetryAt } : {} } : {})
   }
 }
 

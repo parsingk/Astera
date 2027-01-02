@@ -136,8 +136,17 @@ describe('planRetry', () => {
     expect(planRetry(s, NOW)).toEqual({
       target: 1,
       retryAt: NOW + RETRY_FALLBACK_MS,
-      weekly: false
+      weekly: false,
+      retryOnly: true
     })
+  })
+
+  it('says that the time is only when it is tried again, unless the account gave its reset and it is ahead', () => {
+    const plan = (r: BlockRecord | null): boolean | undefined => planRetry(state({ recovery: [r, rec({ at: NOW + 9e9 }), rec({ at: NOW + 9e9 })] }), NOW).retryOnly
+    expect(plan(rec({ at: NOW + 900_000 }))).toBeUndefined()
+    expect(plan(rec({ at: null, since: NOW }))).toBe(true)
+    expect(plan(null)).toBe(true)
+    expect(plan(rec({ at: NOW - 10_000 }))).toBe(true) // it passed and the account is still blocked
   })
 
   it('하한(MIN_FLOOR)으로 클램프한다 — 해머링 방지', () => {

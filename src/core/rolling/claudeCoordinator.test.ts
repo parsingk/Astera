@@ -1145,6 +1145,7 @@ describe('RollingCoordinator 차단 계정 회피', () => {
     // 이겨 t0+61분·weekly 로 바뀐다 — 시각뿐 아니라 라벨도 남의 기록을 따른다.
     expect(w?.nextRetryAt).toBe(new Date(t0 + 61 * MIN).toISOString())
     expect(w?.scope).toBe('weekly')
+    expect(w && 'retryOnly' in w).toBe(false) // the reset is known
   })
 
   it('respawn 후 재부착 switching 이벤트에는 reattach 표시가 붙는다 (Slack 중복 방지)', async () => {
@@ -3637,6 +3638,7 @@ describe('logged-out accounts', () => {
     // an unknown reset, so planRetry's fallback (RETRY_FALLBACK_MS) is what the banner must carry —
     // not the 60-second anti-hammering floor it would fall back to if the synthesis went missing.
     expect(Date.parse(String(waiting[0].payload.nextRetryAt)) - Date.now()).toBeGreaterThanOrEqual(14 * 60_000)
+    expect(waiting[0].payload.retryOnly).toBe(true) // nobody said when it resets
   })
 
   // a2 carries a short, real block — recorded by another chain, say — so its blockedUntil looks sooner

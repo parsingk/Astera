@@ -1756,6 +1756,7 @@ describe('CodexRollingCoordinator', () => {
     expect(h.sent.at(-1)?.payload.nextRetryAt).toBe(
       new Date(resetSec * 1000 + 60_000).toISOString() // 실측 리셋 + RETRY_MARGIN_MS
     )
+    expect(h.sent.at(-1)?.payload).not.toHaveProperty('retryOnly') // 리셋 시각을 안다
     expect(logs.find((l) => l.includes('codex limit detected'))).toContain('reason=priorBlock')
     // Phase 1d: 같은 계정을 쓰는 다른 체인도 이 차단을 알아야 한다(SPEC §11.2/6)
     expect(blocks.get('c1', Date.now())).not.toBeNull()
@@ -2468,6 +2469,7 @@ describe('logged-out accounts', () => {
     // an unknown reset, so planRetry's fallback (RETRY_FALLBACK_MS) is what the banner must carry —
     // not the 60-second anti-hammering floor it would fall back to if the synthesis went missing.
     expect(Date.parse(String(waiting[0].payload.nextRetryAt)) - Date.now()).toBeGreaterThanOrEqual(14 * 60_000)
+    expect(waiting[0].payload.retryOnly).toBe(true) // nobody said when it resets
     h.coord.stop()
   })
 

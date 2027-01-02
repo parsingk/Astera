@@ -223,6 +223,7 @@ describe('sessionGlance', () => {
   it('says that a usage limit stops it only while it waits for that', () => {
     expect(sessionGlance({ turn: idle, roll: { sessionId: 's', state: 'waiting', nextRetryAt: '3' } })).toEqual({ state: 'waiting', limit: { resetsAt: '3' } })
     expect(sessionGlance({ turn: idle, roll: { sessionId: 's', state: 'waiting' } })).toEqual({ state: 'waiting', limit: {} })
+    expect(sessionGlance({ turn: idle, roll: { sessionId: 's', state: 'waiting', nextRetryAt: '3', retryOnly: true } })).toEqual({ state: 'waiting', limit: {} })
     expect(sessionGlance({ turn: idle, roll: { sessionId: 's', state: 'switching' } })).toEqual({ state: 'waiting' })
   })
 })

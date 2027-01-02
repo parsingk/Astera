@@ -297,7 +297,7 @@ describe('createAgentLimitResume', () => {
     expect(r.deliver).not.toHaveBeenCalled()
     // The banner is told the next look, not the retry time that has passed
     expect(r.states()).toEqual(['waiting', 'waiting'])
-    expect(r.published[1]).toMatchObject({ state: 'waiting', reattach: true, nextRetryAt: new Date(Date.now() + LIMIT_RECHECK_MS).toISOString() })
+    expect(r.published[1]).toMatchObject({ state: 'waiting', reattach: true, retryOnly: true, nextRetryAt: new Date(Date.now() + LIMIT_RECHECK_MS).toISOString() })
     expect(r.m.stateOf(AGT)?.nextRetryAt).toBe(new Date(Date.now() + LIMIT_RECHECK_MS).toISOString())
     await vi.advanceTimersByTimeAsync(LIMIT_RECHECK_MS)
     expect(r.deliver).not.toHaveBeenCalled()
@@ -314,7 +314,7 @@ describe('createAgentLimitResume', () => {
     await r.armed()
     await r.untilRetry()
     expect(r.states()).toEqual(['waiting', 'nudged', 'waiting'])
-    expect(r.published[2]).toMatchObject({ state: 'waiting', reattach: true, scope: 'weekly', nextRetryAt: new Date(Date.now() + LIMIT_RECHECK_MS).toISOString() })
+    expect(r.published[2]).toMatchObject({ state: 'waiting', reattach: true, retryOnly: true, scope: 'weekly', nextRetryAt: new Date(Date.now() + LIMIT_RECHECK_MS).toISOString() })
     expect(r.m.stateOf(AGT)?.state).toBe('waiting')
     // Nothing went in: the wait cleared before the send is written back, for a Host that dies meanwhile
     expect(r.recAtSend).toEqual([undefined])

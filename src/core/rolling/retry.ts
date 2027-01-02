@@ -59,11 +59,12 @@ export function pickAvailable(state: RetryState, fromIndex: number, now: number)
 
 /** Retry plan when every account is blocked — target the account with the earliest effective recovery
  *  time. No record is treated as now+fallback so it gets rechecked soon. retryAt is clamped to the
- *  floor (MIN_FLOOR), and a real reset gets the margin (MARGIN) added. */
+ *  floor (MIN_FLOOR), and a real reset gets the margin (MARGIN) added. `retryOnly`: retryAt is no account's
+ *  reset — none was given, or the one that was has passed with the account still blocked. */
 export function planRetry(
   state: RetryState,
   now: number
-): { target: number; retryAt: number; weekly: boolean } {
+): { target: number; retryAt: number; weekly: boolean; retryOnly?: true } {
   let best = { target: 0, at: Infinity, hasReset: false, weekly: false }
   for (let i = 0; i < state.accountIds.length; i++) {
     const rec = state.recovery[i]
@@ -71,5 +72,10 @@ export function planRetry(
     if (at < best.at) best = { target: i, at, hasReset: !!rec?.at, weekly: rec ? rec.weekly : false }
   }
   const base = best.hasReset ? best.at + RETRY_MARGIN_MS : best.at
-  return { target: best.target, retryAt: Math.max(base, now + RETRY_MIN_FLOOR_MS), weekly: best.weekly }
+  return {
+    target: best.target,
+    retryAt: Math.max(base, now + RETRY_MIN_FLOOR_MS),
+    weekly: best.weekly,
+    ...(best.hasReset && best.at > now ? {} : { retryOnly: true as const })
+  }
 }

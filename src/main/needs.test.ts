@@ -67,15 +67,18 @@ describe('createNeeds', () => {
 
   it('lists a session at its limit, with the reset only where it was said', () => {
     const h = harness()
-    h.box.sessions = [session('s1'), session('s2'), session('s3')]
+    h.box.sessions = [session('s1'), session('s2'), session('s3'), session('s4')]
     h.needs.rollState({ sessionId: 's1', state: 'waiting', nextRetryAt: '2027-01-02T12:40:00.000Z' })
     h.needs.rollState({ sessionId: 's2', state: 'waiting' })
+    // Only when it is tried again: no account said when it resets
+    h.needs.rollState({ sessionId: 's4', state: 'waiting', nextRetryAt: '2027-01-02T12:40:00.000Z', retryOnly: true })
     h.needs.rollState({ sessionId: 's3', state: 'waiting', nextRetryAt: '2027-01-02T12:40:00.000Z', manual: true })
     const at = Date.parse('2027-01-02T12:40:00.000Z')
     expect(h.needs.list().map((i) => [i.key, i.kind, i.resetsAt, i.manual])).toEqual([
       ['session:s1', 'limit', at, undefined],
       ['session:s2', 'limit', undefined, undefined],
-      ['session:s3', 'limit', at, true]
+      ['session:s3', 'limit', at, true],
+      ['session:s4', 'limit', undefined, undefined]
     ])
   })
 
