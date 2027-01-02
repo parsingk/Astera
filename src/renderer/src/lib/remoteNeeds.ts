@@ -32,7 +32,7 @@ const within = (base: string, p: string): boolean => flat(p) === flat(base) || f
 const lastName = (p: string): string => p.split(/[\\/]/).filter(Boolean).at(-1) ?? p
 
 /** The times a list of records says, by id. */
-const timesOf = (body: unknown, field: 'endedAt' | 'createdAt'): Map<string, number> =>
+const timesOf = (body: unknown, field: 'endedAt' | 'createdAt' | 'updatedAt'): Map<string, number> =>
   new Map(
     (Array.isArray(body) ? (body as Array<Record<string, unknown> | null>) : []).flatMap((r) => {
       const at = timeOf(r?.[field])
@@ -46,10 +46,23 @@ interface Jobs {
   items: Draft[]
   /** The workers these lines speak for. */
   sessions: Set<string>
+  /** The newest Runs that stand still at a Task that failed (jobNeeds.ts stoppedOf), whose time the Tasks say. */
+  stopped: Array<Line & { runId: string; detail: string }>
 }
 
+/** What a Task that will not move by itself stands at: one behind a failed Task is pending. */
+const STILL: ReadonlySet<string> = new Set(['completed', 'failed', 'pending'])
+
+/** The Runs a coordinator or a person holds: what is next there is theirs. */
+const heldOf = (body: unknown[]): Set<string> =>
+  new Set(
+    (body as Array<Record<string, unknown> | null>).flatMap((r) =>
+      typeof r?.id === 'string' && (r.coordinatorSessionId !== undefined || r.coordinatorStartingAt !== undefined || r.paused === true) ? [r.id] : []
+    )
+  )
+
 /** One project's Jobs. A Job another computer handed over is that computer's line, its worker included. */
-function jobsOf(rows: readonly JobRow[], project: NeedItem['project'], ended: ReadonlyMap<string, number>, asked: ReadonlyMap<string, number>, into: Jobs): void {
+function jobsOf(rows: readonly JobRow[], project: NeedItem['project'], ended: ReadonlyMap<string, number>, asked: ReadonlyMap<string, number>, held: ReadonlySet<string>, into: Jobs): void {
   for (const job of rows) {
     if (job.placed) {
       for (const t of [job, ...(job.children ?? [])].flatMap((r) => r.tasks)) if (t.sessionId !== undefined) into.sessions.add(t.sessionId)
@@ -60,7 +73,12 @@ function jobsOf(rows: readonly JobRow[], project: NeedItem['project'], ended: Re
     const line = (runId: string): Line => ({ title: jobName(job), project, open: { runId } })
     for (const { id, row } of [...runs].reverse()) openOf(id, row, line(id), asked, into)
     const newest = runs[0]
-    if (!newest || newest.row.outcome === 'running' || newest.row.pendingStart) continue
+    if (!newest || newest.row.pendingStart) continue
+    if (newest.row.outcome === 'running') {
+      const broke = newest.row.tasks.find((t) => t.status === 'failed')
+      if (broke && !job.paused && !held.has(newest.id) && newest.row.tasks.every((t) => STILL.has(t.status))) into.stopped.push({ ...line(newest.id), runId: newest.id, detail: broke.title })
+      continue
+    }
     into.items.push({ ...endOf(newest.id, newest.row, ended.get(newest.id)), ...line(newest.id) })
   }
 }
@@ -108,12 +126,19 @@ export async function readRemoteNeeds(runtime: NonNullable<Need['runtime']>, api
   const runs = await api.call(runtime.id, 'runs-list', {})
   if (runs.status !== 200 || !Array.isArray(runs.body)) return null
   const asked = await api.call(runtime.id, 'questions-list', { status: 'open' })
-  const jobs: Jobs = { items: [], sessions: new Set() }
+  const jobs: Jobs = { items: [], sessions: new Set(), stopped: [] }
+  const held = heldOf(runs.body)
   const [endedAt, askedAt] = [timesOf(runs.body, 'endedAt'), timesOf(asked.body, 'createdAt')]
   for (const p of runs.body.length > 0 ? projects : []) {
     const snapshot = await api.jobs(runtime.id, p.id)
     if (snapshot.runtime?.offline) return null
-    jobsOf(snapshot.runs, { path: p.id, name: p.name ?? (p.path === null ? api.unregistered : lastName(p.path)) }, endedAt, askedAt, jobs)
+    jobsOf(snapshot.runs, { path: p.id, name: p.name ?? (p.path === null ? api.unregistered : lastName(p.path)) }, endedAt, askedAt, held, jobs)
+  }
+  for (const { runId, ...line } of jobs.stopped) {
+    const tasks = await api.call(runtime.id, 'tasks-list', { run: runId })
+    if (tasks.status !== 200 || !Array.isArray(tasks.body)) return null
+    const at = Math.max(...timesOf(tasks.body.filter((t) => t?.status === 'failed'), 'updatedAt').values())
+    jobs.items.push({ key: `run:${runId}`, kind: 'failed', ...line, ...(Number.isFinite(at) ? { at } : {}) })
   }
   const listed = await api.call(runtime.id, 'sessions-list', {})
   if (listed.status !== 200 || !Array.isArray(listed.body)) return null

@@ -19,7 +19,7 @@ const attempt = (id: string, taskId: string, over: Partial<Dispatch> = {}): Disp
 const gate = (id: string, taskId: string, over: Partial<Gate> = {}): Gate => ({ id, runId: 'run_1', taskId, question: 'Which order?', status: 'open', createdAt: T(3), ...over }) as Gate
 const check = (name: string, status: CheckResult['status'], over: Partial<CheckResult> = {}): CheckResult => ({ configId: name, name, status, ...over }) as CheckResult
 const state = (over: Partial<OrchState>): OrchState => ({ ...emptyState(), ...over })
-const from = (over: Partial<JobNeedsFrom> = {}): JobNeedsFrom => ({ isKnownSession: () => true, needsPersonOf: () => null, worktrees: [], waitOf: () => ({}), ...over })
+const from = (over: Partial<JobNeedsFrom> = {}): JobNeedsFrom => ({ isKnownSession: () => true, needsPersonOf: () => null, worktrees: [], waitOf: () => ({}), now: T(40), ...over })
 const failed = { status: 'failed' as const, consecutiveFailures: FAILURE_LIMIT }
 
 describe('jobNeedsOf: what waits for an answer', () => {
@@ -138,6 +138,19 @@ describe('jobNeedsOf: what ended', () => {
       tasks: [task('t1', 'run_1', failed), task('t2', 'run_2'), task('t3', 'run_3', { status: 'ready' }), { ...task('t4', ''), runId: undefined, jobId: 'job_3', status: 'completed' } as Task]
     })
     expect(jobNeedsOf(s, from()).items).toEqual([])
+  })
+  it('is a failed Run as well where a Task failed and nothing tries it again, as of when it did', () => {
+    const tasks = [task('t1', 'run_1', { status: 'completed' }), task('t2', 'run_1', { status: 'failed', consecutiveFailures: 1, updatedAt: T(25) }), task('t3', 'run_1', { status: 'pending', deps: ['t2'] })]
+    const of = (over: Partial<JobRun>, more: Partial<OrchState> = {}) => jobNeedsOf(state({ jobs: [job('job_1')], runs: [run('run_1', 'job_1', over)], tasks, ...more }), from()).items
+    expect(of({})).toEqual([
+      { key: 'run:run_1', kind: 'failed', title: 'objective job_1', project: { path: absPath('shop'), name: 'shop' }, open: { runId: 'run_1' }, at: at(25), detail: 'task t2' }
+    ])
+    // Placed by the app, which never starts a failed Task again
+    expect(of({ autoDispatch: true })).toMatchObject([{ kind: 'failed', at: at(25) }])
+    // Its coordinator tries it again, another Task is at work, or a person stopped the Run
+    expect(of({ coordinatorSessionId: 's_c' })).toEqual([])
+    expect(of({ paused: true })).toEqual([])
+    expect(of({}, { tasks: [...tasks, task('t4', 'run_1')], dispatches: [attempt('d1', 't4')] })).toEqual([])
   })
   it('keeps an older Run that still asks, beside the newest one that ended', () => {
     const s = state({

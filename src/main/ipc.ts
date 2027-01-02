@@ -1886,7 +1886,8 @@ export function registerIpc(
         isKnownSession: (id) => known.has(id),
         needsPersonOf: localNeedsPersonOf({ attention, prompted: promptedIn(listed), kindOf: sessionWaitKind }),
         worktrees: core.worktrees.list(),
-        waitOf
+        waitOf,
+        now: new Date().toISOString()
       })
     },
     sessions: () => [

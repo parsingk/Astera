@@ -8,14 +8,14 @@ const task = (id: string, over: Partial<JobTask> = {}): JobTask => ({ id, title:
 const row = (id: string, over: Partial<JobRow> = {}): JobRow => ({ id, foldedRunId: `run_${id}`, objective: `job ${id}`, outcome: 'running', done: 0, total: 1, eventCount: 0, sharesProjectFolder: false, tasks: [], ...over }) as JobRow
 const snap = (runs: JobRow[], over: Partial<OrchSnapshot> = {}): OrchSnapshot => ({ runs, projectFolderBusy: false, runtime: { runtimeId: 'rt', offline: false, stale: false, version: 1 }, ...over })
 
-const api = (o: { snapshots?: Record<string, OrchSnapshot>; runs?: unknown; questions?: unknown; sessions?: unknown; facts?: Record<string, unknown>; projects?: null }) => {
+const api = (o: { snapshots?: Record<string, OrchSnapshot>; runs?: unknown; questions?: unknown; sessions?: unknown; tasks?: unknown; facts?: Record<string, unknown>; projects?: null }) => {
   const calls: string[] = []
   const a: RemoteNeedsApi = {
     projects: async () => (o.projects === null ? null : [{ id: 'prj', name: 'search', path: '/srv/search' }, { id: 'unregistered', name: null, path: null }]),
     jobs: async (_r, p) => (calls.push(`jobs ${p}`), o.snapshots?.[p] ?? snap([])),
-    call: async (_r, cmd) => {
-      calls.push(cmd)
-      const body = { 'runs-list': o.runs ?? [{ id: 'run_any' }], 'questions-list': o.questions ?? [], 'sessions-list': o.sessions ?? [] }[cmd]
+    call: async (_r, cmd, args) => {
+      calls.push(typeof args.run === 'string' ? `${cmd} ${args.run}` : cmd)
+      const body = { 'runs-list': o.runs ?? [{ id: 'run_any' }], 'questions-list': o.questions ?? [], 'sessions-list': o.sessions ?? [], 'tasks-list': o.tasks ?? [] }[cmd]
       return { status: 200, body }
     },
     facts: async (_r, id) => (calls.push(`facts ${id}`), { status: 200, body: o.facts?.[id] ?? null }),
@@ -65,6 +65,19 @@ describe('readRemoteNeeds', () => {
     ])
   })
 
+  it('says a Run failed where a Task did and nothing tries it again, by when the Task did', async () => {
+    const broke = [task('a', { status: 'completed' }), task('b', { status: 'failed' }), task('c', { status: 'pending' })]
+    const { a, calls } = api({
+      snapshots: { prj: snap([row('1', { tasks: broke }), row('2', { tasks: broke }), row('3', { tasks: broke }), row('4', { tasks: [...broke, task('d')] }), row('5', { tasks: [task('e', { status: 'pending' })] })]) },
+      runs: [{ id: 'run_1' }, { id: 'run_2', coordinatorSessionId: 's_c' }, { id: 'run_3', paused: true }, { id: 'run_4' }, { id: 'run_5' }],
+      tasks: [{ id: 'a', status: 'completed', updatedAt: '2027-01-02T12:00:00.000Z' }, { id: 'b', status: 'failed', updatedAt: '2027-01-02T11:00:00.000Z' }]
+    })
+    expect(await readRemoteNeeds(rt, a)).toEqual([
+      { key: 'rt|run:run_1', kind: 'failed', title: 'job 1', project: { path: 'prj', name: 'search' }, open: { runId: 'run_1' }, runtime: rt, at: Date.parse('2027-01-02T11:00:00.000Z'), detail: 'task b' }
+    ])
+    expect(calls.filter((c) => c.startsWith('tasks-list'))).toEqual(['tasks-list run_1'])
+  })
+
   it('lists a session that asks, asking only of those that wait, and not one its Job speaks for', async () => {
     const s = (id: string, over: Record<string, unknown> = {}) => ({ id, kind: 'terminal', title: `t ${id}`, accountId: 'a', cwd: '/srv/search/sub', alive: true, state: 'waiting', provider: 'claude', ...over })
     const { a, calls } = api({
@@ -93,8 +106,8 @@ describe('readRemoteNeeds', () => {
     expect(await readRemoteNeeds(rt, api({ projects: null }).a)).toBeNull()
     const { a } = api({ snapshots: { prj: snap([], { runtime: { runtimeId: 'rt', offline: true, stale: true, version: 1 } }) } })
     expect(await readRemoteNeeds(rt, a)).toBeNull()
-    for (const cmd of ['runs-list', 'sessions-list']) {
-      const b = api({}).a
+    for (const cmd of ['runs-list', 'sessions-list', 'tasks-list']) {
+      const b = api({ snapshots: { prj: snap([row('1', { tasks: [task('b', { status: 'failed' })] })]) }, runs: [{ id: 'run_1' }] }).a
       const call = b.call
       b.call = vi.fn(async (r, c, x) => (c === cmd ? { status: 503, body: null } : call(r, c, x)))
       expect(await readRemoteNeeds(rt, b), cmd).toBeNull()

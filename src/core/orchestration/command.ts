@@ -1427,7 +1427,7 @@ const runningRunOf = (s: OrchState, job: Job, now: string): JobRun | undefined =
  * it stops that coordinator, ends the Run, and makes the next one. So a Run the fire would replace is
  * never one `jobs run` refuses on, and a Run `jobs run` refuses on is never replaced.
  */
-const runMoves = (s: OrchState, job: Job, run: JobRun, now: string): boolean => {
+export const runMoves = (s: OrchState, job: Job, run: JobRun, now: string): boolean => {
   // A lifecycle Task `runs reconverge` superseded is not part of the Run's work any more (G5c final review I1)
   const tasks = withoutSupersededLifecycle(s.tasks.filter((t) => t.runId === run.id))
   if (tasks.length > 0 && tasks.every(taskFinished)) return false
