@@ -2,7 +2,7 @@
 // attention verdict main already keeps
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { createWaitEdges, localNeedsPersonOf, openAttemptSessions } from './orchNeedsPerson'
+import { createWaitEdges, localNeedsPersonOf, openAttemptSessions, waitKindOf } from './orchNeedsPerson'
 import type { Attention } from '../core/types'
 import type { OrchState } from '../core/orchestration/state'
 import type { Dispatch } from '../core/orchestration/types'
@@ -10,15 +10,31 @@ import type { Dispatch } from '../core/orchestration/types'
 const attention = (v: Record<string, Attention>) => ({ get: (id: string): Attention => v[id] ?? 'idle' })
 
 describe('localNeedsPersonOf', () => {
-  it('says input for a prompted session that waits', () => {
-    expect(localNeedsPersonOf({ attention: attention({ s1: 'waiting' }), prompted: () => true })('s1')).toBe('input')
+  const none = () => null
+  it('says input for a prompted session that waits, and what for where that is known', () => {
+    expect(localNeedsPersonOf({ attention: attention({ s1: 'waiting' }), prompted: () => true, kindOf: none })('s1')).toBe('input')
+    expect(localNeedsPersonOf({ attention: attention({ s1: 'waiting' }), prompted: () => true, kindOf: () => 'permission' })('s1')).toBe('permission')
   })
   it('says nothing for a working or idle session', () => {
-    const of = localNeedsPersonOf({ attention: attention({ s1: 'working', s2: 'idle' }), prompted: () => true })
+    const of = localNeedsPersonOf({ attention: attention({ s1: 'working', s2: 'idle' }), prompted: () => true, kindOf: () => 'permission' })
     expect([of('s1'), of('s2')]).toEqual([null, null])
   })
   it('says nothing for a session with no prompt source', () => {
-    expect(localNeedsPersonOf({ attention: attention({ s1: 'waiting' }), prompted: () => false })('s1')).toBeNull()
+    expect(localNeedsPersonOf({ attention: attention({ s1: 'waiting' }), prompted: () => false, kindOf: none })('s1')).toBeNull()
+  })
+})
+
+describe('waitKindOf', () => {
+  const of = (o: { tool?: string; host?: 'permission' | 'question'; agent?: 'permission' | 'question' }) =>
+    waitKindOf({ pendingTool: () => o.tool, hostPrompt: () => o.host ?? null, agentPrompt: () => o.agent ?? null })('s')
+  it('takes the question Claude Code shows over what the screen was read as', () => {
+    expect(of({ tool: 'AskUserQuestion', host: 'permission' })).toBe('question')
+  })
+  it('takes the Host, then the agent terminal, then the call that is up', () => {
+    expect(of({ tool: 'Bash', host: 'question' })).toBe('question')
+    expect(of({ agent: 'permission' })).toBe('permission')
+    expect(of({ tool: 'Bash' })).toBe('permission')
+    expect(of({})).toBeNull()
   })
 })
 
@@ -51,6 +67,9 @@ describe('main wiring', () => {
   it('main folds the waiting fact and pushes again when a worker starts or stops waiting', () => {
     const fold = src.slice(src.indexOf('const orchSnapshotOf = '), src.indexOf('const orchPushes = createOrchPush('))
     expect(fold).toContain('localNeedsPersonOf(')
+    // A Codex terminal too, now that the Host's word on it reaches the verdict (IDE-04)
+    expect(fold).not.toContain("=== 'claude'")
+    expect(src).toContain('sessionAttention.pushed(m)')
     const sub = src.indexOf('attention.subscribe((sessionId, value) => {')
     expect(sub).toBeGreaterThan(-1)
     const body = src.slice(sub, src.indexOf('})', sub))

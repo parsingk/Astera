@@ -1,17 +1,31 @@
 // R3 gap 1 (2026-12-22 design): which of this computer's Job workers wait on a person, for the local Jobs snapshot. The
 // Host reads a remote worker's turn; here the attention verdict main already keeps (core/sessions/attention.ts, the one
-// behind the desktop notifier) says it. That verdict has no kind, so a local wait reads `input`.
+// behind the desktop notifier) says it, and `waitKindOf` what it is for where something says so.
 import type { AttentionState } from '../core/sessions/attention'
 import type { Attention, NeedsPersonKind } from '../core/types'
 import type { OrchState } from '../core/orchestration/state'
 
-/** `prompted`: the session has a prompt a person answers (a Claude terminal, an agent terminal); a Codex terminal or a
- *  chat is left out, as the Host leaves them out. */
+/** What a waiting session asks: the question Claude Code is showing (its capture is the surest word), what the Host read on
+ *  the screen, an agent terminal's own state, or the tool call a permission prompt is up for. Null where none says. */
+export function waitKindOf(o: {
+  pendingTool: (sessionId: string) => string | undefined
+  hostPrompt: (sessionId: string) => 'permission' | 'question' | null
+  agentPrompt: (sessionId: string) => 'permission' | 'question' | null
+}): (sessionId: string) => 'permission' | 'question' | null {
+  return (id) => {
+    const tool = o.pendingTool(id)
+    if (tool === 'AskUserQuestion') return 'question'
+    return o.hostPrompt(id) ?? o.agentPrompt(id) ?? (tool === undefined ? null : 'permission')
+  }
+}
+
+/** `prompted`: the session has a prompt a person answers (a terminal); a chat is left out, as the Host leaves it out. */
 export function localNeedsPersonOf(o: {
   attention: Pick<AttentionState, 'get'>
   prompted: (sessionId: string) => boolean
+  kindOf: (sessionId: string) => 'permission' | 'question' | null
 }): (sessionId: string) => NeedsPersonKind | null {
-  return (id) => (o.prompted(id) && o.attention.get(id) === 'waiting' ? 'input' : null)
+  return (id) => (o.prompted(id) && o.attention.get(id) === 'waiting' ? (o.kindOf(id) ?? 'input') : null)
 }
 
 /** The sessions of open attempts (no outcome, not ended): the only ones whose wait the snapshot shows, so a change of any

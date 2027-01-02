@@ -94,6 +94,7 @@ import { applyAdoptRolling } from './host/adoptRolling'
 import { chatAdoptPlan, hostCarryOnIsOurs, hostStartingDefers } from './chatAdopt'
 import { reattachSessions, type ReattachResult } from './host/reattach'
 import { adoptAgentTerminal, agentTerminalNameOf, agentTerminalStateOf, createAgentTerminalStates, type AgentTerminalStates } from './agentTerminals'
+import { createSessionAttention } from './sessionAttention'
 import { createSlackAgentFeed } from './slackAgentFeed'
 import { agentScheduleTap, createAcpScheduleFeed, registerAgentSchedule } from './agentSend'
 import { createWorktreeRoute, NO_HOST_CONNECTION, hostDeadlineMessage } from './host/worktreeRoute'
@@ -129,7 +130,7 @@ import { needsHostModelProfiles } from '../core/orchestration/hostModelProfiles'
 import { createAgentCoordinatorRoute, loopHandle } from './host/agentCoordinatorRoute'
 import { isAgentTerminalId } from '../core/agentTerminals/ids'
 import { sessionKindOf } from '../core/sessions/kind'
-import { createWaitEdges, localNeedsPersonOf, openAttemptSessions } from './orchNeedsPerson'
+import { createWaitEdges, localNeedsPersonOf, openAttemptSessions, waitKindOf } from './orchNeedsPerson'
 import { isAcpSessionId } from '../core/acpSessions/ids'
 import { PROBE_FOLDER_PREFIX } from '../core/acp/probeFolders'
 import { ACP_FOLDERS_ROUTE_MS, ACP_RESUME_ROUTE_MS, ACP_START_ROUTE_MS, needsHostAcpSessions, opensPastConversation, startsAgentSessionIn } from '../core/orchestration/hostAcpSessions'
@@ -1141,6 +1142,14 @@ export function registerIpc(
   // S5b Task 8: the Host's agent terminal sessions' state, as it pushes it (`agent-terminal-state`), to the renderer and
   // to the attention verdict above, whose move into waiting is the desktop notification. Fed by the Host wiring below.
   const agentTerminalStates = createAgentTerminalStates({ attention, send, log: (m) => hostWiring?.log(`host: ${m}`) })
+  // IDE-04: the Host's word on a terminal session's wait, where the app cannot see it itself (`session-attention`)
+  const sessionAttention = createSessionAttention({ attention, log: (m) => hostWiring?.log(`host: ${m}`) })
+  /** What a waiting terminal session asks, for the Jobs view and the list of what needs a person. */
+  const sessionWaitKind = waitKindOf({
+    pendingTool: (id) => pendingPrompt.get(id)?.tool,
+    hostPrompt: (id) => sessionAttention.promptOf(id),
+    agentPrompt: (id) => agentTerminalStates.stateOf(id)?.prompt ?? null
+  })
   // Release step 7: index.ts's desktop notifier titles an agent terminal by the name a person gave it, as main last heard it
   hostWiring?.onAgentTerminalStates?.(agentTerminalStates)
   // Release step 5: where the Host last said each agent chat session (`acp_`) stands, and the scheduler's feed from it. Built
@@ -1712,12 +1721,11 @@ export function registerIpc(
     const listed = core.sessions.list()
     const known = new Set(listed.map((s) => s.id))
     const profiles = archivedProfiles.profiles()
-    // R3 gap 1: a Claude terminal or an agent terminal has a prompt a person answers; a Codex terminal or a chat is left out,
-    // as the Host leaves them out
+    // R3 gap 1: a terminal has a prompt a person answers; a chat is left out, as the Host leaves it out
     const prompted = (id: string): boolean => {
       if (isAgentTerminalId(id)) return true
       const s = listed.find((x) => x.id === id)
-      return !!s && sessionKindOf(s) === 'terminal' && providerOfSession(id, listed, (x) => core.accounts.get(x)) === 'claude'
+      return !!s && sessionKindOf(s) === 'terminal'
     }
     // The registry lives here, and runsForProject maps each Run.cwd through it — a Run created inside
     // a registered worktree is owned by the worktree's repository, which is the same mapping this
@@ -1735,7 +1743,7 @@ export function registerIpc(
       (p) => worktreePresence.peek(p) !== 'missing',
       Date.now(),
       (jobId) => archivedProfilesOfJob(state, jobId, profiles).map((p) => p.name),
-      localNeedsPersonOf({ attention, prompted })
+      localNeedsPersonOf({ attention, prompted, kindOf: sessionWaitKind })
     )
   }
   const openProjects = createOpenProjects({
@@ -1996,6 +2004,7 @@ export function registerIpc(
     scheduler?.handleExit(e) // clean up the schedule entry
     forgetAttentionOnExit(attention, e.sessionId, e.exitCode) // drop the Map entry (its own doc above)
     forgetAttentionOnExit(pendingPrompt, e.sessionId, e.exitCode) // same guard: a lost-sight exit keeps the capture
+    forgetAttentionOnExit(sessionAttention, e.sessionId, e.exitCode) // same guard
     forgetAttentionOnExit({ forget: (id) => personInputAt.delete(id) }, e.sessionId, e.exitCode) // same guard
     closeConversationOnExit(conversationSessions, e.sessionId, e.exitCode) // stop the follow (its own doc above)
     // The session ended (WU §14-4) — observation stops here, so any Work Unit still `active` is
@@ -8374,6 +8383,8 @@ export function registerIpc(
     client.onMessage((m) => hostRollView.pushed(m))
     // S5b Task 8: an agent terminal session's state. `pushed` never throws.
     client.onMessage((m) => agentTerminalStates.pushed(m))
+    // IDE-04: a Codex terminal's states, and a prompt only its screen shows. `pushed` never throws.
+    client.onMessage((m) => sessionAttention.pushed(m))
     // The app's own Slack follows the agent sessions the same way the Host's does, while this app holds Slack: from the same two
     // pushes. `owns` is read per push, so a hand-over either way takes effect at the next one.
     if (slack) {
