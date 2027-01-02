@@ -94,7 +94,7 @@ beforeEach(async () => {
     onState: () => {},
     log: () => {},
     chats,
-    drive: { owns: () => drives, checks: { recheck: async (a: { taskId: string }) => (did.push(`recheck ${a.taskId}`), { ok: true }) } } as never,
+    drive: { owns: () => drives, checks: { lang: async () => 'en', recheck: async (a: { taskId: string }) => (did.push(`recheck ${a.taskId}`), { ok: true }) } } as never,
     createSession: async (o: Record<string, unknown>) => {
       if (folderGone) throw new Error(`CWD_MISSING: ${String(o.cwd)} does not exist`)
       return (created.push(o), did.push('create'), { id: 'term_new' }) as never

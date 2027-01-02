@@ -5,6 +5,7 @@ import { CHECK_SUMMARY_MAX, pluginIdOfCheck, spokenLimit, unavailable, type Comp
 import { clip } from '../../sources/answers'
 import { GITHUB_CI_CHECK } from '../../github/lifecycle'
 import type { TestReportSpec } from '../../run/types'
+import { t, type Lang } from '../../i18n'
 import type { ReadReport } from '../../tests/read'
 
 // Validation run sequencing. Knows neither RunManager nor OrchState — only a runner and two callbacks,
@@ -145,9 +146,6 @@ interface Pending {
  *  against a burst of other runs' exits, not the working bound. */
 const EARLY_EXIT_LIMIT = 64
 
-/** The reason a stopped validation leaves in the Gate. blockForValidation prefixes it with a sentence */
-const STOPPED_REASON = '사용자가 검증 실행을 정지했습니다'
-
 export class TaskValidator {
   /** cwd -> queue. The head is the one running now */
   private queues = new Map<string, Pending[]>()
@@ -182,6 +180,8 @@ export class TaskValidator {
        *  'skip', a round nobody needs any more (the Task left validating, or its round is already the Host's). */
       onHandedOff?: (a: { taskId: string; cwd: string; done: CheckResult[] }) => Promise<void | 'skip'>
       log?: (message: string) => void
+      /** The app's language, for a reason a person reads (blockForValidation puts it in its question). Absent: English */
+      lang?: () => Lang
       /** Reads a check's test report (core/tests/read.ts; Phase 3 Part 2). Absent: a failed check lists no report failures. */
       readTestReport?: (a: { cwd: string; spec: TestReportSpec; sinceMs: number }) => Promise<ReadReport>
       /** 테스트 주입용. 배선은 넘기지 않는다. A plugin check's budget across its pending answers too (PE-B part 2) */
@@ -258,7 +258,7 @@ export class TaskValidator {
     // check 를 다시 띄우는 것은 그 결정을 무시하는 것이다.
     if (head.stopped) {
       head.stopped = false // the mark is consumed
-      void this.cannotRun(cwd, head, STOPPED_REASON, 'stopped')
+      void this.cannotRun(cwd, head, t(this.deps.lang?.() ?? 'en', 'jobs.gate.validationStopped'), 'stopped')
       return
     }
     if (head.timedOut) {
@@ -449,7 +449,7 @@ export class TaskValidator {
       // 읽혀 "검증할 것이 없다"가 "검증 통과"가 된다. 이것은 그 자체로 배선 결함이다: 배선은
       // checkConfigIdsOf 가 비면 아예 enqueue 하지 않아야 하므로, 여기 닿았다는 것은 그 규칙이
       // 깨졌다는 뜻이고 onCannotRun 이 그 신호를 사람에게(Gate) 넘기는 자리다.
-      void this.cannotRun(cwd, head, '검증할 check 목록이 비어 있습니다')
+      void this.cannotRun(cwd, head, t(this.deps.lang?.() ?? 'en', 'jobs.gate.validationNoChecks'))
       return
     }
     // Carried out of the try so advance is called after it, not inside

@@ -89,7 +89,7 @@ function state(jobs: Made[], projects: Record<string, string>, folderOf: (id: st
         })
       }
       if (t.ask) s.gates.push({ id: `gate_${n}_${i}`, runId: run, taskId: task, question: t.ask.text, options: t.ask.options, status: 'open', createdAt: ago(t.ask.at) })
-      if (t.allow) s.messages.push({ id: `msg_${n}_${i}`, runId: run, type: 'question', taskId: task, dispatchId: `disp_${n}_${i}_1`, subject: '권한', body: permissionText(typeof t.who === 'object' ? t.who.name : 'Goose', { title: t.allow.text, kind: 'execute' }), options: ['허용', '거부'], answered: false, createdAt: ago(t.allow.at) })
+      if (t.allow) s.messages.push({ id: `msg_${n}_${i}`, runId: run, type: 'question', taskId: task, dispatchId: `disp_${n}_${i}_1`, subject: '권한', body: permissionText('ko', typeof t.who === 'object' ? t.who.name : 'Goose', { title: t.allow.text, kind: 'execute' }), options: ['허용', '거부'], answered: false, createdAt: ago(t.allow.at) })
     })
   })
   return s as unknown as OrchState

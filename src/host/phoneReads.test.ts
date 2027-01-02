@@ -295,7 +295,7 @@ describe('what a phone’s reads say', () => {
     return fs.writeFile(path.join(dir, 'orchestration.json'), JSON.stringify(state))
   }
   it('says of such a permission what is asked for, without the sentence it is asked with', async () => {
-    await at({ body: permissionText('My Copilot', { title: 'npm test', kind: 'execute' }), options: ['Allow once', 'Reject'] })
+    await at({ body: permissionText('es', 'My Copilot', { title: 'npm test', kind: 'execute' }), options: ['Allow once', 'Reject'] })
     expect((await ask('questions-get', { id: `msg_${MINE.run}` })).body).toMatchObject({ question: 'npm test' })
     expect(((await ask('jobs-list')).body as Record<string, unknown>[])[0]).toMatchObject({ ask: 'npm test' })
   })

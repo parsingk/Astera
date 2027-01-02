@@ -399,6 +399,14 @@ describe('createDispatchLoop', () => {
     expect(h.state().tasks.filter((t) => t.status === 'blocked')).toHaveLength(1)
     expect(h.startWorker).toHaveBeenCalledTimes(2)
     // The question is a sentence, not the reply it came in (remote verification design, RW-25)
+    expect(h.state().gates.map((g) => g.question)).toEqual(['This Task could not be started: failed to start worker: spawn 0 failed'])
+  })
+
+  it('asks in the language the app is in as the Gate is opened', async () => {
+    const h = rig({ startFailsFor: 0 })
+    h.ctx.lang = () => 'ko'
+    await h.loop.run()
+    await h.settle()
     expect(h.state().gates.map((g) => g.question)).toEqual(['이 Task 를 시작하지 못했습니다: failed to start worker: spawn 0 failed'])
   })
 
@@ -2274,7 +2282,9 @@ describe('a conflict ahead of a Task an external agent works', () => {
     h.ctx.integrate = async () => ({ kind: 'agent', reason: 'conflict in a.ts', worktrees: [{ path: '/wt-a', branch: 'a' }] }) as never
     await h.loop.run()
     await h.settle()
-    expect(h.state().tasks.find((t) => t.parentId === 'tsk_x')).toMatchObject({ accountIds: ['accA'], deps: ['tsk_a'] })
+    const made = h.state().tasks.find((t) => t.parentId === 'tsk_x')
+    expect(made).toMatchObject({ accountIds: ['accA'], deps: ['tsk_a'] })
+    expect(made?.title).toMatch(/^Merge worktrees: /)
     expect(h.handled()).not.toContain('external-work-start')
   })
 
@@ -2287,7 +2297,7 @@ describe('a conflict ahead of a Task an external agent works', () => {
     expect(h.state().tasks.some((t) => t.parentId === 'tsk_x')).toBe(false)
     const q = h.state().gates.find((g) => g.taskId === 'tsk_x')?.question ?? ''
     expect(q).toContain('conflict in a.ts')
-    expect(q).toContain('계정이 없습니다')
+    expect(q).toContain('there is no account to run it')
   })
 })
 

@@ -21,6 +21,7 @@ import { killIfAlive, removeFixture, waitPidsGone } from '../../testFixtures'
 import type { ExternalReviewer } from '../../settings/externalReviewers'
 import type { ProcLike } from '../../sessions/proc'
 import type { AgentPermissionMode } from '../../types'
+import type { Lang } from '../../i18n'
 import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
 import type { ModelProfile, ModelProfileStore, ModelProfilesPort } from '../../modelProfiles/types'
 import type { LaunchGate } from '../../agents/launchGate'
@@ -65,6 +66,8 @@ afterEach(async () => {
 
 interface RigOpts {
   mode?: string
+  /** The app's language; English by default */
+  lang?: Lang
   permission?: AgentPermissionMode
   agents?: ExternalReviewer[]
   timeoutMs?: number
@@ -214,7 +217,7 @@ function rig(o: RigOpts = {}) {
     resolve: o.resolve ?? (async () => ({ ok: true as const, file: process.execPath, args: [AGENT_JS, o.mode ?? 'works', ...(o.agentArgs ?? [])] })),
     ...(o.versionCheck ? { versionCheck: o.versionCheck } : {})
   }
-  works = createExternalWorks({ getState: () => state, setState: async (n) => void (state = n), now: () => NOW, log: (m) => logs.push(m), specsDir, external })
+  works = createExternalWorks({ getState: () => state, setState: async (n) => void (state = n), now: () => NOW, lang: () => o.lang ?? 'en', log: (m) => logs.push(m), specsDir, external })
   drivers.push(works)
 
   const start = async (): Promise<string> => {
@@ -381,7 +384,7 @@ describe('external agent work', () => {
     await until(() => r.state().messages.some((m) => m.type === 'question' && m.dispatchId === id), 'the permission question')
     const q = r.state().messages.find((m) => m.type === 'question' && m.dispatchId === id)!
     expect(q.options).toEqual(['Yes', 'No'])
-    expect(q.body).toContain('Edit work.txt')
+    expect(q.body).toMatch(/^The external agent Fake Agent asks for permission: Edit work\.txt/)
     // Longer than one ask: the driver asks again with --resume instead of giving up
     await sleep(400)
     expect(r.task().status).toBe('dispatched')
@@ -390,6 +393,16 @@ describe('external agent work', () => {
     await until(() => r.task().status === 'completed', 'the Task to complete')
     expect(fs.existsSync(path.join(r.tree, 'work.txt'))).toBe(true)
     expect(r.state().messages.filter((m) => m.type === 'question')).toHaveLength(1)
+  })
+
+  it('asks in the app’s language', async () => {
+    const r = rig({ permission: 'manual', lang: 'ja' })
+    const id = await r.start()
+    await until(() => r.state().messages.some((m) => m.type === 'question' && m.dispatchId === id), 'the permission question')
+    const q = r.state().messages.find((m) => m.type === 'question' && m.dispatchId === id)!
+    expect(q.body).toMatch(/^外部エージェント Fake Agent が許可を求めています: Edit work\.txt/)
+    await handleCommand(r.deps, { sessionId: APP_CALLER }, 'reply', { id: q.id, body: 'Yes' })
+    await until(() => r.task().status === 'completed', 'the Task to complete')
   })
 
   it('asks in the words the agent has for it, as a chat with it does', async () => {
@@ -1090,7 +1103,7 @@ describe('external agent work — an automatic repair', () => {
       expect(repairCountOf(r.state(), r.taskId), c.name).toBe(0)
       expect(r.state().dispatches.filter((d) => d.taskId === r.taskId && !d.endedAt), c.name).toHaveLength(0)
       const gate = r.state().gates.find((g) => g.taskId === r.taskId && g.status === 'open')!
-      expect(gate.question, c.name).toContain('외부 에이전트가 이 Task 를 끝내지 못했습니다')
+      expect(gate.question, c.name).toContain('The external agent could not finish this Task: ')
       for (const words of c.says) expect(gate.question, c.name).toContain(words)
     }
   })

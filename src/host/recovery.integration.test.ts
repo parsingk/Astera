@@ -141,6 +141,7 @@ async function boot(
     ptys: registry,
     procs,
     getState: () => orchOf().state(),
+    lang: () => 'en',
     broadcast: () => {},
     log,
     app: { hasApp: () => server.app, act: async () => { throw new Error('the rig’s app answers no act') } },

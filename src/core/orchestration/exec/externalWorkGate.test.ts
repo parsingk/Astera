@@ -144,6 +144,7 @@ function gate(o: { mode?: string; permission?: AgentPermissionMode; coordinator?
     getState: () => state,
     setState: (n) => deps.setState(n),
     now,
+    lang: () => 'en',
     log: () => {},
     specsDir,
     external: {

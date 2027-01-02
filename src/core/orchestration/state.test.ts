@@ -11,6 +11,7 @@ import {
   blockForValidation,
   openReviewDispatch,
   closeOrphanedExternalReviews,
+  withoutWayOut,
   applyReviewResult,
   blockForReview,
   closeDispatch,
@@ -60,7 +61,7 @@ import type { RepairTarget } from './state'
 import { withLifecycleTask } from './lifecycleTask'
 import { outcomeOf } from './running'
 import { derivePublicEvents } from './publicEvents'
-import { t } from '../i18n'
+import { LANGS, t, type Lang } from '../i18n'
 import type { RunGitHubState } from '../github/lifecycle'
 
 const NOW = '2026-08-04T00:00:00.000Z'
@@ -1918,7 +1919,10 @@ describe('blockForValidation', () => {
       blockForValidation(v.state, { taskId, reason: '구성 cfg1 이 없습니다' }, NOW) as never
     )
     expect(r.state.tasks[0].status).toBe('blocked')
-    expect(r.value.question).toContain('cfg1')
+    expect(r.value.question).toBe('The checks could not be run: 구성 cfg1 이 없습니다')
+    // Asked in the app's language where the caller has it
+    const ko = unwrap<{ question: string }>(blockForValidation(v.state, { taskId, reason: 'cfg1', lang: 'ko' }, NOW) as never)
+    expect(ko.value.question).toBe('검증을 실행할 수 없습니다: cfg1')
   })
 })
 
@@ -2298,6 +2302,21 @@ describe('blockForReview', () => {
     )
     expect(r.value.question).toContain('task-update')
     expect(r.value.question).toContain('completed')
+  })
+
+  it('asks in the app’s language, and every language’s way out can be taken off again', () => {
+    const { s, taskId } = reviewingNoDispatch()
+    const asked = (lang?: Lang): string =>
+      unwrap<{ question: string }>(blockForReview(s, { taskId, reason: 'no reviewer', ...(lang ? { lang } : {}) }, NOW) as never).value.question
+    expect(asked()).toBe('The review could not be run: no reviewer\nTo close this Task without throwing away the finished work, use task-update --status completed.')
+    expect(asked('ko')).toBe('검토를 실행할 수 없습니다: no reviewer\n끝난 일을 버리지 않고 이 Task 를 닫으려면 task-update --status completed 를 쓰세요.')
+    expect(LANGS.map((lang) => withoutWayOut(asked(lang)))).toEqual([
+      '검토를 실행할 수 없습니다: no reviewer',
+      'The review could not be run: no reviewer',
+      'レビューを実行できません: no reviewer',
+      'No se pudo ejecutar la revisión: no reviewer'
+    ])
+    expect(withoutWayOut('Which one?')).toBe('Which one?')
   })
 })
 
@@ -3409,7 +3428,8 @@ describe('writeOffDispatch', () => {
     const r = writeOffDispatch(validating, { dispatchId }, LATER)
     expect(r.interrupted).toBe('validation')
     expect(r.state.tasks[0].status).toBe('blocked')
-    expect(r.state.gates).toHaveLength(1)
+    expect(r.state.gates.map((g) => g.question)).toEqual(['The app restarted and the checks were cut off. Run them again?'])
+    expect(writeOffDispatch(validating, { dispatchId, lang: 'ko' }, LATER).state.gates[0].question).toBe('앱이 재시작되어 검증이 중단되었습니다. 다시 검증할까요?')
   })
 
   it('gates a reviewing Task through blockForReview', () => {
@@ -3740,6 +3760,9 @@ describe('interruptStalledTask: a review that never started, outside a convergen
   it('is asked about as before by an asker that does not say so (a live Host that finds nothing checking it)', () => {
     const { state, taskId } = underReview()
     expect(interruptStalledTask(state, { taskId }, LATER)).toMatchObject({ interrupted: 'review', resume: null })
+    const asked = (lang: Lang): string => interruptStalledTask(state, { taskId, lang }, LATER).state.gates[0].question
+    expect(asked('en')).toMatch(/^The review could not be run: the app restarted and the review was cut off\n/)
+    expect(asked('ko')).toMatch(/^검토를 실행할 수 없습니다: 앱이 재시작되어 검토가 중단되었습니다\n/)
   })
 
   it('a review whose reviewer did start is still a question: that reviewer is gone', () => {
@@ -4764,6 +4787,25 @@ describe('closeOrphanedExternalReviews and external work', () => {
     })
     const r = closeOrphanedExternalReviews({ ...emptyState(), dispatches: [d('a'), d('b')] }, { owned: new Set(['a']) }, NOW)
     expect(r.closed).toEqual(['b'])
+  })
+
+  it('asks a person about the cut-off work in the app’s language', () => {
+    const job = createJob(emptyState(), { objective: 'o', cwd: 'D:/p' }, NOW)
+    if (!job.ok) throw new Error(job.error)
+    const run = startJobRun(job.state, job.value.id, NOW)
+    if (!run.ok) throw new Error(run.error)
+    const t = createTask(run.state, { runId: run.value.id, title: 'T', spec: 's', deps: [], externalAgentId: 'ext_0a1b2c3d' }, NOW)
+    if (!t.ok) throw new Error(t.error)
+    const o = openDispatch(t.state, { taskId: t.value.id, provider: 'claude', accountId: '', sessionId: 'acp:work-0a0b0c0d', cwd: 'D:/p', specPath: '' }, NOW)
+    if (!o.ok) throw new Error(o.error)
+    const s = { ...o.state, dispatches: o.state.dispatches.map((x) => ({ ...x, externalAgent: { id: 'ext_0a1b2c3d', name: 'Goose' } })) }
+    const asked = (lang?: Lang): string[] => closeOrphanedExternalReviews(s, { owned: new Set(), ...(lang ? { lang } : {}) }, NOW).state.gates.map((g) => g.question)
+    expect(asked()).toEqual([
+      'The work of the external agent Goose was cut off: the Astera that ran it restarted, so its result cannot be received.\nAnswer this question and the Task is ready to start again, with the same agent. To close it with the work as it is, use task-update --status completed.'
+    ])
+    expect(asked('ko')).toEqual([
+      '외부 에이전트 Goose의 작업이 끊겼습니다: 그 에이전트를 돌리던 Astera 가 다시 시작되어 결과를 받을 수 없습니다.\n이 질문에 답하면 Task 가 다시 준비 상태가 되고 같은 에이전트가 다시 맡습니다. 끝난 일을 그대로 닫으려면 task-update --status completed 를 쓰세요.'
+    ])
   })
 
   // Final review M7: a Gate that cannot be opened does not strand the Task, since recovery skips external agents' work

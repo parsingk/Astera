@@ -81,7 +81,7 @@ describe('jobGlance', () => {
   it('needs a permission before an answer, and an answer before a reply', () => {
     const input = task({ provider: 'claude', needsPerson: { kind: 'input' } })
     const question = task(gate('which?'))
-    const permission = task({ provider: 'claude', permissionAsk: { id: 'p', question: permissionText('Goose', { title: 'npm test', kind: 'execute' }) } })
+    const permission = task({ provider: 'claude', permissionAsk: { id: 'p', question: permissionText('en', 'Goose', { title: 'npm test', kind: 'execute' }) } })
     expect(jobGlance(row([input]), undefined, all).needs).toBe('input')
     expect(jobGlance(row([input, question]), undefined, all)).toMatchObject({ needs: 'answer', ask: 'which?' })
     expect(jobGlance(row([input, question, permission]), undefined, all)).toMatchObject({ needs: 'permission', ask: 'npm test' })

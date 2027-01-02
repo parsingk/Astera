@@ -286,7 +286,7 @@ export function createHostDriving(d: {
       const s = deps.getState()
       const t = unchecked(s).find((x) => x.id === id)
       if (!t || t.status !== seen.status || t.updatedAt !== seen.updatedAt) continue
-      const r = (d.interruptStalled ?? interruptStalledTask)(s, { taskId: id }, new Date(d.nowMs()).toISOString())
+      const r = (d.interruptStalled ?? interruptStalledTask)(s, { taskId: id, lang: d.checks.langNow() }, new Date(d.nowMs()).toISOString())
       if (!r.interrupted) {
         refused.set(id, seenAs(t))
         log(`task=${id} is ${t.status} with nothing checking it, and its restart Gate was refused`)

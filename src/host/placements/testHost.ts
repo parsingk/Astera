@@ -174,7 +174,7 @@ export async function startTestHost(o: TestHostOptions, cleanups: Array<() => Pr
     throw new Error('no app is attached in this rig')
   }
   const worktrees = createHostWorktrees({
-    profileDir, homeDir: home, ptys: registry, procs, getState: () => orchOf().state(), broadcast: () => {}, log,
+    profileDir, homeDir: home, ptys: registry, procs, getState: () => orchOf().state(), lang: () => 'en', broadcast: () => {}, log,
     app: { hasApp: () => false, act: noApp }, closeTimeoutMs: 500, pollMs: 10
   })
   await worktrees.load()

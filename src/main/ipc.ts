@@ -3632,6 +3632,7 @@ export function registerIpc(
       getState: () => store.get(),
       setState: (next) => deps.setState(next),
       now: () => new Date().toISOString(),
+      lang: () => core.lang,
       log: orchLog,
       accounts: () => core.accounts.list(),
       loginStatus: (accountId) => core.accounts.loginStatus(accountId),
@@ -3666,6 +3667,7 @@ export function registerIpc(
       getState: () => store.get(),
       setState: (next) => deps.setState(next),
       now: () => new Date().toISOString(),
+      lang: () => core.lang,
       log: orchLog,
       specsDir,
       external: {
@@ -3708,6 +3710,7 @@ export function registerIpc(
     /** The three things integrateWorktrees needs from the app (core/orchestration/exec/integrateGit.ts). */
     const gitCtx: IntegrateContext = {
       log: orchLog,
+      lang: () => core.lang,
       // Through appWorkUnits: in front of a work-units Host the merge is registered on the Host's
       // collector (`work-units-git-op`), which is the one watching HEAD; otherwise on this app's.
       gitOp: {
@@ -4420,7 +4423,7 @@ export function registerIpc(
             if (!heldOnlyByReport.has(dispatchId)) return
             const res = writeOffDispatch(
               deps.getState(),
-              { dispatchId },
+              { dispatchId, lang: core.lang },
               new Date().toISOString()
             )
             if (!res.closed) return

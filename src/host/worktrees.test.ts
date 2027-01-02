@@ -30,7 +30,7 @@ const rig = (over: Partial<HostWorktreesDeps> & { state?: () => OrchState } = {}
     log: (m) => logs.push(m)
   })
   const procs = new ProcRegistry({ spawn: () => ({ pid: 2, onData() {}, onExit() {}, write() {}, kill() {} }), log: () => {} })
-  const wt = createHostWorktrees({ profileDir: profile, homeDir: home, ptys, procs, getState: over.state ?? (() => emptyState()),
+  const wt = createHostWorktrees({ profileDir: profile, homeDir: home, ptys, procs, getState: over.state ?? (() => emptyState()), lang: () => 'en',
     broadcast: (m) => sent.push(m), log: (m) => logs.push(m), app: noApp, closeTimeoutMs: 500, pollMs: 10, ...over })
   const open = (id: string, cwd: string, meta?: PtyMeta) => ptys.open({ id, file: 'x', args: [], opts: { cwd, cols: 80, rows: 24, env: {} }, meta })
   const session = (id: string, cwd: string) => open(`pty_${id}`, cwd, { kind: 'session', id, restore: { title: id } })

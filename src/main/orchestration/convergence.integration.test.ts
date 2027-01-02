@@ -144,6 +144,7 @@ function rig(initial: OrchState = emptyState()) {
     getState: () => box.state,
     setState,
     now: () => new Date().toISOString(),
+    lang: () => 'en',
     log: (m) => logs.push(m)
   })
 

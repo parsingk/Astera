@@ -40,6 +40,7 @@ describe('while the sweep slot is stuck on another drive', () => {
     const { info } = await createWorktree({ repoPath: repo, name: 'lane-m', registry: reg })
     const r = await integrateWorktrees(repo, [info.path], { reap: false }, {
       log: () => {},
+      lang: () => 'en',
       gitOp: { begin: () => 'op', end: () => {} },
       reap: async () => true
     })

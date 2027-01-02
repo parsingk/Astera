@@ -312,6 +312,7 @@ function rig(o: RigOpts = {}) {
       if (opening) await holdAt('commit')
     },
     now: () => NOW,
+    lang: () => 'en',
     log: (m) => logs.push(m),
     accounts: () => [claude('c1'), codex('x1')],
     loginStatus: async () => true,
@@ -1589,7 +1590,7 @@ describe('a failed external review and a cancel of its Task', () => {
     expect(failed.dispatches).toEqual(before.dispatches)
     expect([reviewRoundOf(failed, h.taskId), repairCountOf(failed, h.taskId)]).toEqual([reviewRoundOf(before, h.taskId), repairCountOf(before, h.taskId)])
     const gate = failed.gates.find((g) => g.taskId === h.taskId && g.status === 'open')!
-    expect(gate.question).toMatch(/^검토를 실행할 수 없습니다: the external reviewer Fake Agent ended without a readable verdict: /)
+    expect(gate.question).toMatch(/^The review could not be run: the external reviewer Fake Agent ended without a readable verdict: /)
     // tasks result reads the same with the record and without it
     const withRecord = await result(h)
     h.setState(without(failed))

@@ -235,6 +235,7 @@ export function createTaskValidation(c: ValidationContext): TaskValidation {
   // dispatchOf 로 cwd 에서 Task 를 되찾지 않는 이유: TaskValidator 가 taskId 를 들고 있다.
   const validator = new TaskValidator({
     readTestReport,
+    lang: () => c.lang(),
     runner: {
       start: async ({ cwd, taskId, configId, recheck }) => {
         const st = c.getState()
@@ -394,7 +395,7 @@ export function createTaskValidation(c: ValidationContext): TaskValidation {
       : {}),
     onCannotRun: async ({ taskId, reason, recheck, cause }) => {
       if (recheck !== undefined) return endRecheck(taskId, recheck, latestImplDispatch(c.getState(), taskId)?.cwd, { reason: recheckReason(reason, cause) })
-      const r = blockForValidation(c.getState(), { taskId, reason }, c.now())
+      const r = blockForValidation(c.getState(), { taskId, reason, lang: c.lang() }, c.now())
       if (!r.ok) {
         c.log(`could not block task=${taskId}: ${r.error}`)
         return

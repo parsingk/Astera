@@ -699,6 +699,7 @@ async function main(): Promise<void> {
     procs,
     acp: () => acpSessions,
     getState: () => orch.state(),
+    lang: () => (wiring ? wiring.checks.langNow() : 'en'),
     // E2 §4: a merge this Host runs is its own git operation for its work units too, registered before
     // the merge starts (the `begin` is told right before `git merge`).
     broadcast: (m) => {

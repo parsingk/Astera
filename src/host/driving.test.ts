@@ -1289,7 +1289,7 @@ describe('createHostDriving — a Task nobody is checking (final review I1)', ()
     await h.tickNow()
     expect(h.statusOf('tsk_v')).toBe('blocked')
     expect(h.gates()).toHaveLength(1)
-    expect(h.openGateQuestion()).toMatch(/검증이 중단되었습니다/)
+    expect(h.openGateQuestion()).toBe('The app restarted and the checks were cut off. Run them again?')
     await h.tickNow()
     expect(h.gates()).toHaveLength(1) // once
   })
@@ -1327,7 +1327,7 @@ describe('createHostDriving — a Task nobody is checking (final review I1)', ()
     h.clock = NOW_MS + 12_000
     await h.tickNow()
     expect(h.statusOf('tsk_r')).toBe('blocked')
-    expect(h.openGateQuestion()).toMatch(/검토가 중단되었습니다/)
+    expect(h.openGateQuestion()).toMatch(/^The review could not be run: the app restarted and the review was cut off\n/)
   })
 
   it('never gates a Task this Host is checking', async () => {

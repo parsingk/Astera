@@ -204,7 +204,7 @@ import { SANDBOX_UNAVAILABLE } from '../sandbox/unavailable'
 import { LAUNCH_FORBIDDEN } from '../sessions/commands'
 import { parseHandoffBody } from '../handoff/parse'
 import type { HandoffBody } from '../handoff/types'
-import type { Lang } from '../i18n'
+import { t, type Lang } from '../i18n'
 import { isOverrideCompletion, policyOf, resolvedConvergence } from './convergence'
 import { leftNothingBehind, type ControllerPrincipal } from '../host/orchProtocol'
 import { UNSAID_CLI_NOTE } from '../host/controllerGate'
@@ -9197,6 +9197,9 @@ export async function handleExit(
       deps.log?.(`short-of-resources note failed dispatch=${open.id}: ${String(err)}`)
     }
   }
+  // What a person is asked in, should the session be a reviewer's that leaves its Task to one: read before the state too.
+  // A language that cannot be read costs the words alone
+  const lang = open?.review && deps.lang ? await Promise.resolve(deps.lang()).catch(() => undefined) : undefined
   // getState is read again here — the state may have changed during the awaits above, and calling
   // setState with the pre-await snapshot would overwrite and lose that change (the write inversion
   // this has caused before). The same snapshot is kept in `before`: closeDispatch bumps
@@ -9232,7 +9235,7 @@ export async function handleExit(
   }
   const gated = blockForReview(
     r.state,
-    { taskId: task.id, reason: `검토자의 세션이 보고 없이 끝났습니다(dispatch=${closed.id})` },
+    { taskId: task.id, reason: t(lang ?? 'en', 'jobs.gate.reviewerGone', { dispatch: closed.id }), lang },
     now
   )
   if (!gated.ok) {

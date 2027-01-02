@@ -41,7 +41,7 @@ import {
 import type { Provider } from '../providers/meta'
 import type { ScheduleRule } from '../scheduler/rule'
 import { GITHUB_CI_CHECK, type GitHubLifecyclePolicy } from '../github/lifecycle'
-import { t, type Lang } from '../i18n'
+import { LANGS, t, type Lang } from '../i18n'
 import {
   appendHistory,
   checkConfigIdsOf,
@@ -1714,10 +1714,10 @@ export function answerGitHubGate(s: OrchState, a: { gateId: string; resolution: 
  *  정할 일이 아니므로 Gate 를 열어 사람에게 넘긴다. */
 export function blockForValidation(
   s: OrchState,
-  a: { taskId: string; reason: string },
+  a: { taskId: string; reason: string; lang?: Lang },
   now: string
 ): Res<Gate> {
-  return createGate(s, { taskId: a.taskId, question: `검증을 실행할 수 없습니다: ${a.reason}` }, now)
+  return createGate(s, { taskId: a.taskId, question: t(a.lang ?? 'en', 'jobs.gate.validationBlocked', { reason: a.reason }) }, now)
 }
 
 /** `openReviewDispatch` 가 "이 Task 에는 이미 열린 Dispatch 가 있다" 를 말할 때의 머리말.
@@ -1890,7 +1890,7 @@ export function applyReviewResult(
   if (a.issues === 'malformed') {
     // 검토 Dispatch 는 닫혔으므로 createGate 의 "열린 Dispatch" 검사를 지난다. 조용히 통과시키지
     // 않는다 — 깨진 판정을 "이슈 없음" 으로 읽으면 검토가 통과한 것이 된다(설계 §8.2).
-    const g = blockForReview(closed, { taskId: task.id, reason: 'reviewer output could not be parsed (review.json)' }, now)
+    const g = blockForReview(closed, { taskId: task.id, reason: 'reviewer output could not be parsed (review.json)', lang }, now)
     if (!g.ok) return err(g.error)
     return ok(g.state, 'accepted')
   }
@@ -1965,7 +1965,9 @@ export function applyReviewResult(
 }
 
 /** What the question of a review that cannot run says of the way out: a command for the computer the Task is on. */
-export const CLOSE_WITHOUT_REVIEW = '\n끝난 일을 버리지 않고 이 Task 를 닫으려면 task-update --status completed 를 쓰세요.'
+const wayOut = (lang: Lang): string => `\n${t(lang, 'jobs.gate.closeWithoutReview')}`
+/** A question without it, in whichever language it was asked. */
+export const withoutWayOut = (question: string): string => LANGS.reduce((q, lang) => q.replace(wayOut(lang), ''), question)
 
 /** 검토를 아예 돌릴 수 없을 때. blockForValidation 과 같은 판단이다 — 조용히 통과시키면 "검토됨"과
  *  "검토 못 함"이 화면에서 같아지고, 실패시키면 인프라 문제로 멀쩡한 작업이 재시도 세 번 끝에 회로
@@ -1974,19 +1976,18 @@ export const CLOSE_WITHOUT_REVIEW = '\n끝난 일을 버리지 않고 이 Task �
  *  **질문이 빠져나갈 길을 말한다.** resolveGate 는 Task 를 pending 으로 돌리므로, 그것으로 풀면
  *  이미 끝나고 검증까지 통과한 일이 버려질 수 있다(코디네이터가 구현 워커를 새로 띄운다).
  *  task-update 는 전이표를 일부러 우회하므로 그 일을 버리지 않고 Task 를 닫는다.
- *
- *  문장이 한국어인 것은 blockForValidation 과 같다 — Gate 질문의 하드코딩된 언어는 그 슬라이스가
- *  남긴 후속이고 여기서 새로 풀지 않는다. */
+ */
 export function blockForReview(
   s: OrchState,
-  a: { taskId: string; reason: string; chosenReviewer?: string },
+  a: { taskId: string; reason: string; chosenReviewer?: string; lang?: Lang },
   now: string
 ): Res<Gate> {
+  const lang = a.lang ?? 'en'
   const r = createGate(
     s,
     {
       taskId: a.taskId,
-      question: `검토를 실행할 수 없습니다: ${a.reason}${CLOSE_WITHOUT_REVIEW}`
+      question: `${t(lang, 'jobs.gate.reviewBlocked', { reason: a.reason })}${wayOut(lang)}`
     },
     now
   )
@@ -2093,7 +2094,7 @@ export const endedUnproven = (d: Dispatch, now: string): Dispatch => ({
  *  which nothing else would move on, is put to a person (a Gate): answered, it is ready and the agent works it again. */
 export function closeOrphanedExternalReviews(
   s: OrchState,
-  a: { owned: ReadonlySet<string>; startedBefore?: number },
+  a: { owned: ReadonlySet<string>; startedBefore?: number; lang?: Lang },
   now: string
 ): { state: OrchState; closed: string[] } {
   const closed: string[] = []
@@ -2105,14 +2106,14 @@ export function closeOrphanedExternalReviews(
     return endedUnproven(d, now)
   })
   if (closed.length === 0) return { state: s, closed }
-  return { state: gateCutOffExternalWork({ ...s, dispatches }, closed, now), closed }
+  return { state: gateCutOffExternalWork({ ...s, dispatches }, closed, now, a.lang), closed }
 }
 
 /** The Tasks of the external agents' work in `closedIds` (Phase 5 A1), each still `dispatched` under a Dispatch just closed
  *  because the process that ran its agent is gone, put to a person: nothing else would move them on, since a recovery pass
  *  does not restart an external agent (core/recovery/candidates.ts). Answered, the Task is ready and the agent works it
  *  again. Two callers: the orphan close above, and the restart cleanup of `OrchestrationStore.load`. */
-export function gateCutOffExternalWork(s: OrchState, closedIds: readonly string[], now: string): OrchState {
+export function gateCutOffExternalWork(s: OrchState, closedIds: readonly string[], now: string, lang: Lang = 'en'): OrchState {
   let state = s
   for (const d of s.dispatches) {
     if (!d.externalAgent || !closedIds.includes(d.id)) continue
@@ -2120,7 +2121,7 @@ export function gateCutOffExternalWork(s: OrchState, closedIds: readonly string[
     state = gateOrFail(
       state,
       d.taskId,
-      `외부 에이전트 ${d.externalAgent.name || d.externalAgent.id}의 작업이 끊겼습니다: 그 에이전트를 돌리던 Astera 가 다시 시작되어 결과를 받을 수 없습니다.\n이 질문에 답하면 Task 가 다시 준비 상태가 되고 같은 에이전트가 다시 맡습니다. 끝난 일을 그대로 닫으려면 task-update --status completed 를 쓰세요.`,
+      `${t(lang, 'jobs.gate.externalWorkCutOff', { agent: d.externalAgent.name || d.externalAgent.id })}\n${t(lang, 'jobs.gate.externalWorkAnswer')}`,
       now
     )
   }
@@ -2162,6 +2163,8 @@ export function interruptStalledTask(
      *  sweep say so, since a start follows theirs. A live Host that finds nothing checking the Task does not, and
      *  asks a person as before: there the start already failed to happen. */
     unstartedReview?: 'resume'
+    /** What the question is asked in; English when it is not given */
+    lang?: Lang
   },
   now: string
 ): {
@@ -2190,14 +2193,11 @@ export function interruptStalledTask(
   // 에는 그것이 꼭 필요하다: 구현이 끝나고 검증까지 통과했을 수 있는 일인데 resolveGate 는 Task 를
   // pending 으로 돌려보내 그 일을 버린다. 문장을 여기 옮겨 적으면 같은 안내가 두 곳에 생겨
   // 갈라진다. 검증 쪽 질문은 그대로 둔다.
+  const lang = a.lang ?? 'en'
   const r =
     task.status === 'validating'
-      ? createGate(
-          s,
-          { taskId: task.id, question: '앱이 재시작되어 검증이 중단되었습니다. 다시 검증할까요?' },
-          now
-        )
-      : blockForReview(s, { taskId: task.id, reason: '앱이 재시작되어 검토가 중단되었습니다' }, now)
+      ? createGate(s, { taskId: task.id, question: t(lang, 'jobs.gate.validationInterrupted') }, now)
+      : blockForReview(s, { taskId: task.id, reason: t(lang, 'jobs.gate.reviewInterrupted'), lang }, now)
   // 전이가 막히면 그 Task 는 그대로 둔다 — 잃는 것보다 낫다
   if (!r.ok) return { state: s, interrupted: null, resume: null, stuck: true }
   return {
@@ -2248,7 +2248,7 @@ function reviewNeverStarted(s: OrchState, taskId: string): boolean {
  *  Dispatch that never existed. */
 export function writeOffDispatch(
   s: OrchState,
-  a: { dispatchId: string },
+  a: { dispatchId: string; lang?: Lang },
   now: string
 ): {
   state: OrchState
@@ -2265,7 +2265,7 @@ export function writeOffDispatch(
     ...s,
     dispatches: replace(s.dispatches, endedUnproven(dispatch, now))
   }
-  const r = interruptStalledTask(ended, { taskId: dispatch.taskId }, now)
+  const r = interruptStalledTask(ended, { taskId: dispatch.taskId, lang: a.lang }, now)
   return { state: r.state, closed: true, interrupted: r.interrupted, resume: r.resume, stuck: r.stuck }
 }
 

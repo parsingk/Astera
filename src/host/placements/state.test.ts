@@ -115,7 +115,7 @@ describe('what a remote says of one work order', () => {
     const s = placed({ status: 'reviewing' })
     const held = blockForReview(s, { taskId: work(s).task!.id, reason: 'no reviewer' }, NOW)
     if (!held.ok) throw new Error(held.error)
-    expect(at(held.state)).toEqual({ at: 'question', questionId: held.value.id, text: '검토를 실행할 수 없습니다: no reviewer', who: 'person' })
+    expect(at(held.state)).toEqual({ at: 'question', questionId: held.value.id, text: 'The review could not be run: no reviewer', who: 'person' })
     const asked = message(withDispatch(placed({ status: 'dispatched' })), { type: 'question', subject: 'Which?', body: 'Which one?', options: ['a'] })
     expect(at(asked)).toEqual({ at: 'question', questionId: 'msg_1', text: 'Which one?', options: ['a'], who: 'coordinator' })
     expect(at({ ...asked, messages: [{ ...asked.messages[0], answered: true, answerBody: 'a' }] })).toEqual({ at: 'working' })

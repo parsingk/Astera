@@ -352,6 +352,7 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
     getState: () => d.deps().getState(),
     setState: (n) => d.deps().setState(n),
     now: d.now,
+    lang: langNow,
     log,
     accounts,
     loginStatus,
@@ -392,6 +393,7 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
         getState: () => d.deps().getState(),
         setState: (n) => d.deps().setState(n),
         now: d.now,
+        lang: langNow,
         log,
         specsDir: d.specsDir,
         external: {
@@ -687,7 +689,7 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
       // The read and the commit are one step: nothing awaited between them
       // What this Host runs now, reviews and external agents' work alike, is not an orphan
       const owned = externalInFlight()
-      const r = closeOrphans(deps.getState(), { owned, ...(o?.startedBefore !== undefined ? { startedBefore: o.startedBefore } : {}) }, d.now())
+      const r = closeOrphans(deps.getState(), { owned, lang: langNow(), ...(o?.startedBefore !== undefined ? { startedBefore: o.startedBefore } : {}) }, d.now())
       if (r.closed.length === 0) return
       await deps.setState(r.state)
       log(`closed the external reviews nobody owns now: ${r.closed.join(', ')}`)

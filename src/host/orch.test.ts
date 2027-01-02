@@ -4279,6 +4279,20 @@ describe('Host-local spawn (S2)', () => {
     expect(logs.some((l) => l.startsWith('startValidation was not forwarded'))).toBe(true)
     expect(checks.startValidation).not.toHaveBeenCalled()
   })
+  it('asks about a check its start finds cut off in the language of the settings, as they are then', async () => {
+    const job = createJob(emptyState(), { objective: 'o', cwd: 'D:/p' }, NOW); if (!job.ok) throw new Error(job.error)
+    const run = startJobRun(job.state, job.value.id, NOW); if (!run.ok) throw new Error(run.error)
+    const task = createTask(run.state, { runId: run.value.id, title: 't', spec: 's', deps: [] }, NOW); if (!task.ok) throw new Error(task.error)
+    const left = { ...task.state, tasks: task.state.tasks.map((x) => (x.id === task.value.id ? { ...x, status: 'validating' } : x)) }
+    const asked = async (drive?: Parameters<typeof createHostOrch>[0]['drive']): Promise<string[]> => {
+      await fs.writeFile(path.join(dir, 'orchestration.json'), JSON.stringify(left))
+      const orch = orchOver({ hasApp: () => false, ...(drive ? { drive } : {}) })
+      await orch.loadUnattended()
+      return orch.state().gates.map((g) => g.question)
+    }
+    expect(await asked({ owns: () => true, checks: { ...noChecks(), lang: vi.fn(async () => 'ja' as const) } })).toEqual(['アプリが再起動したため、検査が中断されました。もう一度検査しますか?'])
+    expect(await asked()).toEqual(['The app restarted and the checks were cut off. Run them again?'])
+  })
   it('answers validation-stop for the app only', async () => {
     const validationStop = vi.fn(() => true)
     const orch = orchOver({ validationStop })

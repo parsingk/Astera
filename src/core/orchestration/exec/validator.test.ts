@@ -4,6 +4,7 @@ import { absPath } from '../../testPaths'
 import { PTY_LOST_SIGHT_EXIT_CODE } from '../../sessions/pty'
 import { CHECK_TIMEOUT_MS, type CheckResult } from '../types'
 import type { ReadReport } from '../../tests/read'
+import type { Lang } from '../../i18n'
 
 const settledCalls = (): {
   onSettled: (a: { taskId: string; results: CheckResult[] }) => Promise<void>
@@ -198,6 +199,24 @@ describe('TaskValidator', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('says why in the app’s language, and in English without one', async () => {
+    const why = async (lang?: () => Lang): Promise<string[]> => {
+      const runner = fakeRunner()
+      const said: string[] = []
+      const v = new TaskValidator({ runner, onSettled: async () => {}, onCannotRun: async (a) => void said.push(a.reason), ...(lang ? { lang } : {}) })
+      v.enqueue({ taskId: 'tsk_1', cwd: 'D:/w1', configIds: ['cfg1'] })
+      await vi.waitFor(() => expect(runner.started).toHaveLength(1))
+      v.markStopped('run_1')
+      v.onRunExit({ runId: 'run_1', exitCode: 1 })
+      await vi.waitFor(() => expect(said).toHaveLength(1))
+      v.enqueue({ taskId: 'tsk_2', cwd: 'D:/w1', configIds: [] })
+      await vi.waitFor(() => expect(said).toHaveLength(2))
+      return said
+    }
+    expect(await why()).toEqual(['a person stopped them', 'the list of checks is empty'])
+    expect(await why(() => 'ko')).toEqual(['사용자가 검증 실행을 정지했습니다', '검증할 check 목록이 비어 있습니다'])
   })
 
   // 다른 cwd 는 서로 막지 않는다 — 워크트리 워커들이 동시에 검증될 수 있어야 한다
@@ -447,7 +466,7 @@ describe('TaskValidator — markStopped', () => {
     v.onRunExit({ runId: runner.started[0].runId, exitCode: 1 })
     await vi.waitFor(() => expect(reasons).toHaveLength(1))
     expect(reasons[0].taskId).toBe('tsk_1')
-    expect(reasons[0].reason).toContain('정지')
+    expect(reasons[0].reason).toContain('stopped')
     expect(calls).toHaveLength(0) // 실패로 정산되지 않았다 — consecutiveFailures 가 오르지 않는다
   })
 
@@ -717,7 +736,7 @@ describe('TaskValidator — 여러 check', () => {
     v.markStopped('run_1')
     v.onRunExit({ runId: 'run_1', exitCode: 1 })
     await vi.waitFor(() => expect(cannot).toHaveLength(1))
-    expect(cannot[0]).toContain('정지')
+    expect(cannot[0]).toContain('stopped')
     expect(runner.started).toHaveLength(1)
   })
 

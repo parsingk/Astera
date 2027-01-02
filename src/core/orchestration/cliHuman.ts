@@ -265,10 +265,10 @@ const asList = (data: Record<string, unknown>, key: string): Record<string, unkn
   return Array.isArray(v) ? (v as Record<string, unknown>[]) : []
 }
 
-/** A phone's six digits as both screens show them. */
 /** Each of the phones' addresses with the port. `now`, when it is known: those a phone can connect at, and the others say so. */
 const eachAt = (addresses: unknown, port: unknown, now?: unknown): string =>
   (Array.isArray(addresses) ? addresses : []).map((a) => `${str(a)}:${str(port)}${Array.isArray(now) && !now.includes(a) ? ' (not now)' : ''}`).join(', ')
+/** A phone's six digits as both screens show them. */
 const digitsText = (v: unknown): string => str(v).replace(/^(\d{3})(\d{3})$/, '$1 $2')
 
 /** What a phone may do, and the projects it may see, by name where the project is still there. */

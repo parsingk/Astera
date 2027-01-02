@@ -1034,8 +1034,11 @@ export function createHostOrch(a: {
       // aside … — it is not a report this app can read" about a report that applied perfectly well.
       const queued = await readPendingReports({ dir: pendingReportsDirIn(a.profileDir), log: a.log })
       const alive = a.aliveSessionIds()
+      // What this start asks a person, in the language of the settings as they are now
+      const lang = a.drive ? await a.drive.checks.lang() : undefined
       loadResult = await store.load({
         aliveSessionIds: alive,
+        ...(lang ? { lang } : {}),
         reportedDispatchIds: reportedDispatchIdsOf(queued.map((q) => q.report))
       })
       // The restart cleanup is a transition like any other (the app did this at its boot): every worker it
@@ -1371,7 +1374,7 @@ export function createHostOrch(a: {
       writeOff: async (r) => {
         const dispatchId = String(r.args.dispatchId)
         if (!heldOnlyByReport.has(dispatchId)) return
-        const res = writeOffDispatch(store.get(), { dispatchId }, a.now())
+        const res = writeOffDispatch(store.get(), { dispatchId, lang: a.drive?.checks.langNow() }, a.now())
         if (!res.closed) return
         await depsFor(throwaway(), HOST_ACTOR).setState(res.state)
         a.log(

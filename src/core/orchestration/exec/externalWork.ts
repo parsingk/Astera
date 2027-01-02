@@ -41,6 +41,7 @@ import type { ProcLike } from '../../sessions/proc'
 import { canWork, presetOf } from '../../settings/externalReviewers'
 import { declaredAgentOf, declaredStopOf } from '../../agents/declared'
 import type { AgentPermissionMode } from '../../types'
+import { t, type Lang } from '../../i18n'
 import { endedUnproven, gateOrFail, workSandboxed, type OrchState } from '../state'
 import type { Dispatch } from '../types'
 import { commitDuty, externalRepairSection, lackingSection, revisionSection, specFileName, type RepairSection } from './coordinator'
@@ -205,6 +206,8 @@ export function createExternalWorks(c: {
   getState(): OrchState
   setState(next: OrchState): Promise<void>
   now(): string
+  /** The app's language, which a person is asked in */
+  lang(): Lang
   log(m: string): void
   specsDir: string
   external: ExternalWorkDeps
@@ -343,7 +346,7 @@ export function createExternalWorks(c: {
         gateOrFail(
           closed,
           taskId,
-          `외부 에이전트가 이 Task 를 끝내지 못했습니다: ${reason}\n기록: ${logFile}\n이 질문에 답하면 Task 가 다시 준비 상태가 되고 같은 에이전트가 다시 맡습니다. 끝난 일을 그대로 닫으려면 task-update --status completed 를 쓰세요.`,
+          `${t(c.lang(), 'jobs.gate.externalWorkFailed', { reason, file: logFile })}\n${t(c.lang(), 'jobs.gate.externalWorkAnswer')}`,
           c.now()
         )
       )
@@ -427,7 +430,7 @@ export function createExternalWorks(c: {
       pauseClock()
       try {
         const labels = req.options.map(labelOf)
-        const question = permissionText(name, req)
+        const question = permissionText(c.lang(), name, req)
         let questionId: string | undefined
         while (!stopped && !cancelling) {
           let reply: { status: number; body: unknown }

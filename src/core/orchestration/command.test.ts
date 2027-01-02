@@ -3480,6 +3480,19 @@ describe('검토 Dispatch 가 스스로 끝나지 못했을 때 — handleExit �
     expect(deps.getState().tasks[0].consecutiveFailures).toBeLessThan(FAILURE_LIMIT)
   })
 
+  it('asks in the app’s language, and in English when that cannot be read', async () => {
+    const asked = async (lang?: OrchServerDeps['lang']): Promise<string> => {
+      const { deps, reviewId } = await seedReviewing()
+      if (lang) deps.lang = lang
+      await handleExit(deps, { sessionId: 'sess_review', exitCode: 1 })
+      return deps.getState().gates[0].question.replace(reviewId, 'dsp')
+    }
+    const en = /^The review could not be run: the reviewer's session ended without a report \(dispatch=dsp\)\n/
+    expect(await asked()).toMatch(en)
+    expect(await asked(async () => { throw new Error('the app is gone') })).toMatch(en)
+    expect(await asked(() => 'ko')).toMatch(/^검토를 실행할 수 없습니다: 검토자의 세션이 보고 없이 끝났습니다\(dispatch=dsp\)\n/)
+  })
+
   // 구현 Dispatch 의 종료는 한 글자도 달라지지 않는다 — Task 는 dispatched 에 남고(--retry-of 가
   // 집어 간다) 카운터는 올라간다.
   it('구현 Dispatch 가 죽으면 Gate 를 열지 않고 기존 동작 그대로다', async () => {
@@ -14629,6 +14642,7 @@ describe('tasks-review (task-review)', () => {
       getState: () => x.deps.getState(),
       setState: (n) => x.deps.setState(n),
       now: () => NOW,
+      lang: () => 'en',
       log: () => {},
       accounts: () => [
         { id: 'c1', label: 'c1', configDir: '/cfg/c1', color: '#000', createdAt: NOW, provider: 'claude' },

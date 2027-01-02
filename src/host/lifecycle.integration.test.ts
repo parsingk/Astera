@@ -154,7 +154,7 @@ async function boot(p: { profileDir: string; home: string; repo: string }, gh: F
   const box: { orch: HostOrch | null } = { orch: null }
   const orchOf = (): HostOrch => box.orch!
   const worktrees = createHostWorktrees({
-    profileDir: p.profileDir, homeDir: p.home, ptys: registry, procs, getState: () => orchOf().state(), broadcast: () => {}, log,
+    profileDir: p.profileDir, homeDir: p.home, ptys: registry, procs, getState: () => orchOf().state(), lang: () => 'en', broadcast: () => {}, log,
     app: { hasApp: () => false, act: async () => { throw new Error('the rig’s app answers no act') } }, closeTimeoutMs: 500, pollMs: 10
   })
   await worktrees.load()
