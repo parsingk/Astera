@@ -104,6 +104,7 @@ import { RunToolbar } from './components/RunToolbar'
 import { RunConfigManager } from './components/RunConfigManager'
 import { BottomPanel } from './components/BottomPanel'
 import { ToastHost } from './components/ToastHost'
+import { InstallingNotice } from './components/InstallingNotice'
 import { UpdateGate } from './components/UpdateGate'
 import { ShortcutSettings } from './components/ShortcutSettings'
 import { TerminalFontSettings } from './components/TerminalFontSettings'
@@ -487,7 +488,8 @@ function UpdateIndicator({
   onInstall: () => void
 }): React.JSX.Element | null {
   const { t } = useI18n()
-  if (!update || update.state === 'init' || update.state === 'uptodate') return null
+  // 'installing' has the whole window to itself (InstallingNotice)
+  if (!update || update.state === 'init' || update.state === 'uptodate' || update.state === 'installing') return null
   if (update.state === 'downloaded')
     return (
       <button className="tb-update-btn" onClick={onInstall}>
@@ -8779,6 +8781,7 @@ export default function App(): React.JSX.Element {
           onRetry={() => void window.api.update.check()}
         />
       )}
+      {update?.state === 'installing' && <InstallingNotice version={update.version ?? ''} />}
       <div className="workbench">
         <nav className="rail">
           <button

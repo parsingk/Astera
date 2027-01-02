@@ -2110,6 +2110,10 @@ export const es: Catalog = {
   'update.confirm.body': 'Se finalizarán las sesiones en curso ({count}). ¿Continuar?',
   'update.confirm.bodyKept': 'Las sesiones en curso ({count}) siguen ejecutándose mientras Astera se reinicia. Que la versión nueva las recupere depende de la actualización, así que puede que no vuelvan. ¿Continuar?',
   'update.confirm.bodyMixed': 'De las sesiones en curso, las conservadas ({kept}) siguen ejecutándose mientras Astera se reinicia y las demás ({ended}) se finalizarán. Que la versión nueva recupere las conservadas depende de la actualización. ¿Continuar?',
+  // InstallingNotice.tsx — covers the window for the moment before a macOS update closes it
+  'update.installing.title': 'Instalando v{version}',
+  'update.installing.body': 'Esta ventana se cierra y Astera se abre sola en unos 10 segundos.',
+  'update.installing.wait': 'Hasta entonces, no abras Astera.',
   // UpdateGate.tsx — the screen that covers the app when the version is below the minimum the release policy sets
   'update.gate.title': 'Hay que actualizar',
   'update.gate.body': 'Actualiza a la versión {version}',

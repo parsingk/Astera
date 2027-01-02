@@ -2544,6 +2544,8 @@ export interface UpdateStatus {
    * Squirrel.Mac refused to stage it, so restarting cannot install it and the person has to drag the
    * new app in themselves. See src/main/manualInstall.ts for why that refusal is permanent on an
    * ad-hoc-signed release rather than something a retry fixes.
+   *
+   * `installing` is macOS-only too: the app is about to quit for the install (src/main/installNotice.ts).
    */
   state:
     | 'init'
@@ -2553,6 +2555,7 @@ export interface UpdateStatus {
     | 'downloading'
     | 'downloaded'
     | 'manual'
+    | 'installing'
     | 'error'
   version?: string
   percent?: number
