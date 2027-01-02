@@ -1,9 +1,9 @@
 // `astera mcp serve` (MCP design §4): the SDK's McpServer over stdio, every tool one Host command
 // through the link. stdout is the protocol's; every diagnostic goes to stderr.
-import type { Readable, Writable } from 'node:stream'
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import { PassThrough, type Readable, type Writable } from 'node:stream'
+import { McpServer, type CallToolResult } from '@modelcontextprotocol/server'
+import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
+import { z } from 'zod'
 import { connectHost } from '../../core/host/connect'
 import {
   codeForStatus,
@@ -536,7 +536,7 @@ export function createMcpServer(a: { link: HostLink; version: string; log(m: str
       {
         title: t.title,
         description: t.description,
-        inputSchema: t.inputSchema,
+        inputSchema: z.object(t.inputSchema),
         annotations: { readOnlyHint: t.readOnly, destructiveHint: false, idempotentHint: t.readOnly, openWorldHint: false }
       },
       async (input: Record<string, unknown>) => {
@@ -659,7 +659,13 @@ export async function serveMcp(a: {
   // The transport's own onclose belongs to the SDK (Protocol.connect chains it); the server's hook
   // fires on every close, ours below or one the transport makes on a broken stream.
   const closed = new Promise<void>((resolve) => (server.server.onclose = resolve))
-  await server.connect(new StdioServerTransport(stdin, a.stdout ?? process.stdout))
+  // The transport closes itself when the stream it reads ends, which drops the answers of calls in flight; the end of
+  // stdin is waited for below, so the transport reads a stream that does not end with it. A pipe carries no error, and one
+  // nobody listens for would end the process: a broken stdin also closes, which is what is waited for
+  const input = new PassThrough()
+  stdin.on('error', (err: Error) => log(`stdin failed: ${err.message}`))
+  stdin.pipe(input, { end: false })
+  await server.connect(new StdioServerTransport(input, a.stdout ?? process.stdout))
 
   const ended = new Promise<void>((resolve) => {
     stdin.once('end', resolve)
@@ -684,6 +690,7 @@ export async function serveMcp(a: {
   clearTimeout(cap)
   await server.close()
   await closed
+  stdin.unpipe(input)
   link.close()
   runtimes.close()
 }

@@ -529,6 +529,7 @@ export const ko = {
   'settings.credentials.actor.outside': 'Astera 밖의 프로그램',
   'settings.credentials.outcome.ok': '성공',
   'settings.credentials.outcome.failed': '실패',
+  'settings.credentials.outcome.unknown': '알 수 없음',
   'settings.credentials.evidence.managed': 'Astera 를 거쳐',
   'settings.credentials.evidence.observed': '내 로그인으로 Astera 가 실행',
   // What each action and coverage note is called (core/audit/phrases.ts): the screen says these, the CLI says the English

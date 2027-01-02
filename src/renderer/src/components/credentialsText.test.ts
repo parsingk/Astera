@@ -157,6 +157,13 @@ describe('credentialsText', () => {
       ko
     )
     expect(gh).toMatchObject({ who: 'Astera 자동 작업', action: 'CI 다시 실행', outcome: '실패', evidence: '내 로그인으로 Astera 가 실행' })
+    // A call that was sent and never answered (MCP 2026-07-28 design §4.4)
+    const lost = useLine(
+      { id: 'cu_3', at: '2026-10-26T10:00:00.000Z', actor: 'session', sessionId: 's1', entryId: 'mcp:m1', provider: 'mcp', action: 'mcp.call', resource: 'linear/create_issue', outcome: 'unknown', evidence: 'managed', requestId: 'r' },
+      () => undefined,
+      ko
+    )
+    expect(lost.outcome).toBe('알 수 없음')
   })
 
   it('pages the uses by the last row shown when the Host says there are more', () => {

@@ -1,8 +1,7 @@
 // MCP resources and prompts (P2-A). A resource is a read the tools already make: the same Host
 // command through the same read path (`hostRead`, server.ts), so a resource and its tool return the
 // same JSON. Prompts are text only: they name tools and arguments and call nothing.
-import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js'
+import { McpServer, ProtocolError, ProtocolErrorCode, ResourceTemplate } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { dataFor, nextStepsFor } from '../../core/orchestration/cliOutput'
 import { LIST_LIMIT, orderAndCut } from './lists'
@@ -13,13 +12,13 @@ type Read = (cmd: string, tool: string, args: Record<string, unknown>) => Promis
 
 const JSON_TYPE = 'application/json'
 
-/** A read's result as the JSON its tool puts in structuredContent, or the McpError for its refusal. */
+/** A read's result as the JSON its tool puts in structuredContent, or the ProtocolError for its refusal. */
 async function shapedOrThrow(read: Read, cmd: string, tool: string, args: Record<string, unknown>): Promise<unknown> {
   const r = await read(cmd, tool, args)
   if (r.ok) return r.shaped
   // A missing or malformed id is the caller's parameter; anything else is the Host's or the link's.
-  const code = r.code === 'NOT_FOUND' || r.code === 'INVALID_ARGUMENTS' ? ErrorCode.InvalidParams : ErrorCode.InternalError
-  throw new McpError(code, `${r.code}: ${r.message}`, {
+  const code = r.code === 'NOT_FOUND' || r.code === 'INVALID_ARGUMENTS' ? ProtocolErrorCode.InvalidParams : ProtocolErrorCode.InternalError
+  throw new ProtocolError(code, `${r.code}: ${r.message}`, {
     code: r.code,
     message: r.message,
     nextSteps: nextStepsFor({ code: r.code, cmd })
@@ -27,7 +26,7 @@ async function shapedOrThrow(read: Read, cmd: string, tool: string, args: Record
 }
 
 const variable = (v: string | string[] | undefined): string => {
-  const bad = (why: string): McpError => new McpError(ErrorCode.InvalidParams, `INVALID_ARGUMENTS: ${why}`)
+  const bad = (why: string): ProtocolError => new ProtocolError(ProtocolErrorCode.InvalidParams, `INVALID_ARGUMENTS: ${why}`)
   const raw = Array.isArray(v) ? v[0] : v
   let id: string
   try {
@@ -108,10 +107,10 @@ export function registerPrompts(server: McpServer): void {
     {
       title: 'Delegate a large task to Astera',
       description: 'Hand a large task to an Astera Job, run it, and follow it until it is done or needs an answer.',
-      argsSchema: {
+      argsSchema: z.object({
         objective: z.string().min(1).max(MCP_LIMITS.objective).describe('What the Job should achieve.'),
         projectId: z.string().min(1).max(MCP_LIMITS.id).optional().describe('The Astera project to run it in. Without one, the prompt starts with list_projects.')
-      }
+      })
     },
     ({ objective, projectId }) =>
       message([
@@ -134,7 +133,7 @@ export function registerPrompts(server: McpServer): void {
     {
       title: 'Inspect a failed Run',
       description: 'Find out why an Astera Run failed, from its state, its last failure, its check output and its worker output.',
-      argsSchema: { runId: z.string().min(1).max(MCP_LIMITS.id).describe('The Run to inspect.') }
+      argsSchema: z.object({ runId: z.string().min(1).max(MCP_LIMITS.id).describe('The Run to inspect.') })
     },
     ({ runId }) =>
       message([
@@ -153,7 +152,7 @@ export function registerPrompts(server: McpServer): void {
     {
       title: 'Resume a blocked Job',
       description: 'Answer what blocks an Astera Run, then resume it and check that it moves.',
-      argsSchema: { runId: z.string().min(1).max(MCP_LIMITS.id).describe('The blocked Run.') }
+      argsSchema: z.object({ runId: z.string().min(1).max(MCP_LIMITS.id).describe('The blocked Run.') })
     },
     ({ runId }) =>
       message([

@@ -523,6 +523,7 @@ export const en: Record<keyof typeof ko, string> = {
   'settings.credentials.actor.outside': 'A program outside Astera',
   'settings.credentials.outcome.ok': 'Done',
   'settings.credentials.outcome.failed': 'Failed',
+  'settings.credentials.outcome.unknown': 'Unknown',
   'settings.credentials.evidence.managed': 'Through Astera',
   'settings.credentials.evidence.observed': 'Run by Astera with your login',
   'audit.action.process.execute': 'run a command',

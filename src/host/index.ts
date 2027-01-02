@@ -484,7 +484,7 @@ async function main(): Promise<void> {
         provider: 'mcp',
         action: 'mcp.call',
         resource: `${c.serverName}/${c.tool}`,
-        outcome: c.ok ? 'ok' : 'failed',
+        outcome: c.outcome,
         evidence: 'managed'
       })
     }

@@ -6,9 +6,7 @@ import http from 'node:http'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
-import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js'
+import { Client, StreamableHTTPClientTransport, type StandardSchemaV1 } from '@modelcontextprotocol/client'
 import { removeFixture } from '../../core/testFixtures'
 import { createTokenTable } from './tokens'
 import { createUpstreamPool } from './upstream'
@@ -87,8 +85,8 @@ describe('the MCP Gateway', () => {
     await c.callTool({ name: 'echo', arguments: { text: 'hi' } })
     await c.callTool({ name: 'crash', arguments: {} }).catch(() => {})
     expect(calls).toEqual([
-      { ownerId: 'p1', serverId: 'mcp-echo', serverName: 'echo', tool: 'echo', ok: true },
-      { ownerId: 'p1', serverId: 'mcp-echo', serverName: 'echo', tool: 'crash', ok: false }
+      { ownerId: 'p1', serverId: 'mcp-echo', serverName: 'echo', tool: 'echo', outcome: 'ok' },
+      { ownerId: 'p1', serverId: 'mcp-echo', serverName: 'echo', tool: 'crash', outcome: 'unknown' }
     ])
   })
 
@@ -117,8 +115,8 @@ describe('the MCP Gateway', () => {
     const a = await h.session(TOKEN)
     const b = await h.session(OTHER)
     const heard: string[] = []
-    a.setNotificationHandler(ToolListChangedNotificationSchema, async () => void heard.push('a'))
-    b.setNotificationHandler(ToolListChangedNotificationSchema, async () => void heard.push('b'))
+    a.setNotificationHandler('notifications/tools/list_changed', async () => void heard.push('a'))
+    b.setNotificationHandler('notifications/tools/list_changed', async () => void heard.push('b'))
     await a.callTool({ name: 'changed', arguments: {} })
     await new Promise((r) => setTimeout(r, 300))
     expect(await h.pids()).toHaveLength(1)
@@ -166,7 +164,7 @@ describe('the MCP Gateway, after the final review', () => {
     const c = await h.session()
     const started = Date.now()
     const r = await c.callTool({ name: 'hang', arguments: {} }).then(() => 'answered', (e: Error) => e.message)
-    expect(r).toMatch(/timed out/i)
+    expect(r).toContain('No answer came from echo within 1 s. The call was sent and may have taken effect: check before calling it again.')
     expect(Date.now() - started).toBeLessThan(10_000)
     expect(h.pool.states()).toEqual([expect.objectContaining({ serverId: 'mcp-echo', state: 'failed', lastError: expect.stringMatching(/timed out/i) })])
     expect(text(await c.callTool({ name: 'echo', arguments: { text: 'ok' } }))).toBe('echo: ok')
@@ -194,5 +192,114 @@ describe('the MCP Gateway, after the final review', () => {
     const started = Date.now()
     await h.gateway.close()
     expect(Date.now() - started).toBeLessThan(2000)
+  })
+})
+
+/** What a call ended as for the session: its text, or its error's message. */
+const ending = (p: Promise<unknown>): Promise<unknown> => p.then(text, (e: { message: string }) => ({ message: e.message }))
+/** Reads a result with every field it came with. */
+const raw: StandardSchemaV1<unknown, Record<string, unknown>> = { '~standard': { version: 1, vendor: 'test', validate: (value) => ({ value: value as Record<string, unknown> }) } }
+
+// MCP 2026-07-28 design §4.3: the session is served the older revision whichever one the server speaks
+describe.each([['an older revision', undefined], ['2026-07-28 only', 'modern']])('the MCP Gateway before a server of %s', (_name, mode) => {
+  it('serves its tools, its instructions, its changes and the folder it works in', async () => {
+    const h = await rig({ mode })
+    const c = await h.session()
+    const heard: string[] = []
+    c.setNotificationHandler('notifications/tools/list_changed', async () => void heard.push('tools'))
+    expect(c.getServerVersion()?.name).toBe('echo-fixture')
+    expect(c.getInstructions()).toBe('fixture')
+    expect((await c.listTools()).tools.map((t) => t.name)).toContain('echo')
+    expect(text(await c.callTool({ name: 'echo', arguments: { text: 'hi' } }))).toBe('echo: hi')
+    expect(text(await c.callTool({ name: 'roots', arguments: {} }))).toContain('repo')
+    await c.callTool({ name: 'changed', arguments: {} })
+    await expect.poll(() => heard).toEqual(['tools'])
+  })
+
+  it('passes what the specification does not define both ways (M-06)', async () => {
+    const h = await rig({ mode })
+    const c = await h.session()
+    const r = (await c.request({ method: 'tools/call', params: { name: 'params', arguments: {}, 'x-mine': 5 } }, raw)) as Record<string, unknown>
+    expect(JSON.parse(text(r))).toMatchObject({ name: 'params', 'x-mine': 5 })
+    expect(r['x-extra']).toBe('kept')
+    expect((await c.request({ method: 'tools/list', params: {} }, raw))['x-extra']).toBe('kept')
+  })
+
+  it('passes on the progress of a call', async () => {
+    const h = await rig({ mode })
+    const c = await h.session()
+    const seen: unknown[] = []
+    await c.callTool({ name: 'progress', arguments: {} }, { onprogress: (p) => void seen.push(p) })
+    expect(seen).toEqual([{ progress: 1, total: 2, message: 'halfway' }])
+  })
+
+  it('passes on the server’s own error, and says what a request for input means here (M-08)', async () => {
+    const h = await rig({ mode })
+    const c = await h.session()
+    await expect(c.callTool({ name: 'refuse', arguments: {} })).rejects.toMatchObject({ code: -32050, message: 'not today', data: { why: 'rest' } })
+    await expect(c.callTool({ name: 'ask', arguments: {} })).rejects.toMatchObject({ message: 'echo asked for input from the person, which shared servers cannot do in Astera.' })
+  })
+
+  it('records how each call ended: answered, failed, or with no answer (M-07)', async () => {
+    const calls: string[] = []
+    const h = await rig({ mode, options: { toolTimeoutSec: 1 }, onToolCall: (c) => void calls.push(`${c.tool} ${c.outcome}`) })
+    const c = await h.session()
+    await c.callTool({ name: 'echo', arguments: {} })
+    await c.callTool({ name: 'fail', arguments: {} })
+    await ending(c.callTool({ name: 'refuse', arguments: {} }))
+    await ending(c.callTool({ name: 'ask', arguments: {} }))
+    await ending(c.callTool({ name: 'hang', arguments: {} }))
+    expect(await ending(c.callTool({ name: 'crash', arguments: {} }))).toMatchObject({ message: 'echo stopped before it answered. The call was sent and may have taken effect: check before calling it again.' })
+    expect(calls).toEqual(['echo ok', 'fail failed', 'refuse failed', 'ask failed', 'hang unknown', 'crash unknown'])
+  })
+
+  it('records a cancelled call as one with no answer, and does not show the server as failed for it (M-07)', async () => {
+    const calls: string[] = []
+    const h = await rig({ mode, onToolCall: (c) => void calls.push(`${c.tool} ${c.outcome}`) })
+    const c = await h.session()
+    const stop = new AbortController()
+    const hanging = ending(c.callTool({ name: 'hang', arguments: {} }, { signal: stop.signal }))
+    await new Promise((r) => setTimeout(r, 200))
+    stop.abort()
+    await hanging
+    await expect.poll(() => calls).toEqual(['hang unknown'])
+    expect(h.pool.states()).toEqual([{ serverId: 'mcp-echo', processes: 1, state: 'running' }])
+  })
+})
+
+describe('the MCP Gateway before a server of 2026-07-28 only', () => {
+  it('does not offer what that revision has no request for', async () => {
+    const h = await rig({ mode: 'modern' })
+    const caps = (await h.session()).getServerCapabilities()
+    expect(caps?.tools).toEqual({ listChanged: true })
+    expect(caps?.logging).toBeUndefined()
+    expect(caps?.resources?.subscribe).toBeUndefined()
+  })
+
+  it('gives an output that is not an object in the older revision’s shape, as its tool list says', async () => {
+    const h = await rig({ mode: 'modern' })
+    const c = await h.session()
+    const list = (await c.listTools()).tools.find((t) => t.name === 'list')
+    expect(list?.outputSchema).toMatchObject({ type: 'object', properties: { result: { type: 'array' } } })
+    // The client checks the result against the schema it was given
+    expect(await c.callTool({ name: 'list', arguments: {} })).toMatchObject({ structuredContent: { result: [1, 2] }, content: [{ type: 'text', text: '[1,2]' }] })
+  })
+
+  it('answers a server that asks the person without looking whether it can (M-08)', async () => {
+    const h = await rig({ mode: 'modern' })
+    const c = await h.session()
+    await expect(c.callTool({ name: 'ask', arguments: { quietly: true } })).rejects.toMatchObject({ message: 'echo asked for input from the person, which shared servers cannot do in Astera.' })
+  })
+})
+
+describe('the MCP Gateway before a server of an older revision', () => {
+  it('passes the log level and a resource’s subscription to the server', async () => {
+    const h = await rig()
+    const c = await h.session()
+    await c.setLoggingLevel('warning')
+    await c.subscribeResource({ uri: 'fixture://one' })
+    const events = await fs.readFile(`${h.pidFile}.events`, 'utf8')
+    expect(events).toContain('logging/setLevel')
+    expect(events).toContain('resources/subscribe')
   })
 })

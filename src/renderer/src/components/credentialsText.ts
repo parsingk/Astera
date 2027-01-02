@@ -159,7 +159,8 @@ const ACTORS: Record<CredentialUse['actor'], MessageKey> = {
 
 const OUTCOMES: Record<CredentialUse['outcome'], MessageKey> = {
   ok: 'settings.credentials.outcome.ok',
-  failed: 'settings.credentials.outcome.failed'
+  failed: 'settings.credentials.outcome.failed',
+  unknown: 'settings.credentials.outcome.unknown'
 }
 
 const EVIDENCE: Record<CredentialUse['evidence'], MessageKey> = {

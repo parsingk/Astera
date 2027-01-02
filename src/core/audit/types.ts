@@ -162,7 +162,8 @@ export interface CredentialUse {
   action: 'mcp.call' | 'agent.env' | 'github.read' | 'github.pr.create' | 'github.ci.rerun' | 'github.write' | 'git.remote.write'
   /** `<server>/<tool>`, or `owner/repo` with `#123` or a run id. */
   resource: string
-  outcome: 'ok' | 'failed'
+  /** `unknown`: the request was sent and no answer came, so what it did is not known. */
+  outcome: 'ok' | 'failed' | 'unknown'
   /** `managed`: a stored secret reached the tool through Astera; `observed`: Astera ran it with a login it does not manage. */
   evidence: 'managed' | 'observed'
   requestId: string

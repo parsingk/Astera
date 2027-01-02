@@ -4,13 +4,16 @@
 // extension secret store and none of Astera's own variables, stopped once no session has used it for a while, and
 // started again after a backoff when it dies. A server that cannot start fails with its reason; nothing here hangs a
 // session or throws into the Host.
+//
+// A server may speak MCP 2025-11-25 or older, or only 2026-07-28 (MCP 2026-07-28 design §4.2). The older is tried first,
+// so a server of it starts once and as it always did; one that answers `initialize` with an error is started again as a
+// server of the new revision.
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
-import { ListRootsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
+import { Client, ProtocolError, type SubscriptionFilter } from '@modelcontextprotocol/client'
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import { comparablePath } from '../../core/files/tree'
 import { extensionSecrets } from '../../core/extensions/secrets'
 import type { McpExtension } from '../../core/extensions/types'
@@ -56,8 +59,10 @@ export function upstreamArgs(server: McpExtension): string[] {
   return server.isolation === 'session' && browser && !args.includes('--isolated') ? [...args, '--isolated'] : args
 }
 
+const definitionOf = (s: McpExtension) => ({ command: s.command, args: s.args, cwd: s.cwd, env: s.env, options: s.options })
+
 export function upstreamKey(server: McpExtension, folder: string, sessionToken: string): UpstreamKey {
-  const definition = { command: server.command, args: server.args, cwd: server.cwd, env: server.env, options: server.options }
+  const definition = definitionOf(server)
   return createHash('sha256')
     .update(JSON.stringify([server.id, comparablePath(folder), definition, server.isolation === 'session' ? sessionToken : '']))
     .digest('hex')
@@ -86,6 +91,12 @@ interface Entry {
   closing: boolean
 }
 
+const NEW_REVISION = '2026-07-28'
+
+/** The SDK asks a server what it speaks in a second, short-lived process of it, unless the transport is a subclass of its
+ *  own: that one is asked in the process that then serves. */
+class SameProcessTransport extends StdioClientTransport {}
+
 /** Ends a process and everything it started. On Windows a server started through a .cmd shim (npx) is cmd.exe's child,
  *  which the SDK's close leaves running, so the tree goes first. */
 function killTree(pid: number): Promise<void> {
@@ -111,6 +122,9 @@ export function createUpstreamPool(d: {
   const startTimeoutMs = d.startTimeoutMs ?? UPSTREAM_START_TIMEOUT_MS
   const now = d.now ?? Date.now
   const entries = new Map<UpstreamKey, Entry>()
+  /** The servers found to speak only the new revision, by definition: they are started as such from then on, in every
+   *  folder and session, until a start fails. */
+  const speaksNew = new Set<string>()
   const listeners = new Map<UpstreamKey, Set<(n: { method: string; params?: unknown }) => void>>()
 
   const envFor = async (server: McpExtension): Promise<Record<string, string>> => {
@@ -162,9 +176,48 @@ export function createUpstreamPool(d: {
     forgetLater(e)
   }
 
+  /** A server of the new revision sends its changes only on a subscription. One it does not give costs the sessions those
+   *  notifications and nothing else. */
+  const subscribe = (client: UpstreamClient, server: McpExtension): void => {
+    const caps = client.getServerCapabilities()
+    const filter: SubscriptionFilter = {
+      ...(caps?.tools?.listChanged ? { toolsListChanged: true } : {}),
+      ...(caps?.prompts?.listChanged ? { promptsListChanged: true } : {}),
+      ...(caps?.resources?.listChanged ? { resourcesListChanged: true } : {})
+    }
+    if (Object.keys(filter).length === 0) return
+    const without = (why: string): void => {
+      if (client.transport !== undefined) d.log(`gateway: ${server.name} does not report its changes any more (${why})`)
+    }
+    client.listen(filter).then((s) => s.closed.then(() => without('it ended the subscription')), (err: unknown) => without(message(err)))
+  }
+
   const start = async (e: Entry, server: McpExtension, folder: string): Promise<UpstreamClient> => {
     const env = await envFor(server)
-    const transport = new StdioClientTransport({
+    const known = JSON.stringify([server.id, definitionOf(server)])
+    if (speaksNew.has(known)) {
+      return connect(e, server, folder, env, NEW_REVISION).catch((err: unknown) => {
+        speaksNew.delete(known)
+        throw err
+      })
+    }
+    try {
+      return await connect(e, server, folder, env)
+    } catch (first) {
+      // Only an answer says that the server is there and does not take `initialize`; one that exits or stays silent failed
+      if (!(first instanceof ProtocolError)) throw first
+      if (e.closing) throw new Error(`${server.name} was stopped`)
+      const client = await connect(e, server, folder, env, NEW_REVISION).catch(() => {
+        // It may have refused for a reason of its own (a missing key), and then that is the one to tell
+        throw first
+      })
+      speaksNew.add(known)
+      return client
+    }
+  }
+
+  const connect = async (e: Entry, server: McpExtension, folder: string, env: Record<string, string>, revision?: typeof NEW_REVISION): Promise<UpstreamClient> => {
+    const transport = new (revision === undefined ? StdioClientTransport : SameProcessTransport)({
       command: server.command ?? '',
       args: upstreamArgs(server),
       env,
@@ -178,8 +231,11 @@ export function createUpstreamPool(d: {
       partial = lines.pop() ?? ''
       for (const line of lines) if (line.trim() !== '') d.log(foreignLine(`gateway: ${server.name}`, line))
     })
-    const client = new Client({ name: 'astera-gateway', version: '1' }, { capabilities: { roots: { listChanged: false } } })
-    client.setRequestHandler(ListRootsRequestSchema, async () => ({ roots: [{ uri: pathToFileURL(folder).href, name: path.basename(folder) }] }))
+    const client = new Client({ name: 'astera-gateway', version: '1' }, {
+      capabilities: { roots: { listChanged: false } },
+      versionNegotiation: { mode: revision === undefined ? 'legacy' : { pin: revision } }
+    })
+    client.setRequestHandler('roots/list', async () => ({ roots: [{ uri: pathToFileURL(folder).href, name: path.basename(folder) }] }))
     client.fallbackNotificationHandler = async (n) => {
       for (const cb of [...(listeners.get(e.key) ?? [])]) cb(n)
     }
@@ -202,6 +258,7 @@ export function createUpstreamPool(d: {
       clearTimeout(timer)
     }
     e.pid = transport.pid ?? undefined
+    if (revision !== undefined) subscribe(client, server)
     return client
   }
 
@@ -227,7 +284,7 @@ export function createUpstreamPool(d: {
             entry.client = client
             entry.state = 'running'
             entry.lastError = undefined
-            d.log(`gateway: ${server.name} started`)
+            d.log(`gateway: ${server.name} started (MCP ${client.getNegotiatedProtocolVersion()})`)
             return client
           },
           (err: unknown) => {

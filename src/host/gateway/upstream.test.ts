@@ -40,7 +40,7 @@ async function rig(over: Partial<Parameters<typeof createUpstreamPool>[0]> = {})
     env: { ECHO_TOKEN: { secret: 'mcp.mcp-echo.ECHO_TOKEN' } }, providers: ['claude', 'codex'], importedFrom: 'acc_1', enabled: true, ...o
   })
   const pids = async (): Promise<string[]> => (await fs.readFile(pidFile, 'utf8').catch(() => '')).split('\n').filter(Boolean)
-  return { pool, server, pids, a, b, logs, profileDir }
+  return { pool, server, pids, a, b, logs, profileDir, pidFile }
 }
 const call = (client: Awaited<ReturnType<UpstreamPool['acquire']>>['client'], name: string, args: Record<string, unknown> = {}) =>
   client.callTool({ name, arguments: args }).then((r) => (r.content as { text: string }[])[0].text)
@@ -183,6 +183,76 @@ describe('upstream pool, after the final review', () => {
       }
     }
     await expect.poll(alive, { timeout: 8000 }).toBe(false)
+  })
+})
+
+// MCP 2026-07-28 design §4.2: a server of either revision starts, the older one tried first
+describe('upstream servers of MCP 2026-07-28', () => {
+  const events = async (pidFile: string): Promise<string> => fs.readFile(`${pidFile}.events`, 'utf8').catch(() => '')
+  const modern = (h: Awaited<ReturnType<typeof rig>>, o: Partial<McpExtension> = {}) => h.server({ args: [FIXTURE, h.pidFile, 'modern'], ...o })
+
+  it('starts a server that speaks only 2026-07-28, which answers its calls and is told the folder (M-01)', async () => {
+    const h = await rig()
+    const { client } = await h.pool.acquire(modern(h), h.a, 'tok-1')
+    expect(client.getNegotiatedProtocolVersion()).toBe('2026-07-28')
+    expect(await call(client, 'echo', { text: 'hi' })).toBe('echo: hi')
+    const roots = JSON.parse(await call(client, 'roots')) as { uri: string }[]
+    expect(decodeURIComponent(roots[0].uri).toLowerCase()).toContain('repo-a')
+    // The one that refused `initialize`, and the one that runs: no third one that only asks what the server speaks
+    expect(await h.pids()).toHaveLength(2)
+    expect(h.pool.states()).toEqual([{ serverId: 'mcp-echo', processes: 1, state: 'running' }])
+  })
+
+  it('passes on the change notifications of such a server (M-01)', async () => {
+    const h = await rig()
+    const x = await h.pool.acquire(modern(h), h.a, 'tok-1')
+    const heard: string[] = []
+    h.pool.onNotification(x.key, (n) => void heard.push(n.method))
+    await call(x.client, 'changed')
+    await expect.poll(() => heard).toEqual(['notifications/tools/list_changed'])
+  })
+
+  it('starts a server of an older revision once, and never asks it about the new one (M-02)', async () => {
+    const h = await rig()
+    const { client } = await h.pool.acquire(h.server(), h.a, 'tok-1')
+    await call(client, 'echo', { text: 'hi' })
+    expect(await h.pids()).toHaveLength(1)
+    expect(await events(h.pidFile)).not.toContain('server/discover')
+  })
+
+  it('reports why a server refused initialize, not that it does not speak the new revision either (M-03)', async () => {
+    const h = await rig()
+    await expect(h.pool.acquire(h.server({ args: [FIXTURE, h.pidFile, 'keyless'] }), h.a, 'tok-1')).rejects.toThrow('ECHO_KEY is not set')
+    expect(h.pool.states()).toEqual([expect.objectContaining({ state: 'failed', lastError: 'ECHO_KEY is not set' })])
+  })
+
+  it('starts a server it knows to be of the new revision straight away, in another folder and another session too (M-04)', async () => {
+    const h = await rig()
+    await h.pool.acquire(modern(h, { isolation: 'session' }), h.a, 'tok-1')
+    expect(await h.pids()).toHaveLength(2)
+    await h.pool.acquire(modern(h, { isolation: 'session' }), h.a, 'tok-2')
+    await h.pool.acquire(modern(h, { isolation: 'session' }), h.b, 'tok-3')
+    expect(await h.pids()).toHaveLength(4)
+  })
+
+  it('finds a server again that went back to an older revision (M-04)', async () => {
+    const h = await rig({ backoffMs: [0] })
+    await h.pool.acquire(modern(h), h.a, 'tok-1')
+    await h.pool.stopServer('mcp-echo')
+    await fs.writeFile(`${h.pidFile}.mode`, 'older')
+    await expect(h.pool.acquire(modern(h), h.a, 'tok-1')).rejects.toThrow()
+    const { client } = await h.pool.acquire(modern(h), h.a, 'tok-1')
+    expect(await call(client, 'echo', { text: 'back' })).toBe('echo: back')
+  })
+
+  it('does not start it again once it was stopped between the two tries', async () => {
+    const h = await rig()
+    const starting = h.pool.acquire(modern(h), h.a, 'tok-1').then(() => 'handed out', (e: Error) => e.message)
+    await expect.poll(async () => (await h.pids()).length, { interval: 5 }).toBe(1)
+    await h.pool.stopServer('mcp-echo')
+    expect(await starting).toMatch(/stopped/)
+    await sleep(300)
+    expect(h.pool.states()).toEqual([])
   })
 })
 

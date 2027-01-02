@@ -517,6 +517,7 @@ export const es: Catalog = {
   'settings.credentials.actor.outside': 'Un programa fuera de Astera',
   'settings.credentials.outcome.ok': 'Hecho',
   'settings.credentials.outcome.failed': 'Falló',
+  'settings.credentials.outcome.unknown': 'Desconocido',
   'settings.credentials.evidence.managed': 'A través de Astera',
   'settings.credentials.evidence.observed': 'Ejecutado por Astera con tu sesión',
   'audit.action.process.execute': 'ejecutar un comando',

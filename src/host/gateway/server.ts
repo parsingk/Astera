@@ -10,29 +10,14 @@
 // The checks are the MCP route's, then the command runs as the session the token stands for.
 import http from 'node:http'
 import { randomUUID } from 'node:crypto'
-import { Server } from '@modelcontextprotocol/sdk/server/index.js'
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import {
-  CallToolRequestSchema,
-  CompleteRequestSchema,
-  GetPromptRequestSchema,
-  ListPromptsRequestSchema,
-  ListResourceTemplatesRequestSchema,
-  ListResourcesRequestSchema,
-  ListToolsRequestSchema,
-  ReadResourceRequestSchema,
-  ErrorCode,
-  McpError,
-  ResultSchema,
-  SetLevelRequestSchema,
-  SubscribeRequestSchema,
-  UnsubscribeRequestSchema,
-  isInitializeRequest
-} from '@modelcontextprotocol/sdk/types.js'
+import { NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/node'
+import { ProtocolError, ProtocolErrorCode, Server, isInitializeRequest } from '@modelcontextprotocol/server'
 import type { ExtensionRegistry, McpExtension } from '../../core/extensions/types'
 import { sessionOfPresentedToken, type TokenTable } from './tokens'
 import type { OrchCall, OrchCaller } from '../../core/host/orchProtocol'
 import type { UpstreamPool } from './upstream'
+import { ANY_RESULT, errorForSession, failedOutcome, outputsForSession, passedMethods, shownCapabilities, timedOut } from './relay'
+import type { CredentialUse } from '../../core/audit/types'
 
 export interface Gateway {
   /** Starts listening on 127.0.0.1 and an ephemeral port; answers the port. */
@@ -59,7 +44,7 @@ interface DownSession {
   ended: AbortController
   token: string
   serverId: string
-  transport: StreamableHTTPServerTransport
+  transport: NodeStreamableHTTPServerTransport
   server: Server
   release: () => void
   off: () => void
@@ -91,7 +76,7 @@ export function createGateway(d: {
   /** Takes the stored secret values out of what a session is told; absent leaves the text as it is. */
   hide?: (text: string) => Promise<string>
   /** Told when a session's `tools/call` settles, with the pty or proc its token belongs to (credentials design §6). */
-  onToolCall?: (c: { ownerId: string; serverId: string; serverName: string; tool: string; ok: boolean }) => void
+  onToolCall?: (c: { ownerId: string; serverId: string; serverName: string; tool: string; outcome: CredentialUse['outcome'] }) => void
   /** The Host's commands, for `POST /astera/call`. Absent, that route answers 501. */
   call?: OrchCall['call']
   /** The caller of a `cli` command that came over no socket (host/server.ts `cliCaller`): the same one the pipe builds for
@@ -129,10 +114,10 @@ export function createGateway(d: {
       up.release()
       return send(res, 401, rpcError(-32001, 'Unauthorized'))
     }
-    const toolCalled = (tool: unknown, ok: boolean): void => {
+    const toolCalled = (tool: unknown, outcome: CredentialUse['outcome']): void => {
       if (typeof tool !== 'string' || !d.onToolCall) return
       try {
-        d.onToolCall({ ownerId: binding.ownerId, serverId: entry.id, serverName: entry.name, tool, ok })
+        d.onToolCall({ ownerId: binding.ownerId, serverId: entry.id, serverName: entry.name, tool, outcome })
       } catch {
         // a record that could not be made never fails the call
       }
@@ -145,69 +130,57 @@ export function createGateway(d: {
     const upstream = async (): Promise<Awaited<ReturnType<UpstreamPool['acquire']>>> => {
       if (current.client.transport !== undefined) return current
       const shared = (await d.readRegistry()).entries.some((e) => e.id === entry.id && e.kind === 'mcp' && e.enabled)
-      if (!shared) throw new McpError(ErrorCode.InvalidRequest, `${entry.name} is no longer shared`)
+      if (!shared) throw new ProtocolError(ProtocolErrorCode.InvalidRequest, `${entry.name} is no longer shared`)
       const next = await d.pool.acquire(entry, folder, token)
       current.release()
       current = next
       return current
     }
     const ended = new AbortController()
-    const caps = up.client.getServerCapabilities() ?? {}
+    const caps = shownCapabilities(up.client)
     const version = up.client.getServerVersion() ?? { name: entry.name, version: '0' }
     const instructions = up.client.getInstructions()
     const down = new Server(version, { capabilities: caps, ...(instructions !== undefined ? { instructions } : {}) })
-    const pass =
-      (method: string) =>
-      async (request: { params?: Record<string, unknown> }, extra: { signal: AbortSignal; sendNotification: (n: never) => Promise<void> }) => {
-        const params = { ...(request.params ?? {}) }
-        const meta = params._meta as { progressToken?: string | number } | undefined
-        delete params._meta
-        const u = await upstream()
-        const timeout = entry.options?.toolTimeoutSec !== undefined ? entry.options.toolTimeoutSec * 1000 : GATEWAY_CALL_TIMEOUT_MS
-        const call = u.client.request({ method, params } as never, ResultSchema, {
-          signal: AbortSignal.any([extra.signal, ended.signal]),
-          timeout,
-          resetTimeoutOnProgress: true,
-          ...(meta?.progressToken !== undefined
-            ? { onprogress: (p) => void extra.sendNotification({ method: 'notifications/progress', params: { ...p, progressToken: meta.progressToken } } as never).catch(() => {}) }
-            : {})
-        })
-        // A call that times out shows the server as failed until one answers again (final review M4)
-        return call.then(
-          (r) => {
-            d.pool.clearStalled(u.key)
-            if (method === 'tools/call') toolCalled(params.name, (r as { isError?: unknown }).isError !== true)
-            return r
-          },
-          (err: unknown) => {
-            if (err instanceof McpError && err.code === ErrorCode.RequestTimeout) d.pool.markStalled(u.key, `a call timed out after ${Math.round(timeout / 1000)} s`)
-            if (method === 'tools/call') toolCalled(params.name, false)
-            throw err
-          }
-        )
-      }
-    if (caps.tools) {
-      down.setRequestHandler(ListToolsRequestSchema, pass('tools/list') as never)
-      down.setRequestHandler(CallToolRequestSchema, pass('tools/call') as never)
+    const passed = passedMethods(caps)
+    const outputs = outputsForSession()
+    // One handler for every method: a handler registered by its method's name is given only what the SDK's schema for it
+    // knows, and a field it does not know would be lost. `logging/setLevel` is the one the SDK answers itself
+    down.removeRequestHandler('logging/setLevel')
+    down.fallbackRequestHandler = async ({ method, params: sent }, ctx) => {
+      if (!passed.has(method)) throw new ProtocolError(ProtocolErrorCode.MethodNotFound, 'Method not found')
+      const params = { ...(sent ?? {}) }
+      const meta = params._meta as { progressToken?: string | number } | undefined
+      delete params._meta
+      const u = await upstream()
+      const timeout = entry.options?.toolTimeoutSec !== undefined ? entry.options.toolTimeoutSec * 1000 : GATEWAY_CALL_TIMEOUT_MS
+      const signal = AbortSignal.any([ctx.mcpReq.signal, ended.signal])
+      const call = u.client.request({ method, params }, ANY_RESULT, {
+        signal,
+        timeout,
+        resetTimeoutOnProgress: true,
+        ...(meta?.progressToken !== undefined
+          ? { onprogress: (p) => void ctx.mcpReq.notify({ method: 'notifications/progress', params: { ...p, progressToken: meta.progressToken as string | number } }).catch(() => {}) }
+          : {})
+      })
+      // A call that times out shows the server as failed until one answers again (final review M4)
+      return call.then(
+        (r) => {
+          d.pool.clearStalled(u.key)
+          if (method === 'tools/list') outputs.listed(r)
+          if (method !== 'tools/call') return r
+          toolCalled(params.name, r.isError === true ? 'failed' : 'ok')
+          return outputs.result(params.name, r)
+        },
+        (err: unknown) => {
+          if (timedOut(err, signal)) d.pool.markStalled(u.key, `a call timed out after ${Math.round(timeout / 1000)} s`)
+          if (method === 'tools/call') toolCalled(params.name, failedOutcome(err))
+          throw errorForSession(err, entry.name, timeout, method)
+        }
+      )
     }
-    if (caps.resources) {
-      down.setRequestHandler(ListResourcesRequestSchema, pass('resources/list') as never)
-      down.setRequestHandler(ListResourceTemplatesRequestSchema, pass('resources/templates/list') as never)
-      down.setRequestHandler(ReadResourceRequestSchema, pass('resources/read') as never)
-      if (caps.resources.subscribe) {
-        down.setRequestHandler(SubscribeRequestSchema, pass('resources/subscribe') as never)
-        down.setRequestHandler(UnsubscribeRequestSchema, pass('resources/unsubscribe') as never)
-      }
-    }
-    if (caps.prompts) {
-      down.setRequestHandler(ListPromptsRequestSchema, pass('prompts/list') as never)
-      down.setRequestHandler(GetPromptRequestSchema, pass('prompts/get') as never)
-    }
-    if (caps.completions) down.setRequestHandler(CompleteRequestSchema, pass('completion/complete') as never)
-    if (caps.logging) down.setRequestHandler(SetLevelRequestSchema, pass('logging/setLevel') as never)
 
     let s: DownSession | null = null
-    const transport = new StreamableHTTPServerTransport({
+    const transport = new NodeStreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       onsessioninitialized: (id) => {
         if (s) sessions.set(id, s)

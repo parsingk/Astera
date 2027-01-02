@@ -513,6 +513,7 @@ export const ja: Catalog = {
   'settings.credentials.actor.outside': 'Astera の外のプログラム',
   'settings.credentials.outcome.ok': '成功',
   'settings.credentials.outcome.failed': '失敗',
+  'settings.credentials.outcome.unknown': '不明',
   'settings.credentials.evidence.managed': 'Astera 経由',
   'settings.credentials.evidence.observed': '自分のログインで Astera が実行',
   'audit.action.process.execute': 'コマンドを実行',

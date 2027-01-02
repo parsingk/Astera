@@ -1,6 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest'
-import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { promises as fs } from 'node:fs'
 import http from 'node:http'
 import net from 'node:net'

@@ -6,9 +6,8 @@
 import { randomUUID } from 'node:crypto'
 import http from 'node:http'
 import os from 'node:os'
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js'
+import { NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/node'
+import { isInitializeRequest, type McpServer } from '@modelcontextprotocol/server'
 import type { McpClient } from '../../core/continuity/actor'
 import { createTokenReader, tokenMatches } from '../../core/mcp/httpToken'
 import { isVirtualAdapter } from '../../core/net/adapters'
@@ -22,7 +21,7 @@ const IDLE_MS = 30 * 60_000
 /** Open sessions one process keeps; an initialize past it is answered 503. Each holds a server and a Host link. */
 const MAX_SESSIONS = 64
 
-type Session = { transport: StreamableHTTPServerTransport; server: McpServer; lastSeen: number }
+type Session = { transport: NodeStreamableHTTPServerTransport; server: McpServer; lastSeen: number }
 
 /** The Host header values this process answers to: `127.0.0.1:<port>`, `localhost:<port>`, the hosts it
  *  was given (with `:<port>` added when they name none), and, when bound beyond loopback, this machine's
@@ -170,7 +169,7 @@ export async function serveMcpHttp(a: {
     }
     const link = makeLink({ client: () => server.server.getClientVersion(), remote })
     const server = createMcpServer({ link, version: a.version, log, debug })
-    const transport: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({
+    const transport: NodeStreamableHTTPServerTransport = new NodeStreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       onsessioninitialized: (id) => {
         settle()
