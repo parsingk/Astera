@@ -20,6 +20,9 @@ The server speaks MCP over stdio, so you do not run it yourself. The client laun
 agent on another device, the Host can also serve the same tools over HTTP: see
 [MCP over HTTP](#mcp-over-http).
 
+Both speak MCP revision 2025-11-25 and the ones before it, which every client listed below uses. A client that
+speaks only 2026-07-28 cannot connect to them yet.
+
 ## Connect a client
 
 Each client launches the same command: `astera mcp serve`.

@@ -67,6 +67,11 @@ extraResources:
     to: licenses/cross-spawn.txt
   - from: node_modules/zod/LICENSE
     to: licenses/zod.txt
+  # The same for what Apache-2.0 covers in cli.js and host.js: the MCP SDK (one text for its packages) and what it brings
+  - from: node_modules/@modelcontextprotocol/client/LICENSE
+    to: licenses/modelcontextprotocol-sdk.txt
+  - from: node_modules/@opentelemetry/api/LICENSE
+    to: licenses/opentelemetry-api.txt
 mac:
   target:
     - target: dmg

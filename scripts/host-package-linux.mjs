@@ -246,10 +246,12 @@ async function main() {
     cpSync(join(ROOT, 'resources', 'skills'), join(tree, 'app', 'resources', 'skills'), { recursive: true })
     cpSync(join(ROOT, 'docs', 'plugin-api.md'), join(tree, 'app', 'resources', 'skills', 'plugin-api.md'))
 
-    // Licences: Astera's, Node's (above), and what pi-acp.js bundles (electron-builder.yml ships the same).
+    // Licences: Astera's, Node's (above), and what pi-acp.js, cli.js and host.js bundle (electron-builder.yml ships the same).
     cpSync(join(ROOT, 'LICENSE'), join(tree, 'LICENSE'))
     mkdirSync(join(tree, 'licenses'), { recursive: true })
     cpSync(join(ROOT, 'node_modules', 'pi-acp', 'LICENSE'), join(tree, 'licenses', 'pi-acp.txt'))
+    cpSync(join(ROOT, 'node_modules', '@modelcontextprotocol', 'client', 'LICENSE'), join(tree, 'licenses', 'modelcontextprotocol-sdk.txt'))
+    cpSync(join(ROOT, 'node_modules', '@opentelemetry', 'api', 'LICENSE'), join(tree, 'licenses', 'opentelemetry-api.txt'))
 
     mkdirSync(join(tree, 'bin'), { recursive: true })
     writeFileSync(join(tree, 'bin', 'astera'), shimScript())

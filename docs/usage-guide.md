@@ -48,7 +48,12 @@ choose which environment values to keep as secrets. A server that carries a cred
 arguments or its address is not offered, since it would be stored in plain text. The sessions
 Astera starts then get the shared MCP servers. A server that runs as a command runs once inside
 Astera's MCP Gateway for each project folder: sessions in that folder share it, reach it with a
-token of their own, and never see its secret values. Sessions sharing a process also share what
+token of their own, and never see its secret values. The server may speak MCP 2025-11-25 or older,
+or only 2026-07-28: Astera finds out which when it starts it, and sessions use either the same way.
+A shared server cannot ask you for input in the middle of a call; the agent is told so instead. When
+a call gets no answer, because its time ran out or the server stopped, the agent is told that it may
+have taken effect and to check before calling again, and **Credential uses** in the Audit Logs shows
+it as **Unknown**. Sessions sharing a process also share what
 it is told to log and which of its resources are watched. Turn on **Run per session** for a
 server that holds a browser or a connection, or when that sharing matters. A remote server is reached directly by each session,
 so an account's own sign-in to it keeps working. Each server says per account whether its
