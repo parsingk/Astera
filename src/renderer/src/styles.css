@@ -321,6 +321,8 @@ body { font-family: var(--sans); letter-spacing: var(--tracking); background: va
    buttons as before. Their own margin-left:auto would split this group's spare width between them, so it is 0 here */
 .tb-end { grid-column: 3; display: flex; align-items: center; justify-content: flex-end; }
 .tb-end > .tb-controls, .tb-end > .tb-update, .tb-end > .tb-update-btn { margin-left: 0; }
+/* Packed against the window's edge like the rest, its one pixel would stick out and scroll the app sideways */
+.tb-end > .sr-only { left: 0; }
 /* The palette's door (components/TitlebarSearch.tsx), drawn as a search field one step lighter than the title bar, as
    the run widget is, and no-drag for the same reason as .tb-run or a press would move the window. Its width follows the
    window up to a field's; on a narrow one the label gives way to its ellipsis before the key does */

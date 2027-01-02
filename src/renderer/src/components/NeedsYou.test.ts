@@ -80,6 +80,8 @@ describe('NeedsButton', () => {
   it('tells a reader the new number on its own, and nothing where nothing waits', () => {
     expect(button(3)).toContain('<span class="sr-only" aria-live="polite">응답 대기 3</span>')
     expect(button(0)).toContain('<span class="sr-only" aria-live="polite"></span>')
+    // Left where it falls, at the window's right edge, it makes the whole app scroll sideways by a pixel
+    expect(readFileSync(new URL('../styles.css', import.meta.url), 'utf8')).toMatch(/\.tb-end > \.sr-only \{[^}]*left: 0;/)
   })
 
   it('neither drags nor maximizes the window, and leaves the focus where it was', () => {
