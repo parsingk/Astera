@@ -13043,9 +13043,9 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
         expect(m.triples).toHaveLength(6 * 3)
         // Each role over the eligible agents, from their role evidence
         expect(m.roles).toEqual({
-          coordinator: { eligible: 2, realAccount: 1, contract: 1, unverified: 0 },
+          coordinator: { eligible: 2, realAccount: 2, contract: 1, unverified: 0 },
           worker: { eligible: 3, realAccount: 2, contract: 2, unverified: 0 },
-          reviewer: { eligible: 3, realAccount: 1, contract: 2, unverified: 0 }
+          reviewer: { eligible: 3, realAccount: 2, contract: 2, unverified: 0 }
         })
       }
       noneStarted(s)
