@@ -1,24 +1,40 @@
 // The end of a question a person closed with Esc (IDE-04). Claude Code runs no hook for it: the tool never ran, and a turn
 // that is interrupted has no Stop. What it does at once is write the refused call's result to the transcript, so while a
-// session waits at a call this app holds, the end of its transcript is read for that result; then the two states hear what
+// session waits at a call this app holds, its transcript is followed for that result; then the two states hear what
 // an answer would have told them, and the card, the tab's mark and the list let go of it. (A permission prompt of a call no
 // hook captured is the Host's to see, on the screen: host/sessionAttentionPush.ts.)
 //
 // The call itself is read back for a session the Host kept while no app was there (`takenBack`): its hooks told an earlier
 // app, and what they wrote is in the session's hook file (statusline.ts `startupCleanup`).
+import { stat } from 'node:fs/promises'
 import { happenedBefore, hookEventAt } from '../core/hooks/eventTime'
 import { createPendingPromptState, type PendingPromptState } from '../core/sessions/pendingPrompt'
 import type { AttentionState } from '../core/sessions/attention'
+import { JsonlTail } from '../core/rolling/jsonlTail'
 import { tailLines } from '../core/rolling/tailLines'
 import type { HookFanOutTap } from './hookFanOut'
 
 const READ_MS = 1_000
-/** The result is a line or two from the end: the session writes nothing more until the person does. */
-const TAIL_BYTES = 64 * 1024
+/** How far back the first look goes. The session writes nothing more until the person does, but behind the result it writes
+ *  what it will send next: lines of 69 KB with nothing set up, and of several hundred KB with instructions and skills. */
+const TAIL_BYTES = 1024 * 1024
 
 const everyMs = (fn: () => void): (() => void) => {
   const timer = setInterval(fn, READ_MS)
   return () => clearInterval(timer)
+}
+
+/** The lines of a file from `TAIL_BYTES` before its end on, each once; null while it cannot be read. */
+const followed = (file: string): (() => Promise<string[] | null>) => {
+  let tail: JsonlTail | null = null
+  return async () => {
+    try {
+      tail ??= new JsonlTail(file, { offset: Math.max(0, (await stat(file)).size - TAIL_BYTES) })
+    } catch {
+      return null
+    }
+    return (await tail.read())?.lines ?? null
+  }
 }
 
 export interface DeclinedPrompts extends HookFanOutTap {
@@ -52,10 +68,8 @@ function openCallIn(lines: readonly string[]): (HookLine & { transcript_path: st
   return typeof call?.transcript_path === 'string' ? { ...call, transcript_path: call.transcript_path } : null
 }
 
-const hasResult = (transcript: readonly string[], toolUseId: string): boolean => {
-  const mark = `"tool_use_id":${JSON.stringify(toolUseId)}`
-  return transcript.some((line) => line.includes(mark))
-}
+/** The calls whose results stand in these lines of a transcript. */
+const resultsIn = (transcript: readonly string[]): string[] => transcript.flatMap((line) => [...line.matchAll(/"tool_use_id":"([^"]+)"/g)].map((m) => m[1]))
 
 export function createDeclinedPrompts(d: {
   attention: Pick<AttentionState, 'get' | 'set' | 'subscribe' | 'onHookEvent'>
@@ -63,9 +77,11 @@ export function createDeclinedPrompts(d: {
   /** The file a session's hooks write to. */
   hookFile(sessionId: string): string
   tail?(file: string): Promise<string[] | null>
+  follow?(file: string): () => Promise<string[] | null>
   every?(fn: () => void): () => void
 }): DeclinedPrompts {
   const tail = d.tail ?? ((file) => tailLines(file, TAIL_BYTES))
+  const follow = d.follow ?? followed
   const every = d.every ?? everyMs
   /** The sessions whose hooks were heard here. */
   const heard = new Set<string>()
@@ -76,22 +92,25 @@ export function createDeclinedPrompts(d: {
     watches.delete(id)
   }
 
-  const look = async (id: string): Promise<void> => {
+  /** `results`: what the lines read so far had. A line is read once, and the call it ends may be held only later. */
+  const look = async (id: string, read: () => Promise<string[] | null>, results: Set<string>): Promise<void> => {
     // A session that ended while it waited is forgotten, which no subscriber hears
     if (d.attention.get(id) !== 'waiting') return stop(id)
-    const call = d.pendingPrompt.get(id)
-    const file = transcripts.get(id)
-    if (call === null || file === undefined) return
+    if (d.pendingPrompt.get(id) === null) return
     // Null is a transcript that could not be read: the question stays up, as it did before anything looked
-    const over = hasResult((await tail(file)) ?? [], call.toolUseId)
-    if (!over || d.attention.get(id) !== 'waiting' || d.pendingPrompt.get(id)?.toolUseId !== call.toolUseId) return
+    for (const r of resultsIn((await read()) ?? [])) results.add(r)
+    const call = d.pendingPrompt.get(id)
+    if (call === null || !results.has(call.toolUseId) || d.attention.get(id) !== 'waiting') return
     const ended = { hook_event_name: 'PostToolUse', tool_use_id: call.toolUseId }
     d.attention.onHookEvent(id, ended)
     d.pendingPrompt.onHookEvent(id, ended)
   }
   const watch = (id: string): void => {
-    if (watches.has(id) || d.pendingPrompt.get(id) === null || !transcripts.has(id)) return
-    watches.set(id, every(() => void look(id)))
+    const file = transcripts.get(id)
+    if (watches.has(id) || d.pendingPrompt.get(id) === null || file === undefined) return
+    const read = follow(file)
+    const results = new Set<string>()
+    watches.set(id, every(() => void look(id, read, results)))
   }
 
   d.attention.subscribe((id, value) => {
@@ -111,7 +130,7 @@ export function createDeclinedPrompts(d: {
       if (call === null) return
       // Answered or refused while no app was there; one that cannot be looked up is not known to stand
       const transcript = await tail(call.transcript_path)
-      if (transcript === null || hasResult(transcript, String(call.tool_use_id)) || heard.has(id)) return
+      if (transcript === null || resultsIn(transcript).includes(String(call.tool_use_id)) || heard.has(id)) return
       transcripts.set(id, call.transcript_path)
       d.pendingPrompt.onHookEvent(id, call)
       // Whether leave for another tool is still asked is on the screen alone, which the Host reads

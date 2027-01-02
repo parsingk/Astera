@@ -1,6 +1,8 @@
 // A question closed with Esc (IDE-04): Claude Code 2.1.358 runs no hook for it, and writes the refused call's result to
 // its transcript at once (measured 2027-01-02, a real CLI against a model on this computer)
-import { readFileSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createAttentionState } from '../core/sessions/attention'
 import { createPendingPromptState } from '../core/sessions/pendingPrompt'
@@ -24,7 +26,8 @@ function setup() {
     attention,
     pendingPrompt,
     hookFile: (id) => `/profile/hook-events/${id}.jsonl`,
-    tail: (file) => (read.push(file), Promise.resolve(file === HOOKS ? (box.hooks?.map((h) => JSON.stringify(h)) ?? null) : box.lines)),
+    tail: (file) => Promise.resolve(file === HOOKS ? (box.hooks?.map((h) => JSON.stringify(h)) ?? null) : box.lines),
+    follow: (file) => () => (read.push(file), Promise.resolve(box.lines)),
     every: (fn) => (ticks.add(fn), () => void ticks.delete(fn))
   })
   const hook = (p: object): void => {
@@ -190,4 +193,52 @@ it('keeps nothing of a session that ended', async () => {
   s.hook(shown)
   await s.tick()
   expect(s.read).toEqual([])
+})
+
+// Claude Code 2.1.358 writes what it will send next right behind the refused call's result: one line of 69 KB with nothing
+// set up, and lines of several hundred KB where there are instructions and skills (measured 2027-01-02)
+describe('createDeclinedPrompts, on real files', () => {
+  const after = JSON.stringify({ type: 'attachment', attachment: { type: 'prompt_snapshot', text: 'x'.repeat(600_000) } })
+  async function withFiles(run: (f: { transcript: string; hooks: string }) => Promise<void>): Promise<void> {
+    const dir = mkdtempSync(path.join(tmpdir(), 'declined-'))
+    try {
+      await run({ transcript: path.join(dir, 't.jsonl'), hooks: path.join(dir, 's.jsonl') })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+  const make = (hooks: string): { s: ReturnType<typeof createAttentionState>; pending: ReturnType<typeof createPendingPromptState>; declined: ReturnType<typeof createDeclinedPrompts>; tick: () => void } => {
+    const s = createAttentionState()
+    const pending = createPendingPromptState()
+    let tick = (): void => {}
+    const declined = createDeclinedPrompts({ attention: s, pendingPrompt: pending, hookFile: () => hooks, every: (fn) => ((tick = fn), () => {}) })
+    return { s, pending, declined, tick: () => tick() }
+  }
+
+  it('finds the result behind whatever was written after it', () =>
+    withFiles(async ({ transcript, hooks }) => {
+      writeFileSync(transcript, `${after}\n`)
+      const { s, pending, declined, tick } = make(hooks)
+      for (const p of [{ ...ask, transcript_path: transcript }, { ...shown, transcript_path: transcript }]) {
+        s.onHookEvent('s', p)
+        pending.onHookEvent('s', p)
+        declined.onHookEvent('s', p)
+      }
+      tick()
+      await new Promise((r) => setTimeout(r, 50))
+      expect(s.get('s')).toBe('waiting')
+      appendFileSync(transcript, `${result('toolu_2')}\n${after}\n${after}\n`)
+      await expect.poll(() => (tick(), s.get('s')), { timeout: 5_000 }).toBe('idle')
+      expect(pending.get('s')).toBeNull()
+    }))
+
+  it('does not bring back a question that was closed while no app was there', () =>
+    withFiles(async ({ transcript, hooks }) => {
+      writeFileSync(hooks, [ask, shown].map((p) => `${JSON.stringify({ ...p, transcript_path: transcript })}\n`).join(''))
+      writeFileSync(transcript, `${result('toolu_2')}\n${after}\n`)
+      const { s, pending, declined } = make(hooks)
+      await declined.takenBack('s')
+      expect(pending.get('s')).toBeNull()
+      expect(s.get('s')).not.toBe('waiting')
+    }))
 })
