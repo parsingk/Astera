@@ -65,28 +65,34 @@ export function NeedsButton(p: { count: number; /** The key that opens it; absen
   const { t } = useI18n()
   const withKey = (name: string): string => (p.chord ? `${name} (${p.chord})` : name)
   return (
-    <button
-      type="button"
-      className={p.count > 0 ? 'tb-needs' : 'tb-needs is-none'}
-      aria-haspopup="dialog"
-      aria-expanded={p.open}
-      aria-label={withKey(p.count > 0 ? t('needs.button', { n: p.count }) : t('needs.title'))}
-      title={withKey(t('needs.title'))}
-      // As the search box beside it: a press leaves the focus where it was, and a double-click is no double-click of the bar
-      onMouseDown={(e) => e.preventDefault()}
-      onClick={p.onPress}
-      onDoubleClick={(e) => e.stopPropagation()}
-    >
-      {p.count > 0 ? (
-        <>
-          <span className="tb-needs-dot" aria-hidden="true" />
-          <span className="tb-needs-label">{t('needs.filter.waiting')}</span>
-          <b>{p.count}</b>
-        </>
-      ) : (
-        <Bell size={14} aria-hidden="true" />
-      )}
-    </button>
+    <>
+      <button
+        type="button"
+        className={p.count > 0 ? 'tb-needs' : 'tb-needs is-none'}
+        aria-haspopup="dialog"
+        aria-expanded={p.open}
+        aria-label={withKey(p.count > 0 ? t('needs.button', { n: p.count }) : t('needs.title'))}
+        title={withKey(t('needs.title'))}
+        // As the search box beside it: a press leaves the focus where it was, and a double-click is no double-click of the bar
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={p.onPress}
+        onDoubleClick={(e) => e.stopPropagation()}
+      >
+        {p.count > 0 ? (
+          <>
+            <span className="tb-needs-dot" aria-hidden="true" />
+            <span className="tb-needs-label">{t('needs.filter.waiting')}</span>
+            <b>{p.count}</b>
+          </>
+        ) : (
+          <Bell size={14} aria-hidden="true" />
+        )}
+      </button>
+      {/* Outside the button, whose name has the number too: a name that changes is not read out by itself */}
+      <span className="sr-only" aria-live="polite">
+        {p.count > 0 ? t('needs.section.waiting', { n: p.count }) : ''}
+      </span>
+    </>
   )
 }
 

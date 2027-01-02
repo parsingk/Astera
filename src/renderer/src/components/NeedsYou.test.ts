@@ -77,6 +77,11 @@ describe('NeedsButton', () => {
     expect(none).not.toContain('<b>')
   })
 
+  it('tells a reader the new number on its own, and nothing where nothing waits', () => {
+    expect(button(3)).toContain('<span class="sr-only" aria-live="polite">응답 대기 3</span>')
+    expect(button(0)).toContain('<span class="sr-only" aria-live="polite"></span>')
+  })
+
   it('neither drags nor maximizes the window, and leaves the focus where it was', () => {
     const src = readFileSync(new URL('./NeedsYou.tsx', import.meta.url), 'utf8')
     expect(src).toContain('onDoubleClick={(e) => e.stopPropagation()}')
