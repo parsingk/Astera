@@ -3024,7 +3024,8 @@ describe('the PE-D part 1 final review', () => {
 
   // Minor 11
   it('configure during a check restarts the plugin and keeps the check', async () => {
-    const { m, rt } = setup()
+    // A check that outlasts the test: one that passed meanwhile would clear the record, or write it while the folder goes
+    const { m, rt } = setup({ checkMs: 60_000 })
     const schema = { type: 'object', properties: { baseUrl: { type: 'string' } } }
     await m.install({ path: await plugin('v1', { version: '1.0.0', astera: { settingsSchema: schema } }), grant: ['jobs.read'] })
     const op = (await recordOf())?.activation?.operationId
