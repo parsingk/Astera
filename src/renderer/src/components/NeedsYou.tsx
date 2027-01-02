@@ -6,7 +6,7 @@ import { Bell, ListChecks } from 'lucide-react'
 import type { Lang, MessageKey } from '../../../core/i18n'
 import { coarseDuration } from '../../../core/usage/relativeTime'
 import { useI18n } from '../i18n/I18nProvider'
-import { needSections, projectChoices, type Need, type NeedKind } from '../lib/needsYou'
+import { needSections, projectChoices, unsureNeeds, type Need, type NeedKind } from '../lib/needsYou'
 import { spanText } from '../lib/remoteNow'
 import type { RemoteNeeds } from '../lib/remoteNeedsWatch'
 import { agentMarkOf } from './ProviderBadge'
@@ -129,6 +129,16 @@ export function NeedsPopoverView(p: ViewProps): React.JSX.Element {
   // A project whose last line went is no choice any more: everything shows, not an empty list
   const project = projects.some((x) => x.key === p.filter.project) ? p.filter.project : null
   const sections = needSections(p.items, { kind: p.filter.kind, project })
+  const unsure = unsureNeeds(p.items, { kind: p.filter.kind, project })
+  const rows = (items: Need[]): React.JSX.Element => (
+    <ul>
+      {items.map((n) => (
+        <li key={n.key}>
+          <Item n={n} now={p.now} mark={p.markOf(n)} onOpen={() => p.onOpen(n)} />
+        </li>
+      ))}
+    </ul>
+  )
   return (
     <div className="needs" role="dialog" aria-label={t('needs.title')} tabIndex={-1} ref={p.dialogRef} onKeyDown={moveAmongItems}>
       <div className="needs-bar">
@@ -147,18 +157,6 @@ export function NeedsPopoverView(p: ViewProps): React.JSX.Element {
       </div>
       <div className="needs-list">
         {p.notice !== null && <p className="needs-note">{p.notice}</p>}
-        {p.remotes.map((r) =>
-          r.state === 'down' ? (
-            <p key={r.runtime.id} className="needs-note">
-              {t('needs.remote.down', { name: r.runtime.name })}
-              {r.readAt !== null && ` ${t('needs.remote.lastRead', { time: clock(r.readAt, p.now, lang) })}`}
-            </p>
-          ) : r.state === 'reading' ? (
-            <p key={r.runtime.id} className="needs-reading">
-              {t('needs.remote.reading', { name: r.runtime.name })}
-            </p>
-          ) : null
-        )}
         {sections.map((s) => (
           <section key={s.kind}>
             <div className="needs-head">
@@ -169,17 +167,26 @@ export function NeedsPopoverView(p: ViewProps): React.JSX.Element {
                 </button>
               )}
             </div>
-            <ul>
-              {s.items.map((n) => (
-                <li key={n.key}>
-                  <Item n={n} now={p.now} mark={p.markOf(n)} onOpen={() => p.onOpen(n)} />
-                </li>
-              ))}
-            </ul>
+            {rows(s.items)}
           </section>
         ))}
         {/* With the Host away nothing is known to wait, which is not that nothing does */}
-        {sections.length === 0 && (p.items.length > 0 || p.notice === null) && <p className="needs-empty">{t(p.items.length === 0 ? 'needs.empty' : 'needs.emptyFilter')}</p>}
+        {sections.length === 0 && unsure.length === 0 && (p.items.length > 0 || p.notice === null) && <p className="needs-empty">{t(p.items.length === 0 ? 'needs.empty' : 'needs.emptyFilter')}</p>}
+        {p.remotes.map((r) =>
+          r.state === 'down' ? (
+            <section key={r.runtime.id}>
+              <p className="needs-note">
+                {t('needs.remote.down', { name: r.runtime.name })}
+                {r.readAt !== null && ` ${t('needs.remote.lastRead', { time: clock(r.readAt, p.now, lang) })}`}
+              </p>
+              {unsure.some((n) => n.runtime?.id === r.runtime.id) && rows(unsure.filter((n) => n.runtime?.id === r.runtime.id))}
+            </section>
+          ) : r.state === 'reading' ? (
+            <p key={r.runtime.id} className="needs-reading">
+              {t('needs.remote.reading', { name: r.runtime.name })}
+            </p>
+          ) : null
+        )}
       </div>
     </div>
   )

@@ -67,18 +67,26 @@ export function projectChoices(items: readonly Need[]): Array<{ key: string; nam
 }
 
 const KINDS: readonly NeedKind[] = ['waiting', 'limit', 'failed', 'done']
-/** The longest wait, the nearest reset and the latest end first; one of no known time after those, and one that may be over
- *  last. */
+/** The longest wait, the nearest reset and the latest end first; one of no known time after those. */
 const order = (kind: NeedKind) => (a: Need, b: Need): number => {
   const rank = (n: Need): number => {
     const at = kind === 'limit' ? n.resetsAt : n.at
     return at === undefined ? Infinity : kind === 'waiting' || kind === 'limit' ? at : -at
   }
   const [x, y] = [rank(a), rank(b)]
-  return Number(a.unsure ?? false) - Number(b.unsure ?? false) || (x === y ? 0 : x - y)
+  return x === y ? 0 : x - y
 }
 
+/** What is known. One whose Runtime does not answer is in `unsureNeeds` instead, and in no section's number. */
 export function needSections(items: readonly Need[], f: { kind: 'all' | NeedKind; project: string | null }): Array<{ kind: NeedKind; items: Need[] }> {
+  return sectionsOf(items.filter((n) => !n.unsure), f)
+}
+
+/** What a Runtime that does not answer last said, in the sections' order. */
+export const unsureNeeds = (items: readonly Need[], f: { kind: 'all' | NeedKind; project: string | null }): Need[] =>
+  sectionsOf(items.filter((n) => n.unsure), f).flatMap((s) => s.items)
+
+function sectionsOf(items: readonly Need[], f: { kind: 'all' | NeedKind; project: string | null }): Array<{ kind: NeedKind; items: Need[] }> {
   return KINDS.filter((k) => f.kind === 'all' || f.kind === k)
     .map((kind) => ({ kind, items: items.filter((n) => n.kind === kind && (f.project === null || projectKeyOf(n) === f.project)).sort(order(kind)) }))
     .filter((s) => s.items.length > 0)

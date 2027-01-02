@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { NeedItem } from '../../../core/types'
-import { askingSessions, jobsProjectOf, markNeedsSeen, needSections, projectChoices, projectKeyOf, readNeedsSeen, shownNeeds, waitingCount, type Need } from './needsYou'
+import { askingSessions, jobsProjectOf, markNeedsSeen, needSections, projectChoices, projectKeyOf, readNeedsSeen, shownNeeds, unsureNeeds, waitingCount, type Need } from './needsYou'
 
 const item = (key: string, kind: NeedItem['kind'], over: Partial<Need> = {}): Need => ({ key, kind, title: key, project: { path: '/p/a', name: 'a' }, open: { runId: 'r' }, ...over })
 const fresh = { since: 100, seen: [] }
@@ -66,11 +66,19 @@ describe('the list', () => {
       item('d1', 'done', { at: 1 }), item('d2', 'done', { at: 2 }), item('f1', 'failed', { at: 1 }), item('f2', 'failed', { at: 2 })
     ]
     expect(needSections(items, { kind: 'all', project: null }).map((s) => [s.kind, s.items.map((i) => i.key)])).toEqual([
-      ['waiting', ['w1', 'w2', 'w?', 'w0']],
+      ['waiting', ['w1', 'w2', 'w?']],
       ['limit', ['l1', 'l2', 'l?']],
       ['failed', ['f2', 'f1']],
       ['done', ['d2', 'd1']]
     ])
+  })
+
+  it('keeps what a Runtime that does not answer last said out of the sections, in their order', () => {
+    const old = { runtime: remote, unsure: true as const }
+    const items = [item('d', 'done', old), item('w2', 'waiting', { ...old, at: 2 }), item('w1', 'waiting', { ...old, at: 1 }), item('now', 'waiting')]
+    expect(unsureNeeds(items, { kind: 'all', project: null }).map((n) => n.key)).toEqual(['w1', 'w2', 'd'])
+    expect(unsureNeeds(items, { kind: 'done', project: null }).map((n) => n.key)).toEqual(['d'])
+    expect(needSections(items, { kind: 'all', project: null }).flatMap((s) => s.items.map((n) => n.key))).toEqual(['now'])
   })
 
   it('narrows to a kind and a project, one of another computer being another project', () => {

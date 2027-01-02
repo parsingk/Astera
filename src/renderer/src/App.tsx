@@ -5699,7 +5699,13 @@ export default function App(): React.JSX.Element {
     setShowSettings(false)
     if ('runId' in n.open) return void openNeedJob(n.project.path, n.open.runId, n.runtime?.id)
     const { sessionId } = n.open
-    if (n.runtime) return void openRemoteWorker(n.runtime.id, sessionId)
+    if (n.runtime) {
+      const key = remoteSessionKey(n.runtime.id, sessionId)
+      const tabbed = remoteSessionsRef.current.find((r) => r.key === key)
+      if (tabbed) return openRemoteSession(tabbed)
+      if (n.unsure) return void toast.error(t('needs.remote.down', { name: n.runtime.name }))
+      return void openRemoteWorker(n.runtime.id, sessionId)
+    }
     // A session that ended, its tab with it, since the line was drawn. An agent's own opens with no tab too
     const tab = layoutRef.current && groupOfTab(layoutRef.current, sessionTab(sessionId))
     if (!tab && !isAcpSessionId(sessionId) && !isAgentTerminalId(sessionId)) return void toast.info(t('needs.gone'))

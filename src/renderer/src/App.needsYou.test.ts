@@ -31,7 +31,10 @@ describe('the button and its list', () => {
 describe('where a line takes the person', () => {
   const open = between('const openNeed = (n: Need): void => {', '/** The mark of an agent')
   it("goes the way a notification goes, and to a paired Runtime's session through its own opener", () => {
-    expect(open).toContain('if (n.runtime) return void openRemoteWorker(n.runtime.id, sessionId)')
+    // An open tab needs no answer of a Runtime, which one that is away does not give
+    expect(open).toContain('if (tabbed) return openRemoteSession(tabbed)')
+    expect(open).toContain("if (n.unsure) return void toast.error(t('needs.remote.down', { name: n.runtime.name }))")
+    expect(open).toContain('return void openRemoteWorker(n.runtime.id, sessionId)')
     expect(open).toContain('goToSessionRef.current(sessionId)')
     expect(between("window.api.on('notify:activate'", '// The looks the exit handler below has pending')).toContain('goToSessionRef.current = goToSession')
   })

@@ -118,7 +118,16 @@ describe('NeedsPopoverView', () => {
   it('says which computer does not answer and since when, and dims what it last said', () => {
     const at = new Date(2027, 0, 2, 20, 2).getTime()
     const down: RemoteNeeds = { runtime: mini, state: 'down', readAt: at, items: [] }
-    const html = view([need('waiting', { runtime: mini, unsure: true })], { remotes: [down] })
+    const old = [need('done', { key: 'o1', title: 'Old end', runtime: mini, unsure: true }), need('waiting', { key: 'o2', title: 'Old ask', runtime: mini, unsure: true })]
+    const html = view([...old, need('waiting', { key: 'n', title: 'New ask' })], { remotes: [down] })
+    // Under the line that says so, after what is known, and in no section's number
+    expect(html).toContain('<h3>응답 대기 1</h3>')
+    expect(html.match(/<h3>/g)).toHaveLength(1)
+    expect(['New ask', '마지막으로 확인했습니다', 'Old ask', 'Old end'].map((x) => html.lastIndexOf(x))).toEqual([...['New ask', '마지막으로 확인했습니다', 'Old ask', 'Old end'].map((x) => html.lastIndexOf(x))].sort((a, b) => a - b))
+    const filtered = view(old, { remotes: [down], filter: { kind: 'done', project: null } })
+    expect(filtered).toContain('Old end')
+    expect(filtered).not.toContain('Old ask')
+    expect(filtered).not.toContain('needs-empty')
     expect(html).toContain('mac-mini에 연결되지 않아 지금 상태를 알 수 없습니다. 오후 8:02에 마지막으로 확인했습니다.')
     expect(html).toContain('needs-item is-unsure')
     expect(view([], { remotes: [{ ...down, readAt: null }] })).toContain('mac-mini에 연결되지 않아 지금 상태를 알 수 없습니다.<')
